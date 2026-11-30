@@ -101,7 +101,7 @@ struct TaskContextEventIndexTests {
         #expect(objective() == f.task.goal)
     }
 
-    @Test("Refreshing context preserves execution proof, request limits and the complete launch history", arguments: [true, false])
+    @Test("Refreshing context preserves execution proof, request limits and the history a launch reads", arguments: [true, false])
     func executionAndAccountingAreNotProjectedAway(toolsStopped: Bool) throws {
         let h = try HeadlessChatHarness(persistentStore: true)
         h.context.autosaveEnabled = false
@@ -125,8 +125,14 @@ struct TaskContextEventIndexTests {
         #expect(TaskRequestBudget(run: run, task: task) == budget)
         #expect(budget.tokensUsed == 900 && budget.tokenCeiling == 1_000)
         #expect(TaskHistoryRead.events(for: task).map(TaskEventRecord.init(event:)).sorted(by: TaskEventRecord.isChronologicallyOrdered) == before)
+        // Accounting and execution proof stay in a launch copy. The output a
+        // tool streamed is read from the saved task, never from the copy.
         let copy = TaskExecutionLaunchSnapshotApplicator.detachedTask(AgentTaskLaunchSnapshot(task: task), from: task)
-        #expect(Set(copy.events.map(\.type)).isSuperset(of: types))
+        #expect(Set(copy.events.map(\.type)).isSuperset(of: types.filter { !DetachedLaunchHistory.isStreamRecord($0) }))
+        #expect(!copy.events.contains { DetachedLaunchHistory.isStreamRecord($0.type) })
+        let whole = TaskExecutionLaunchSnapshotApplicator.detachedTask(
+            AgentTaskLaunchSnapshot(task: task), from: task, history: .everything)
+        #expect(Set(whole.events.map(\.type)).isSuperset(of: types))
     }
 
     @MainActor
