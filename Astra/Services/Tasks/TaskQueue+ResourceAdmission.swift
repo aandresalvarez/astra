@@ -366,7 +366,8 @@ extension TaskQueue {
         status: String,
         reason: String? = nil,
         modelContext: ModelContext?,
-        autoExport: Bool = true
+        autoExport: Bool = true,
+        saves: Bool = true
     ) {
         TaskResourceLockEventRecorder.record(
             type: type,
@@ -377,8 +378,35 @@ extension TaskQueue {
             reason: reason,
             modelContext: modelContext,
             activeClaims: activeResourceLocks,
-            autoExport: autoExport
+            autoExport: autoExport,
+            saves: saves
         )
+    }
+
+    /// One lock event per claim, saved together unless `saves` is false: a
+    /// lease's events are the same events in the same order either way, and
+    /// each separate save made the next event reload the task's whole history.
+    /// See `TaskResourceLockEventRecorder.persist`.
+    @MainActor
+    func recordResourceLockEvents(
+        type: String,
+        auditEvent: AuditEvent,
+        task: AgentTask,
+        claims: [TaskResourceLockClaim],
+        status: String,
+        reason: String? = nil,
+        modelContext: ModelContext?,
+        autoExport: Bool,
+        saves: Bool = true
+    ) {
+        guard !claims.isEmpty else { return }
+        for claim in claims {
+            recordResourceLockEvent(type: type, auditEvent: auditEvent, task: task, claim: claim, status: status,
+                reason: reason, modelContext: modelContext, autoExport: false, saves: false)
+        }
+        if saves, let modelContext {
+            TaskResourceLockEventRecorder.persist(task: task, modelContext: modelContext, autoExport: autoExport)
+        }
     }
 }
 
