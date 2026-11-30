@@ -132,6 +132,24 @@ enum WorkspaceRailSectionPresentation {
 
     struct OutputFacts: Equatable, Sendable {
         var files: [OutputFile] = []
+        /// Set by `preparedForRail()`: `files` then holds each path once, and
+        /// these are its basenames shared by two or more of them.
+        private(set) var duplicateNames: Set<String>?
+
+        init(files: [OutputFile] = []) {
+            self.files = files
+        }
+
+        /// The whole-list work `outputsBox` needs, done once where the facts
+        /// are built. The rail asks for its boxes on every body pass, and on a
+        /// task with 30,000 output files deduplicating them and counting their
+        /// names there kept the main thread busy for seconds at a time.
+        func preparedForRail() -> OutputFacts {
+            var seen = Set<String>()
+            var prepared = OutputFacts(files: files.filter { !$0.path.isEmpty && seen.insert($0.path).inserted })
+            prepared.duplicateNames = WorkspaceRailSectionPresentation.duplicateBasenames(prepared.files.map(\.path))
+            return prepared
+        }
     }
 
     /// One SSH job the selected task registered. The status text is the job
@@ -547,11 +565,11 @@ enum WorkspaceRailSectionPresentation {
     /// does not render. Up to `outputRowLimit` files, newest first, then one
     /// row that names the rest and opens the Files shelf.
     static func outputsBox(_ facts: OutputFacts) -> Box? {
-        var seen = Set<String>()
-        let files = facts.files.filter { !$0.path.isEmpty && seen.insert($0.path).inserted }
+        let prepared = facts.duplicateNames == nil ? facts.preparedForRail() : facts
+        let files = prepared.files
         guard !files.isEmpty else { return nil }
 
-        let duplicateNames = duplicateBasenames(files.map(\.path))
+        let duplicateNames = prepared.duplicateNames ?? []
         let shown = files.prefix(outputRowLimit)
         var rows: [Row] = shown.map { file in
             Row(

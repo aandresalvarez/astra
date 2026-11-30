@@ -22,11 +22,13 @@ enum WorkspaceRailOutputPresentation {
             (item: item, date: files.activityDates[TaskHeaderFilesReader.Facts.pathIdentity(item.path)]
                 ?? item.change?.timestamp ?? .distantPast)
         }
+        // Prepared here, off the main actor, so the rail's body never
+        // deduplicates or counts the whole list itself.
         return Rail.OutputFacts(files: dated.sorted {
             $0.date == $1.date ? $0.item.path < $1.item.path : $0.date > $1.date
         }.map { entry in
             Rail.OutputFile(path: entry.item.path, destination: destination(entry.item.destination))
-        })
+        }).preparedForRail()
     }
 
     private static func destination(_ destination: TaskGeneratedFileShelfDestination?) -> Rail.OutputDestination {
