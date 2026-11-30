@@ -136,7 +136,7 @@ struct TaskQueueOwnershipReadTests {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(
             contentsOf: root.appendingPathComponent("Astra/Services/Tasks/TaskQueue.swift"), encoding: .utf8)
-        let start = try #require(source.range(of: "    private func waitForResourceLocks("))
+        let start = try #require(source.range(of: "    func waitForResourceLocks("))
         let end = try #require(source.range(of: "\n    }\n", range: start.upperBound..<source.endIndex))
         let pass = source[start.upperBound..<end.lowerBound]
         #expect(pass.contains("if let acquired = acquireResourceLocksIfAvailable("))

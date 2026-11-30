@@ -1838,17 +1838,9 @@ final class TaskQueue {
         localResourceLocks.append(contentsOf: claims)
         guard let task else { return claims }
         waitingResourceLocks.removeValue(forKey: task.id)
-        for claim in claims {
-            recordResourceLockEvent(
-                type: TaskResourceLockEventTypes.acquired,
-                auditEvent: .resourceLockAcquired,
-                task: task,
-                claim: claim,
-                status: "acquired",
-                modelContext: modelContext,
-                autoExport: false
-            )
-        }
+        // Its save also covers requested events `waitForResourceLocks` inserted.
+        recordResourceLockEvents(type: TaskResourceLockEventTypes.acquired, auditEvent: .resourceLockAcquired,
+            task: task, claims: claims, status: "acquired", modelContext: modelContext, autoExport: false)
         return claims
     }
 
@@ -1889,22 +1881,13 @@ final class TaskQueue {
         defer { wakeAllTurnAdmissionWaiters(); wakeDispatchWaiters() }
         guard let task, !released.isEmpty else { return }
         waitingResourceLocks.removeValue(forKey: task.id)
-        for (index, claim) in released.enumerated() {
-            recordResourceLockEvent(
-                type: TaskResourceLockEventTypes.released,
-                auditEvent: .resourceLockReleased,
-                task: task,
-                claim: claim,
-                status: "released",
-                reason: releaseReason,
-                modelContext: modelContext,
-                autoExport: index == released.count - 1
-            )
-        }
+        recordResourceLockEvents(type: TaskResourceLockEventTypes.released, auditEvent: .resourceLockReleased,
+            task: task, claims: released, status: "released", reason: releaseReason, modelContext: modelContext,
+            autoExport: true)
     }
 
     @MainActor
-    private func waitForResourceLocks(
+    func waitForResourceLocks(
         task: AgentTask,
         claims: [TaskResourceLockClaim],
         modelContext: ModelContext,
@@ -1916,16 +1899,16 @@ final class TaskQueue {
         guard !claims.isEmpty else { return [] }
         let admissionGeneration = turnAdmissionGeneration
         let leaseID = UUID(), claims = claims.map { $0.leased(leaseID) }
-        for claim in claims {
-            recordResourceLockEvent(
-                type: TaskResourceLockEventTypes.requested,
-                auditEvent: .resourceLockRequested,
-                task: task,
-                claim: claim,
-                status: "requested",
-                modelContext: modelContext,
-                autoExport: false
-            )
+        // Saved with the first attempt's outcome: by the acquire when it
+        // admits, with the waiting event when it does not, or below if the
+        // wait ends before any attempt. Nothing runs on the actor in between.
+        recordResourceLockEvents(type: TaskResourceLockEventTypes.requested, auditEvent: .resourceLockRequested,
+            task: task, claims: claims, status: "requested", modelContext: modelContext, autoExport: false, saves: false)
+        var requestedUnsaved = true
+        defer {
+            if requestedUnsaved {
+                TaskResourceLockEventRecorder.persist(task: task, modelContext: modelContext, autoExport: false)
+            }
         }
 
         var recordedWaiting = false
@@ -1935,6 +1918,7 @@ final class TaskQueue {
                 task: task,
                 modelContext: modelContext
             ) {
+                requestedUnsaved = false
                 return acquired
             }
 
@@ -1956,6 +1940,7 @@ final class TaskQueue {
                     autoExport: false
                 )
                 recordedWaiting = true
+                requestedUnsaved = false
             }
 
             do {
