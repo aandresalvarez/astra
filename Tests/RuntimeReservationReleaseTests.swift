@@ -380,6 +380,37 @@ struct RuntimeReservationReleaseTests {
         if fault == "container" { #expect(current == last) }
     }
 
+    @Test("A released execution ends the walk: what it retained was answered when it was released",
+          arguments: [true, false])
+    func releasedExecutionEndsTheLineage(middleReleased: Bool) throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let (task, newRun) = try holder(h, status: .failed, reason: .providerRunWallClockExceeded)
+        let oldRun = run(task, h); oldRun.startedAt = Date().addingTimeInterval(-90); oldRun.completedAt = Date().addingTimeInterval(-80)
+        let middleRun = run(task, h); middleRun.startedAt = Date().addingTimeInterval(-60); middleRun.completedAt = Date().addingTimeInterval(-50)
+        try h.context.save()
+        // Read alone, it is a lost run: tools ran, and nothing shows they stopped.
+        let oldest = record(task, run: oldRun)
+        var middle = record(task, run: middleRun, owner: oldest.ownerID)
+        middle.retainedExecutionHead = oldest.executionID
+        middle.resourcesReleased = middleReleased
+        // The turn after it never launched, and inherited the lineage's uncertainty.
+        var newest = record(task, run: newRun, owner: oldest.ownerID, state: .notStarted)
+        newest.providerProcess = nil; newest.stopProof = nil; newest.providerLaunchCount = 0
+        newest.inheritedToolUncertainty = true
+        newest.retainedExecutionHead = middle.executionID
+        let store = RuntimeExecutionOwner.store(in: h.context)
+        try save(oldest, h); try store.retain(oldest)
+        try save(middle, h); try store.retain(middle)
+        try save(newest, h)
+
+        // No boot answers here: only the lineage walk decides.
+        let answer = try verdict(newest, task, h, boot: nil)
+        #expect(answer == (middleReleased ? .release(.exitProof) : .held([.lostRun])))
+        try RuntimeReservationRelease.reconcile(in: store, context: h.context, bootedAt: nil)
+        let current = try #require(try RuntimeExecutionOwner.existing(task: task, context: h.context))
+        #expect(current.resourcesReleased == middleReleased)
+    }
+
     @Test("A live worker's lease is never taken, and a holder that changed is asked again later")
     func liveLease() throws {
         let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
