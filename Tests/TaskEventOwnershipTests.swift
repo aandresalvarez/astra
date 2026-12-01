@@ -410,6 +410,26 @@ struct TaskEventOwnershipTests {
         #expect(task.events.map(\.payload) == ["kept"])
     }
 
+    @Test("An event moved to another task before either is stored stays with the new one")
+    func movedDetachedEventStaysMoved() throws {
+        let context = try makeContext()
+        let first = AgentTask(title: "First", goal: "Goal")
+        let second = AgentTask(title: "Second", goal: "Goal")
+        let event = TaskEvent(task: first, type: "user.message", payload: "moved")
+        first.events = [event]
+        second.events = [event]
+
+        #expect(first.events.isEmpty)
+        context.insert(first)
+        context.insert(second)
+        try context.save()
+
+        #expect(event.task === second)
+        #expect(first.events.isEmpty)
+        #expect(second.events.map(\.payload) == ["moved"])
+        #expect(try storedEventCount(context) == 1)
+    }
+
     @Test("Events attached before the task is stored are read as soon as it is inserted")
     func detachedEventsAreReadOnceInserted() throws {
         let context = try makeContext()

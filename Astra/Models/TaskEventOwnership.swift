@@ -158,8 +158,7 @@ public enum TaskEventOwnership {
     static func storeDetachedEvents(of task: AgentTask, in context: ModelContext) {
         guard !task.detachedEvents.isEmpty else { return }
         var staged = false
-        for event in task.detachedEvents where event.modelContext == nil {
-            if event.task !== task { event.task = task }
+        for event in task.ownedDetachedEvents where event.modelContext == nil {
             context.insert(event)
             staged = true
         }

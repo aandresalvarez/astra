@@ -120,6 +120,12 @@ public final class AgentTask {
     /// reads and writes these for such a task; `TaskEventOwnership` stores
     /// them once the task is.
     @Transient public internal(set) var detachedEvents: [TaskEvent] = []
+
+    /// The detached events that still point at this task. One moved to
+    /// another task since it was listed here belongs to that task now.
+    var ownedDetachedEvents: [TaskEvent] {
+        detachedEvents.filter { $0.task === self }
+    }
     /// The stored rows behind `events` as last read. Owned by
     /// `TaskEventOwnership`, which checks it against the store on every read.
     @Transient var storedHistory: TaskStoredHistory? = nil

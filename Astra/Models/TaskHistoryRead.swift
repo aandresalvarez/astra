@@ -17,7 +17,7 @@ public enum TaskHistoryRead {
     /// Every event of the task, including agent metadata, in one fetch. This
     /// is what `AgentTask.events` returns.
     public static func events(for task: AgentTask) -> [TaskEvent] {
-        guard let context = task.modelContext else { return task.detachedEvents }
+        guard let context = task.modelContext else { return task.ownedDetachedEvents }
         return TaskEventOwnership.history(of: task, in: context)
     }
 
@@ -64,7 +64,7 @@ public enum TaskHistoryRead {
     /// answer, the answer is yes: this is for rules that delete what has no
     /// history, and they must not act on a failed read.
     public static func hasEvents(for task: AgentTask) -> Bool {
-        guard let context = task.modelContext else { return !task.detachedEvents.isEmpty }
+        guard let context = task.modelContext else { return !task.ownedDetachedEvents.isEmpty }
         TaskEventOwnership.storeDetachedEvents(of: task, in: context)
         let owner = task.persistentModelID
         var descriptor = FetchDescriptor(predicate: TaskOwnerPredicate.pick(
@@ -81,7 +81,7 @@ public enum TaskHistoryRead {
     /// must undo its own inserts after a failed save notes these first and
     /// deletes what was added since, without reading the saved history.
     public static func unsavedEvents(for task: AgentTask) -> [TaskEvent] {
-        guard let context = task.modelContext else { return task.detachedEvents }
+        guard let context = task.modelContext else { return task.ownedDetachedEvents }
         TaskEventOwnership.storeDetachedEvents(of: task, in: context)
         let owner = task.persistentModelID
         return context.insertedModelsArray.compactMap { $0 as? TaskEvent }
@@ -97,7 +97,7 @@ public enum TaskHistoryRead {
         let taskID = task.id
         let portable = #Predicate<TaskEvent> { $0.task?.id == taskID && values.contains($0.type) }
         guard let context = task.modelContext else {
-            return task.detachedEvents.filter { !$0.isDeleted && types.contains($0.type) }
+            return task.ownedDetachedEvents.filter { !$0.isDeleted && types.contains($0.type) }
                 .map(TaskEventRecord.init(event:)).sorted(by: TaskEventRecord.isChronologicallyOrdered)
         }
         TaskEventOwnership.storeDetachedEvents(of: task, in: context)
@@ -146,7 +146,7 @@ public enum TaskHistoryRead {
         matches: (TaskEvent) -> Bool
     ) -> [TaskEvent] {
         guard let context = task.modelContext else {
-            return task.detachedEvents.filter { !$0.isDeleted && matches($0) }
+            return task.ownedDetachedEvents.filter { !$0.isDeleted && matches($0) }
         }
         // Events attached before the task was stored belong to every answer.
         TaskEventOwnership.storeDetachedEvents(of: task, in: context)
