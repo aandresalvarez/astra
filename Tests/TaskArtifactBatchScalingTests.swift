@@ -32,7 +32,7 @@ struct TaskArtifactBatchScalingTests {
         var before = malloc_statistics_t()
         malloc_zone_statistics(nil, &before)
         try autoreleasepool {
-            let result = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: task, modelContext: context)
+            let result = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: task, registering: .listed(limit: 1_000), modelContext: context)
             // Measure before draining autoreleased relationship bookkeeping.
             // 64 MiB leaves room for the real rows and their summary, but not
             // hundreds of copied 4,096-row inverse graphs. All malloc zones
@@ -80,7 +80,7 @@ struct TaskArtifactBatchScalingTests {
             }
             let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             if useService {
-                let result = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: task, modelContext: context)
+                let result = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: task, registering: .listed(limit: 1_000), modelContext: context)
                 #expect(result.createdArtifacts.count == 512)
             } else {
                 for file in files {

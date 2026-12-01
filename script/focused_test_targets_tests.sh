@@ -626,7 +626,9 @@ assert_targets "TaskApprovedPlanRunCommandTests" \
   "Astra/Services/Tasks/TaskApprovedPlanRunCommand.swift" \
   "Tests/TaskApprovedPlanRunCommandTests.swift"
 
-assert_targets "TaskArtifactPersistenceServiceTests|TaskArtifactBatchPersistenceTests|TaskArtifactBatchScalingTests|TaskDeliverableArtifactScanCostTests" \
+assert_targets "TaskArtifactPersistenceServiceTests|TaskArtifactBatchPersistenceTests|TaskArtifactBatchScalingTests|TaskDeliverableArtifactScanCostTests|TaskArtifactRegistrationTests" \
   "Astra/Services/Persistence/TaskArtifactPersistenceService.swift" \
+  "Astra/Services/Persistence/TaskArtifactRegistration.swift" \
+  "Tests/TaskArtifactRegistrationTests.swift" \
   "Tests/TaskArtifactBatchPersistenceTests.swift" \
   "Tests/TaskArtifactBatchScalingTests.swift"

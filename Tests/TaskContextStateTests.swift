@@ -1068,14 +1068,14 @@ struct TaskContextStateTests {
         context.insert(existing)
         task.artifacts.append(existing)
 
-        let created = TaskArtifactPersistenceService.persistDiscoveredTaskOutputArtifacts([
+        let created = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts([
             TaskOutputDiscoveredFile(
                 path: indexPath,
                 relativePath: "index.html",
                 type: "html",
                 modifiedAt: Date()
             )
-        ], for: task, modelContext: context)
+        ], for: task, registering: .listed(limit: 1_000), modelContext: context).createdArtifacts
 
         #expect(created.isEmpty)
         #expect(existing.path == indexPath)
