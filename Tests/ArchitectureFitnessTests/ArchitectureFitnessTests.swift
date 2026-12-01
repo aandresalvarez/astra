@@ -1500,8 +1500,11 @@ struct ArchitectureFitnessTests {
     func agentTaskAndWorkspaceDeletionsStayRoutedThroughTurnRequestCleanup() throws {
         let root = try repositoryRoot()
         let files = try swiftFiles(under: root.appendingPathComponent("Astra"))
-        let count = try occurrenceCount(pattern: "modelContext.delete(task)", files: files)
-            + occurrenceCount(pattern: "modelContext.delete(ws)", files: files)
+        // Since schema V22 every task and workspace deletion goes through
+        // `TaskEventOwnership.delete(_:in:)` (a task no longer lists its
+        // events; `TaskDeletionOwnerFitnessTests` keeps direct deletes out),
+        // so that call is what this counts.
+        let count = try occurrenceCount(pattern: "TaskEventOwnership.delete(", files: files)
 
         // `TaskTurnRequest.taskID` is a scalar reference with no SwiftData
         // relationship/cascade (see TaskTurnRequest.swift), so every place
@@ -1521,8 +1524,14 @@ struct ArchitectureFitnessTests {
         // pruneAbandonedDrafts. The submission rollback paths run only after
         // the atomic submission service has removed its failed request row;
         // abandoned drafts have never crossed the submission boundary.
+        // 7 -> 11 when V22 moved the count to the owner's call: the same
+        // sites, plus four the old text pattern never matched because they
+        // name the task `draft`, `nextTask` or `existing`
+        // (NewTaskWorktreeComposerFlow, ChatPanelView's Start Over,
+        // ChainedTaskSubmissionService, workspace replacement); each was
+        // already reviewed for turn requests.
         #expect(
-            count <= 7,
+            count <= 11,
             "New AgentTask/Workspace deletion site — route it through cancelAndRemoveTurnRequests (or the equivalent turn-request cleanup) before bumping this ratchet. Current count: \(count)"
         )
     }
