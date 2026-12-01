@@ -25,7 +25,7 @@ struct TaskArtifactBatchPersistenceTests {
         first.artifacts = [original]
         try context.save()
 
-        let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: second, modelContext: context)
+        let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: second, registering: .listed(limit: 1_000), modelContext: context)
         #expect(summary.createdArtifacts.count == 1)
         #expect(summary.createdArtifacts.first?.version == 1)
         #expect(first.artifacts.map(\.id) == [original.id])
@@ -58,7 +58,7 @@ struct TaskArtifactBatchPersistenceTests {
                 relativePath: "output-0.txt", type: "txt"
             )
             let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
-                files + [files[0], duplicate], for: task, modelContext: context
+                files + [files[0], duplicate], for: task, registering: .listed(limit: 1_000), modelContext: context
             )
             #expect(summary.createdArtifacts.count == files.count)
             #expect(summary.currentArtifacts.count == files.count)
@@ -82,7 +82,7 @@ struct TaskArtifactBatchPersistenceTests {
             #expect(artifacts.count == 257)
             #expect(artifacts.allSatisfy { $0.task?.id == taskID })
             let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
-                try makeFiles(count: 256, root: root), for: task, modelContext: context
+                try makeFiles(count: 256, root: root), for: task, registering: .listed(limit: 1_000), modelContext: context
             )
             #expect(summary.createdArtifacts.isEmpty)
             #expect(summary.duplicateArtifacts.isEmpty)
@@ -105,11 +105,11 @@ struct TaskArtifactBatchPersistenceTests {
         let task = AgentTask(title: "Synthetic optional context", goal: "Produce files")
         if mode == .attached { context.insert(task) }
         let files = try makeFiles(count: 32, root: root)
-        let result = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: task, modelContext: mode == .insertGraph ? context : nil)
+        let result = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: task, registering: .listed(limit: 1_000), modelContext: mode == .insertGraph ? context : nil)
         #expect(result.createdArtifacts.count == 32)
         #expect(task.artifacts.count == 32)
         #expect(task.artifacts.allSatisfy { $0.task === task })
-        #expect(TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: task).createdArtifacts.isEmpty)
+        #expect(TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: task, registering: .listed(limit: 1_000)).createdArtifacts.isEmpty)
         if mode != .detached {
             try context.save()
             #expect(try context.fetchCount(FetchDescriptor<Artifact>()) == 32)
@@ -130,7 +130,7 @@ struct TaskArtifactBatchPersistenceTests {
         try context.save()
         let oldID = old.id
         let files = try makeFiles(count: 32, root: root)
-        _ = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: task, modelContext: context)
+        _ = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: task, registering: .listed(limit: 1_000), modelContext: context)
         context.rollback()
         #expect(try context.fetchCount(FetchDescriptor<Artifact>()) == 1)
         // SwiftData retains the old model's cached relationship after rollback,
@@ -139,7 +139,7 @@ struct TaskArtifactBatchPersistenceTests {
         let retryContext = ModelContext(container)
         let reopened = try #require(try retryContext.fetch(FetchDescriptor<AgentTask>()).first)
         #expect(reopened.artifacts.map(\.id) == [oldID])
-        let retry = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: reopened, modelContext: retryContext)
+        let retry = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(files, for: reopened, registering: .listed(limit: 1_000), modelContext: retryContext)
         #expect(retry.createdArtifacts.count == files.count)
         try retryContext.save()
         #expect(try retryContext.fetchCount(FetchDescriptor<Artifact>()) == files.count + 1)

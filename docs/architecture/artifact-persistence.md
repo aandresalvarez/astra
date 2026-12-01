@@ -26,8 +26,14 @@ metadata. The current reconciliation owner is
 3. `AgentRuntimeRunPersistence.finalizeAndPersist(...)` calls
    `TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(...)`.
 4. Reconciliation discovers task output files, normalizes paths, creates
-   missing `Artifact` rows, reports duplicate rows, and separates current from
-   stale artifacts.
+   missing `Artifact` rows for the files the run wrote, reports duplicate
+   rows, and separates current from stale artifacts. `TaskArtifactRegistration`
+   decides which files those are: the run's recorded changes and the files
+   modified during it, at most 250 rows per run however many times the run is
+   reconciled. The rows added between the run's end and the task's next run,
+   and any later row for one of the run's own files, are the record of what
+   its earlier reconciles spent. A file that reached the task folder outside
+   a run stays visible through disk discovery and gets no row.
 5. `TaskContextStateManager` also reconciles before deriving `current_state`
    artifact and changed-file references.
 6. UI shelves and validation read the reconciled model plus disk discovery

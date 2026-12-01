@@ -20,8 +20,8 @@ target_for_path() {
   local path="$1"
 
   case "$path" in
-    Astra/Services/Persistence/TaskArtifactPersistenceService.swift|Tests/TaskArtifactPersistenceServiceTests.swift|Tests/TaskArtifactBatchPersistenceTests.swift|Tests/TaskArtifactBatchScalingTests.swift)
-      add_target "TaskArtifactPersistenceServiceTests|TaskArtifactBatchPersistenceTests|TaskArtifactBatchScalingTests|TaskDeliverableArtifactScanCostTests"
+    Astra/Services/Persistence/TaskArtifactPersistenceService.swift|Astra/Services/Persistence/TaskArtifactRegistration.swift|Tests/TaskArtifactRegistrationTests.swift|Tests/TaskArtifactPersistenceServiceTests.swift|Tests/TaskArtifactBatchPersistenceTests.swift|Tests/TaskArtifactBatchScalingTests.swift)
+      add_target "TaskArtifactPersistenceServiceTests|TaskArtifactBatchPersistenceTests|TaskArtifactBatchScalingTests|TaskDeliverableArtifactScanCostTests|TaskArtifactRegistrationTests"
       ;;
   esac
 

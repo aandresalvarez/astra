@@ -196,7 +196,7 @@ enum AgentRuntimeRunPersistence {
 
         let artifactReconciliation = measureFinalizationPhase("artifact_reconciliation", task: task, run: run, traceID: traceID) {
             TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
-                discoveredFiles, for: task, modelContext: modelContext)
+                discoveredFiles, for: task, registering: .writtenBy(run, workspacePath: nil), modelContext: modelContext)
         }
         measureFinalizationPhase("event_compaction", task: task, run: run, traceID: traceID) {
             AgentEventCompactor.compactEvents(for: task, modelContext: modelContext)
