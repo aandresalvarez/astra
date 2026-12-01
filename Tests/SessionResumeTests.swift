@@ -2,6 +2,7 @@ import Foundation
 import SwiftData
 import Testing
 import ASTRAModels
+import ASTRAPersistence
 @testable import ASTRA
 import ASTRACore
 
@@ -114,6 +115,85 @@ struct SessionResumeTests {
         #expect(prompt.contains("Goal: Investigate the cache layer"))
         #expect(prompt.contains("LRU policy with a 512 MB ceiling"))
         #expect(prompt.contains(followUp))
+    }
+
+    @Test("Initial, fresh and native prompts carry the same complete instructions", arguments: AgentRuntimeAdapterRegistry.runtimeIDs)
+    func instructionsSurviveEveryTurn(runtime: AgentRuntimeID) throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let container = try Self.makeContainer()
+        let instructions = """
+        # Fixture workspace rules
+
+        \(String(repeating: "- Retain the original sample values.\n", count: 500))
+        ## Step 13
+        Compare the cafe\u{301} sample.
+        """
+        let behavior = """
+        Begin the fixture checklist.
+        \(String(repeating: "Review the sample values.\n", count: 30))
+        Record the final comparison.
+        """
+        let workspace = Workspace(name: "Sample", primaryPath: root, instructions: instructions)
+        let skill = Skill(name: "Fixture Checklist", behaviorInstructions: behavior)
+        let task = AgentTask(title: "Compare samples", goal: "Use the Fixture Checklist", workspace: workspace, runtime: runtime)
+        container.mainContext.insert(workspace)
+        skill.workspace = workspace
+        container.mainContext.insert(skill)
+        task.skills = [skill]
+        container.mainContext.insert(task)
+
+        var manifests = [AgentPromptBuilder.buildPromptAssembly(for: task)]
+        for native in [false, true] {
+            task.sessionId = native ? "fixture-session" : nil
+            manifests.append(AgentPromptBuilder.buildFreshFollowUpPromptAssembly(
+                message: "Repeat the Fixture Checklist", task: task, ioSnapshot: .empty, usesNativeContinuation: native
+            ))
+        }
+
+        let expectedSection = "Workspace Context:\n\(instructions)"
+        let expectedBytes = Data(expectedSection.utf8)
+        for manifest in manifests {
+            let section = try #require(manifest.sections.first { $0.kind == .workspaceInstructions })
+            #expect(!section.isTruncated)
+            #expect(section.includedCharacterCount == expectedSection.count)
+            #expect(Data(manifest.prompt.utf8).range(of: expectedBytes) != nil)
+            #expect(manifest.prompt.ranges(of: "# Fixture workspace rules").count == 1)
+            #expect(manifest.prompt.contains("Behavioral Instructions (from Skills):\n[Fixture Checklist]:\n\(behavior)"))
+            #expect(manifest.prompt.ranges(of: "Begin the fixture checklist.").count == 1)
+        }
+    }
+
+    @Test("Over-budget workspace instructions point to the full config path on initial and follow-up prompts")
+    func oversizedInstructionsIdentifyConfigField() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let primary = (root as NSString).appendingPathComponent(String(repeating: "example-", count: 30))
+        try FileManager.default.createDirectory(atPath: primary, withIntermediateDirectories: true)
+        let container = try Self.makeContainer()
+        let budget = PromptContextBudgetProfile.standard.workspaceInstructionsTokens
+        let instructions = String(repeating: "x", count: budget * 4) + "\nOmitted final rule"
+        let workspace = Workspace(name: "Sample", primaryPath: primary, additionalPaths: [root], instructions: instructions)
+        let task = AgentTask(title: "Compare samples", goal: "Compare the samples", workspace: workspace)
+        container.mainContext.insert(workspace)
+        container.mainContext.insert(task)
+        let configPath = WorkspaceFileLayout.workspaceConfigFile(for: primary)
+
+        let manifests = [
+            AgentPromptBuilder.buildPromptAssembly(for: task),
+            AgentPromptBuilder.buildFreshFollowUpPromptAssembly(message: "Continue", task: task, ioSnapshot: .empty)
+        ]
+        for manifest in manifests {
+            let section = try #require(manifest.sections.first { $0.kind == .workspaceInstructions })
+            #expect(section.isTruncated)
+            #expect(section.tokenBudget == budget)
+            #expect(manifest.prompt.contains("[ASTRA context budget: workspace instructions truncated:"))
+            #expect(manifest.prompt.contains("workspace config (instructions field): \(configPath)"))
+            #expect(!manifest.prompt.contains("Omitted final rule"))
+            let supporting = try #require(manifest.sections.first { $0.kind == .supportingContext })
+            #expect(!supporting.isTruncated)
+            #expect(supporting.includedTextPreview.contains("Workspace Folders:"))
+        }
     }
 
     @Test("Claude system init exposes the session id used for resume bookkeeping")
