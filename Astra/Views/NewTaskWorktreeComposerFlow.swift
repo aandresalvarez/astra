@@ -299,7 +299,7 @@ enum NewTaskWorktreeComposerFlow {
             cleanupStore: cleanupStore,
             delete: {
                 SwiftDataDeletionPreparation.prepare(draft)
-                modelContext.delete(draft)
+                TaskEventOwnership.delete(draft, in: modelContext)
             }
         )
     }

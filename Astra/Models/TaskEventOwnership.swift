@@ -7,8 +7,11 @@ import os
 /// history on every event inserted after a save: 0.8 to 0.9 s on a task with
 /// 77,000 events, twelve or more times a turn.
 ///
-/// The list also gave three rules for free. This type is their one owner, and
-/// it applies them when a model context is about to save:
+/// The list also gave three rules for free. This type is their one owner.
+/// Code that deletes a task or a workspace does it through `delete(_:in:)`,
+/// which removes the events first. Every rule is applied again when a model
+/// context is about to save, for deletions that came another way (a test, a
+/// cascade nobody listed) and for the two rules no call site owns:
 ///
 /// - Events die with their task. That covers a task deleted because its
 ///   workspace was. An event left behind is not harmless: reading its `task`
@@ -20,7 +23,9 @@ import os
 ///   the task.
 ///
 /// The observer is process-wide and is added the first time the schema, a
-/// task or an event is made, so there is no store it does not cover.
+/// task or an event is made, so there is no store it does not cover. It is a
+/// second line, not the only one: `ModelContext.willSave` has not been posted
+/// reliably on every system ASTRA supports.
 public enum TaskEventOwnership {
     /// Idempotent and cheap. Called wherever a store, a task or an event comes
     /// into being.
@@ -39,6 +44,48 @@ public enum TaskEventOwnership {
         subsystem: Bundle.main.bundleIdentifier ?? "com.coral.ASTRA", category: "Persistence"
     )
 
+    // MARK: - Deleting
+
+    /// Deletes `task` and, before it, every event of it that `context` holds,
+    /// saved or not. Both deletions are pending changes of the same save, so
+    /// a failed save or a rollback keeps the task with its history.
+    public static func delete(_ task: AgentTask, in context: ModelContext) {
+        deleteEvents(of: task, in: context)
+        context.delete(task)
+    }
+
+    /// Deletes `workspace`, whose tasks SwiftData deletes with it, and before
+    /// it the events of each of those tasks.
+    public static func delete(_ workspace: Workspace, in context: ModelContext) {
+        for task in workspace.tasks { deleteEvents(of: task, in: context) }
+        context.delete(workspace)
+    }
+
+    private static func deleteEvents(of task: AgentTask, in context: ModelContext) {
+        // Events never stored go with the task too.
+        task.detachedEvents = []
+        task.storedHistory = nil
+        let owner = task.persistentModelID
+        // Rows only: no run prefetch, nothing here reads them.
+        let indexed = FetchDescriptor(predicate: TaskOwnerPredicate.events(ownedBy: owner))
+        let portable = FetchDescriptor<TaskEvent>(predicate: #Predicate { $0.task?.persistentModelID == owner })
+        let preferred = TaskOwnerPredicate.usesRelationshipIndex(for: owner, in: context)
+        var events: [TaskEvent]?
+        for descriptor in preferred ? [indexed, portable] : [portable] {
+            if let rows = try? context.fetch(descriptor) {
+                events = rows
+                break
+            }
+        }
+        guard let events else {
+            // The task's deletion cannot be stopped from here. Its events
+            // stay behind, and reading their task afterwards is fatal.
+            log.fault("task_events_delete_failed task=\(task.id.uuidString, privacy: .public)")
+            return
+        }
+        for event in events where !event.isDeleted { context.delete(event) }
+    }
+
     /// Applies the three rules to `context`'s pending changes. A save calls it
     /// through the observer. It is idempotent, so code that must see the
     /// pending changes exactly as the save will write them can call it first.
@@ -54,10 +101,7 @@ public enum TaskEventOwnership {
             if owner.isDeleted || owner.modelContext == nil { context.delete(event) }
         }
         for model in context.deletedModelsArray {
-            guard let task = model as? AgentTask else { continue }
-            for event in storedEvents(of: task, in: context) where !event.isDeleted {
-                context.delete(event)
-            }
+            if let task = model as? AgentTask { deleteEvents(of: task, in: context) }
         }
     }
 
@@ -82,13 +126,16 @@ public enum TaskEventOwnership {
     /// the store every time, by identifier and without this context's pending
     /// changes, so the order is the store's and nothing has to tell the task
     /// that a row came or went: on a task with 77,000 events the check takes
-    /// about 6 ms and reading the rows again takes 530 ms. A few rows the
+    /// about 6 ms and reading the rows again takes 530 ms. (Where SwiftData
+    /// cannot use the relationship's index, before macOS 27, the check scans
+    /// the event table; see `TaskOwnerPredicate`.) A few rows the
     /// store has gained since the last read are added by identifier; anything
     /// else (a row gone from the middle, many new rows, a first read) fetches
     /// them all.
     ///
-    /// Order: stored rows as the store returns them, then unsaved events by
-    /// time. The stored list never promised an order; sort where it matters.
+    /// Order: stored rows as the store returns them, then unsaved events as
+    /// they were made. The stored list never promised an order; sort where it
+    /// matters.
     static func history(of task: AgentTask, in context: ModelContext) -> [TaskEvent] {
         storeDetachedEvents(of: task, in: context)
         let owner = task.persistentModelID
@@ -123,13 +170,9 @@ public enum TaskEventOwnership {
             let listed = Set(events.map(ObjectIdentifier.init))
             events.append(contentsOf: edited.filter { !listed.contains(ObjectIdentifier($0)) })
         }
-        if unsaved.count > 1 {
-            // By time, read once per event; the id only settles a tie.
-            let timed = unsaved.map { (time: $0.timestamp, event: $0) }.sorted {
-                $0.time != $1.time ? $0.time < $1.time : $0.event.id.uuidString < $1.event.id.uuidString
-            }
-            unsaved = timed.map(\.event)
-        }
+        // In the order they were made, which is the order the stored list
+        // kept them in while they were unsaved.
+        if unsaved.count > 1 { unsaved.sort { $0.creationSequence < $1.creationSequence } }
         events.append(contentsOf: unsaved)
         return events
     }
@@ -147,6 +190,13 @@ public enum TaskEventOwnership {
             portable: #Predicate<TaskEvent> { $0.task?.persistentModelID == owner }
         ))
         descriptor.includePendingChanges = false
+        // Rows are kept for the main thread's tasks only, and for the few
+        // read most recently: a kept list holds every event of its task in
+        // memory. Any other read fetches and keeps nothing.
+        guard Thread.isMainThread else {
+            descriptor.relationshipKeyPathsForPrefetching = [\TaskEvent.run]
+            return try? context.fetch(descriptor)
+        }
         guard let ids = try? context.fetchIdentifiers(descriptor) else { return nil }
 
         let kept: TaskStoredHistory
@@ -156,6 +206,7 @@ public enum TaskEventOwnership {
             kept = TaskStoredHistory()
             task.storedHistory = kept
         }
+        noteKept(task)
         if ids == kept.ids { return kept.events }
 
         var common = 0
@@ -182,6 +233,36 @@ public enum TaskEventOwnership {
         kept.events = rows
         kept.ids = rows.map(\.persistentModelID)
         return rows
+    }
+
+    /// Tasks whose stored rows are kept, least recently read first. Main
+    /// thread only.
+    private static var keptTasks: [WeakTask] = []
+    private static let keptTaskLimit = 8
+
+    private static func noteKept(_ task: AgentTask) {
+        if let last = keptTasks.last, last.task === task { return }
+        keptTasks.removeAll { $0.task == nil || $0.task === task }
+        keptTasks.append(WeakTask(task: task))
+        while keptTasks.count > keptTaskLimit {
+            keptTasks.removeFirst().task?.storedHistory = nil
+        }
+    }
+
+    private struct WeakTask {
+        weak var task: AgentTask?
+    }
+
+    // MARK: - Creation order
+
+    private static let sequence = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+
+    /// The next number in the order events are made in this process.
+    static func nextCreationSequence() -> UInt64 {
+        sequence.withLock { value in
+            value += 1
+            return value
+        }
     }
 
     /// A row added by identifier is read from the store on its own when it

@@ -201,6 +201,88 @@ struct TaskEventOwnershipTests {
         #expect(try storedEventCount(context) == 1)
     }
 
+    @Test("Deleting through the owner marks the events before any save, and a rollback restores them")
+    func explicitDeletionNeedsNoSaveNotification() throws {
+        let context = try makeContext()
+        let task = try storedTask(context)
+        for index in 0..<3 { context.insert(TaskEvent(task: task, type: "system.info", payload: "saved \(index)")) }
+        try context.save()
+        context.insert(TaskEvent(task: task, type: "system.info", payload: "unsaved"))
+
+        TaskEventOwnership.delete(task, in: context)
+
+        // Nothing has been saved, so no save notification took part.
+        #expect(task.isDeleted)
+        #expect(context.deletedModelsArray.compactMap { $0 as? TaskEvent }.count == 4)
+        #expect(TaskHistoryRead.events(for: task, ofTypes: ["system.info"]).isEmpty)
+
+        // What a failed save followed by its undo leaves behind.
+        context.rollback()
+        #expect(!task.isDeleted)
+        #expect(task.events.map(\.payload).sorted() == ["saved 0", "saved 1", "saved 2"])
+        try context.save()
+        #expect(try storedEventCount(context) == 3)
+    }
+
+    @Test("Deleting a workspace through the owner marks its tasks' events before any save")
+    func explicitWorkspaceDeletionMarksEvents() throws {
+        let context = try makeContext()
+        let workspace = Workspace(name: "Doomed", primaryPath: "/tmp/task-event-ownership-explicit")
+        context.insert(workspace)
+        let tasks = (0..<2).map { index -> AgentTask in
+            let task = AgentTask(title: "Inside \(index)", goal: "Goal", workspace: workspace)
+            context.insert(task)
+            context.insert(TaskEvent(task: task, type: "system.info", payload: "inside \(index)"))
+            return task
+        }
+        let outside = try storedTask(context, title: "Outside")
+        context.insert(TaskEvent(task: outside, type: "system.info", payload: "outside"))
+        try context.save()
+
+        TaskEventOwnership.delete(workspace, in: context)
+
+        #expect(context.deletedModelsArray.compactMap { $0 as? TaskEvent }.map(\.payload).sorted() == ["inside 0", "inside 1"])
+        try context.save()
+        let fresh = ModelContext(context.container)
+        #expect(try fresh.fetch(FetchDescriptor<TaskEvent>()).map(\.payload) == ["outside"])
+        #expect(tasks.count == 2)
+    }
+
+    @Test("The save rules run again after an undone deletion without losing anything")
+    func rulesAppliedThenUndone() throws {
+        let context = try makeContext()
+        let task = try storedTask(context)
+        context.insert(TaskEvent(task: task, type: "system.info", payload: "kept"))
+        try context.save()
+
+        // A deletion that reached the save, which then failed and was undone.
+        context.delete(task)
+        TaskEventOwnership.settle(context)
+        #expect(context.deletedModelsArray.compactMap { $0 as? TaskEvent }.count == 1)
+        context.rollback()
+
+        try context.save()
+        #expect(task.events.map(\.payload) == ["kept"])
+        #expect(try storedEventCount(context) == 1)
+    }
+
+    @Test("Whether a task has history counts unsaved events and tasks without a context")
+    func hasEventsCountsEveryKind() throws {
+        let context = try makeContext()
+        let task = try storedTask(context)
+        #expect(!TaskHistoryRead.hasEvents(for: task))
+        let event = TaskEvent(task: task, type: "user.message", payload: "unsaved")
+        context.insert(event)
+        #expect(TaskHistoryRead.hasEvents(for: task))
+        context.delete(event)
+        #expect(!TaskHistoryRead.hasEvents(for: task))
+
+        let loose = AgentTask(title: "Loose", goal: "Goal")
+        #expect(!TaskHistoryRead.hasEvents(for: loose))
+        loose.events = [TaskEvent(task: loose, type: "user.message", payload: "in memory")]
+        #expect(TaskHistoryRead.hasEvents(for: loose))
+    }
+
     // MARK: - A task with no model context
 
     @Test("A task with no model context keeps its events in memory")
@@ -349,12 +431,18 @@ struct TaskWholeHistoryReferenceTests {
             case 10:
                 context.rollback()
             default:
-                // Saved by another context, as a background writer would.
-                if task.persistentModelID.storeIdentifier != nil,
-                   let twin = other.model(for: task.persistentModelID) as? AgentTask {
+                // Saved by another context, as a background writer would:
+                // a new row, or one of the stored rows gone.
+                guard !context.hasChanges, task.persistentModelID.storeIdentifier != nil,
+                      let twin = other.model(for: task.persistentModelID) as? AgentTask else { break }
+                let owner = twin.persistentModelID
+                let theirs = try other.fetch(FetchDescriptor<TaskEvent>(predicate: #Predicate { $0.task?.persistentModelID == owner }))
+                if Bool.random(using: &random), let victim = theirs.randomElement(using: &random) {
+                    other.delete(victim)
+                } else {
                     other.insert(TaskEvent(task: twin, type: "system.info", payload: "other \(step)"))
-                    try other.save()
                 }
+                try other.save()
             }
             for task in tasks {
                 let read = task.events
@@ -367,8 +455,8 @@ struct TaskWholeHistoryReferenceTests {
         }
     }
 
-    @Test("Stored rows keep the store's order and unsaved ones follow by time")
-    func storedRowsFirstThenUnsavedByTime() throws {
+    @Test("Stored rows come first; unsaved ones follow in the order they were made")
+    func storedRowsFirstThenUnsavedAsMade() throws {
         let container = try ModelContainer(
             for: ASTRASchema.current, migrationPlan: ASTRAMigrationPlan.self,
             configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
@@ -383,15 +471,45 @@ struct TaskWholeHistoryReferenceTests {
             context.insert(TaskEvent(task: task, type: "system.info", payload: "saved \(index)"))
             try context.save()
         }
-        for index in 0..<3 {
+        // Timestamps run backwards and two are equal: an import or a fork
+        // assigns them. The order is still the order of creation.
+        let made = (0..<4).map { index -> TaskEvent in
             let event = TaskEvent(task: task, type: "system.info", payload: "unsaved \(index)")
-            event.timestamp = Date(timeIntervalSinceNow: Double(index))
-            context.insert(event)
+            event.timestamp = Date(timeIntervalSince1970: Double(100 - index / 2))
+            return event
         }
+        for event in made.reversed() { context.insert(event) }
 
-        #expect(task.events.map(\.payload) == (0..<5).map { "saved \($0)" } + (0..<3).map { "unsaved \($0)" })
+        #expect(task.events.map(\.payload) == (0..<5).map { "saved \($0)" } + (0..<4).map { "unsaved \($0)" })
         try context.save()
         #expect(task.events.prefix(5).map(\.payload) == (0..<5).map { "saved \($0)" })
-        #expect(task.events.count == 8)
+        #expect(Set(task.events.suffix(4).map(\.payload)) == Set((0..<4).map { "unsaved \($0)" }))
+    }
+
+    @Test("Reading more tasks than are kept in memory still answers each one right")
+    func manyTasksReadInTurn() throws {
+        let container = try ModelContainer(
+            for: ASTRASchema.current, migrationPlan: ASTRAMigrationPlan.self,
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        retained.append(container)
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        let tasks = (0..<20).map { index -> AgentTask in
+            let task = AgentTask(title: "Task \(index)", goal: "Goal")
+            context.insert(task)
+            for event in 0...index { context.insert(TaskEvent(task: task, type: "system.info", payload: "\(index)-\(event)")) }
+            return task
+        }
+        try context.save()
+
+        for round in 0..<3 {
+            for (index, task) in tasks.enumerated() {
+                #expect(task.events.count == index + 1 + round)
+                #expect(task.events.allSatisfy { $0.payload.hasPrefix("\(index)-") })
+                context.insert(TaskEvent(task: task, type: "system.info", payload: "\(index)-round \(round)"))
+            }
+            try context.save()
+        }
     }
 }

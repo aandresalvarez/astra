@@ -903,7 +903,7 @@ final class TaskLifecycleCoordinator {
                 SwiftDataDeletionPreparation.prepare(task)
                 // Removed inside the deletion, so a failed save rolls it back.
                 for request in requests { modelContext.delete(request) }
-                modelContext.delete(task)
+                TaskEventOwnership.delete(task, in: modelContext)
             }
         ).persisted
         if !persisted { settleAfterUnsavedDeletion([task]) }
@@ -1046,7 +1046,7 @@ final class TaskLifecycleCoordinator {
             cleanupStore: worktreeCleanupStore,
             delete: {
                 for request in requests { modelContext.delete(request) }
-                modelContext.delete(ws)
+                TaskEventOwnership.delete(ws, in: modelContext)
             },
             persist: persistWorkspaceChange
         )
@@ -1142,7 +1142,7 @@ final class TaskLifecycleCoordinator {
                 // cancellation's included, must not land after the
                 // replacement's own export.
                 WorkspaceAutoExportGate.shared.retire(workspaceID: existingID)
-                modelContext.delete(existing)
+                TaskEventOwnership.delete(existing, in: modelContext)
                 replacement = create()
             },
             persist: { _, context in

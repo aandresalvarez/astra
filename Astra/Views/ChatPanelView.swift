@@ -834,7 +834,7 @@ struct ChatPanelView: View {
 
             Button {
                 guard NewTaskWorktreeComposerFlow.discardDraft(draftTask, modelContext: modelContext, resourceQueue: taskQueue, delete: { draft in
-                    modelContext.delete(draft)
+                    TaskEventOwnership.delete(draft, in: modelContext)
                 }) else { return }
                 draftTask = nil
                 messages = []

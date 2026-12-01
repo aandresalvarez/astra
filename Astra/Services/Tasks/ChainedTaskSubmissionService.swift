@@ -71,7 +71,7 @@ enum ChainedTaskSubmissionService {
         ) else {
             if let receipt { modelContext.delete(receipt) }
             modelContext.delete(chainEvent)
-            modelContext.delete(nextTask)
+            TaskEventOwnership.delete(nextTask, in: modelContext)
             AppLogger.audit(.taskFailed, category: "Worker", taskID: task.id, fields: [
                 "operation": "chained_execution_submission"
             ], level: .error)

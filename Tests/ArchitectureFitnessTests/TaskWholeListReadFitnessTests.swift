@@ -39,7 +39,6 @@ import Testing
 struct TaskWholeListReadFitnessTests {
     static let eventReads: [String: Int] = [
         "Astra/Models/AgentTask.swift": 1,
-        "Astra/Models/TaskHygiene.swift": 1,
         "Astra/Models/TaskRequestBudget.swift": 1,
         "Astra/Services/Capabilities/TaskTurnIntentResolver.swift": 1,
         "Astra/Services/Git/GitHubReviewPublicationService.swift": 3,

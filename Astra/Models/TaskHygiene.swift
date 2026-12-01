@@ -212,7 +212,7 @@ public enum TaskHygiene {
         // Any recorded history. A queued task moved back to draft for editing
         // keeps its turns in TaskEvents (user.message), not draftMessages, and
         // pruning would cascade-delete those events, runs, and artifacts.
-        if !task.events.isEmpty { return true }
+        if TaskHistoryRead.hasEvents(for: task) { return true }
         // Programmatic intent. A draft that is part of a template chain, a fork,
         // or a schedule carries real intended work even with no conversation yet
         // — e.g. the main task of a before/after template is held as `.draft`

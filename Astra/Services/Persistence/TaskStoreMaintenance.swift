@@ -104,7 +104,7 @@ public enum TaskStoreMaintenance {
         var removed = 0
         for task in tasks where TaskHygiene.isPrunableAbandonedDraft(task, olderThan: staleInterval, now: now) {
             guard (try? TaskTurnRequestOwnership.preserveLegacyBindings(taskID: task.id, in: modelContext)) != nil else { continue }
-            modelContext.delete(task)
+            TaskEventOwnership.delete(task, in: modelContext)
             removed += 1
         }
         return removed
@@ -148,7 +148,7 @@ public enum TaskStoreMaintenance {
                 // task whose queued message would be lost with it.
                 guard !hasActiveTurnRequests(task, modelContext: modelContext) else { continue }
                 removeTurnRequests(for: task, modelContext: modelContext)
-                modelContext.delete(task)
+                TaskEventOwnership.delete(task, in: modelContext)
                 removed += 1
             }
         }

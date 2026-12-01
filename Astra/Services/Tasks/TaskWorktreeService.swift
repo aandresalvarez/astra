@@ -744,7 +744,7 @@ enum TaskWorktreeService {
                 copiedBinding = copy
             }
             SwiftDataDeletionPreparation.prepare(task)
-            modelContext.delete(task)
+            TaskEventOwnership.delete(task, in: modelContext)
             recovered = adoptingDraft
             let restorePreviousDraft = {
                 guard let draft = adoptingDraft else { return }

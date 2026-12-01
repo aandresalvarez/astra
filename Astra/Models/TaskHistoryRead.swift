@@ -60,6 +60,23 @@ public enum TaskHistoryRead {
         }, matches: { $0.run?.id == runID })
     }
 
+    /// Whether the task has any event, saved or not. When the store cannot
+    /// answer, the answer is yes: this is for rules that delete what has no
+    /// history, and they must not act on a failed read.
+    public static func hasEvents(for task: AgentTask) -> Bool {
+        guard let context = task.modelContext else { return !task.detachedEvents.isEmpty }
+        TaskEventOwnership.storeDetachedEvents(of: task, in: context)
+        let owner = task.persistentModelID
+        var descriptor = FetchDescriptor(predicate: TaskOwnerPredicate.pick(
+            for: owner, in: context,
+            indexed: TaskOwnerPredicate.events(ownedBy: owner),
+            portable: #Predicate<TaskEvent> { $0.task?.persistentModelID == owner }
+        ))
+        descriptor.fetchLimit = 1
+        guard let count = try? context.fetchCount(descriptor) else { return true }
+        return count > 0
+    }
+
     /// The task's events that are inserted and not saved yet. A caller that
     /// must undo its own inserts after a failed save notes these first and
     /// deletes what was added since, without reading the saved history.
