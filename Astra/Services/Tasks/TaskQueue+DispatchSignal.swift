@@ -47,6 +47,8 @@ extension TaskQueue {
         TaskQueue.dispatchWakeCountForTesting += 1
         observedDispatchWakeCount += 1
         #endif
+        // Whatever woke the loop can change what may start; see `TaskQueue+WaitingPass`.
+        admissionInputsGeneration &+= 1
         let parked = dispatchWaiters
         dispatchWaiters.removeAll()
         for continuation in parked.values { continuation.resume() }

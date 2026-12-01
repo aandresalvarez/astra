@@ -55,7 +55,9 @@ extension TaskQueue {
     /// holder whose process exited was noticed only when something else woke
     /// the queue. A counted pass, not a timer: every tenth pass of a loop
     /// that parks for half a second. Only the release rule is asked; the full
-    /// ownership read follows when it ended a reservation.
+    /// ownership read follows when it ended a reservation. The pass after it
+    /// asks admission again too, for what changed without a signal (see
+    /// `TaskQueue+WaitingPass`).
     @MainActor
     func refreshOwnershipWhileWaiting(blocked: Bool, in context: ModelContext) {
         guard blocked else { waitingOwnershipPasses = 0; waitingBanners = [:]; return }
@@ -63,6 +65,7 @@ extension TaskQueue {
         guard waitingOwnershipPasses % Self.waitingOwnershipRefreshInterval == 0 else { return }
         // What a banner says is asked again on the pass that asks the rule.
         waitingBanners = [:]
+        admissionInputsGeneration &+= 1
         let store = RuntimeExecutionOwner.store(in: context)
         let ended = (try? RuntimeReservationRelease.reconcile(in: store, context: context)) ?? 0
         // A release this process did not make, by the rule or by a person's
