@@ -716,7 +716,11 @@ final class GitHubReviewPublicationService {
 
     static func hasDispatched(task: AgentTask, filePath: String) -> Bool {
         let root = TaskOutputArtifactPathPolicy.ResolvedRoot(TaskWorkspaceAccess(task: task).taskFolder)
-        return TaskHistoryRead.records(for: task, ofTypes: [GitHubReviewPublicationEventTypes.dispatched]).contains { event in
+        // A failed read must not let a review be posted twice: answer yes.
+        guard let records = try? TaskHistoryRead.checkedRecords(
+            for: task, ofTypes: [GitHubReviewPublicationEventTypes.dispatched]
+        ) else { return true }
+        return records.contains { event in
             guard let data = event.payload.data(using: .utf8),
                   let record = try? JSONDecoder().decode(GitHubReviewPublicationRecord.self, from: data) else {
                 return false
@@ -731,7 +735,11 @@ final class GitHubReviewPublicationService {
             || (try? FileManager.default.attributesOfItem(atPath: filePath + "." + retiredMarkerExtension)) != nil {
             return true
         }
-        return TaskHistoryRead.records(for: task, ofTypes: [GitHubReviewPublicationEventTypes.unusable]).contains { event in
+        // A failed read must not let a review be posted: answer yes.
+        guard let records = try? TaskHistoryRead.checkedRecords(
+            for: task, ofTypes: [GitHubReviewPublicationEventTypes.unusable]
+        ) else { return true }
+        return records.contains { event in
             guard let data = event.payload.data(using: .utf8),
                   let record = try? JSONDecoder().decode(GitHubReviewUnusableArtifactRecord.self, from: data) else {
                 return false

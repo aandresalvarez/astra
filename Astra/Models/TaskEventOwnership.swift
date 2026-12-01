@@ -31,7 +31,19 @@ public enum TaskEventOwnership {
     /// into being.
     public static func activate() {
         _ = observer
+        _ = saveObserver
     }
+
+    /// Counts saves of every model context in the process. Where a check of
+    /// the stored rows would scan the event table (before macOS 27), a kept
+    /// list is trusted while no save has happened since it was read.
+    private static let saveObserver: NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: ModelContext.didSave, object: nil, queue: nil
+    ) { _ in
+        saves.withLock { $0.count &+= 1; $0.observed = true }
+    }
+
+    private static let saves = OSAllocatedUnfairLock(initialState: (count: UInt64(0), observed: false))
 
     private static let observer: NSObjectProtocol = NotificationCenter.default.addObserver(
         forName: ModelContext.willSave, object: nil, queue: nil
@@ -49,41 +61,51 @@ public enum TaskEventOwnership {
     /// Deletes `task` and, before it, every event of it that `context` holds,
     /// saved or not. Both deletions are pending changes of the same save, so
     /// a failed save or a rollback keeps the task with its history.
-    public static func delete(_ task: AgentTask, in context: ModelContext) {
-        deleteEvents(of: task, in: context)
+    ///
+    /// Returns false, and deletes nothing, when the task's events cannot be
+    /// read: deleting the task without them would leave rows whose owner is
+    /// gone, and reading that owner is a fatal error. The task stays as it
+    /// was, so the deletion can be tried again.
+    @discardableResult
+    public static func delete(_ task: AgentTask, in context: ModelContext) -> Bool {
+        guard let events = eventsToDelete(of: task, in: context) else { return false }
+        for event in events where !event.isDeleted { context.delete(event) }
+        task.storedHistory = nil
         context.delete(task)
+        return true
     }
 
     /// Deletes `workspace`, whose tasks SwiftData deletes with it, and before
-    /// it the events of each of those tasks.
-    public static func delete(_ workspace: Workspace, in context: ModelContext) {
-        for task in workspace.tasks { deleteEvents(of: task, in: context) }
+    /// it the events of each of those tasks. Returns false, and deletes
+    /// nothing, when any of those tasks' events cannot be read.
+    @discardableResult
+    public static func delete(_ workspace: Workspace, in context: ModelContext) -> Bool {
+        var events: [TaskEvent] = []
+        for task in workspace.tasks {
+            guard let rows = eventsToDelete(of: task, in: context) else { return false }
+            events += rows
+        }
+        for event in events where !event.isDeleted { context.delete(event) }
+        for task in workspace.tasks { task.storedHistory = nil }
         context.delete(workspace)
+        return true
     }
 
-    private static func deleteEvents(of task: AgentTask, in context: ModelContext) {
-        // Events never stored go with the task too.
-        task.detachedEvents = []
-        task.storedHistory = nil
+    /// Every event of `task` in `context`, saved or not, or nil when the store
+    /// cannot be read. Tries the indexed predicate, then the portable one.
+    /// Detached events need no deleting: they are stored only with a task
+    /// that is not deleted, and a rollback of the deletion keeps them.
+    private static func eventsToDelete(of task: AgentTask, in context: ModelContext) -> [TaskEvent]? {
         let owner = task.persistentModelID
         // Rows only: no run prefetch, nothing here reads them.
         let indexed = FetchDescriptor(predicate: TaskOwnerPredicate.events(ownedBy: owner))
         let portable = FetchDescriptor<TaskEvent>(predicate: #Predicate { $0.task?.persistentModelID == owner })
         let preferred = TaskOwnerPredicate.usesRelationshipIndex(for: owner, in: context)
-        var events: [TaskEvent]?
         for descriptor in preferred ? [indexed, portable] : [portable] {
-            if let rows = try? context.fetch(descriptor) {
-                events = rows
-                break
-            }
+            if let rows = try? context.fetch(descriptor) { return rows }
         }
-        guard let events else {
-            // The task's deletion cannot be stopped from here. Its events
-            // stay behind, and reading their task afterwards is fatal.
-            log.fault("task_events_delete_failed task=\(task.id.uuidString, privacy: .public)")
-            return
-        }
-        for event in events where !event.isDeleted { context.delete(event) }
+        log.fault("task_events_delete_failed task=\(task.id.uuidString, privacy: .public)")
+        return nil
     }
 
     /// Applies the three rules to `context`'s pending changes. A save calls it
@@ -100,8 +122,12 @@ public enum TaskEventOwnership {
             guard let event = model as? TaskEvent, let owner = event.task else { continue }
             if owner.isDeleted || owner.modelContext == nil { context.delete(event) }
         }
+        // Deletions that did not go through `delete(_:in:)`. A notification
+        // cannot stop the save, so if the events cannot be read here they
+        // stay behind; that failure is logged as a fault.
         for model in context.deletedModelsArray {
-            if let task = model as? AgentTask { deleteEvents(of: task, in: context) }
+            guard let task = model as? AgentTask, let events = eventsToDelete(of: task, in: context) else { continue }
+            for event in events where !event.isDeleted { context.delete(event) }
         }
     }
 
@@ -127,8 +153,9 @@ public enum TaskEventOwnership {
     /// changes, so the order is the store's and nothing has to tell the task
     /// that a row came or went: on a task with 77,000 events the check takes
     /// about 6 ms and reading the rows again takes 530 ms. (Where SwiftData
-    /// cannot use the relationship's index, before macOS 27, the check scans
-    /// the event table; see `TaskOwnerPredicate`.) A few rows the
+    /// cannot use the relationship's index, before macOS 27, that check would
+    /// scan the event table, so there the kept rows are trusted while no model
+    /// context has saved since they were checked.) A few rows the
     /// store has gained since the last read are added by identifier; anything
     /// else (a row gone from the middle, many new rows, a first read) fetches
     /// them all.
@@ -184,11 +211,10 @@ public enum TaskEventOwnership {
         owner: PersistentIdentifier,
         in context: ModelContext
     ) -> [TaskEvent]? {
-        var descriptor = FetchDescriptor<TaskEvent>(predicate: TaskOwnerPredicate.pick(
-            for: owner, in: context,
-            indexed: TaskOwnerPredicate.events(ownedBy: owner),
-            portable: #Predicate<TaskEvent> { $0.task?.persistentModelID == owner }
-        ))
+        let usesIndex = TaskOwnerPredicate.usesRelationshipIndex(for: owner, in: context)
+        var descriptor = FetchDescriptor<TaskEvent>(predicate: usesIndex
+            ? TaskOwnerPredicate.events(ownedBy: owner)
+            : #Predicate<TaskEvent> { $0.task?.persistentModelID == owner })
         descriptor.includePendingChanges = false
         // Rows are kept for the main thread's tasks only, and for the few
         // read most recently: a kept list holds every event of its task in
@@ -197,8 +223,6 @@ public enum TaskEventOwnership {
             descriptor.relationshipKeyPathsForPrefetching = [\TaskEvent.run]
             return try? context.fetch(descriptor)
         }
-        guard let ids = try? context.fetchIdentifiers(descriptor) else { return nil }
-
         let kept: TaskStoredHistory
         if let existing = task.storedHistory {
             kept = existing
@@ -207,7 +231,17 @@ public enum TaskEventOwnership {
             task.storedHistory = kept
         }
         noteKept(task)
-        if ids == kept.ids { return kept.events }
+        // Read before asking the store, so a save that lands during the read
+        // makes the next one ask again.
+        let saved = saves.withLock { $0 }
+        if !usesIndex, saved.observed, kept.saveCount == saved.count { return kept.events }
+        kept.saveCount = nil
+
+        guard let ids = try? context.fetchIdentifiers(descriptor) else { return nil }
+        if ids == kept.ids {
+            kept.saveCount = saved.count
+            return kept.events
+        }
 
         var common = 0
         let limit = min(ids.count, kept.ids.count)
@@ -225,6 +259,7 @@ public enum TaskEventOwnership {
             if events.count == ids.count {
                 kept.events = events
                 kept.ids = ids
+                kept.saveCount = saved.count
                 return events
             }
         }
@@ -232,6 +267,7 @@ public enum TaskEventOwnership {
         guard let rows = try? context.fetch(descriptor) else { return nil }
         kept.events = rows
         kept.ids = rows.map(\.persistentModelID)
+        kept.saveCount = saved.count
         return rows
     }
 
@@ -270,29 +306,45 @@ public enum TaskEventOwnership {
     private static let resolvedOneByOne = 64
 
     /// Every event row of `task` in `context` that matches a narrower rule,
-    /// pending inserts included and pending deletes left out. An empty answer
-    /// after a failed fetch is logged: there is no second copy of the history
-    /// to fall back on.
+    /// pending inserts included and pending deletes left out. When the store
+    /// cannot be read the answer is empty and the failure is logged; a rule
+    /// that must not act on a failed read uses `checkedStoredEvents`.
     static func storedEvents(
         of task: AgentTask,
         in context: ModelContext,
         indexed: Predicate<TaskEvent>? = nil,
         portable: Predicate<TaskEvent>? = nil
     ) -> [TaskEvent] {
+        do {
+            return try checkedStoredEvents(of: task, in: context, indexed: indexed, portable: portable)
+        } catch {
+            log.error("task_events_read_failed task=\(task.id.uuidString, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            return []
+        }
+    }
+
+    /// `storedEvents`, throwing when the store cannot be read. Tries the
+    /// indexed predicate, then the portable one, before it gives up.
+    static func checkedStoredEvents(
+        of task: AgentTask,
+        in context: ModelContext,
+        indexed: Predicate<TaskEvent>? = nil,
+        portable: Predicate<TaskEvent>? = nil
+    ) throws -> [TaskEvent] {
         let owner = task.persistentModelID
-        let taskID = task.id
         let indexed = indexed ?? TaskOwnerPredicate.events(ownedBy: owner)
         // By owner, never by the task's UUID alone: an imported copy can share
         // the UUID, and the deletion rule must not reach its rows.
         let portable = portable ?? #Predicate<TaskEvent> { $0.task?.persistentModelID == owner }
-        let picked = TaskOwnerPredicate.pick(for: owner, in: context, indexed: indexed, portable: portable)
-        var descriptor = FetchDescriptor(predicate: picked)
+        let usesIndex = TaskOwnerPredicate.usesRelationshipIndex(for: owner, in: context)
+        var descriptor = FetchDescriptor(predicate: usesIndex ? indexed : portable)
         descriptor.relationshipKeyPathsForPrefetching = [\TaskEvent.run]
         do {
             return try context.fetch(descriptor)
         } catch {
-            log.error("task_events_read_failed task=\(taskID.uuidString, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
-            return []
+            guard usesIndex else { throw error }
+            descriptor.predicate = portable
+            return try context.fetch(descriptor)
         }
     }
 }
@@ -303,4 +355,6 @@ public enum TaskEventOwnership {
 final class TaskStoredHistory {
     var ids: [PersistentIdentifier] = []
     var events: [TaskEvent] = []
+    /// The process's save count when `ids` last matched the store.
+    var saveCount: UInt64?
 }

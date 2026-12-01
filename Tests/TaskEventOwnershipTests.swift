@@ -266,6 +266,57 @@ struct TaskEventOwnershipTests {
         #expect(try storedEventCount(context) == 1)
     }
 
+    @Test("Undoing the deletion of a new task keeps the events it was built with")
+    func undoneDeletionKeepsDetachedEvents() throws {
+        let context = try makeContext()
+        let task = AgentTask(title: "Built first", goal: "Goal")
+        task.events = [TaskEvent(task: task, type: "user.message", payload: "one")]
+        context.insert(task)
+
+        #expect(TaskEventOwnership.delete(task, in: context))
+        context.rollback()
+
+        #expect(task.events.map(\.payload) == ["one"])
+        context.insert(task)
+        try context.save()
+        #expect(try storedEventCount(context) == 1)
+    }
+
+    @Test("A history read twice with no save in between is the same, and a save in another context shows")
+    func keptRowsFollowSaves() throws {
+        let context = try makeContext()
+        let task = try storedTask(context)
+        context.insert(TaskEvent(task: task, type: "system.info", payload: "first"))
+        try context.save()
+        #expect(task.events.map(\.payload) == ["first"])
+        #expect(task.events.map(\.payload) == ["first"])
+
+        let other = ModelContext(context.container)
+        let twin = try #require(other.model(for: task.persistentModelID) as? AgentTask)
+        other.insert(TaskEvent(task: twin, type: "system.info", payload: "from another context"))
+        try other.save()
+        #expect(task.events.map(\.payload) == ["first", "from another context"])
+
+        let theirs = try other.fetch(FetchDescriptor<TaskEvent>())
+        theirs.filter { $0.payload == "first" }.forEach(other.delete)
+        try other.save()
+        #expect(task.events.map(\.payload) == ["from another context"])
+    }
+
+    @Test("A checked read answers what a plain read does when the store can be read")
+    func checkedRecordsMatchRecords() throws {
+        let context = try makeContext()
+        let task = try storedTask(context)
+        context.insert(TaskEvent(task: task, type: "user.message", payload: "saved"))
+        try context.save()
+        context.insert(TaskEvent(task: task, type: "user.message", payload: "unsaved"))
+        context.insert(TaskEvent(task: task, type: "system.info", payload: "other type"))
+
+        let checked = try TaskHistoryRead.checkedRecords(for: task, ofTypes: ["user.message"])
+        #expect(checked.map(\.id) == TaskHistoryRead.records(for: task, ofTypes: ["user.message"]).map(\.id))
+        #expect(Set(checked.map(\.payload)) == ["saved", "unsaved"])
+    }
+
     @Test("Whether a task has history counts unsaved events and tasks without a context")
     func hasEventsCountsEveryKind() throws {
         let context = try makeContext()

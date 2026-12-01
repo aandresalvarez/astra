@@ -88,6 +88,25 @@ public enum TaskHistoryRead {
             .filter { !$0.isDeleted && $0.task?.persistentModelID == owner }
     }
 
+    /// `records(for:ofTypes:)`, throwing when the store cannot be read, for a
+    /// rule that must not act on a read that failed (a guard against posting
+    /// something twice, say). The other reads answer an empty list instead.
+    public static func checkedRecords(for task: AgentTask, ofTypes types: Set<String>) throws -> [TaskEventRecord] {
+        let values = Array(types)
+        let indexed = TaskOwnerPredicate.events(ownedBy: task.persistentModelID, types: values)
+        let taskID = task.id
+        let portable = #Predicate<TaskEvent> { $0.task?.id == taskID && values.contains($0.type) }
+        guard let context = task.modelContext else {
+            return task.detachedEvents.filter { !$0.isDeleted && types.contains($0.type) }
+                .map(TaskEventRecord.init(event:)).sorted(by: TaskEventRecord.isChronologicallyOrdered)
+        }
+        TaskEventOwnership.storeDetachedEvents(of: task, in: context)
+        let owner = task.persistentModelID
+        return try TaskEventOwnership.checkedStoredEvents(of: task, in: context, indexed: indexed, portable: portable)
+            .filter { !$0.isDeleted && $0.task?.persistentModelID == owner && types.contains($0.type) }
+            .map(TaskEventRecord.init(event:)).sorted(by: TaskEventRecord.isChronologicallyOrdered)
+    }
+
     public static func records(for task: AgentTask, ofTypes types: Set<String>) -> [TaskEventRecord] {
         events(for: task, ofTypes: types)
             .map(TaskEventRecord.init(event:))
