@@ -341,6 +341,26 @@ struct TaskEventOwnershipTests {
         #expect(task.events.map(\.payload) == ["kept"])
     }
 
+    @Test("A new task's first save rolled back keeps the events it was built with")
+    func rolledBackFirstSaveKeepsDetachedEvents() throws {
+        let context = try makeContext()
+        let task = AgentTask(title: "Built first", goal: "Goal")
+        task.events = [TaskEvent(task: task, type: "user.message", payload: "one")]
+        context.insert(task)
+        // A read stages the events into the context, as a save would.
+        #expect(task.events.map(\.payload) == ["one"])
+
+        context.rollback()
+        #expect(task.modelContext == nil)
+        #expect(task.events.map(\.payload) == ["one"])
+
+        context.insert(task)
+        try context.save()
+        #expect(try storedEventCount(context) == 1)
+        #expect(task.detachedEvents.isEmpty)
+        #expect(task.events.map(\.payload) == ["one"])
+    }
+
     @Test("Whether a task has history counts unsaved events and tasks without a context")
     func hasEventsCountsEveryKind() throws {
         let context = try makeContext()

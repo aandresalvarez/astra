@@ -39,8 +39,9 @@ public enum TaskEventOwnership {
     /// list is trusted while no save has happened since it was read.
     private static let saveObserver: NSObjectProtocol = NotificationCenter.default.addObserver(
         forName: ModelContext.didSave, object: nil, queue: nil
-    ) { _ in
+    ) { note in
         saves.withLock { $0.count &+= 1; $0.observed = true }
+        if let context = note.object as? ModelContext { committed(context) }
     }
 
     private static let saves = OSAllocatedUnfairLock(initialState: (count: UInt64(0), observed: false))
@@ -150,14 +151,35 @@ public enum TaskEventOwnership {
 
     /// Inserts the events attached to `task` while it had no model context.
     /// Reads call it too, so they see those events before the first save.
+    ///
+    /// The list itself is kept until a save of `context` commits them: if
+    /// that save fails and the caller rolls back, SwiftData forgets the
+    /// inserts, and the list is the only copy left to insert again.
     static func storeDetachedEvents(of task: AgentTask, in context: ModelContext) {
         guard !task.detachedEvents.isEmpty else { return }
-        let events = task.detachedEvents
-        task.detachedEvents = []
-        for event in events where event.modelContext == nil {
+        var staged = false
+        for event in task.detachedEvents where event.modelContext == nil {
             if event.task !== task { event.task = task }
             context.insert(event)
+            staged = true
         }
+        if staged { stagedDetached.withLock { $0.append((ObjectIdentifier(context), WeakTask(task: task))) } }
+    }
+
+    /// Tasks whose detached events were inserted into a context that has not
+    /// saved them yet, cleared when that context saves.
+    private static let stagedDetached = OSAllocatedUnfairLock<[(context: ObjectIdentifier, task: WeakTask)]>(initialState: [])
+
+    private static func committed(_ context: ModelContext) {
+        let id = ObjectIdentifier(context)
+        let tasks = stagedDetached.withLock { entries -> [AgentTask] in
+            let mine = entries.filter { $0.context == id }.compactMap(\.task.task)
+            entries.removeAll { $0.context == id || $0.task.task == nil }
+            return mine
+        }
+        // Saved with the task: the store holds them now. A task the context
+        // no longer has (rolled back) keeps its list for the next insert.
+        for task in tasks where task.modelContext === context { task.detachedEvents = [] }
     }
 
     // MARK: - Reading the whole history
@@ -183,8 +205,17 @@ public enum TaskEventOwnership {
     static func history(of task: AgentTask, in context: ModelContext) -> [TaskEvent] {
         storeDetachedEvents(of: task, in: context)
         let owner = task.persistentModelID
-        guard var events = storedRows(of: task, owner: owner, in: context) else {
-            return storedEvents(of: task, in: context).filter { !$0.isDeleted && $0.task?.persistentModelID == owner }
+        var events: [TaskEvent]
+        if let rows = storedRows(of: task, owner: owner, in: context) {
+            events = rows
+        } else if let rows = try? checkedStoredEvents(of: task, in: context) {
+            return rows.filter { !$0.isDeleted && $0.task?.persistentModelID == owner }
+        } else {
+            // The store cannot be read at all. The rows last read are a better
+            // answer than none: an empty history reads as "nothing happened
+            // yet" to every rule that checks for an event before acting.
+            log.error("task_events_read_failed task=\(task.id.uuidString, privacy: .public) fallback=kept_rows")
+            events = task.storedHistory?.events.filter { $0.modelContext != nil && !$0.isDeleted } ?? []
         }
         guard context.hasChanges else { return events }
 
