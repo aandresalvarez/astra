@@ -440,6 +440,7 @@ struct PromptContextPreviewSheet: View {
         case .tools: return "wrench.and.screwdriver"
         case .browser: return "safari"
         case .memories: return "brain"
+        case .workspaceInstructions: return "text.alignleft"
         case .supportingContext: return "info.circle"
         case .workspaceOrientation: return "folder"
         }

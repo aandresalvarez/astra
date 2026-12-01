@@ -12,6 +12,7 @@ enum PromptContextSectionKind: String, Sendable, CaseIterable {
     case tools
     case browser
     case memories
+    case workspaceInstructions
     case supportingContext
     case workspaceOrientation
 
@@ -25,6 +26,7 @@ enum PromptContextSectionKind: String, Sendable, CaseIterable {
         case .tools: "tools"
         case .browser: "browser"
         case .memories: "memories"
+        case .workspaceInstructions: "workspace instructions"
         case .supportingContext: "supporting context"
         case .workspaceOrientation: "workspace orientation"
         }
@@ -40,6 +42,7 @@ struct PromptContextBudgetProfile: Sendable, Equatable {
     var toolsTokens: Int = 18_000
     var browserTokens: Int = 18_000
     var memoriesTokens: Int = 2_000
+    var workspaceInstructionsTokens: Int = 16_000
     var supportingContextTokens: Int = 4_000
     var workspaceOrientationTokens: Int = 2_000
 
@@ -58,6 +61,7 @@ struct PromptContextBudgetProfile: Sendable, Equatable {
         case .tools: toolsTokens
         case .browser: browserTokens
         case .memories: memoriesTokens
+        case .workspaceInstructions: workspaceInstructionsTokens
         case .supportingContext: supportingContextTokens
         case .workspaceOrientation: workspaceOrientationTokens
         }
@@ -1068,15 +1072,15 @@ enum AgentPromptBuilder {
             state _: inout PromptContextSectionProviderState,
             to sections: inout [PromptContextSection]
         ) {
-            guard let instructions = context.task.workspace?.instructions,
-                  !instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return
-            }
+            guard let workspace = context.task.workspace else { return }
+            let instructions = workspace.instructions
+            guard !instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            let configPath = WorkspaceFileLayout.workspaceConfigFile(for: workspace.primaryPath)
             appendSection(
                 "Workspace Context:\n\(instructions)",
-                kind: .supportingContext,
+                kind: .workspaceInstructions,
                 to: &sections,
-                sourcePointers: workspaceSourcePointers(context.task.workspace)
+                sourcePointers: [sourcePointer(label: "workspace config (instructions field)", target: configPath)]
             )
         }
     }
@@ -1189,11 +1193,7 @@ enum AgentPromptBuilder {
             state _: inout PromptContextSectionProviderState,
             to sections: inout [PromptContextSection]
         ) {
-            let contextLine = buildFollowUpMessage(
-                message: "",
-                task: context.task,
-                capabilityScope: context.capabilityScope
-            )
+            let contextLine = buildFollowUpMessage(message: "", task: context.task)
             if contextLine != "",
                let bracketEnd = contextLine.range(of: "]\n\n") {
                 appendSection(
@@ -1214,12 +1214,10 @@ enum AgentPromptBuilder {
             state _: inout PromptContextSectionProviderState,
             to sections: inout [PromptContextSection]
         ) {
-            if context.mode == .initialRun {
-                if let roster = CapabilityRosterBuilder.roster(for: context.task.workspace) {
-                    appendSection(roster, kind: .tools, to: &sections, sourcePointers: [sourcePointer(label: "enabled capabilities", target: "workspace")])
-                }
-                appendSkillInstructions(from: context.capabilityScope, to: &sections)
+            if context.mode == .initialRun, let roster = CapabilityRosterBuilder.roster(for: context.task.workspace) {
+                appendSection(roster, kind: .tools, to: &sections, sourcePointers: [sourcePointer(label: "enabled capabilities", target: "workspace")])
             }
+            appendSkillInstructions(from: context.capabilityScope, to: &sections)
             appendConnectorContext(
                 from: context.capabilityScope,
                 task: context.task,
@@ -1412,12 +1410,8 @@ enum AgentPromptBuilder {
         }
     }
 
+    /// Adds compact environment context. The section providers supply workspace and skill instructions.
     static func buildFollowUpMessage(message: String, task: AgentTask) -> String {
-        let capabilityScope = TaskCapabilityResolver(task: task).promptScope(contextText: message)
-        return buildFollowUpMessage(message: message, task: task, capabilityScope: capabilityScope)
-    }
-
-    private static func buildFollowUpMessage(message: String, task: AgentTask, capabilityScope: TaskCapabilityPromptScope) -> String {
         var contextParts: [String] = []
 
         if let ws = task.workspace {
@@ -1434,15 +1428,6 @@ enum AgentPromptBuilder {
                 .joined(separator: ", ")
                 contextParts.append("Workspace folders: \(paths)")
             }
-
-            if !ws.instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                contextParts.append("Workspace: \(String(ws.instructions.prefix(300)))")
-            }
-        }
-
-        let behaviorBlock = capabilityScope.resolver.resolvedBehaviorInstructions
-        if !behaviorBlock.isEmpty {
-            contextParts.append("Skills: \(String(behaviorBlock.prefix(500)))")
         }
 
         if let lastRun = task.runs.sorted(by: { $0.startedAt > $1.startedAt }).first {
@@ -1911,7 +1896,10 @@ enum AgentPromptBuilder {
             lines.append("- No durable source pointer is available for this section.")
         } else {
             for pointer in pointers {
-                lines.append("- \(boundedInline(pointer.label, maxCharacters: 80)): \(boundedInline(pointer.target, maxCharacters: 220))")
+                let target = section.kind == .workspaceInstructions
+                    ? pointer.target
+                    : boundedInline(pointer.target, maxCharacters: 220)
+                lines.append("- \(boundedInline(pointer.label, maxCharacters: 80)): \(target)")
             }
         }
         return lines.joined(separator: "\n")
