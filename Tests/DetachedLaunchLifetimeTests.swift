@@ -14,7 +14,7 @@ struct DetachedLaunchLifetimeTests {
         let source = AgentTask(title: "Source", goal: "Read history")
         let run = TaskRun(task: source)
         source.runs = [run]
-        source.events = [TaskEvent(task: source, type: "tool.result", payload: "historical output", run: run)]
+        source.events = [TaskEvent(task: source, type: "agent.response", payload: "historical output", run: run)]
         weak var copiedTask: AgentTask?
         weak var copiedRun: TaskRun?
         weak var copiedEvent: TaskEvent?
@@ -37,7 +37,7 @@ struct DetachedLaunchLifetimeTests {
     func returnedContextOwnsItsHistory() {
         let source = AgentTask(title: "Source", goal: "g")
         let run = TaskRun(task: source); source.runs = [run]
-        source.events = [TaskEvent(task: source, type: "tool.result", payload: "history", run: run)]
+        source.events = [TaskEvent(task: source, type: "agent.response", payload: "history", run: run)]
         weak var copied: AgentTask?
         var returned: AgentRuntimeExecutionContext? = autoreleasepool {
             let owner = DetachedLaunchProjection(AgentTaskLaunchSnapshot(task: source), from: source)
@@ -60,12 +60,12 @@ struct DetachedLaunchLifetimeTests {
         let source = h.makeTask(runtime: .claudeCode, goal: "Lifetime", model: "test")
         let executionOwner = try #require(RuntimeExecutionOwner.acquire(task: source, context: h.context, maxRunSeconds: 60))
         defer { executionOwner.finish() }
-        let event = TaskEvent(task: source, type: "tool.result", payload: "history")
+        let event = TaskEvent(task: source, type: "agent.response", payload: "history")
         h.context.insert(event); try h.context.save()
         var context: AgentRuntimeExecutionContext? = AgentRuntimeExecutionContext.make(
             launchTask: source, executionPath: h.workspaceURL.path, shouldCleanupIsolation: false)
         weak var copiedTask = context?.task
-        weak var copiedEvent = context?.task.events.first { $0.type == "tool.result" }
+        weak var copiedEvent = context?.task.events.first { $0.type == "agent.response" }
         let gate = ProjectionProducerGate()
         let wait = RuntimeProviderWait(owner: executionOwner)
         let consumer = Task { @MainActor [context = context!] in
@@ -111,7 +111,7 @@ struct DetachedLaunchLifetimeTests {
         h.context.insert(skill); h.context.insert(connector); h.context.insert(tool)
         h.context.insert(activation); h.context.insert(binding)
         let run = TaskRun(task: source); h.context.insert(run)
-        let event = TaskEvent(task: source, type: "tool.result", payload: "saved", run: run); h.context.insert(event)
+        let event = TaskEvent(task: source, type: "agent.response", payload: "saved", run: run); h.context.insert(event)
         let artifact = Artifact(task: source, type: "file", path: "/tmp/kept"); h.context.insert(artifact)
         try h.context.save()
         weak var copiedTask: AgentTask?
@@ -153,7 +153,7 @@ struct DetachedLaunchLifetimeTests {
         let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
         let source = h.makeTask(runtime: .claudeCode, goal: "Saved source", model: "test")
         let run = TaskRun(task: source); h.context.insert(run)
-        let event = TaskEvent(task: source, type: "tool.result", payload: "saved", run: run)
+        let event = TaskEvent(task: source, type: "agent.response", payload: "saved", run: run)
         h.context.insert(event); try h.context.save()
         // Simulate a future caller accidentally attaching the projection to a
         // context. The owner must fail closed, not unlink persistent history.
@@ -174,7 +174,7 @@ struct DetachedLaunchLifetimeTests {
     func largeHistoryRelease() {
         let source = AgentTask(title: "Long history", goal: "g")
         let run = TaskRun(task: source); source.runs = [run]
-        source.events = (0..<24000).map { TaskEvent(task: source, type: "tool.result", payload: "event \($0)", run: run) }
+        source.events = (0..<24000).map { TaskEvent(task: source, type: "agent.response", payload: "event \($0)", run: run) }
         weak var first: TaskEvent?
         weak var last: TaskEvent?
         var owner: DetachedLaunchProjection? = DetachedLaunchProjection(AgentTaskLaunchSnapshot(task: source), from: source)

@@ -54,7 +54,9 @@ enum TaskExecutionLaunchSnapshotApplicator {
 
     /// An unmanaged task view lets existing launch planners consume the same
     /// task-shaped interface without giving them a writable SwiftData object.
-    static func detachedTask(_ snapshot: AgentTaskLaunchSnapshot, from source: AgentTask) -> AgentTask {
+    static func detachedTask(
+        _ snapshot: AgentTaskLaunchSnapshot, from source: AgentTask, history: DetachedLaunchHistory = .launchRules
+    ) -> AgentTask {
         let resolvedInventory = TaskCapabilityResolver(task: source).resourceInventory
         let cloneSources = capabilityCloneSources(
             source: source,
@@ -153,7 +155,7 @@ enum TaskExecutionLaunchSnapshotApplicator {
         let detachedRuns = source.runs.map { detachedRun($0, task: task) }
         let runByID = Dictionary(uniqueKeysWithValues: detachedRuns.map { ($0.id, $0) })
         task.runs = detachedRuns
-        task.events = TaskHistoryRead.events(for: source).map { detachedEvent($0, task: task, runs: runByID) }
+        task.events = history.events(of: source).map { detachedEvent($0, task: task, runs: runByID) }
         task.artifacts = source.artifacts.map { detachedArtifact($0, task: task) }
         if let accepted = snapshot.authoredSkills {
             task.skills = accepted.map { record in
