@@ -40,6 +40,7 @@ public final class TaskEvent {
         self.teamName = teamName
         self.category = Self.categoryFor(type: type)
         task.updatedAt = now
+        TaskEventOwnership.activate()
     }
 
     public convenience init(task: AgentTask, eventType: TaskEventType, payload: String = "", run: TaskRun? = nil,

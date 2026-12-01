@@ -351,33 +351,24 @@ public enum AgentTaskForkService {
             ))
         }
 
-        // Register new models without links into the growing graph. Inserting
-        // linked children (or inserting the complete transient graph) makes
-        // SwiftData rebuild inverse relationships repeatedly on the main actor.
+        // Register the runs without links into the growing graph: inserting
+        // them linked makes SwiftData rebuild the task's `runs` inverse again
+        // and again on the main actor. Events keep their links. Nothing lists
+        // a task's or a run's events (schema V22), so inserting them once
+        // their task and runs are stored rebuilds nothing.
         // Keep the constructors above, including their redaction/session rules.
-        let copiedEventRuns = copiedEvents.map(\.run)
-        for event in copiedEvents {
-            event.task = nil
-            event.run = nil
-        }
         for run in copiedRuns { run.task = nil }
         context.insert(forked)
         copiedRuns.forEach(context.insert)
-        copiedEvents.forEach(context.insert)
         forked.runs = copiedRuns
-        for (event, run) in zip(copiedEvents, copiedEventRuns) { event.run = run }
-        forked.events = copiedEvents
+        copiedEvents.forEach(context.insert)
         return forked
     }
 
     private static func prefetchedEvents(for task: AgentTask) -> [TaskEvent] {
-        guard let context = task.modelContext else { return task.events }
-        let taskID = task.id
-        let events = try? context.fetch(FetchDescriptor<TaskEvent>(predicate: #Predicate { $0.task?.id == taskID }))
-        // Hydrate scalar fields together instead of faulting each history row.
-        // Relationships still decide membership, including pending edits and
-        // imported tasks that happen to share a UUID.
-        return withExtendedLifetime(events) { task.events }
+        // One fetch by owner: pending edits count, and an imported task that
+        // happens to share a UUID does not.
+        TaskHistoryRead.events(for: task)
     }
 
     /// Points each copied attachment record at the fork's copy of its message

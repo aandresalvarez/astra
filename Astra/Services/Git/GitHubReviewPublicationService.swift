@@ -804,7 +804,6 @@ final class GitHubReviewPublicationService {
                 )
             }
         } catch {
-            task.events.removeAll { $0.id == event.id }
             modelContext.delete(event)
             throw error
         }
@@ -897,7 +896,6 @@ final class GitHubReviewPublicationService {
             }
         } catch {
             events.forEach { modelContext.delete($0) }
-            task.events.removeAll { event in events.contains { $0.id == event.id } }
             throw error
         }
     }
@@ -1085,7 +1083,6 @@ final class GitHubReviewPublicationService {
         // post. Resolve only this task's graph before the first reversible
         // edit, so SwiftData does not snapshot lazy relationship futures.
         SwiftDataTaskRollbackPreparation.prepare(task)
-        let persistedEventIDs = Set(task.events.map(\.id))
         let priorState = TaskStateMachine.ExternalOutcomeReceiptSnapshot(task: task, run: run)
         do {
             let completesRequestedReview = GitHubReviewPublicationRequirement.isPending(task: task)
@@ -1131,7 +1128,6 @@ final class GitHubReviewPublicationService {
             // receipt in its own event so a transient receipt transaction
             // failure does not strand an already-posted review.
             modelContext.rollback()
-            task.events.removeAll { !persistedEventIDs.contains($0.id) }
             TaskStateMachine.restoreFailedExternalOutcomeReceipt(
                 task: task, run: run, snapshot: priorState
             )
@@ -1165,7 +1161,6 @@ final class GitHubReviewPublicationService {
                 return receipt
             } catch {
                 modelContext.rollback()
-                task.events.removeAll { !persistedEventIDs.contains($0.id) }
                 TaskStateMachine.restoreFailedExternalOutcomeReceipt(
                     task: task, run: run, snapshot: priorState
                 )

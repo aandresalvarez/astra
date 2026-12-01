@@ -14,14 +14,11 @@ import SwiftData
 /// the whole event table. The indexed one is used where SwiftData can run it;
 /// see `TaskOwnerPredicate`.
 public enum TaskHistoryRead {
-    /// A launch snapshot needs every event, including agent metadata. Fetch
-    /// them together instead of faulting the relationship one row at a time.
+    /// Every event of the task, including agent metadata, in one fetch. This
+    /// is what `AgentTask.events` returns.
     public static func events(for task: AgentTask) -> [TaskEvent] {
-        let taskID = task.id
-        let indexed = TaskOwnerPredicate.events(ownedBy: task.persistentModelID)
-        return events(task: task, indexed: indexed, portable: #Predicate<TaskEvent> {
-            $0.task?.id == taskID
-        }, matches: { _ in true })
+        guard let context = task.modelContext else { return task.detachedEvents }
+        return TaskEventOwnership.history(of: task, in: context)
     }
 
     public static func events(for task: AgentTask, ofTypes types: Set<String>) -> [TaskEvent] {
@@ -63,6 +60,17 @@ public enum TaskHistoryRead {
         }, matches: { $0.run?.id == runID })
     }
 
+    /// The task's events that are inserted and not saved yet. A caller that
+    /// must undo its own inserts after a failed save notes these first and
+    /// deletes what was added since, without reading the saved history.
+    public static func unsavedEvents(for task: AgentTask) -> [TaskEvent] {
+        guard let context = task.modelContext else { return task.detachedEvents }
+        TaskEventOwnership.storeDetachedEvents(of: task, in: context)
+        let owner = task.persistentModelID
+        return context.insertedModelsArray.compactMap { $0 as? TaskEvent }
+            .filter { !$0.isDeleted && $0.task?.persistentModelID == owner }
+    }
+
     public static func records(for task: AgentTask, ofTypes types: Set<String>) -> [TaskEventRecord] {
         events(for: task, ofTypes: types)
             .map(TaskEventRecord.init(event:))
@@ -101,16 +109,13 @@ public enum TaskHistoryRead {
         portable: Predicate<TaskEvent>,
         matches: (TaskEvent) -> Bool
     ) -> [TaskEvent] {
-        let owner = task.persistentModelID
         guard let context = task.modelContext else {
-            return task.events.filter { !$0.isDeleted && matches($0) }
+            return task.detachedEvents.filter { !$0.isDeleted && matches($0) }
         }
-        let predicate = TaskOwnerPredicate.pick(for: owner, in: context, indexed: indexed, portable: portable)
-        var descriptor = FetchDescriptor(predicate: predicate)
-        descriptor.relationshipKeyPathsForPrefetching = [\TaskEvent.run]
-        guard let rows = try? context.fetch(descriptor) else {
-            return task.events.filter { !$0.isDeleted && matches($0) }
-        }
-        return rows.filter { !$0.isDeleted && $0.task?.persistentModelID == owner && matches($0) }
+        // Events attached before the task was stored belong to every answer.
+        TaskEventOwnership.storeDetachedEvents(of: task, in: context)
+        let owner = task.persistentModelID
+        return TaskEventOwnership.storedEvents(of: task, in: context, indexed: indexed, portable: portable)
+            .filter { !$0.isDeleted && $0.task?.persistentModelID == owner && matches($0) }
     }
 }

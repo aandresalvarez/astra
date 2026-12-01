@@ -222,8 +222,46 @@ public enum ASTRASchemaV20: VersionedSchema {
 }
 
 /// Plugins 2.0: additive activations and account bindings, after original V20.
+/// Its relationship-connected graph is frozen to the shape shipped in
+/// production (`ASTRASchemaV21Models`); never point this schema back at live
+/// models or add fields to it in place.
 public enum ASTRASchemaV21: VersionedSchema {
     public static var versionIdentifier = Schema.Version(21, 0, 0)
+
+    public static var models: [any PersistentModel.Type] {
+        [
+            ASTRASchemaV21Models.Workspace.self,
+            ASTRASchemaV21Models.AgentTask.self,
+            ASTRASchemaV21Models.TaskRun.self,
+            ASTRASchemaV21Models.TaskEvent.self,
+            ASTRASchemaV21Models.Artifact.self,
+            ASTRASchemaV21Models.Skill.self,
+            ASTRASchemaV21Models.Connector.self,
+            ASTRASchemaV21Models.LocalTool.self,
+            ASTRASchemaV21Models.TaskTemplate.self,
+            ASTRASchemaV21Models.TaskSchedule.self,
+            WorkspaceApp.self,
+            WorkspaceAppRun.self,
+            WorkspaceAppRunEvent.self,
+            WorkspaceAppDependencyBinding.self,
+            WorkspaceAppAutomationState.self,
+            GoogleOAuthAccountProfile.self,
+            FeedbackReport.self,
+            PersistentStoreMigrationRecord.self,
+            TaskTurnRequest.self,
+            ASTRASchemaV21Models.PluginActivation.self,
+            ASTRASchemaV21Models.AccountBinding.self,
+            PluginOperationReceipt.self
+        ]
+    }
+}
+
+/// V22 takes the `events` list off `AgentTask`. An event still points at its
+/// task, through the same column and index, so the stage is lightweight and
+/// rewrites no row. What the list did besides holding rows now lives in
+/// `TaskEventOwnership`.
+public enum ASTRASchemaV22: VersionedSchema {
+    public static var versionIdentifier = Schema.Version(22, 0, 0)
 
     public static var models: [any PersistentModel.Type] {
         [
@@ -256,9 +294,10 @@ public enum ASTRASchemaV21: VersionedSchema {
 public enum ASTRASchema {
     /// The newest durable store schema this binary can read and write.
     /// Keep startup compatibility checks derived from this single owner.
-    public static let currentVersion = 21
+    public static let currentVersion = 22
 
     public static var current: Schema {
-        Schema(versionedSchema: ASTRASchemaV21.self)
+        TaskEventOwnership.activate()
+        return Schema(versionedSchema: ASTRASchemaV22.self)
     }
 }

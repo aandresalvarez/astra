@@ -760,7 +760,6 @@ enum TaskWorktreeService {
             }
             undoAdoption = {
                 if let draft = adoptingDraft, let copiedBinding {
-                    draft.events.removeAll { $0 === copiedBinding }
                     modelContext.delete(copiedBinding)
                 }
                 // A reserved prior checkout must be cleared only after

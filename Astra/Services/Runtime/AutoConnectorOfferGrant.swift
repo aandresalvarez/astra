@@ -25,7 +25,7 @@ enum AutoConnectorOfferGrant {
         guard !grants.isEmpty else { return 0 }
         let grantsBefore = task.runtimePermissionGrantsJSON
         let openRequestsBefore = task.runtimePermissionOpenRequestsJSON
-        let eventsBefore = Set(task.events.map(\.id))
+        let eventsBefore = Set(TaskHistoryRead.unsavedEvents(for: task).map(\.id))
         guard !TaskRuntimePermissionGrants.record(
             grants: grants, providerID: runtime, task: task, modelContext: modelContext, source: "auto_policy"
         ).isEmpty else {
@@ -50,9 +50,9 @@ enum AutoConnectorOfferGrant {
         guard persist(task, modelContext) else {
             task.runtimePermissionGrantsJSON = grantsBefore
             task.runtimePermissionOpenRequestsJSON = openRequestsBefore
-            let added = task.events.filter { !eventsBefore.contains($0.id) }
-            task.events.removeAll { !eventsBefore.contains($0.id) }
-            added.forEach(modelContext.delete)
+            // The save failed, so everything this call added is still unsaved.
+            TaskHistoryRead.unsavedEvents(for: task).filter { !eventsBefore.contains($0.id) }
+                .forEach(modelContext.delete)
             AppLogger.audit(.connectorTested, category: "Worker", taskID: task.id, fields: [
                 "source": "auto_connector_offer_grant",
                 "result": "grant_unpersisted"

@@ -482,7 +482,7 @@ final class TaskLifecycleCoordinator {
     /// The repair the task's latest run stopped for, if it stopped for one.
     /// A stop whose fix is outside ASTRA (a rejected `GH_TOKEN`) records no
     /// repair to offer, but its check is still the one Resume and Retry run.
-    /// `task.events` is a stored relationship with no order, so the run's
+    /// `task.events` promises no order, so the run's
     /// events are read newest first by timestamp, and the stop is the newest
     /// error that is a sign-in stop message: another error in the same run
     /// must not hide it.
