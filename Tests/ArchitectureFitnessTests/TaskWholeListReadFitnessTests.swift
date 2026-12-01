@@ -204,9 +204,11 @@ struct TaskWholeListReadFitnessTests {
                 """
             let raw = #"task.events \#(task.artifacts.count)"#
             let after = task.artifacts /* trailing */ .count
+            let opens = #/task\.events/*not a comment/#; let first = task.events.first
+            let slashes = ##/a//b/#c \/## task.events/##; let files = task.artifacts
             """##)
-        #expect(reads["events"] == 3)
-        #expect(reads["artifacts"] == 3)
+        #expect(reads["events"] == 4)
+        #expect(reads["artifacts"] == 4)
     }
 
     static func reads(in text: String) -> [String: Int] {
@@ -261,7 +263,9 @@ struct TaskWholeListReadFitnessTests {
 
     /// The text with comments dropped and string literals emptied. Code inside
     /// a string's `\( )` is kept, since it runs. Block comments nest; a raw
-    /// string closes, and interpolates, only with its own number of `#`.
+    /// string closes, and interpolates, only with its own number of `#`. A
+    /// regex between `#/` and `/#` is emptied too. A regex between bare
+    /// slashes is not recognized; the package does not enable that syntax.
     static func code(in text: String) -> String {
         let bytes = Array(text.utf8)
         var out: [UInt8] = []
@@ -313,6 +317,18 @@ struct TaskWholeListReadFitnessTests {
             var depth = 0
             while index < bytes.count {
                 let byte = bytes[index]
+                if byte == hash, at(index + hashes(from: index), slash) {
+                    // `#/.../#`: a regex's text, which may hold `//` or `/*`.
+                    let pounds = hashes(from: index)
+                    index += pounds + 1
+                    while index < bytes.count, !(bytes[index] == slash && hashes(from: index + 1) >= pounds) {
+                        if bytes[index] == newline { out.append(newline) }
+                        index += bytes[index] == backslash ? 2 : 1
+                    }
+                    index = min(bytes.count, index + 1 + pounds)
+                    out.append(space)
+                    continue
+                }
                 if byte == slash, at(index + 1, slash) {
                     while index < bytes.count, bytes[index] != newline { index += 1 }
                     continue
