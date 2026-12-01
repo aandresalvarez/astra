@@ -253,8 +253,17 @@ enum RuntimeReservationRelease {
         // When the receipt's own facts hold it, no earlier execution can end it.
         guard blockers.isEmpty || whole else { return .held(blockers) }
         if let retained = try? store.retainedExecutions(of: saved) {
-            // A release is final: an execution whose reservation already ended is not asked again.
-            for execution in retained where execution.resourcesReleased != true { ask(execution) }
+            // A release is final, for the execution and for everything it
+            // retained: every path that ends a reservation answered that
+            // lineage then, or required it to carry no uncertainty. Asking
+            // what lies behind a released execution again judged it against
+            // the newer receipt's journal time, so runs a restart had already
+            // answered read as lost the moment a new turn retained the head,
+            // even a turn that launched nothing. The walk stops there.
+            for execution in retained {
+                if execution.resourcesReleased == true { break }
+                ask(execution)
+            }
         } else {
             hold(.lineageUnreadable)
             if !whole { return .held(blockers) }
