@@ -28,7 +28,9 @@ import Testing
 /// - a name ending in "task" (`task`, `launchTask`, `run.task`, `AgentTask`),
 /// - a name the same file declares as an `AgentTask`, builds with
 ///   `AgentTask(` or binds to a value ending in `task`,
-/// - the task itself, in a file that declares or extends `AgentTask`.
+/// - the task itself, in a file that declares or extends `AgentTask`,
+/// - a key path with no root (`\.events`), whatever it is applied to, since
+///   its root is not in the text.
 /// A task that reaches a function under another name through an inferred
 /// type is not seen. Names are matched per file, not per scope, so a file
 /// can count more than it reads; that only raises its own entry.
@@ -153,10 +155,12 @@ struct TaskWholeListReadFitnessTests {
                 let late = owner
                     .events
                     .filter { $0.run == nil }
+                let every = tasks.flatMap(\.artifacts)
+                let picked = task[keyPath: \.events]
             }
             """#)
-        #expect(reads["events"] == 6)
-        #expect(reads["artifacts"] == 2)
+        #expect(reads["events"] == 7)
+        #expect(reads["artifacts"] == 3)
     }
 
     @Test("The counter sees the task's own reads where the task is declared or extended")
@@ -226,6 +230,7 @@ struct TaskWholeListReadFitnessTests {
                 || (declaresTask && name == "self")
             if isTask { reads[String(code[list]), default: 0] += 1 }
         }
+        for list in captures(rootlessKeyPath, group: 1) { reads[list, default: 0] += 1 }
         if declaresTask {
             for list in captures(ownRead, group: 1) { reads[list, default: 0] += 1 }
         }
@@ -242,6 +247,8 @@ struct TaskWholeListReadFitnessTests {
     private static let memberRead = expression(#"\b(\#(name))\s*[?!]?\s*\.\s*(events|artifacts)\b"#)
     /// A bare `events` or `artifacts` that is not a declaration, a label or another value's member.
     private static let ownRead = expression(#"(?<![\w.$\\])(?<!var\s)(?<!let\s)(events|artifacts)\b(?!\s*:)"#)
+    /// `\.events`: strings are already emptied, so a backslash left in the code opens a key path.
+    private static let rootlessKeyPath = expression(#"\\\s*\.\s*(events|artifacts)\b"#)
     private static let taskDeclaration = expression(#"\b(?:class|extension)\s+AgentTask\b"#)
     private static let taskNameDeclarations = [
         // `source: AgentTask`, `draft: inout AgentTask?`
