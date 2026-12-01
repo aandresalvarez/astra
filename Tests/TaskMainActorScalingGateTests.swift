@@ -28,9 +28,10 @@ struct TaskMainActorScalingGateTests {
         // Adding even one such traversal therefore fails on any machine, bar
         // the placement described at `bareInsertCost`.
         static let interactiveScanFraction = 0.5
-        // Launch copies the complete history, including agent metadata. It
-        // may scale linearly, but bulk fetching must remain cheaper than
-        // faulting every event through the relationship individually.
+        // Launch copies every event a launch rule can read, including agent
+        // metadata, and leaves out the stream records. It may scale linearly,
+        // but bulk fetching must remain cheaper than faulting every event
+        // through the relationship individually.
         static let launchScanFraction = 0.75
         // macOS 27 answers a relationship scan with one query, over four times
         // cheaper than faulting each row, while these two operations got no
@@ -169,7 +170,9 @@ struct TaskMainActorScalingGateTests {
             let launch = AgentTaskLaunchSnapshot(task: task)
             samples[.launchSnapshot, default: []].append(cpuMilliseconds {
                 let copy = TaskExecutionLaunchSnapshotApplicator.detachedTask(launch, from: task)
-                #expect(copy.events.count >= eventCount)
+                // Every request and reply, and none of the stream records.
+                #expect(copy.events.count >= eventCount / Fixture.eventsPerRun * 2)
+                #expect(!copy.events.contains { DetachedLaunchHistory.isStreamRecord($0.type) })
             })
             await Task.yield()
 

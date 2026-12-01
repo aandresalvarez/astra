@@ -9,8 +9,8 @@ import ASTRAModels
 final class DetachedLaunchProjection {
     let task: AgentTask
 
-    init(_ snapshot: AgentTaskLaunchSnapshot, from source: AgentTask) {
-        task = TaskExecutionLaunchSnapshotApplicator.detachedTask(snapshot, from: source)
+    init(_ snapshot: AgentTaskLaunchSnapshot, from source: AgentTask, history: DetachedLaunchHistory = .launchRules) {
+        task = TaskExecutionLaunchSnapshotApplicator.detachedTask(snapshot, from: source, history: history)
     }
 
     isolated deinit {
