@@ -25,16 +25,19 @@ final class TaskQueue {
     }
     private(set) var taskWorkerMap: [UUID: WorkerAssignment] = [:]
 
-    var activeTasks: Set<UUID> = []
+    var activeTasks: Set<UUID> = [] { didSet { admissionInputsGeneration &+= 1 } }
     /// Track exclusive/shared resource ownership so write-capable work cannot
     /// mutate the same checkout concurrently.
-    var localResourceLocks: [TaskResourceLockClaim] = []
-    var persistedResourceLocks: [TaskResourceLockClaim] = []
+    var localResourceLocks: [TaskResourceLockClaim] = [] { didSet { admissionInputsGeneration &+= 1 } }
+    var persistedResourceLocks: [TaskResourceLockClaim] = [] { didSet { admissionInputsGeneration &+= 1 } }
     var resourceOwnershipStore: RuntimeExecutionOwnerStore?
-    var resourceOwnershipReadFailed = false
+    var resourceOwnershipReadFailed = false { didSet { admissionInputsGeneration &+= 1 } }
     var waitingOwnershipPasses = 0
     var ownershipJournalStamp: Date? // The journal folder's change time at the last full ownership read.
     var waitingBanners: [WaitingBannerKey: (text: String, active: Bool, holders: Set<UUID>, unreadable: Bool)] = [:] // Kept between passes; see `resourceBlockerSummary`.
+    @ObservationIgnored var admissionInputsGeneration: UInt64 = 0 // Moves with what a refused waiting pass rests on; see `TaskQueue+WaitingPass`.
+    @ObservationIgnored var refusedWaitingPass: RefusedWaitingPass?
+    @ObservationIgnored var waitingPassFallback: Duration = .milliseconds(500) // How long a pass that started nothing parks without a signal.
     var activeResourceLocks: [TaskResourceLockClaim] {
         var seen: Set<TaskResourceLockClaim> = []
         return (localResourceLocks + persistedResourceLocks).filter { seen.insert($0).inserted }
@@ -47,6 +50,7 @@ final class TaskQueue {
     #if DEBUG
     var observedDispatchWakeCount = 0
     var observedOwnershipReadCount = 0
+    var observedAdmissionPassCount = 0
     #endif
     let wedgedLeaseReclaimer: TaskWedgedWorkerLeaseReclaimer
     @MainActor
@@ -1311,6 +1315,8 @@ final class TaskQueue {
                 continue
             }
 
+            let waiting = waitingPassInputs(projection, dispatched: dispatchedRequestIDs)
+            if await parkUnchangedWaitingPass(waiting, in: modelContext) { continue }
             // Global FIFO gives old work priority; filtering only unavailable
             // tasks/resources avoids head-of-line blocking across projects.
             guard let next = ExecutionRequestAdmissionScheduler.nextCandidate(
@@ -1398,8 +1404,9 @@ final class TaskQueue {
                         modelContext: modelContext
                     )
                 }
+                refusedWaitingPass = RefusedWaitingPass(inputs: waiting, resourceBlocked: !resourceBlocked.isEmpty)
                 refreshOwnershipWhileWaiting(blocked: !resourceBlocked.isEmpty, in: modelContext)
-                await waitForDispatchSignal(fallback: .milliseconds(500))
+                await waitForDispatchSignal(fallback: waitingPassFallback)
                 continue
             }
 
