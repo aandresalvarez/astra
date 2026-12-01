@@ -88,6 +88,41 @@ public enum TaskHistoryRead {
             .filter { !$0.isDeleted && $0.task?.persistentModelID == owner }
     }
 
+    /// Which events a task had at one moment, so a failed change can delete
+    /// the ones it added and nothing else.
+    ///
+    /// When the whole history can be read, `added` is every event since the
+    /// mark, as the stored list used to answer. When it could not be read at
+    /// the mark, an empty "before" would make every saved event look new and
+    /// an undo would delete the task's history; `added` then answers only
+    /// the events inserted and not saved since the mark.
+    public struct Mark {
+        private let all: Set<UUID>?
+        private let unsaved: Set<UUID>
+
+        @MainActor
+        public init(_ task: AgentTask) {
+            unsaved = Set(TaskHistoryRead.unsavedEvents(for: task).map(\.id))
+            if let context = task.modelContext {
+                TaskEventOwnership.storeDetachedEvents(of: task, in: context)
+                let owner = task.persistentModelID
+                all = (try? TaskEventOwnership.checkedStoredEvents(of: task, in: context))
+                    .map { Set($0.filter { !$0.isDeleted && $0.task?.persistentModelID == owner }.map(\.id)) }
+            } else {
+                all = Set(task.ownedDetachedEvents.map(\.id))
+            }
+        }
+
+        /// The task's events added since the mark.
+        @MainActor
+        public func added(to task: AgentTask) -> [TaskEvent] {
+            if let all {
+                return TaskHistoryRead.events(for: task).filter { !$0.isDeleted && !all.contains($0.id) }
+            }
+            return TaskHistoryRead.unsavedEvents(for: task).filter { !unsaved.contains($0.id) }
+        }
+    }
+
     /// `records(for:ofTypes:)`, throwing when the store cannot be read, for a
     /// rule that must not act on a read that failed (a guard against posting
     /// something twice, say). The other reads answer an empty list instead.

@@ -361,6 +361,21 @@ struct TaskEventOwnershipTests {
         #expect(task.events.map(\.payload) == ["one"])
     }
 
+    @Test("A mark answers the events added since it, saved or not")
+    func markAnswersAddedEvents() throws {
+        let context = try makeContext()
+        let task = try storedTask(context)
+        context.insert(TaskEvent(task: task, type: "system.info", payload: "before"))
+        try context.save()
+        let mark = TaskHistoryRead.Mark(task)
+
+        context.insert(TaskEvent(task: task, type: "system.info", payload: "saved after"))
+        try context.save()
+        context.insert(TaskEvent(task: task, type: "system.info", payload: "unsaved after"))
+
+        #expect(Set(mark.added(to: task).map(\.payload)) == ["saved after", "unsaved after"])
+    }
+
     @Test("Whether a task has history counts unsaved events and tasks without a context")
     func hasEventsCountsEveryKind() throws {
         let context = try makeContext()

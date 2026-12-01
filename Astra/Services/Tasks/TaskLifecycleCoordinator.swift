@@ -1570,7 +1570,7 @@ struct ExecutionMutationSnapshot {
     let costUSD: Double
     let runtimePermissionOpenRequestsJSON: String?
     let runtimePermissionGrantsJSON: String?
-    let eventIDs: Set<UUID>
+    let events: TaskHistoryRead.Mark
 
     init(_ task: AgentTask) {
         state = TaskStateMachine.snapshot(task)
@@ -1580,7 +1580,7 @@ struct ExecutionMutationSnapshot {
         costUSD = task.costUSD
         runtimePermissionOpenRequestsJSON = task.runtimePermissionOpenRequestsJSON
         runtimePermissionGrantsJSON = task.runtimePermissionGrantsJSON
-        eventIDs = Set(task.events.map(\.id))
+        events = TaskHistoryRead.Mark(task)
     }
 
     func restore(_ task: AgentTask, in modelContext: ModelContext) {
@@ -1596,7 +1596,7 @@ struct ExecutionMutationSnapshot {
         task.costUSD = costUSD
         task.runtimePermissionOpenRequestsJSON = runtimePermissionOpenRequestsJSON
         task.runtimePermissionGrantsJSON = runtimePermissionGrantsJSON
-        for event in task.events where !eventIDs.contains(event.id) {
+        for event in events.added(to: task) {
             modelContext.delete(event)
         }
     }

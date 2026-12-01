@@ -291,7 +291,7 @@ enum ExecutionRequestSubmissionService {
         let previousTitle = task.title
         let previousGoal = task.goal
         let previousRuntimeExplicitlySelected = task.runtimeExplicitlySelected
-        let previousEventIDs = Set(task.events.map(\.id))
+        let previousEvents = TaskHistoryRead.Mark(task)
         return submitInternal(
             kind: .planStep,
             eventType: TaskEventTypes.ExecutionRequest.planStep.rawValue,
@@ -328,7 +328,7 @@ enum ExecutionRequestSubmissionService {
                 task.title = previousTitle
                 task.goal = previousGoal
                 task.runtimeExplicitlySelected = previousRuntimeExplicitlySelected
-                for event in task.events where !previousEventIDs.contains(event.id) && !event.isDeleted {
+                for event in previousEvents.added(to: task) {
                     modelContext.delete(event)
                 }
             }

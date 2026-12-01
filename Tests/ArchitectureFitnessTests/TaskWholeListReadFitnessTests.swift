@@ -51,7 +51,6 @@ struct TaskWholeListReadFitnessTests {
         "Astra/Services/Persistence/WorkspaceConfigManager+TaskMirrorHistory.swift": 4,
         "Astra/Services/Persistence/WorkspaceConfigManager+TaskRecoveryMirror.swift": 2,
         "Astra/Services/Runtime/AgentPromptBuilder.swift": 1,
-        "Astra/Services/Runtime/AgentRuntimeLaunchPreflight.swift": 2,
         "Astra/Services/Runtime/AgentRuntimeRunPersistence.swift": 1,
         "Astra/Services/Runtime/ExternalActionPromptContext.swift": 1,
         "Astra/Services/Runtime/LivePermissionApprovalRecovery.swift": 1,
@@ -87,7 +86,6 @@ struct TaskWholeListReadFitnessTests {
         "Astra/Services/Validation/PlanStepCheckpointVerifier.swift": 1,
         "Astra/Services/Validation/ValidationService.swift": 3,
         "Astra/Views/ChatPanelView.swift": 2,
-        "Astra/Views/NewTaskWorktreeComposerFlow.swift": 2,
         "Astra/Views/RuntimeEligibilityPreviewModifier.swift": 1,
         "Astra/Views/TaskMainView.swift": 1,
         "Astra/Views/TaskThreadSnapshot.swift": 3
