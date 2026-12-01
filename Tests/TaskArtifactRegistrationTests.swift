@@ -250,7 +250,8 @@ struct TaskArtifactRegistrationTests {
             return row
         }
         fixture.task.artifacts = laterRows
-        let files: [TaskOutputDiscoveredFile] = (0..<5).map { index in
+        let extra = 10
+        let files: [TaskOutputDiscoveredFile] = (0..<(limit + extra)).map { index in
             let name = "earlier-\(index).csv"
             return TaskOutputDiscoveredFile(
                 path: (fixture.taskFolder as NSString).appendingPathComponent(name),
@@ -260,16 +261,29 @@ struct TaskArtifactRegistrationTests {
             )
         }
 
-        // The earlier run settled again, as a delayed recovery does.
-        let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
+        // The earlier run settled again, as a delayed recovery does. The
+        // later run's rows leave its whole budget free.
+        let first = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
             files,
             for: fixture.task,
             registering: .writtenBy(earlier, workspacePath: nil),
             modelContext: fixture.context
         )
+        #expect(first.createdArtifacts.count == limit)
+        #expect(first.auditFields["over_limit_file_count"] == String(extra))
 
-        #expect(summary.createdArtifacts.count == 5)
-        #expect(summary.auditFields["over_limit_file_count"] == "0")
+        // Those rows are dated after the later run started, outside the
+        // earlier run's window. They are its files' rows all the same, so a
+        // second delayed pass finds the budget spent.
+        let second = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
+            files,
+            for: fixture.task,
+            registering: .writtenBy(earlier, workspacePath: nil),
+            modelContext: fixture.context
+        )
+        #expect(second.createdArtifacts.isEmpty)
+        #expect(second.auditFields["over_limit_file_count"] == String(extra))
+        #expect(fixture.task.artifacts.count == limit * 2)
     }
 
     @Test("A file registered under another spelling of its path is not counted as unregistered")

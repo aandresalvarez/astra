@@ -107,13 +107,22 @@ public enum TaskArtifactPersistenceService {
         var highestVersionByPath: [String: Int] = [:]
         let existingArtifacts = prefetchedArtifacts(for: task)
         var artifactsByNormalizedPath: [String: [Artifact]] = [:]
-        // What earlier reconciles of the same run already added.
+        // What earlier reconciles of the same run already added: the rows
+        // dated inside its budget window, and below, the rows dated after it
+        // that are for the run's own files.
         let budgetWindow = registration.budgetWindow(task: task)
         var spentRowCount = 0
+        var pathsWithLaterRows = Set<String>()
 
         for artifact in existingArtifacts {
-            if let budgetWindow, budgetWindow.contains(artifact.createdAt) { spentRowCount += 1 }
             let path = normalizedPath(artifact.path, task: task)
+            if let budgetWindow {
+                if budgetWindow.contains(artifact.createdAt) {
+                    spentRowCount += 1
+                } else if artifact.createdAt >= budgetWindow.upperBound, !path.isEmpty {
+                    pathsWithLaterRows.insert(path)
+                }
+            }
             if artifact.path != path {
                 artifact.path = path
                 normalizedArtifacts.append(artifact)
@@ -134,19 +143,31 @@ public enum TaskArtifactPersistenceService {
         // already references this task traverses its entire existing graph.
         let insertionContext = modelContext ?? task.modelContext
         var created: [Artifact] = []
-        var remainingRowCount = max(0, registration.limit - spentRowCount)
-        var overLimitFileCount = 0
         // Only the registration's own files are normalized: that resolves
         // symlinks, one lookup per file, and the listing is the whole folder.
-        // A candidate that has a row, by the spelling the listing gave it.
+        // A candidate that has a row is remembered by the spelling the
+        // listing gave it.
         var registeredListedPaths = Set<String>()
+        var rowless: [(file: TaskOutputDiscoveredFile, path: String)] = []
+        var rowlessPaths = Set<String>()
         for file in registration.candidates(from: files, task: task) {
             let path = normalizedPath(file.path, task: task)
             guard !path.isEmpty else { continue }
             guard !seenPaths.contains(path) else {
                 registeredListedPaths.insert(file.path)
+                // Dated after the window, for one of the run's files: a row
+                // the run's own delayed settlement added once a later run
+                // had started, or that later run's row for the same file.
+                // Either way the file is registered and its slot is taken.
+                if pathsWithLaterRows.remove(path) != nil { spentRowCount += 1 }
                 continue
             }
+            if rowlessPaths.insert(path).inserted { rowless.append((file, path)) }
+        }
+
+        var remainingRowCount = max(0, registration.limit - spentRowCount)
+        var overLimitFileCount = 0
+        for (file, path) in rowless {
             guard remainingRowCount > 0 else {
                 overLimitFileCount += 1
                 continue

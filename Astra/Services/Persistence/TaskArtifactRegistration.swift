@@ -46,9 +46,11 @@ extension TaskArtifactRegistration {
     /// is dated after that end, and the rows a provider streamed during the
     /// run are dated before it and do not use the budget up.
     ///
-    /// The stretch closes where the task's next run starts. Rows dated after
-    /// that belong to the later run, so a run settled again after later work
-    /// still finds only its own rows spent.
+    /// The stretch closes where the task's next run starts: rows dated after
+    /// that are the later run's, so a run settled again after later work does
+    /// not find them spent against it. Its own late rows are still counted,
+    /// by path: the reconcile adds one to the spend for each of the run's
+    /// files that has a row dated after the stretch.
     ///
     /// Nil for a run that has not ended and for a caller's own list, whose
     /// limit then holds for one call.
