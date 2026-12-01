@@ -824,6 +824,7 @@ struct BuildPromptTests {
             .nativeContinuation,
             .conversationHistory,
             .changedFiles,
+            .workspaceInstructions,
             .workspaceEnvironment,
             .taskOutputFolder,
             .followUpContext,
