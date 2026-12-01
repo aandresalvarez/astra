@@ -91,6 +91,23 @@ public enum TaskEventOwnership {
         return true
     }
 
+    /// The error the throwing forms raise when a deletion was refused.
+    public struct EventsUnreadable: LocalizedError {
+        public init() {}
+        public var errorDescription: String? { "The task's history could not be read, so it was not deleted." }
+    }
+
+    /// `delete(_:in:)` for a task, throwing `EventsUnreadable` when nothing
+    /// was deleted, for a deletion step that must stop its workflow.
+    public static func deleteOrThrow(_ task: AgentTask, in context: ModelContext) throws {
+        guard delete(task, in: context) else { throw EventsUnreadable() }
+    }
+
+    /// `delete(_:in:)` for a workspace, throwing when nothing was deleted.
+    public static func deleteOrThrow(_ workspace: Workspace, in context: ModelContext) throws {
+        guard delete(workspace, in: context) else { throw EventsUnreadable() }
+    }
+
     /// Every event of `task` in `context`, saved or not, or nil when the store
     /// cannot be read. Tries the indexed predicate, then the portable one.
     /// Detached events need no deleting: they are stored only with a task

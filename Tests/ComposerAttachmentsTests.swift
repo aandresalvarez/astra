@@ -207,10 +207,10 @@ struct ComposerAttachmentsTests {
         let label = try #require(chat.range(of: "Text(\"Start Over\")"))
         let button = try #require(chat[..<label.lowerBound].range(of: "Button {", options: .backwards))
         let startOver = chat[button.upperBound..<label.lowerBound]
-        #expect(startOver.contains("TaskEventOwnership.delete(draft, in: modelContext)"))
+        #expect(startOver.contains("try TaskEventOwnership.deleteOrThrow(draft, in: modelContext)"))
         #expect(startOver.contains("else { return }"))
         #expect(startOver.contains("attachedFiles = []"))
-        let deletion = startOver.range(of: "TaskEventOwnership.delete(draft, in: modelContext)")
+        let deletion = startOver.range(of: "try TaskEventOwnership.deleteOrThrow(draft, in: modelContext)")
         let reset = startOver.range(of: "attachedFiles = []")
         let stopped = startOver.range(of: "else { return }")
         #expect(deletion != nil && stopped != nil && reset != nil)

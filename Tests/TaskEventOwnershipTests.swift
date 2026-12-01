@@ -317,6 +317,30 @@ struct TaskEventOwnershipTests {
         #expect(Set(checked.map(\.payload)) == ["saved", "unsaved"])
     }
 
+    @Test("A refused deletion step ends the deletion workflow before anything is saved")
+    func refusedDeletionStopsTheWorkflow() throws {
+        let context = try makeContext()
+        let task = try storedTask(context)
+        context.insert(TaskEvent(task: task, type: "system.info", payload: "kept"))
+        try context.save()
+        var persisted = false
+
+        let result = TaskWorktreeService.saveDeletionThenDiscard(
+            [], workspace: nil, modelContext: context, resourceQueue: nil,
+            delete: {
+                context.insert(TaskEvent(task: task, type: "system.info", payload: "pending"))
+                throw TaskEventOwnership.EventsUnreadable()
+            },
+            persist: { _, _ in persisted = true; return true }
+        )
+
+        #expect(!result.persisted)
+        #expect(!persisted)
+        #expect(!task.isDeleted)
+        #expect(!context.hasChanges)
+        #expect(task.events.map(\.payload) == ["kept"])
+    }
+
     @Test("Whether a task has history counts unsaved events and tasks without a context")
     func hasEventsCountsEveryKind() throws {
         let context = try makeContext()

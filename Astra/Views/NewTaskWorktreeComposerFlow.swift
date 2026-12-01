@@ -239,7 +239,7 @@ enum NewTaskWorktreeComposerFlow {
         modelContext: ModelContext,
         resourceQueue: TaskQueue?,
         cleanupStore: TaskWorktreeCleanupStore = TaskWorktreeCleanupStore(),
-        delete: @MainActor () -> Void = {}
+        delete: @MainActor () throws -> Void = {}
     ) -> Bool {
         TaskWorktreeService.saveDeletionThenDiscard(
             worktrees, workspace: workspace, modelContext: modelContext, resourceQueue: resourceQueue,
@@ -257,7 +257,7 @@ enum NewTaskWorktreeComposerFlow {
         modelContext: ModelContext,
         resourceQueue: TaskQueue?,
         cleanupStore: TaskWorktreeCleanupStore = TaskWorktreeCleanupStore(),
-        delete: @MainActor (AgentTask) -> Void
+        delete: @MainActor (AgentTask) throws -> Void
     ) -> Bool {
         guard let draft else { return true }
         return discardWorktrees(
@@ -268,7 +268,7 @@ enum NewTaskWorktreeComposerFlow {
             cleanupStore: cleanupStore,
             delete: {
                 SwiftDataDeletionPreparation.prepare(draft)
-                delete(draft)
+                try delete(draft)
             }
         )
     }
@@ -299,7 +299,7 @@ enum NewTaskWorktreeComposerFlow {
             cleanupStore: cleanupStore,
             delete: {
                 SwiftDataDeletionPreparation.prepare(draft)
-                TaskEventOwnership.delete(draft, in: modelContext)
+                try TaskEventOwnership.deleteOrThrow(draft, in: modelContext)
             }
         )
     }

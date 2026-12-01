@@ -1505,6 +1505,7 @@ struct ArchitectureFitnessTests {
         // events; `TaskDeletionOwnerFitnessTests` keeps direct deletes out),
         // so that call is what this counts.
         let count = try occurrenceCount(pattern: "TaskEventOwnership.delete(", files: files)
+            + occurrenceCount(pattern: "TaskEventOwnership.deleteOrThrow(", files: files)
 
         // `TaskTurnRequest.taskID` is a scalar reference with no SwiftData
         // relationship/cascade (see TaskTurnRequest.swift), so every place
