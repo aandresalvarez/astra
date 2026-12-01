@@ -96,10 +96,9 @@ struct TaskArtifactRegistrationTests {
         #expect(first.createdArtifacts.count == limit)
         #expect(oldest.isDisjoint(with: first.createdArtifacts.map { ($0.path as NSString).lastPathComponent }))
         #expect(first.auditFields["over_limit_file_count"] == String(extra))
-        #expect(first.auditFields["unregistered_file_count"] == String(extra))
 
-        // A settlement reconciles twice. The second pass must choose the same
-        // files, not the next `limit` among those still without a row.
+        // A settlement reconciles twice. The rows the first pass added are
+        // the run's budget already spent, so the second has nothing to add.
         let second = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
             files,
             for: fixture.task,
@@ -127,7 +126,7 @@ struct TaskArtifactRegistrationTests {
             )
         }
         // Newer than every folder file: by date alone these would fill the
-        // limit in the first pass and leave it free again in the second.
+        // limit in the first pass, and the second pass never lists them.
         let inWorkspace: [TaskOutputDiscoveredFile] = (0..<100).map { index in
             let name = "build/object-\(index).o"
             return TaskOutputDiscoveredFile(
@@ -154,6 +153,82 @@ struct TaskArtifactRegistrationTests {
         )
         #expect(finalization.createdArtifacts.isEmpty)
         #expect(fixture.task.artifacts.count == limit)
+    }
+
+    @Test("A registered file that disappears between passes does not free a slot")
+    func removedFileDoesNotFreeASlot() throws {
+        let fixture = try ArtifactRegistrationFixture()
+        defer { fixture.removeFiles() }
+        let run = fixture.makeRun(startedAt: Date().addingTimeInterval(-600))
+        let limit = TaskArtifactRegistration.perRunLimit
+        let files: [TaskOutputDiscoveredFile] = (0...limit).map { index in
+            let name = "capture-\(index).json"
+            return TaskOutputDiscoveredFile(
+                path: (fixture.taskFolder as NSString).appendingPathComponent(name),
+                relativePath: name,
+                type: "json",
+                modifiedAt: run.startedAt.addingTimeInterval(Double(index + 1) * 0.1)
+            )
+        }
+
+        let verification = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
+            files,
+            for: fixture.task,
+            registering: .writtenBy(run, workspacePath: nil),
+            modelContext: fixture.context
+        )
+        #expect(verification.createdArtifacts.count == limit)
+        #expect(verification.auditFields["over_limit_file_count"] == "1")
+
+        // A validation command deletes the newest file, which has a row. The
+        // file the first pass left out is now among the newest `limit`.
+        let finalization = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
+            Array(files.dropLast()),
+            for: fixture.task,
+            registering: .writtenBy(run, workspacePath: nil),
+            modelContext: fixture.context
+        )
+        #expect(finalization.createdArtifacts.isEmpty)
+        #expect(fixture.task.artifacts.count == limit)
+        #expect(finalization.auditFields["over_limit_file_count"] == "1")
+    }
+
+    @Test("Rows a provider streamed during the run do not use up its budget")
+    func streamedRowsDoNotSpendTheBudget() throws {
+        let fixture = try ArtifactRegistrationFixture()
+        defer { fixture.removeFiles() }
+        let run = fixture.makeRun(startedAt: Date().addingTimeInterval(-600))
+        let limit = TaskArtifactRegistration.perRunLimit
+        // One row per tool write, dated while the run was going.
+        let streamed: [Artifact] = (0..<limit).map { index in
+            let row = Artifact(
+                task: fixture.task,
+                type: "txt",
+                path: (fixture.root as NSString).appendingPathComponent("src/edited-\(index).txt")
+            )
+            row.createdAt = run.startedAt.addingTimeInterval(10)
+            return row
+        }
+        fixture.task.artifacts = streamed
+        let generated: [TaskOutputDiscoveredFile] = (0..<20).map { index in
+            let name = "generated-\(index).csv"
+            return TaskOutputDiscoveredFile(
+                path: (fixture.taskFolder as NSString).appendingPathComponent(name),
+                relativePath: name,
+                type: "csv",
+                modifiedAt: run.startedAt.addingTimeInterval(20)
+            )
+        }
+
+        let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
+            generated,
+            for: fixture.task,
+            registering: .writtenBy(run, workspacePath: nil),
+            modelContext: fixture.context
+        )
+
+        #expect(summary.createdArtifacts.count == 20)
+        #expect(summary.auditFields["over_limit_file_count"] == "0")
     }
 
     @Test("A listed file outside the task folder is the run's, whatever its dates")

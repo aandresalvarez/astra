@@ -29,8 +29,10 @@ metadata. The current reconciliation owner is
    missing `Artifact` rows for the files the run wrote, reports duplicate
    rows, and separates current from stale artifacts. `TaskArtifactRegistration`
    decides which files those are: the run's recorded changes and the files
-   modified during it, at most 250 per run. A file that reached the task
-   folder outside a run stays visible through disk discovery and gets no row.
+   modified during it, at most 250 rows per run however many times the run is
+   reconciled. The rows added after the run ended are the record of what its
+   earlier reconciles spent. A file that reached the task folder outside a
+   run stays visible through disk discovery and gets no row.
 5. `TaskContextStateManager` also reconciles before deriving `current_state`
    artifact and changed-file references.
 6. UI shelves and validation read the reconciled model plus disk discovery

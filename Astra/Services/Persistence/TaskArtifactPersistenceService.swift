@@ -33,7 +33,7 @@ public struct TaskArtifactReconciliationSummary {
     /// Discovered files this reconcile left without a row: files the run is
     /// not on record as writing, and the ones past the ceiling.
     public var unregisteredFileCount: Int
-    /// Files the registration covered that its ceiling left without a row.
+    /// Files the registration covered that its limit left without a row.
     public var overLimitFileCount: Int
 
     public var didChangeArtifactRows: Bool {
@@ -107,8 +107,12 @@ public enum TaskArtifactPersistenceService {
         var highestVersionByPath: [String: Int] = [:]
         let existingArtifacts = prefetchedArtifacts(for: task)
         var artifactsByNormalizedPath: [String: [Artifact]] = [:]
+        // What earlier reconciles of the same run already added.
+        let budgetStart = registration.budgetStart
+        var spentRowCount = 0
 
         for artifact in existingArtifacts {
+            if let budgetStart, artifact.createdAt >= budgetStart { spentRowCount += 1 }
             let path = normalizedPath(artifact.path, task: task)
             if artifact.path != path {
                 artifact.path = path
@@ -130,18 +134,19 @@ public enum TaskArtifactPersistenceService {
         // already references this task traverses its entire existing graph.
         let insertionContext = modelContext ?? task.modelContext
         var created: [Artifact] = []
-        let selection = registration.selection(from: files, task: task)
-        var unregisteredFileCount = 0
-        for file in files {
-            // Normalizing resolves symlinks, one lookup per file. A file that
-            // gets no row is only counted, by the spelling the listing gave
-            // it, which for a walked file is already the normalized one.
-            guard selection.paths.contains(file.path) else {
-                if !seenPaths.contains(file.path) { unregisteredFileCount += 1 }
+        var remainingRowCount = max(0, registration.limit - spentRowCount)
+        var overLimitFileCount = 0
+        // Only the registration's own files are normalized: that resolves
+        // symlinks, one lookup per file, and the listing is the whole folder.
+        for file in registration.candidates(from: files, task: task) {
+            let path = normalizedPath(file.path, task: task)
+            guard !path.isEmpty, !seenPaths.contains(path) else { continue }
+            guard remainingRowCount > 0 else {
+                overLimitFileCount += 1
                 continue
             }
-            let path = normalizedPath(file.path, task: task)
-            guard !path.isEmpty, seenPaths.insert(path).inserted else { continue }
+            remainingRowCount -= 1
+            seenPaths.insert(path)
 
             let artifact = Artifact(
                 task: nil,
@@ -153,6 +158,12 @@ public enum TaskArtifactPersistenceService {
             created.append(artifact)
             highestVersionByPath[path] = artifact.version
             artifactsByNormalizedPath[path, default: []].append(artifact)
+        }
+
+        // Counted by the spelling the listing gave each file, which for a
+        // walked file is already the normalized one.
+        let unregisteredFileCount = files.reduce(into: 0) { count, file in
+            if !seenPaths.contains(file.path) { count += 1 }
         }
 
         // Update the growing to-many relationship once, after the new rows
@@ -187,7 +198,7 @@ public enum TaskArtifactPersistenceService {
             currentArtifacts: current,
             staleArtifacts: stale,
             unregisteredFileCount: unregisteredFileCount,
-            overLimitFileCount: selection.overLimitFileCount
+            overLimitFileCount: overLimitFileCount
         )
         AuditLoggingSeam.required.audit(
             .runtimePersistenceSummary,

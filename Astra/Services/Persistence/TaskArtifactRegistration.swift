@@ -15,44 +15,55 @@ public enum TaskArtifactRegistration {
     /// for a run; neither number is derived from the other.
     public static let perRunLimit = 250
 
-    /// What `run` wrote, up to `perRunLimit`: in the task folder, the changes
-    /// it recorded and the files modified inside its window; outside it,
-    /// every listed file, because discovery lists a file there only when the
-    /// run recorded or changed it.
+    /// What `run` wrote: in the task folder, the changes it recorded and the
+    /// files modified inside its window; outside it, every listed file,
+    /// because discovery lists a file there only when the run recorded or
+    /// changed it. `perRunLimit` rows for the run in all, however many times
+    /// it is reconciled.
     case writtenBy(TaskRun, workspacePath: String?)
-    /// The first `limit` files of a list the caller built itself, with no run
-    /// to attribute them to.
+    /// A list the caller built itself, with no run to attribute it to: at
+    /// most `limit` new rows per call.
     case listed(limit: Int)
 }
 
 extension TaskArtifactRegistration {
-    /// The files one reconcile may register, by the path `files` gives them.
-    struct Selection {
-        let paths: Set<String>
-        /// Files the registration covers that the ceiling left without a row.
-        let overLimitFileCount: Int
-
-        init(candidates: [TaskOutputDiscoveredFile], limit: Int) {
-            let kept = candidates.prefix(max(0, limit))
-            paths = Set(kept.map(\.path))
-            overLimitFileCount = candidates.count - kept.count
+    /// The most rows this registration may hold in all.
+    var limit: Int {
+        switch self {
+        case .writtenBy: return Self.perRunLimit
+        case .listed(let limit): return max(0, limit)
         }
     }
 
-    /// Chosen from the run and the listing alone, never from the rows that
-    /// already exist. A settlement reconciles twice; choosing among the files
-    /// still without a row would let each pass add `perRunLimit` more.
+    /// Rows created from this moment on count against `limit`.
     ///
-    /// Task-folder files come first. The first pass, deliverable
-    /// verification, lists the folder and the workspace files the run
-    /// changed; the second, finalization, lists the folder alone. With the
-    /// folder first, what the second pass chooses is always part of what the
-    /// first one chose.
-    @MainActor
-    func selection(from files: [TaskOutputDiscoveredFile], task: AgentTask) -> Selection {
+    /// A settlement reconciles more than once: deliverable verification, then
+    /// finalization, then any recovery. The folder can change in between
+    /// (validation commands run there), so a choice made again from the
+    /// listing alone can admit a file the previous pass left out. The rows
+    /// are the durable record of what earlier passes spent: a run's end is
+    /// set before its settlement starts, so every row a reconcile adds for it
+    /// is dated after that end, and the rows a provider streamed during the
+    /// run are dated before it and do not use the budget up.
+    ///
+    /// Nil for a run that has not ended and for a caller's own list, whose
+    /// limit then holds for one call.
+    var budgetStart: Date? {
         switch self {
-        case .listed(let limit):
-            return Selection(candidates: files, limit: limit)
+        case .writtenBy(let run, _): return run.completedAt
+        case .listed: return nil
+        }
+    }
+
+    /// The files this registration covers, the ones to keep first when the
+    /// limit cuts the list: task-folder files the run recorded, then the
+    /// newest task-folder files of its window, then the listed files outside
+    /// the task folder.
+    @MainActor
+    func candidates(from files: [TaskOutputDiscoveredFile], task: AgentTask) -> [TaskOutputDiscoveredFile] {
+        switch self {
+        case .listed:
+            return files
         case .writtenBy(let run, let workspacePath):
             let access = TaskWorkspaceAccess(task: task)
             let taskFolder = access.taskFolder
@@ -81,11 +92,11 @@ extension TaskArtifactRegistration {
             }
             timed.sort(by: Self.newestFirst)
             outsideFolder.sort(by: Self.newestFirst)
-            return Selection(candidates: named + timed + outsideFolder, limit: Self.perRunLimit)
+            return named + timed + outsideFolder
         }
     }
 
-    /// An order that depends on the listing alone, so both passes agree.
+    /// Newest first, then by path, so equal dates do not leave the cut to chance.
     private static func newestFirst(_ lhs: TaskOutputDiscoveredFile, _ rhs: TaskOutputDiscoveredFile) -> Bool {
         let lhsDate = lhs.modifiedAt ?? .distantPast
         let rhsDate = rhs.modifiedAt ?? .distantPast
