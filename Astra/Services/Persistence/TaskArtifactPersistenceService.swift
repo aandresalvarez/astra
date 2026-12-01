@@ -108,11 +108,11 @@ public enum TaskArtifactPersistenceService {
         let existingArtifacts = prefetchedArtifacts(for: task)
         var artifactsByNormalizedPath: [String: [Artifact]] = [:]
         // What earlier reconciles of the same run already added.
-        let budgetStart = registration.budgetStart
+        let budgetWindow = registration.budgetWindow(task: task)
         var spentRowCount = 0
 
         for artifact in existingArtifacts {
-            if let budgetStart, artifact.createdAt >= budgetStart { spentRowCount += 1 }
+            if let budgetWindow, budgetWindow.contains(artifact.createdAt) { spentRowCount += 1 }
             let path = normalizedPath(artifact.path, task: task)
             if artifact.path != path {
                 artifact.path = path
@@ -138,15 +138,22 @@ public enum TaskArtifactPersistenceService {
         var overLimitFileCount = 0
         // Only the registration's own files are normalized: that resolves
         // symlinks, one lookup per file, and the listing is the whole folder.
+        // A candidate that has a row, by the spelling the listing gave it.
+        var registeredListedPaths = Set<String>()
         for file in registration.candidates(from: files, task: task) {
             let path = normalizedPath(file.path, task: task)
-            guard !path.isEmpty, !seenPaths.contains(path) else { continue }
+            guard !path.isEmpty else { continue }
+            guard !seenPaths.contains(path) else {
+                registeredListedPaths.insert(file.path)
+                continue
+            }
             guard remainingRowCount > 0 else {
                 overLimitFileCount += 1
                 continue
             }
             remainingRowCount -= 1
             seenPaths.insert(path)
+            registeredListedPaths.insert(file.path)
 
             let artifact = Artifact(
                 task: nil,
@@ -160,10 +167,12 @@ public enum TaskArtifactPersistenceService {
             artifactsByNormalizedPath[path, default: []].append(artifact)
         }
 
-        // Counted by the spelling the listing gave each file, which for a
-        // walked file is already the normalized one.
+        // A candidate was matched to its row by normalized path above. Every
+        // other listed file comes from the folder walk, which spells a path
+        // the way a row does, so it is looked up as listed and the walk's
+        // files are not resolved a second time.
         let unregisteredFileCount = files.reduce(into: 0) { count, file in
-            if !seenPaths.contains(file.path) { count += 1 }
+            if !registeredListedPaths.contains(file.path), !seenPaths.contains(file.path) { count += 1 }
         }
 
         // Update the growing to-many relationship once, after the new rows

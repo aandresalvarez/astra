@@ -231,6 +231,92 @@ struct TaskArtifactRegistrationTests {
         #expect(summary.auditFields["over_limit_file_count"] == "0")
     }
 
+    @Test("Rows a later run added do not use up an earlier run's budget")
+    func laterRunsRowsAreNotAnEarlierRunsSpend() throws {
+        let fixture = try ArtifactRegistrationFixture()
+        defer { fixture.removeFiles() }
+        let earlier = fixture.makeRun(startedAt: Date().addingTimeInterval(-600))
+        let later = fixture.makeRun(startedAt: Date().addingTimeInterval(-300))
+        let limit = TaskArtifactRegistration.perRunLimit
+        // The later run's rows, dated after it started: after the earlier
+        // run's end as well, but not that run's own.
+        let laterRows: [Artifact] = (0..<limit).map { index in
+            let row = Artifact(
+                task: fixture.task,
+                type: "txt",
+                path: (fixture.root as NSString).appendingPathComponent("later/output-\(index).txt")
+            )
+            row.createdAt = later.startedAt.addingTimeInterval(60)
+            return row
+        }
+        fixture.task.artifacts = laterRows
+        let files: [TaskOutputDiscoveredFile] = (0..<5).map { index in
+            let name = "earlier-\(index).csv"
+            return TaskOutputDiscoveredFile(
+                path: (fixture.taskFolder as NSString).appendingPathComponent(name),
+                relativePath: name,
+                type: "csv",
+                modifiedAt: earlier.startedAt.addingTimeInterval(20)
+            )
+        }
+
+        // The earlier run settled again, as a delayed recovery does.
+        let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
+            files,
+            for: fixture.task,
+            registering: .writtenBy(earlier, workspacePath: nil),
+            modelContext: fixture.context
+        )
+
+        #expect(summary.createdArtifacts.count == 5)
+        #expect(summary.auditFields["over_limit_file_count"] == "0")
+    }
+
+    @Test("A file registered under another spelling of its path is not counted as unregistered")
+    func registeredFileUnderAnotherSpellingIsCounted() throws {
+        let fixture = try ArtifactRegistrationFixture()
+        defer { fixture.removeFiles() }
+        let run = fixture.makeRun(startedAt: Date().addingTimeInterval(-60))
+        // A recorded workspace file is listed by the spelling the provider
+        // gave it; its row stores the path with `..` and symlinks resolved.
+        for folder in ["src", "data"] {
+            try FileManager.default.createDirectory(
+                atPath: (fixture.root as NSString).appendingPathComponent(folder),
+                withIntermediateDirectories: true
+            )
+        }
+        try "a,b\n1,2\n".write(
+            toFile: (fixture.root as NSString).appendingPathComponent("data/summary.csv"),
+            atomically: true,
+            encoding: .utf8
+        )
+        let listed = TaskOutputDiscoveredFile(
+            path: (fixture.root as NSString).appendingPathComponent("src/../data/summary.csv"),
+            relativePath: "data/summary.csv",
+            type: "csv",
+            modifiedAt: run.startedAt.addingTimeInterval(20)
+        )
+
+        let first = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
+            [listed],
+            for: fixture.task,
+            registering: .writtenBy(run, workspacePath: nil),
+            modelContext: fixture.context
+        )
+        #expect(first.createdArtifacts.count == 1)
+        #expect(first.createdArtifacts.first?.path != listed.path)
+        #expect(first.auditFields["unregistered_file_count"] == "0")
+
+        let second = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
+            [listed],
+            for: fixture.task,
+            registering: .writtenBy(run, workspacePath: nil),
+            modelContext: fixture.context
+        )
+        #expect(second.createdArtifacts.isEmpty)
+        #expect(second.auditFields["unregistered_file_count"] == "0")
+    }
+
     @Test("A listed file outside the task folder is the run's, whatever its dates")
     func listedWorkspaceFileIsRegistered() throws {
         let fixture = try ArtifactRegistrationFixture()

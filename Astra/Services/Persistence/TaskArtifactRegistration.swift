@@ -35,7 +35,7 @@ extension TaskArtifactRegistration {
         }
     }
 
-    /// Rows created from this moment on count against `limit`.
+    /// The stretch of time whose rows count against `limit`.
     ///
     /// A settlement reconciles more than once: deliverable verification, then
     /// finalization, then any recovery. The folder can change in between
@@ -46,12 +46,24 @@ extension TaskArtifactRegistration {
     /// is dated after that end, and the rows a provider streamed during the
     /// run are dated before it and do not use the budget up.
     ///
+    /// The stretch closes where the task's next run starts. Rows dated after
+    /// that belong to the later run, so a run settled again after later work
+    /// still finds only its own rows spent.
+    ///
     /// Nil for a run that has not ended and for a caller's own list, whose
     /// limit then holds for one call.
-    var budgetStart: Date? {
+    @MainActor
+    func budgetWindow(task: AgentTask) -> Range<Date>? {
         switch self {
-        case .writtenBy(let run, _): return run.completedAt
-        case .listed: return nil
+        case .listed:
+            return nil
+        case .writtenBy(let run, _):
+            guard let end = run.completedAt else { return nil }
+            var nextStart = Date.distantFuture
+            for other in task.runs where other.startedAt >= end && other.startedAt < nextStart {
+                nextStart = other.startedAt
+            }
+            return end..<nextStart
         }
     }
 
