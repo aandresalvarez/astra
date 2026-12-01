@@ -65,9 +65,18 @@ enum TaskDeliverableVerificationService {
             run: run,
             workspacePath: searchedWorkspacePath
         )
+        // Verification reads the whole listing below. The rows are a record
+        // of what this run wrote, so only those files are registered.
+        let registration: TaskArtifactRegistration
+        if let run {
+            registration = .writtenBy(run, workspacePath: searchedWorkspacePath)
+        } else {
+            registration = .listed(limit: TaskArtifactRegistration.perRunLimit)
+        }
         let artifactReconciliation = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
             discoveredFiles,
             for: task,
+            registering: registration,
             modelContext: modelContext
         )
         // An exempt follow-up answers for what it touched, not for an older

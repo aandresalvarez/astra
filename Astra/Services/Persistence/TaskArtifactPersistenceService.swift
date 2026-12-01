@@ -4,7 +4,7 @@ import ASTRAModels
 import ASTRACore
 
 public struct TaskArtifactReconciliationSummary {
-    public init(discoveredFiles: [TaskOutputDiscoveredFile], createdArtifacts: [Artifact], normalizedArtifacts: [Artifact], normalizedArtifactKinds: [Artifact], duplicateArtifacts: [Artifact], currentArtifacts: [Artifact], staleArtifacts: [Artifact]) {
+    public init(discoveredFiles: [TaskOutputDiscoveredFile], createdArtifacts: [Artifact], normalizedArtifacts: [Artifact], normalizedArtifactKinds: [Artifact], duplicateArtifacts: [Artifact], currentArtifacts: [Artifact], staleArtifacts: [Artifact], unregisteredFileCount: Int = 0, overLimitFileCount: Int = 0) {
         self.discoveredFiles = discoveredFiles
         self.createdArtifacts = createdArtifacts
         self.normalizedArtifacts = normalizedArtifacts
@@ -12,6 +12,8 @@ public struct TaskArtifactReconciliationSummary {
         self.duplicateArtifacts = duplicateArtifacts
         self.currentArtifacts = currentArtifacts
         self.staleArtifacts = staleArtifacts
+        self.unregisteredFileCount = unregisteredFileCount
+        self.overLimitFileCount = overLimitFileCount
     }
 
     public enum Status: String {
@@ -28,6 +30,11 @@ public struct TaskArtifactReconciliationSummary {
     public var duplicateArtifacts: [Artifact]
     public var currentArtifacts: [Artifact]
     public var staleArtifacts: [Artifact]
+    /// Discovered files this reconcile left without a row: files the run is
+    /// not on record as writing, and the ones past the ceiling.
+    public var unregisteredFileCount: Int
+    /// Files the registration covered that its limit left without a row.
+    public var overLimitFileCount: Int
 
     public var didChangeArtifactRows: Bool {
         !createdArtifacts.isEmpty || !normalizedArtifacts.isEmpty || !normalizedArtifactKinds.isEmpty
@@ -55,7 +62,9 @@ public struct TaskArtifactReconciliationSummary {
             "normalized_artifact_kind_count": String(normalizedArtifactKinds.count),
             "duplicate_artifact_count": String(duplicateArtifacts.count),
             "current_artifact_count": String(currentArtifacts.count),
-            "stale_artifact_count": String(staleArtifacts.count)
+            "stale_artifact_count": String(staleArtifacts.count),
+            "unregistered_file_count": String(unregisteredFileCount),
+            "over_limit_file_count": String(overLimitFileCount)
         ]
     }
 }
@@ -65,21 +74,27 @@ public enum TaskArtifactPersistenceService {
     @discardableResult
     public static func reconcileTaskOutputArtifacts(
         for task: AgentTask,
+        registering registration: TaskArtifactRegistration,
         modelContext: ModelContext? = nil,
         fileManager: FileManager = .default
     ) -> TaskArtifactReconciliationSummary {
         reconcileTaskOutputArtifacts(
             TaskOutputDiscovery.files(for: task, fileManager: fileManager),
             for: task,
+            registering: registration,
             modelContext: modelContext,
             fileManager: fileManager
         )
     }
 
+    /// Brings the task's rows in line with `files`. `files` is the whole
+    /// listing and is reported whole; only what `registration` selects from it
+    /// gets a new row.
     @discardableResult
     public static func reconcileTaskOutputArtifacts(
         _ files: [TaskOutputDiscoveredFile],
         for task: AgentTask,
+        registering registration: TaskArtifactRegistration,
         modelContext: ModelContext? = nil,
         fileManager: FileManager = .default
     ) -> TaskArtifactReconciliationSummary {
@@ -92,9 +107,22 @@ public enum TaskArtifactPersistenceService {
         var highestVersionByPath: [String: Int] = [:]
         let existingArtifacts = prefetchedArtifacts(for: task)
         var artifactsByNormalizedPath: [String: [Artifact]] = [:]
+        // What earlier reconciles of the same run already added: the rows
+        // dated inside its budget window, and below, the rows dated after it
+        // that are for the run's own files.
+        let budgetWindow = registration.budgetWindow(task: task)
+        var spentRowCount = 0
+        var pathsWithLaterRows = Set<String>()
 
         for artifact in existingArtifacts {
             let path = normalizedPath(artifact.path, task: task)
+            if let budgetWindow {
+                if budgetWindow.contains(artifact.createdAt) {
+                    spentRowCount += 1
+                } else if artifact.createdAt >= budgetWindow.upperBound, !path.isEmpty {
+                    pathsWithLaterRows.insert(path)
+                }
+            }
             if artifact.path != path {
                 artifact.path = path
                 normalizedArtifacts.append(artifact)
@@ -115,9 +143,38 @@ public enum TaskArtifactPersistenceService {
         // already references this task traverses its entire existing graph.
         let insertionContext = modelContext ?? task.modelContext
         var created: [Artifact] = []
-        for file in files {
+        // Only the registration's own files are normalized: that resolves
+        // symlinks, one lookup per file, and the listing is the whole folder.
+        // A candidate that has a row is remembered by the spelling the
+        // listing gave it.
+        var registeredListedPaths = Set<String>()
+        var rowless: [(file: TaskOutputDiscoveredFile, path: String)] = []
+        var rowlessPaths = Set<String>()
+        for file in registration.candidates(from: files, task: task) {
             let path = normalizedPath(file.path, task: task)
-            guard !path.isEmpty, seenPaths.insert(path).inserted else { continue }
+            guard !path.isEmpty else { continue }
+            guard !seenPaths.contains(path) else {
+                registeredListedPaths.insert(file.path)
+                // Dated after the window, for one of the run's files: a row
+                // the run's own delayed settlement added once a later run
+                // had started, or that later run's row for the same file.
+                // Either way the file is registered and its slot is taken.
+                if pathsWithLaterRows.remove(path) != nil { spentRowCount += 1 }
+                continue
+            }
+            if rowlessPaths.insert(path).inserted { rowless.append((file, path)) }
+        }
+
+        var remainingRowCount = max(0, registration.limit - spentRowCount)
+        var overLimitFileCount = 0
+        for (file, path) in rowless {
+            guard remainingRowCount > 0 else {
+                overLimitFileCount += 1
+                continue
+            }
+            remainingRowCount -= 1
+            seenPaths.insert(path)
+            registeredListedPaths.insert(file.path)
 
             let artifact = Artifact(
                 task: nil,
@@ -129,6 +186,14 @@ public enum TaskArtifactPersistenceService {
             created.append(artifact)
             highestVersionByPath[path] = artifact.version
             artifactsByNormalizedPath[path, default: []].append(artifact)
+        }
+
+        // A candidate was matched to its row by normalized path above. Every
+        // other listed file comes from the folder walk, which spells a path
+        // the way a row does, so it is looked up as listed and the walk's
+        // files are not resolved a second time.
+        let unregisteredFileCount = files.reduce(into: 0) { count, file in
+            if !registeredListedPaths.contains(file.path), !seenPaths.contains(file.path) { count += 1 }
         }
 
         // Update the growing to-many relationship once, after the new rows
@@ -161,38 +226,22 @@ public enum TaskArtifactPersistenceService {
             normalizedArtifactKinds: normalizedArtifactKinds,
             duplicateArtifacts: duplicateArtifacts(groupedByNormalizedPath: artifactsByNormalizedPath),
             currentArtifacts: current,
-            staleArtifacts: stale
+            staleArtifacts: stale,
+            unregisteredFileCount: unregisteredFileCount,
+            overLimitFileCount: overLimitFileCount
         )
         AuditLoggingSeam.required.audit(
             .runtimePersistenceSummary,
             category: "Worker",
             taskID: task.id,
             fields: summary.auditFields,
-            level: summary.status == .unchanged ? .debug : .info
+            level: summary.status == .unchanged && summary.overLimitFileCount == 0 ? .debug : .info
         )
         // Once per reconcile, not per row: the view recomputes on this.
         if summary.didChangeArtifactRows {
             TaskArtifactChangeNotifier.post(taskID: task.id)
         }
         return summary
-    }
-
-    @discardableResult
-    public static func persistDiscoveredTaskOutputArtifacts(
-        for task: AgentTask,
-        modelContext: ModelContext? = nil,
-        fileManager: FileManager = .default
-    ) -> [Artifact] {
-        reconcileTaskOutputArtifacts(for: task, modelContext: modelContext, fileManager: fileManager).createdArtifacts
-    }
-
-    @discardableResult
-    public static func persistDiscoveredTaskOutputArtifacts(
-        _ files: [TaskOutputDiscoveredFile],
-        for task: AgentTask,
-        modelContext: ModelContext? = nil
-    ) -> [Artifact] {
-        reconcileTaskOutputArtifacts(files, for: task, modelContext: modelContext).createdArtifacts
     }
 
     @discardableResult

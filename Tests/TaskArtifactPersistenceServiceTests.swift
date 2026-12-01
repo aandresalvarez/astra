@@ -31,7 +31,7 @@ struct TaskArtifactPersistenceServiceTests {
             encoding: .utf8
         )
 
-        let first = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(for: task, modelContext: context)
+        let first = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(for: task, registering: .listed(limit: 1_000), modelContext: context)
         #expect(first.status == .artifactsChanged)
         #expect(first.auditFields["result"] == "artifactsChanged")
         #expect(first.auditFields["created_artifact_count"] == "1")
@@ -43,7 +43,7 @@ struct TaskArtifactPersistenceServiceTests {
         #expect(first.duplicateArtifacts.isEmpty)
         #expect(task.artifacts.filter { $0.path == indexPath }.count == 1)
 
-        let second = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(for: task, modelContext: context)
+        let second = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(for: task, registering: .listed(limit: 1_000), modelContext: context)
         #expect(second.status == .unchanged)
         #expect(second.auditFields["result"] == "unchanged")
         #expect(second.createdArtifacts.isEmpty)
@@ -75,7 +75,7 @@ struct TaskArtifactPersistenceServiceTests {
         context.insert(blank)
         task.artifacts.append(contentsOf: [html, unknown, blank])
 
-        let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts([], for: task, modelContext: context)
+        let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts([], for: task, registering: .listed(limit: 1_000), modelContext: context)
 
         #expect(summary.normalizedArtifactKinds.map(\.id).contains(html.id))
         #expect(summary.normalizedArtifactKinds.map(\.id).contains(unknown.id))
@@ -105,7 +105,7 @@ struct TaskArtifactPersistenceServiceTests {
         context.insert(stale)
         task.artifacts.append(contentsOf: [first, duplicate, stale])
 
-        let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts([], for: task, modelContext: context)
+        let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts([], for: task, registering: .listed(limit: 1_000), modelContext: context)
         #expect(summary.status == .duplicateArtifacts)
         #expect(summary.auditFields["duplicate_artifact_count"] == "1")
         #expect(summary.auditFields["stale_artifact_count"] == "1")
@@ -259,11 +259,11 @@ struct TaskArtifactPersistenceServiceTests {
         for name in ["notes.md", "summary.md"] {
             try "# \(name)".write(toFile: (folder as NSString).appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
-        TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(for: task, modelContext: context)
+        TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(for: task, registering: .listed(limit: 1_000), modelContext: context)
         #expect(task.artifacts.count == 2)
         #expect(announced == 1)
 
-        TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(for: task, modelContext: context)
+        TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(for: task, registering: .listed(limit: 1_000), modelContext: context)
         #expect(announced == 1)
 
         // The live path: a file change recorded while the run is going.
@@ -296,14 +296,14 @@ struct TaskArtifactPersistenceServiceTests {
         let folder = try TaskWorkspaceAccess(task: task).ensureTaskFolder()
         let path = (folder as NSString).appendingPathComponent("notes.md")
         try "# Notes".write(toFile: path, atomically: true, encoding: .utf8)
-        TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(for: task, modelContext: context)
+        TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(for: task, registering: .listed(limit: 1_000), modelContext: context)
 
         let withFile = TaskGeneratedFilesTrigger(task: task, latestRun: nil, artifactsRevision: 1)
         #expect(task.artifacts.contains { $0.path == path })
         try FileManager.default.removeItem(atPath: path)
         // Reconciliation keeps the row for a file that vanished, so nothing is
         // announced and the revision the observer holds stays where it was.
-        TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(for: task, modelContext: context)
+        TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(for: task, registering: .listed(limit: 1_000), modelContext: context)
         #expect(TaskGeneratedFilesTrigger(task: task, latestRun: nil, artifactsRevision: 1) == withFile)
         // A row arriving is the change the trigger still has to catch, and it
         // arrives as a revision.
