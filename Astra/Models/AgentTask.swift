@@ -269,6 +269,11 @@ public final class AgentTask {
         }
         set {
             guard let context = modelContext else {
+                // As the stored list did: a row taken out loses its owner.
+                let kept = Set(newValue.map(ObjectIdentifier.init))
+                for event in detachedEvents where !kept.contains(ObjectIdentifier(event)) && event.task === self {
+                    event.task = nil
+                }
                 for event in newValue where event.task !== self { event.task = self }
                 detachedEvents = newValue
                 return

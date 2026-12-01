@@ -903,7 +903,16 @@ enum TaskPolicyStore {
         }
 
         let baseResolution: Resolution
-        if let selected = latestSelectedLevel(for: task) {
+        let selection: AgentPolicyLevel?
+        do {
+            selection = try checkedLatestSelectedLevel(for: task)
+        } catch {
+            // The task's own choice could not be read. Falling back to a
+            // workspace or global default could grant more than the user
+            // chose for this task, so launch at Review, which asks.
+            return Resolution(level: .review, scope: .taskOverride, policy: policy(for: .review, workspace: task.workspace))
+        }
+        if let selected = selection {
             baseResolution = Resolution(
                 level: selected,
                 scope: .taskOverride,
@@ -963,7 +972,18 @@ enum TaskPolicyStore {
 
     @MainActor
     static func latestSelectedLevel(for task: AgentTask) -> AgentPolicyLevel? {
-        TaskHistoryRead.records(for: task, ofTypes: [selectedPolicyEventType])
+        level(from: TaskHistoryRead.records(for: task, ofTypes: [selectedPolicyEventType]))
+    }
+
+    /// `latestSelectedLevel`, throwing when the task's history cannot be read,
+    /// for the launch's own policy, which must not widen on a failed read.
+    @MainActor
+    static func checkedLatestSelectedLevel(for task: AgentTask) throws -> AgentPolicyLevel? {
+        level(from: try TaskHistoryRead.checkedRecords(for: task, ofTypes: [selectedPolicyEventType]))
+    }
+
+    private static func level(from records: [TaskEventRecord]) -> AgentPolicyLevel? {
+        records
             .last
             .flatMap { event in
                 if let data = event.payload.data(using: .utf8),

@@ -396,6 +396,20 @@ struct TaskEventOwnershipTests {
         #expect(task.events.isEmpty)
     }
 
+    @Test("Taking an event out of a task with no context clears its owner")
+    func removingFromAnUnmanagedTaskClearsTheOwner() {
+        let task = AgentTask(title: "Launch copy", goal: "Goal")
+        let kept = TaskEvent(task: task, type: "user.message", payload: "kept")
+        let removed = TaskEvent(task: task, type: "user.message", payload: "removed")
+        task.events = [kept, removed]
+
+        task.events.removeAll { $0 === removed }
+
+        #expect(removed.task == nil)
+        #expect(kept.task === task)
+        #expect(task.events.map(\.payload) == ["kept"])
+    }
+
     @Test("Events attached before the task is stored are read as soon as it is inserted")
     func detachedEventsAreReadOnceInserted() throws {
         let context = try makeContext()
