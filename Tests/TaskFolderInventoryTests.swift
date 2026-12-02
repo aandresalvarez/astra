@@ -400,6 +400,30 @@ struct TaskFolderInventoryTests {
         }
     }
 
+    @Test("A change to the folder's own permissions is walked again")
+    func rootPermissionChangeDropsTheList() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+        #expect(!read().isEmpty)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        let unreadable = read()
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        #expect(unreadable.isEmpty, "a folder that cannot be read lists nothing, as a fresh walk does")
+        #expect(read() == Self.liveWalk(folder))
+    }
+
     @Test("A cancelled walk while building keeps nothing")
     func cancelledBuildKeepsNothing() throws {
         let folder = try Self.makeFolder()

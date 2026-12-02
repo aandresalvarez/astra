@@ -476,8 +476,13 @@ private final class WatchedFolder: @unchecked Sendable {
             dropListing()
             return
         }
-        // The root's own metadata: the walk never lists the root.
-        if relative.isEmpty { return }
+        // The root itself is never listed, but a change to its owner or
+        // permissions decides whether it can be walked at all.
+        if relative.isEmpty {
+            let access = UInt32(kFSEventStreamEventFlagItemChangeOwner | kFSEventStreamEventFlagItemInodeMetaMod)
+            if flags & access != 0 { dropListing() }
+            return
+        }
         // The walk never enters a dependency subtree, so nothing in it is
         // ever listed. Every other hidden path is entered and only filtered:
         // a link or folder there can still bring listed files with it.
