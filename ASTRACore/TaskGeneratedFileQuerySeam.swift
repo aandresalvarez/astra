@@ -26,6 +26,9 @@ public protocol TaskGeneratedFileQuerying: Sendable {
     /// `files(in:fileManager:isCancelled:)` with what the walk already knows
     /// about each file, so a caller need not ask the filesystem again.
     static func entries(in folder: String, fileManager: FileManager, isCancelled: () -> Bool) -> [TaskGeneratedFileEntry]?
+    /// `entries(in:fileManager:isCancelled:)` plus the links the walk met,
+    /// which may stand for a file that is not listed yet.
+    static func walk(in folder: String, fileManager: FileManager, isCancelled: () -> Bool) -> TaskGeneratedFileWalk?
 }
 
 extension TaskGeneratedFileQuerying {
@@ -37,6 +40,28 @@ extension TaskGeneratedFileQuerying {
         in folder: String, fileManager: FileManager, isCancelled: () -> Bool
     ) -> [TaskGeneratedFileEntry]? {
         files(in: folder, fileManager: fileManager, isCancelled: isCancelled)?.map(TaskGeneratedFileEntry.init(unverifiedPath:))
+    }
+
+    /// A walk that does not name the links it met has unknown links.
+    public static func walk(
+        in folder: String, fileManager: FileManager, isCancelled: () -> Bool
+    ) -> TaskGeneratedFileWalk? {
+        entries(in: folder, fileManager: fileManager, isCancelled: isCancelled)
+            .map { TaskGeneratedFileWalk(entries: $0, links: nil) }
+    }
+}
+
+/// One task-folder walk: its entries, and the path of every symlink (or
+/// entry it could not read as a plain one) it met, nil when unknown. A link
+/// changes what the walk lists when its target changes, even when it listed
+/// nothing for it, such as a link whose target does not exist yet.
+public struct TaskGeneratedFileWalk: Equatable, Sendable {
+    public let entries: [TaskGeneratedFileEntry]
+    public let links: [String]?
+
+    public init(entries: [TaskGeneratedFileEntry], links: [String]?) {
+        self.entries = entries
+        self.links = links
     }
 }
 

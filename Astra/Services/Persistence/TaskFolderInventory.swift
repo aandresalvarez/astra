@@ -45,7 +45,7 @@ public final class TaskFolderInventory: @unchecked Sendable {
     public let minimumWatchedFileCount: Int
     public let maximumWatchedFolders: Int
     private let barrierTimeout: TimeInterval
-    private let walk: @Sendable (String, FileManager, () -> Bool) -> [TaskGeneratedFileEntry]?
+    private let walk: @Sendable (String, FileManager, () -> Bool) -> TaskGeneratedFileWalk?
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let barrier: Barrier?
 
@@ -61,19 +61,21 @@ public final class TaskFolderInventory: @unchecked Sendable {
     }
 
     private static let knownSmallLimit = 512
+    /// Every event re-resolves each link of a kept list.
+    static let maximumKeptLinks = 64
 
     public init(
         minimumWatchedFileCount: Int = 1_000,
         maximumWatchedFolders: Int = 8,
         barrierTimeout: TimeInterval = 2,
         barrierDirectory: URL? = nil,
-        walk: (@Sendable (String, FileManager, () -> Bool) -> [TaskGeneratedFileEntry]?)? = nil
+        walk: (@Sendable (String, FileManager, () -> Bool) -> TaskGeneratedFileWalk?)? = nil
     ) {
         self.minimumWatchedFileCount = minimumWatchedFileCount
         self.maximumWatchedFolders = maximumWatchedFolders
         self.barrierTimeout = barrierTimeout
         self.walk = walk ?? { folder, fileManager, isCancelled in
-            TaskGeneratedFileQuerySeam.required.entries(in: folder, fileManager: fileManager, isCancelled: isCancelled)
+            TaskGeneratedFileQuerySeam.required.walk(in: folder, fileManager: fileManager, isCancelled: isCancelled)
         }
         barrier = Barrier(directory: barrierDirectory ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("astra-folder-inventory", isDirectory: true))
@@ -141,7 +143,7 @@ public final class TaskFolderInventory: @unchecked Sendable {
         // stream watches, so only the default one is ever served from memory.
         guard fileManager === FileManager.default, !folder.isEmpty, let barrier,
               !state.withLock({ $0.bypass }) else {
-            return liveWalk(folder, fileManager, isCancelled).map { Read(entries: $0) }
+            return liveWalk(folder, fileManager, isCancelled).map { Read(entries: $0.entries) }
         }
         let root = Self.walkRoot(folder)
         if let retired = touch(root), retired.isRetired {
@@ -151,7 +153,7 @@ public final class TaskFolderInventory: @unchecked Sendable {
         }
         if let watched = touch(root) {
             guard barrier.pass(timeout: barrierTimeout) else {
-                return liveWalk(folder, fileManager, isCancelled).map { Read(entries: $0) }
+                return liveWalk(folder, fileManager, isCancelled).map { Read(entries: $0.entries) }
             }
             // The barrier can take milliseconds; a reader cancelled by then
             // gets nil, as a walk it cancelled would give it.
@@ -168,15 +170,23 @@ public final class TaskFolderInventory: @unchecked Sendable {
                 watched.abandonBuild(token)
                 return nil
             }
-            guard barrier.pass(timeout: barrierTimeout) else {
+            // A link can bring a file into the walk without an event under
+            // its own name (its target appears), so the kept list carries
+            // what each link resolved to and is dropped when that moves. A
+            // walk that cannot name its links, or names too many, is not kept.
+            guard let links = walked.links, links.count <= Self.maximumKeptLinks,
+                  barrier.pass(timeout: barrierTimeout) else {
                 watched.abandonBuild(token)
-                return Read(entries: walked)
+                return Read(entries: walked.entries)
             }
-            guard let kept = watched.finishBuild(token, walked: walked) else { return Read(entries: walked) }
+            guard let kept = watched.finishBuild(token, walked: walked.entries, links: links) else {
+                return Read(entries: walked.entries)
+            }
             return Read(entries: kept.entries, source: watched, version: kept.version)
         }
 
-        guard let walked = liveWalk(folder, fileManager, isCancelled) else { return nil }
+        guard let walk = liveWalk(folder, fileManager, isCancelled) else { return nil }
+        let walked = walk.entries
         if walked.count >= minimumWatchedFileCount {
             // The stream starts after this walk, so this walk is not kept;
             // the next read walks once with the stream running.
@@ -190,21 +200,29 @@ public final class TaskFolderInventory: @unchecked Sendable {
 
     /// Brings `folder`'s list up to date off the calling actor, so that a
     /// synchronous read on the main actor right after is served from memory.
-    public func prepare(_ folder: String) async {
-        guard !folder.isEmpty else { return }
+    public func prepare(_ folder: String, isCancelled: @escaping @Sendable () -> Bool = { false }) async {
+        guard !folder.isEmpty, !Task.isCancelled, !isCancelled() else { return }
         // A folder last seen below the threshold is not kept, so walking it
         // here would only repeat the walk its reader does anyway. That reader
         // still notices when it grows past the threshold.
         let root = Self.walkRoot(folder)
         if state.withLock({ $0.folders[root] == nil && $0.knownSmall.contains(root) }) { return }
-        await Task.detached(priority: .utility) { [self] in
-            _ = entries(in: folder, fileManager: .default, isCancelled: { false })
-            // A first walk of a large folder only starts the stream; the
-            // second walk is the one that is kept.
-            if let watched = state.withLock({ $0.folders[Self.walkRoot(folder)] }), !watched.hasEntries {
-                _ = entries(in: folder, fileManager: .default, isCancelled: { false })
-            }
-        }.value
+        // The walks run detached, so the caller's cancellation is carried in
+        // by hand and polled per entry, like any other walk.
+        let taskCancelled = OSAllocatedUnfairLock(initialState: false)
+        let stop: @Sendable () -> Bool = { taskCancelled.withLock { $0 } || isCancelled() }
+        await withTaskCancellationHandler {
+            await Task.detached(priority: .utility) { [self] in
+                guard entries(in: folder, fileManager: .default, isCancelled: stop) != nil else { return }
+                // A first walk of a large folder only starts the stream; the
+                // second walk is the one that is kept.
+                if let watched = state.withLock({ $0.folders[root] }), !watched.hasEntries {
+                    _ = entries(in: folder, fileManager: .default, isCancelled: stop)
+                }
+            }.value
+        } onCancel: {
+            taskCancelled.withLock { $0 = true }
+        }
     }
 
     /// Stops watching `folder` and forgets its list.
@@ -219,7 +237,7 @@ public final class TaskFolderInventory: @unchecked Sendable {
         _ folder: String,
         _ fileManager: FileManager,
         _ isCancelled: () -> Bool
-    ) -> [TaskGeneratedFileEntry]? {
+    ) -> TaskGeneratedFileWalk? {
         state.withLock { $0.liveWalks += 1 }
         return walk(folder, fileManager, isCancelled)
     }
@@ -305,6 +323,8 @@ private final class WatchedFolder: @unchecked Sendable {
     /// for one version only.
     private var version: UInt64 = 0
     private var derived: [String: Any] = [:]
+    /// What each link the kept list's walk met resolved to then.
+    private var links: [String: LinkTarget] = [:]
     private var derivedVersion: UInt64 = 0
 
     init?(walkRoot: String) {
@@ -421,7 +441,8 @@ private final class WatchedFolder: @unchecked Sendable {
     /// walked re-read, and returns it. Nil when it cannot be kept.
     func finishBuild(
         _ token: UInt64,
-        walked: [TaskGeneratedFileEntry]
+        walked: [TaskGeneratedFileEntry],
+        links: [String]
     ) -> (entries: [TaskGeneratedFileEntry], version: UInt64)? {
         flush()
         return queue.sync {
@@ -431,6 +452,10 @@ private final class WatchedFolder: @unchecked Sendable {
             // A symlink comes back unverified and must be checked by its
             // reader every time; the stream cannot see its target change.
             guard stream != nil, !retired, !buildInvalidated, walked.allSatisfy(\.isVerified) else { return nil }
+            // A link's target may have changed after the walk passed the
+            // link, and what the walk saw of it then is not known.
+            guard links.isEmpty || pendingPaths.isEmpty else { return nil }
+            self.links = Dictionary(links.map { ($0, Self.linkTarget($0)) }, uniquingKeysWith: { first, _ in first })
             listing = SortedEntries(walked)
             version += 1
             for relative in pendingPaths.sorted() {
@@ -453,8 +478,13 @@ private final class WatchedFolder: @unchecked Sendable {
     func dropListing() {
         if listing != nil { version += 1 }
         listing = nil
+        links = [:]
         if building { buildInvalidated = true }
     }
+
+    private static let membershipFlags = UInt32(
+        kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed
+    )
 
     private static let invalidatingFlags = UInt32(
         kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped |
@@ -472,6 +502,12 @@ private final class WatchedFolder: @unchecked Sendable {
             return
         }
         guard listing != nil || building else { return }
+        // A link's target can appear, go or change kind with no event under
+        // the link's own name.
+        if listing != nil, links.contains(where: { Self.linkTarget($0.key) != $0.value }) {
+            dropListing()
+            return
+        }
         guard let relative = relativePath(path) else {
             dropListing()
             return
@@ -500,6 +536,13 @@ private final class WatchedFolder: @unchecked Sendable {
         }
         // A plain file the walk filters out is never listed.
         guard TaskOutputArtifactPathPolicy.displayableUserArtifactRelativePath(relative, context: .taskFolder) != nil else {
+            return
+        }
+        // Under a root whose path is an alias (`/var` for `/private/var`)
+        // the walk does not report a dangling link, so a file appearing or
+        // going there may be one's target: walk again.
+        if walkRoot != realRoot, flags & Self.membershipFlags != 0 {
+            dropListing()
             return
         }
         if building { pendingPaths.insert(relative) }
@@ -562,6 +605,19 @@ private final class WatchedFolder: @unchecked Sendable {
     }
 
     enum RealPathOutcome { case resolved(String), missing, unknown }
+
+    enum LinkTarget: Equatable { case file(String), directory(String), missing, unknown }
+
+    static func linkTarget(_ link: String) -> LinkTarget {
+        switch realPathOutcome(link) {
+        case .missing: return .missing
+        case .unknown: return .unknown
+        case .resolved(let target):
+            var info = stat()
+            guard stat(target, &info) == 0 else { return .unknown }
+            return info.st_mode & S_IFMT == S_IFDIR ? .directory(target) : .file(target)
+        }
+    }
 
     static func realPathOutcome(_ path: String) -> RealPathOutcome {
         guard let resolved = realpath(path, nil) else {

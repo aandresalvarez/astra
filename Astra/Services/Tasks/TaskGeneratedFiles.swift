@@ -98,7 +98,15 @@ enum TaskGeneratedFiles: Sendable {
     static func entries(
         in folder: String, fileManager: FileManager, isCancelled: () -> Bool
     ) -> [TaskGeneratedFileEntry]? {
-        guard !folder.isEmpty else { return [] }
+        walk(in: folder, fileManager: fileManager, isCancelled: isCancelled)?.entries
+    }
+
+    /// `entries` and the path of every entry that took the one-at-a-time
+    /// path below (a symlink, or values that could not be read).
+    static func walk(
+        in folder: String, fileManager: FileManager, isCancelled: () -> Bool
+    ) -> TaskGeneratedFileWalk? {
+        guard !folder.isEmpty else { return TaskGeneratedFileWalk(entries: [], links: []) }
         let rootURL = URL(fileURLWithPath: folder)
             .resolvingSymlinksInPath()
             .standardizedFileURL
@@ -114,10 +122,11 @@ enum TaskGeneratedFiles: Sendable {
                 includingPropertiesForKeys: walkKeys,
                 intent: accessIntent
               ) else {
-            return []
+            return TaskGeneratedFileWalk(entries: [], links: [])
         }
 
         var entries: [TaskGeneratedFileEntry] = []
+        var links: [String] = []
         // The broker's enumerator has already left out, with their subtrees,
         // the entries `shouldSkip` refuses for this intent.
         while let url = enumerator.nextObject() as? URL {
@@ -140,6 +149,7 @@ enum TaskGeneratedFiles: Sendable {
                 entries.append(TaskGeneratedFileEntry(verifiedPath: itemPath, modifiedAt: values.contentModificationDate))
                 continue
             }
+            links.append(url.path)
             let itemURL = url
                 .resolvingSymlinksInPath()
                 .standardizedFileURL
@@ -154,7 +164,7 @@ enum TaskGeneratedFiles: Sendable {
                 entries.append(TaskGeneratedFileEntry(unverifiedPath: itemURL.path))
             }
         }
-        return entries.sorted { $0.path < $1.path }
+        return TaskGeneratedFileWalk(entries: entries.sorted { $0.path < $1.path }, links: links)
     }
 
     static func shouldDisplayTaskFolderFile(relativePath: String) -> Bool {

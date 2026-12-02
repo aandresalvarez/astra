@@ -62,7 +62,8 @@ enum TaskDeliverableVerificationService {
         let searchedWorkspacePath = workspacePath ?? taskAccess.effectiveWorkspacePath
         // The listing below runs on this actor; bring the folder's inventory
         // up to date off it first, so the listing is read from memory.
-        await TaskFolderInventory.shared.prepare(taskAccess.taskFolder)
+        let settlement = RuntimeSettlementExecutionScope.current
+        await TaskFolderInventory.shared.prepare(taskAccess.taskFolder) { settlement?.isCancelled == true }
         // The task may have been deleted or cancelled while the folder was
         // read; then nothing below may touch it or its context.
         guard !task.isDeleted, task.modelContext != nil, !RuntimeSettlementCancellation.isCancelled(task) else {

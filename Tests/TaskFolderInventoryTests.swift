@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 import ASTRACore
 @testable import ASTRA
@@ -9,7 +10,18 @@ import ASTRACore
 /// that moment, through every kind of change an agent or ASTRA makes.
 @Suite("Task folder inventory", .serialized)
 struct TaskFolderInventoryTests {
+    /// A folder named by its real path, as task folders are. A temporary
+    /// folder's path is an alias (`/var` for `/private/var`), under which the
+    /// inventory walks again whenever a file appears or goes.
     private static func makeFolder() throws -> URL {
+        let folder = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Caches/astra-inventory-tests", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    private static func makeAliasedFolder() throws -> URL {
         let folder = URL(fileURLWithPath: NSTemporaryDirectory())
             .resolvingSymlinksInPath()
             .standardizedFileURL
@@ -365,9 +377,7 @@ struct TaskFolderInventoryTests {
 
         // A symlink under a hidden folder that the walk resolves to a listed file.
         try FileManager.default.createSymbolicLink(
-            at: folder.appendingPathComponent("outputs/link.md"),
-            withDestinationURL: URL(fileURLWithPath: "../report.md")
-        )
+            atPath: folder.appendingPathComponent("outputs/link.md").path, withDestinationPath: "../report.md")
         #expect(read() == Self.liveWalk(folder))
     }
 
@@ -422,6 +432,63 @@ struct TaskFolderInventoryTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
         #expect(unreadable.isEmpty, "a folder that cannot be read lists nothing, as a fresh walk does")
         #expect(read() == Self.liveWalk(folder))
+    }
+
+    @Test("A link whose target appears or goes keeps the list equal to a fresh walk", arguments: [false, true])
+    func linkTargetsStayCurrent(underAliasedRoot: Bool) throws {
+        // Under an aliased root the walk hides a dangling link, so a new
+        // file is walked again; under a real root the link is tracked.
+        let folder = underAliasedRoot ? try Self.makeAliasedFolder() : try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        // A dangling link, and one to a folder: neither is listed yet.
+        try FileManager.default.createSymbolicLink(
+            atPath: folder.appendingPathComponent("alias.md").path, withDestinationPath: "later.md")
+        try FileManager.default.createSymbolicLink(
+            atPath: folder.appendingPathComponent("data/pointer").path, withDestinationPath: "deep")
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+        let walks = inventory.liveWalkCountForTesting
+        #expect(read() == Self.liveWalk(folder))
+        #expect(inventory.liveWalkCountForTesting == walks, "a folder whose links list nothing is still kept")
+
+        try Self.write("now here", to: folder.appendingPathComponent("later.md"))
+        #expect(read() == Self.liveWalk(folder), "the alias of the new file is listed")
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("later.md"))
+        #expect(read() == Self.liveWalk(folder), "and goes with it")
+    }
+
+    @Test("A cancelled preparation stops walking")
+    func cancelledPreparationStops() async throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        await inventory.prepare(folder.path) { true }
+        #expect(inventory.liveWalkCountForTesting == 0, "already cancelled: nothing is walked")
+
+        // Cancelled during the first walk: the second walk never starts.
+        let polls = OSAllocatedUnfairLock(initialState: 0)
+        await inventory.prepare(folder.path) { polls.withLock { $0 += 1; return $0 > 3 } }
+        #expect(inventory.liveWalkCountForTesting == 1)
+        #expect(!inventory.isWatchingForTesting(folder.path), "a cancelled walk does not start watching")
+
+        let task = Task { await inventory.prepare(folder.path) }
+        task.cancel()
+        await task.value
+        #expect(inventory.liveWalkCountForTesting <= 2, "a cancelled caller walks at most once more")
     }
 
     @Test("A cancelled walk while building keeps nothing")
