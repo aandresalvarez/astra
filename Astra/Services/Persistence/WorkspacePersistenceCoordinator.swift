@@ -419,8 +419,14 @@ public enum WorkspacePersistenceCoordinator {
     /// made before it, and the retire before it already ended any pending
     /// read. Settle the request (waiting or reading) instead of leaving it
     /// owed, which would copy the store again at its deadline or at quit.
-    static func settleWaitingSavedExport(workspaceID: UUID) {
+    static func settleWaitingSavedExport(workspaceID: UUID, modelContext: ModelContext) {
         guard let pending = savedExports[workspaceID] else { return }
+        // Another context may hold stale models: its write does not prove it
+        // covers this request's save. Let the request reread the store.
+        guard pending.context === modelContext else {
+            rearmPendingSavedExport(workspaceID: workspaceID)
+            return
+        }
         pending.task?.cancel()
         savedExports[workspaceID] = nil
     }
@@ -428,9 +434,11 @@ public enum WorkspacePersistenceCoordinator {
     /// The retire before a failed synchronous mirror also ended the pending
     /// request's read. Queue it again so the saved state still reaches the
     /// mirror without waiting for another save or the quit drain.
-    static func rearmPendingSavedExport(workspace: Workspace, modelContext: ModelContext) {
-        guard savedExports[workspace.id] != nil, !workspace.isDeleted, !shouldSkipAutoExport() else { return }
-        enqueueSavedAutoExport(workspace: workspace, modelContext: modelContext)
+    /// Re-queues with the request's own saving context and workspace.
+    static func rearmPendingSavedExport(workspaceID: UUID) {
+        guard let pending = savedExports[workspaceID], let context = pending.context,
+              !pending.workspace.isDeleted, !shouldSkipAutoExport() else { return }
+        enqueueSavedAutoExport(workspace: pending.workspace, modelContext: context)
     }
 
     public static func scheduleAutoExport(
@@ -521,6 +529,11 @@ public enum WorkspacePersistenceCoordinator {
         drainPendingExports(modelContext: modelContext, workspaceIDs: [workspaceID])
     }
 
+    @discardableResult
+    static func flushPendingExportsSynchronously(workspaceIDs: Set<UUID>, modelContext: ModelContext) -> Int {
+        drainPendingExports(modelContext: modelContext, workspaceIDs: workspaceIDs)
+    }
+
     private static func drainPendingExports(modelContext: ModelContext, workspaceIDs: Set<UUID>?) -> Int {
         let saved = savedExports.filter { workspaceIDs?.contains($0.key) ?? true }
         let debounced = debouncedExports.filter { workspaceIDs?.contains($0.key) ?? true }
@@ -554,10 +567,13 @@ public enum WorkspacePersistenceCoordinator {
         // same path is a different authority, even if the old context survives.
         var savedContexts = Set<ObjectIdentifier>()
         var exported = 0
+        // Save and admit every entry first, so one store copy per container,
+        // taken afterwards, holds all of them (pacing can leave many pending).
+        var admittedEntries: [(workspaceID: UUID, entry: PendingExport, context: ModelContext,
+                               container: ModelContainer)] = []
         for (workspaceID, entry) in pending {
             guard let context = entry.context,
                   let container = entry.source.resolve(workspaceID: workspaceID.uuidString) else { continue }
-            defer { withExtendedLifetime(container) {} }
             if workspaceIDs != nil && context.hasChanges {
                 savedExports[workspaceID] = entry
                 continue
@@ -567,15 +583,33 @@ public enum WorkspacePersistenceCoordinator {
                 saveWithoutAutoExport(modelContext: context,
                     auditFields: ["operation": "pending_export_drain"])
             }
-            var admitted = false
             do {
                 try PluginCredentialEvidenceUpgrade.admit(workspace: entry.workspace, context: context)
-                admitted = true
+                admittedEntries.append((workspaceID, entry, context, container))
+            } catch {
+                savedExports[workspaceID] = entry
+                AuditLoggingSeam.required.audit(.workspaceExported, category: "Persistence", fields: [
+                    "result": "auto_export_failed", "operation": "pending_export_drain_saved_rows",
+                    "workspace_id": workspaceID.uuidString, "error_type": String(describing: type(of: error))
+                ], level: .error)
+            }
+        }
+        var captures: [ObjectIdentifier: Result<WorkspaceSavedExportSnapshot.CapturedStore, Error>] = [:]
+        for (workspaceID, entry, context, container) in admittedEntries {
+            defer { withExtendedLifetime(container) {} }
+            do {
                 // Use only stable IDs and freshly read committed rows, even
                 // after successful saves: an old context may have invalidated
                 // lazy relationship snapshots after rollback or replacement.
+                let key = ObjectIdentifier(container)
                 guard let prepared = try WorkspaceSavedAutoExport.prepareForTermination(
-                    container: container, workspaceID: workspaceID),
+                    container: container, workspaceID: workspaceID, captured: {
+                        if let cached = captures[key] { return try cached.get() }
+                        let result = Result { try WorkspaceSavedExportSnapshot.capture(container: container,
+                            workspaceID: workspaceID.uuidString) }
+                        captures[key] = result
+                        return try result.get()
+                    }),
                       entry.source.resolve(workspaceID: workspaceID.uuidString) != nil,
                       let url = WorkspaceConfigManager.autoExportTarget(for: prepared.config.primaryPath).url else { continue }
                 guard registerMirror(path: prepared.config.primaryPath, workspaceID: workspaceID,
@@ -584,7 +618,6 @@ public enum WorkspacePersistenceCoordinator {
                     workspaceID: workspaceID.uuidString, to: url)
                 if result.didExport { exported += 1 }
             } catch {
-                if !admitted { savedExports[workspaceID] = entry }
                 AuditLoggingSeam.required.audit(.workspaceExported, category: "Persistence", fields: [
                     "result": "auto_export_failed", "operation": "pending_export_drain_saved_rows",
                     "workspace_id": workspaceID.uuidString, "error_type": String(describing: type(of: error))

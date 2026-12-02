@@ -509,8 +509,11 @@ extension WorkspaceConfigManager {
         guard WorkspaceMirrorRegistry(for: modelContext)?.register([workspace.primaryPath]) ?? true else { return false }
         WorkspaceAutoExportGate.shared.retire(workspaceID: workspace.id.uuidString)
         let didExport = exportToFileResult(workspace: workspace, modelContext: modelContext, url: url).didExport
-        if didExport { WorkspacePersistenceCoordinator.settleWaitingSavedExport(workspaceID: workspace.id) }
-        else { WorkspacePersistenceCoordinator.rearmPendingSavedExport(workspace: workspace, modelContext: modelContext) }
+        if didExport {
+            WorkspacePersistenceCoordinator.settleWaitingSavedExport(workspaceID: workspace.id, modelContext: modelContext)
+        } else {
+            WorkspacePersistenceCoordinator.rearmPendingSavedExport(workspaceID: workspace.id)
+        }
         return didExport
     }
 

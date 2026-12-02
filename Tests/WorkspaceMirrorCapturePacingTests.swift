@@ -39,6 +39,21 @@ private actor ExplicitWriteLatch {
 /// The saved mirror copies its store at most once per interval. Each test
 /// opts in through the task-local override, so other suites stay unpaced,
 /// and drains only its own workspaces (never the process-wide queue).
+private final class CaptureCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var attempts = 0
+    private var failing = false
+    struct Failure: Error {}
+    var count: Int { lock.withLock { attempts } }
+    func fail(_ value: Bool) { lock.withLock { failing = value } }
+    func hook() throws {
+        try lock.withLock {
+            attempts += 1
+            if failing { throw Failure() }
+        }
+    }
+}
+
 @MainActor
 @Suite("Workspace mirror capture pacing", .serialized)
 struct WorkspaceMirrorCapturePacingTests {
@@ -333,6 +348,67 @@ struct WorkspaceMirrorCapturePacingTests {
             #expect(!WorkspaceConfigManager.exportMirrorNow(workspace: workspace, modelContext: context))
             #expect(WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))
             try FileManager.default.removeItem(at: file)
+            await WorkspacePersistenceCoordinator.waitForPendingExport(workspaceID: workspace.id)
+            #expect(try mirrorName(workspace) == "Saved")
+            #expect(!WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))
+        }
+    }
+
+    @Test("A failed batch copy is shared, not retried by every member")
+    func failedBatchCopyIsShared() async throws {
+        let (root, container, workspaces) = try fixture(workspaces: ["A", "B", "C"])
+        defer { drain(workspaces, context: container.mainContext); try? FileManager.default.removeItem(at: root) }
+        let reader = WorkspaceSavedAutoExport()
+        let counter = CaptureCounter()
+        try await WorkspaceSavedExportSnapshot.$captureHook.withValue({ try counter.hook() }) {
+            try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(1)) {
+                await (try save(workspaces[0], name: "A v1", reader: reader))?.value
+                #expect(counter.count == 1)
+                counter.fail(true)
+                let tasks = try workspaces.map { try save($0, name: "\($0.name) saved", reader: reader) }
+                for task in tasks { await task?.value }
+                #expect(counter.count == 2, "Three members, one failed copy attempt")
+                #expect(try mirrorName(workspaces[0]) == "A v1")
+            }
+        }
+    }
+
+    @Test("Quitting with several waiting workspaces copies the store once")
+    func terminationDrainSharesOneCopy() async throws {
+        let (root, container, workspaces) = try fixture(workspaces: ["A", "B", "C"])
+        let context = container.mainContext
+        defer { drain(workspaces, context: context); try? FileManager.default.removeItem(at: root) }
+        let reader = WorkspaceSavedAutoExport()
+        let counter = CaptureCounter()
+        try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(300)) {
+            await (try save(workspaces[0], name: "A v1", reader: reader))?.value
+            for workspace in workspaces { _ = try save(workspace, name: "\(workspace.name) quit", reader: reader) }
+            let flushed = WorkspaceSavedExportSnapshot.$captureHook.withValue({ try counter.hook() }) {
+                WorkspacePersistenceCoordinator.flushPendingExportsSynchronously(
+                    workspaceIDs: Set(workspaces.map(\.id)), modelContext: context)
+            }
+            #expect(flushed == 3)
+            #expect(counter.count == 1, "One copy serves every pending workspace at quit")
+            for workspace in workspaces { #expect(try mirrorName(workspace) == workspace.name) }
+        }
+    }
+
+    @Test("A mirror written from another context does not settle the saved request")
+    func otherContextMirrorKeepsRequest() async throws {
+        let (root, container, workspaces) = try fixture()
+        let workspace = workspaces[0]
+        let context = container.mainContext
+        defer { drain(workspaces, context: context); try? FileManager.default.removeItem(at: root) }
+        let reader = WorkspaceSavedAutoExport()
+        let other = ModelContext(container)
+        let workspaceID = workspace.id
+        let stale = try #require(try other.fetch(FetchDescriptor<Workspace>(
+            predicate: #Predicate { $0.id == workspaceID })).first)
+        try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(1)) {
+            await (try save(workspace, name: "v1", reader: reader))?.value
+            _ = try save(workspace, name: "Saved", reader: reader)
+            #expect(WorkspaceConfigManager.exportMirrorNow(workspace: stale, modelContext: other))
+            #expect(WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))
             await WorkspacePersistenceCoordinator.waitForPendingExport(workspaceID: workspace.id)
             #expect(try mirrorName(workspace) == "Saved")
             #expect(!WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))

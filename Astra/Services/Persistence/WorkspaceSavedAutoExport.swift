@@ -110,13 +110,16 @@ actor WorkspaceSavedAutoExport {
 
     /// A failed quit-time save must not mirror the source context's unsaved
     /// edits. Termination may synchronously read only its committed authority.
-    @MainActor static func prepareForTermination(container: ModelContainer, workspaceID: UUID) throws -> Prepared? {
+    /// `captured` lets one quit-time drain share a store copy across every
+    /// pending workspace; the caller takes it after all their saves.
+    @MainActor static func prepareForTermination(container: ModelContainer, workspaceID: UUID,
+        captured: (() throws -> WorkspaceSavedExportSnapshot.CapturedStore)? = nil) throws -> Prepared? {
         if container.configurations.allSatisfy(\.isStoredInMemoryOnly) {
             return try prepareRows(container: container, workspaceID: workspaceID)
         }
-        return try WorkspaceSavedExportSnapshot.read(container: container, workspaceID: workspaceID.uuidString) {
-            try prepareRows(container: $0, workspaceID: workspaceID)
-        }
+        let store = try captured?() ?? WorkspaceSavedExportSnapshot.capture(container: container,
+            workspaceID: workspaceID.uuidString)
+        return try store.read { try prepareRows(container: $0, workspaceID: workspaceID) }
     }
 
     nonisolated private static func prepareRows(container: ModelContainer, workspaceID: UUID) throws -> Prepared? {
@@ -159,7 +162,10 @@ actor WorkspaceSavedAutoExport {
         let readReservedAt: UInt64
     }
 
-    private var batchCaptures: [UUID: (store: WorkspaceSavedExportSnapshot.CapturedStore, startedAt: UInt64)] = [:]
+    // A failed copy is shared too: the other members must not retry the
+    // whole-store copy while storage is failing.
+    private var batchCaptures: [UUID: (store: Result<WorkspaceSavedExportSnapshot.CapturedStore, Error>,
+                                       startedAt: UInt64)] = [:]
     /// Store copies made for saved-mirror requests, for pacing evidence.
     private(set) var savedMirrorStoreCopies = 0
 
@@ -168,13 +174,13 @@ actor WorkspaceSavedAutoExport {
     private func captureStore(container: ModelContainer, workspaceID: String,
                               batch: BatchRead?) throws -> WorkspaceSavedExportSnapshot.CapturedStore {
         if let batch, let cached = batchCaptures[batch.id], cached.startedAt > batch.readReservedAt {
-            return cached.store
+            return try cached.store.get()
         }
         let startedAt = DispatchTime.now().uptimeNanoseconds
-        let captured = try WorkspaceSavedExportSnapshot.capture(container: container, workspaceID: workspaceID)
         savedMirrorStoreCopies += 1
+        let captured = Result { try WorkspaceSavedExportSnapshot.capture(container: container, workspaceID: workspaceID) }
         if let batch { batchCaptures[batch.id] = (captured, startedAt) }
-        return captured
+        return try captured.get()
     }
 
     func prepareForExport(source: WorkspaceSavedExportSource, workspaceID: UUID, url: URL,
