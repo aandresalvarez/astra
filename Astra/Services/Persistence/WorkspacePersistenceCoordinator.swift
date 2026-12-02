@@ -256,7 +256,6 @@ public enum WorkspacePersistenceCoordinator {
                 return nil
             }
             let waitingRead = WorkspaceAutoExportGate.shared.beginRead(for: workspaceID.uuidString)
-            let explicitMark = WorkspaceAutoExportGate.shared.explicitRevision(for: workspaceID.uuidString)
             savedExports[workspaceID]?.waitingRead = waitingRead
             // The task holds neither the context nor the container: the
             // pending entry keeps only a weak context, as for an immediate request.
@@ -286,18 +285,15 @@ public enum WorkspacePersistenceCoordinator {
                     savedExports[workspaceID] = nil
                     return
                 }
-                // A retire (an explicit mirror, a deletion) during the wait
-                // drops every queued write; this request must not overwrite it.
-                // The obligation stays pending for the next save or the drain.
-                // Likewise an explicit snapshot reserved during the wait: it
-                // is newer in publication order even if it writes after the
-                // deadline, and a read reserved now would outrank it.
-                guard WorkspaceAutoExportGate.shared.readTicket(for: workspaceID.uuidString).epoch
-                        == waitingRead.epoch,
-                      WorkspaceAutoExportGate.shared.explicitRevision(for: workspaceID.uuidString)
-                        == explicitMark else { return }
+                // Read under the ticket taken at enqueue, so publication
+                // order is the save's: an explicit snapshot reserved during
+                // the wait still lands after (and over) this mirror, and if
+                // it fails this mirror still lands. A retire (an explicit
+                // mirror, a deletion) during the wait ends the ticket; the
+                // obligation then stays pending for the next save or the drain.
+                guard WorkspaceAutoExportGate.shared.isCurrent(waitingRead) else { return }
                 let reserved = reserveSavedRead(workspace: workspace, modelContext: context,
-                    requestID: requestID, source: source)
+                    requestID: requestID, source: source, ticket: waitingRead)
                 await batch.reservedRead(member)
                 written = await publishSavedRead(lease: reserved.lease, source: source, workspace: workspace,
                     workspaceID: workspaceID, requestID: requestID, url: url, writer: writer, reader: reader,
@@ -334,8 +330,10 @@ public enum WorkspacePersistenceCoordinator {
     }
 
     private static func reserveSavedRead(workspace: Workspace, modelContext: ModelContext, requestID: UUID,
-                                         source: WorkspaceSavedExportSource) -> (lease: WorkspaceSavedExportLease, reservedAt: UInt64) {
-        let ticket = WorkspaceAutoExportGate.shared.beginRead(for: workspace.id.uuidString)
+                                         source: WorkspaceSavedExportSource,
+                                         ticket waitingTicket: WorkspaceAutoExportGate.ReadTicket? = nil)
+                                         -> (lease: WorkspaceSavedExportLease, reservedAt: UInt64) {
+        let ticket = waitingTicket ?? WorkspaceAutoExportGate.shared.beginRead(for: workspace.id.uuidString)
         let reservedAt = DispatchTime.now().uptimeNanoseconds
         let lease = WorkspaceSavedExportLease(context: modelContext, workspace: workspace, ticket: ticket)
         savedExports[workspace.id] = PendingExport(id: requestID, workspace: workspace,
@@ -418,12 +416,11 @@ public enum WorkspacePersistenceCoordinator {
     }
 
     /// A synchronous mirror written from the live context covers every save
-    /// made before it, so a paced request still waiting (no read reserved
-    /// yet) is settled instead of copying the store again, at its deadline
-    /// or in the quit drain. A request already reading is left to its gate.
+    /// made before it, and the retire before it already ended any pending
+    /// read. Settle the request (waiting or reading) instead of leaving it
+    /// owed, which would copy the store again at its deadline or at quit.
     static func settleWaitingSavedExport(workspaceID: UUID) {
-        guard let pending = savedExports[workspaceID], pending.lease == nil,
-              pending.waitingRead != nil else { return }
+        guard let pending = savedExports[workspaceID] else { return }
         pending.task?.cancel()
         savedExports[workspaceID] = nil
     }
