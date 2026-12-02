@@ -356,7 +356,10 @@ jobs:
     name: Build, sign, notarize, publish
     needs: validate
     runs-on: macos-26
-    timeout-minutes: 60
+    # The release test gate (~28 min) plus a cold release build, signing and
+    # notarization no longer fit in 60 minutes: the v0.1.31 run was cancelled
+    # 32 minutes into "Build, sign, and notarize", still compiling.
+    timeout-minutes: 120
     # IMPORTANT -- this reference alone does NOT enforce anything, and
     # simply adding it does NOT gate secret access. GitHub runs a
     # push-triggered workflow using the copy of THIS FILE that exists at
