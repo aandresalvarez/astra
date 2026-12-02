@@ -174,12 +174,18 @@ public final class TaskFolderInventory: @unchecked Sendable {
             // its own name (its target appears), so the kept list carries
             // what each link resolved to and is dropped when that moves. A
             // walk that cannot name its links, or names too many, is not kept.
-            guard let links = walked.links, links.count <= Self.maximumKeptLinks,
-                  barrier.pass(timeout: barrierTimeout) else {
+            guard let links = walked.links, links.count <= Self.maximumKeptLinks else {
                 watched.abandonBuild(token)
                 return Read(entries: walked.entries)
             }
-            guard let kept = watched.finishBuild(token, walked: walked.entries, links: links) else {
+            // Before the barrier, so a target that changes after this is
+            // either in the build's pending paths or a later event.
+            let targets = Dictionary(links.map { ($0, WatchedFolder.linkTarget($0)) }, uniquingKeysWith: { first, _ in first })
+            guard barrier.pass(timeout: barrierTimeout) else {
+                watched.abandonBuild(token)
+                return Read(entries: walked.entries)
+            }
+            guard let kept = watched.finishBuild(token, walked: walked.entries, links: targets) else {
                 return Read(entries: walked.entries)
             }
             return Read(entries: kept.entries, source: watched, version: kept.version)
@@ -400,6 +406,10 @@ private final class WatchedFolder: @unchecked Sendable {
         flush()
         return queue.sync {
             guard stream != nil, !retired, let listing else { return nil }
+            guard rootIsReachable else {
+                dropListing()
+                return nil
+            }
             return (listing.entries, version)
         }
     }
@@ -442,7 +452,7 @@ private final class WatchedFolder: @unchecked Sendable {
     func finishBuild(
         _ token: UInt64,
         walked: [TaskGeneratedFileEntry],
-        links: [String]
+        links: [String: LinkTarget]
     ) -> (entries: [TaskGeneratedFileEntry], version: UInt64)? {
         flush()
         return queue.sync {
@@ -451,11 +461,13 @@ private final class WatchedFolder: @unchecked Sendable {
             defer { pendingPaths = [] }
             // A symlink comes back unverified and must be checked by its
             // reader every time; the stream cannot see its target change.
-            guard stream != nil, !retired, !buildInvalidated, walked.allSatisfy(\.isVerified) else { return nil }
+            guard stream != nil, !retired, !buildInvalidated, rootIsReachable, walked.allSatisfy(\.isVerified) else { return nil }
             // A link's target may have changed after the walk passed the
             // link, and what the walk saw of it then is not known.
             guard links.isEmpty || pendingPaths.isEmpty else { return nil }
-            self.links = Dictionary(links.map { ($0, Self.linkTarget($0)) }, uniquingKeysWith: { first, _ in first })
+            // Sampled right after the walk, before the barrier: a target that
+            // changed after that is seen as a change by the next event.
+            self.links = links
             listing = SortedEntries(walked)
             version += 1
             for relative in pendingPaths.sorted() {
@@ -596,13 +608,19 @@ private final class WatchedFolder: @unchecked Sendable {
     }
 
     private func relativePath(_ path: String) -> String? {
-        // Matched byte for byte; a name outside ASCII may be spelled in
-        // another Unicode form than the walk's listing.
-        guard path.utf8.allSatisfy({ $0 < 0x80 }) else { return nil }
         if path == realRoot { return "" }
         guard path.hasPrefix(realRoot + "/") else { return nil }
-        return String(path.dropFirst(realRoot.count + 1))
+        let relative = String(path.dropFirst(realRoot.count + 1))
+        // Matched byte for byte; a name below the root outside ASCII may be
+        // spelled in another Unicode form than the walk's listing.
+        guard relative.utf8.allSatisfy({ $0 < 0x80 }) else { return nil }
+        return relative
     }
+
+    /// The stream sees only the root and below, not a permission change on
+    /// a folder above it, so a kept list is served only while the root can
+    /// still be listed.
+    private var rootIsReachable: Bool { access(realRoot, R_OK | X_OK) == 0 }
 
     enum RealPathOutcome { case resolved(String), missing, unknown }
 

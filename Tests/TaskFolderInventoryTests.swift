@@ -491,6 +491,56 @@ struct TaskFolderInventoryTests {
         #expect(inventory.liveWalkCountForTesting <= 2, "a cancelled caller walks at most once more")
     }
 
+    @Test("A folder above the task folder losing its permissions is walked again")
+    func ancestorPermissionChangeIsSeen() throws {
+        let parent = try Self.makeFolder()
+        let folder = parent.appendingPathComponent("task", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: parent.path)
+            try? FileManager.default.removeItem(at: parent)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+        #expect(!read().isEmpty)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: parent.path)
+        let unreachable = read()
+        let freshWhileUnreachable = Self.liveWalk(folder)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: parent.path)
+        #expect(unreachable == freshWhileUnreachable)
+        #expect(read() == Self.liveWalk(folder), "and is kept again once it can be listed")
+    }
+
+    @Test("A task folder whose path is not ASCII is still patched in memory")
+    func nonASCIIRootIsPatched() throws {
+        let folder = try Self.makeFolder().appendingPathComponent("José ñandú", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder.deletingLastPathComponent())
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+        let walks = inventory.liveWalkCountForTesting
+        try Self.write("edited", to: folder.appendingPathComponent("report.md"))
+        try Self.write("new", to: folder.appendingPathComponent("added.md"))
+        #expect(read() == Self.liveWalk(folder))
+        #expect(inventory.liveWalkCountForTesting == walks, "plain names under the root are patched, not walked")
+    }
+
     @Test("A cancelled walk while building keeps nothing")
     func cancelledBuildKeepsNothing() throws {
         let folder = try Self.makeFolder()
