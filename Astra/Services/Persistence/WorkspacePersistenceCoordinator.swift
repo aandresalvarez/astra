@@ -25,6 +25,9 @@ public enum WorkspacePersistenceCoordinator {
         let lease: WorkspaceSavedExportLease?
         // A committed save is still owed when setup cannot launch a job.
         var task: Task<Void, Never>?
+        // A paced request has no lease while it waits. This read revision,
+        // taken after its save, lets a later explicit write retire it.
+        var waitingReadRevision: Int? = nil
     }
 
     // Committed projections and unsaved debounce work are distinct obligations.
@@ -244,6 +247,8 @@ public enum WorkspacePersistenceCoordinator {
         }
         if paced, let joined = WorkspaceMirrorCapturePacing.join(container: container, reader: reader) {
             let batch = joined.batch, member = joined.member
+            savedExports[workspaceID]?.waitingReadRevision =
+                WorkspaceAutoExportGate.shared.beginRead(for: workspaceID.uuidString).revision
             // Admission and the read reservation wait with the request. The
             // task holds neither the context nor the container: the pending
             // entry keeps only a weak context, as for an immediate request.
@@ -369,9 +374,10 @@ public enum WorkspacePersistenceCoordinator {
     /// coordinator request. Failed writes and later/debounced saves stay owed.
     static func autoExportDidWrite(_ ticket: WorkspaceAutoExportGate.Ticket) {
         guard let id = UUID(uuidString: ticket.workspaceID),
-              let pending = savedExports[id], let lease = pending.lease,
+              let pending = savedExports[id],
+              let owed = pending.lease?.readTicket.revision ?? pending.waitingReadRevision,
               WorkspaceAutoExportGate.shared.isCurrent(ticket) else { return }
-        guard ticket.coveredReadRevision >= lease.readTicket.revision else { return }
+        guard ticket.coveredReadRevision >= owed else { return }
         pending.task?.cancel()
         savedExports[id] = nil
     }

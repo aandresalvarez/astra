@@ -153,6 +153,47 @@ struct WorkspaceMirrorCapturePacingTests {
         }
     }
 
+    @Test("An explicit write after a waiting save retires it, so the batch copies nothing")
+    func explicitWriteRetiresWaitingRequest() async throws {
+        let (root, container, workspaces) = try fixture()
+        let workspace = workspaces[0]
+        let context = container.mainContext
+        defer { drain(workspaces, context: context); try? FileManager.default.removeItem(at: root) }
+        let reader = WorkspaceSavedAutoExport()
+        try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(1)) {
+            await (try save(workspace, name: "v1", reader: reader))?.value
+            let waiting = try save(workspace, name: "Explicit", reader: reader)
+            let explicit = WorkspaceConfigManager.autoExport(workspace: workspace, modelContext: context) {
+                WorkspaceConfigManager.export(workspace: workspace, modelContext: context)
+            }
+            #expect(await explicit?.value == true)
+            #expect(try mirrorName(workspace) == "Explicit")
+            #expect(!WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id),
+                    "The explicit write settles the waiting request")
+            await waiting?.value
+            #expect(await reader.savedMirrorStoreCopies == 1, "No second copy after the explicit write")
+        }
+    }
+
+    @Test("An explicit write taken before a waiting save does not retire it")
+    func olderExplicitWriteKeepsWaitingRequest() async throws {
+        let (root, container, workspaces) = try fixture()
+        let workspace = workspaces[0]
+        let context = container.mainContext
+        defer { drain(workspaces, context: context); try? FileManager.default.removeItem(at: root) }
+        let reader = WorkspaceSavedAutoExport()
+        try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(1)) {
+            await (try save(workspace, name: "v1", reader: reader))?.value
+            // Reserved (and its snapshot taken) before the newer save.
+            let ticket = WorkspaceAutoExportGate.shared.beginExport(for: workspace.id.uuidString)
+            let waiting = try save(workspace, name: "Newer", reader: reader)
+            WorkspacePersistenceCoordinator.autoExportDidWrite(ticket)
+            #expect(WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))
+            await waiting?.value
+            #expect(try mirrorName(workspace) == "Newer")
+        }
+    }
+
     @Test("Unsaved edits made during the wait never reach the mirror")
     func unsavedEditsStayOut() async throws {
         let (root, container, workspaces) = try fixture()
