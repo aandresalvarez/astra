@@ -415,6 +415,30 @@ struct WorkspaceMirrorCapturePacingTests {
         }
     }
 
+    @Test("A newer unsaved mirror from another context is not overwritten by the saved request")
+    func otherContextNewerMirrorWins() async throws {
+        let (root, container, workspaces) = try fixture()
+        let workspace = workspaces[0]
+        let context = container.mainContext
+        let other = ModelContext(container)
+        other.autosaveEnabled = false
+        defer { other.rollback(); drain(workspaces, context: context); try? FileManager.default.removeItem(at: root) }
+        let reader = WorkspaceSavedAutoExport()
+        let workspaceID = workspace.id
+        try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(1)) {
+            await (try save(workspace, name: "v1", reader: reader))?.value
+            let waiting = try save(workspace, name: "Saved", reader: reader)
+            let newer = try #require(try other.fetch(FetchDescriptor<Workspace>(
+                predicate: #Predicate { $0.id == workspaceID })).first)
+            newer.name = "Explicit"
+            #expect(WorkspaceConfigManager.exportMirrorNow(workspace: newer, modelContext: other))
+            #expect(!WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))
+            await waiting?.value
+            try await Task.sleep(for: .seconds(1.5))
+            #expect(try mirrorName(workspace) == "Explicit")
+        }
+    }
+
     @Test("A store removed during the wait is not read")
     func removedStoreDuringWaitIsSkipped() async throws {
         let (root, container, workspaces) = try fixture()

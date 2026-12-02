@@ -421,9 +421,11 @@ public enum WorkspacePersistenceCoordinator {
     /// owed, which would copy the store again at its deadline or at quit.
     static func settleWaitingSavedExport(workspaceID: UUID, modelContext: ModelContext) {
         guard let pending = savedExports[workspaceID] else { return }
-        // Another context may hold stale models: its write does not prove it
-        // covers this request's save. Let the request reread the store.
-        guard pending.context === modelContext else {
+        // Another context without unsaved edits may hold stale models, and
+        // its write can be no newer than the saved store: let the request
+        // reread the store. Unsaved edits there are a newer explicit intent,
+        // which the retire already protects; settle as for the same context.
+        guard pending.context === modelContext || modelContext.hasChanges else {
             rearmPendingSavedExport(workspaceID: workspaceID)
             return
         }
