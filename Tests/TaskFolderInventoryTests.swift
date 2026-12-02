@@ -1,0 +1,295 @@
+import Foundation
+import Testing
+import ASTRACore
+@testable import ASTRA
+@testable import ASTRAPersistence
+
+/// `TaskFolderInventory` is the one owner of a task folder's listing. Every
+/// answer it gives from memory must be the list a fresh walk would give at
+/// that moment, through every kind of change an agent or ASTRA makes.
+@Suite("Task folder inventory", .serialized)
+struct TaskFolderInventoryTests {
+    private static func makeFolder() throws -> URL {
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+            .appendingPathComponent("astra-inventory-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    private static func write(_ text: String, to url: URL, atomically: Bool = false) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url, options: atomically ? .atomic : [])
+    }
+
+    private static func liveWalk(_ folder: URL) -> [TaskGeneratedFileEntry] {
+        TaskGeneratedFiles.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+    }
+
+    private static func inventory(_ barrier: URL) -> TaskFolderInventory {
+        TaskFolderInventory(minimumWatchedFileCount: 0, barrierDirectory: barrier)
+    }
+
+    private static func seed(_ folder: URL) throws {
+        for name in [
+            "report.md", "data/table.csv", "data/deep/a/b/c/note.txt", ".hidden-note.md",
+            "outputs/turn_001.md", "turns/1.json", "current_state.json", "node_modules/pkg/index.js",
+            "sub/.venv/lib/x.py", "jobs/job1/log.txt", "Notes With Spaces.md"
+        ] {
+            try write("seed \(name)", to: folder.appendingPathComponent(name))
+        }
+    }
+
+    @Test("A watched folder answers from memory with exactly what a fresh walk lists, through file changes")
+    func fileChangesArePatchedInPlace() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+
+        #expect(read() == Self.liveWalk(folder), "first read walks and starts watching")
+        #expect(inventory.isWatchingForTesting(folder.path))
+        #expect(read() == Self.liveWalk(folder), "second read walks with the stream running and keeps the list")
+        let walksBefore = inventory.liveWalkCountForTesting
+        #expect(read() == Self.liveWalk(folder))
+        #expect(inventory.liveWalkCountForTesting == walksBefore, "third read comes from memory")
+
+        // Each change is followed at once by a read: the barrier must make
+        // the change visible even though its event is still in flight.
+        let changes: [(String, () throws -> Void)] = [
+            ("new file", { try Self.write("new", to: folder.appendingPathComponent("new.md")) }),
+            ("new file in an existing folder", { try Self.write("x", to: folder.appendingPathComponent("data/deep/a/new.json")) }),
+            ("content edit", { try Self.write("edited", to: folder.appendingPathComponent("report.md")) }),
+            ("modification date only", {
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                                                      ofItemAtPath: folder.appendingPathComponent("data/table.csv").path)
+            }),
+            ("atomic replace", { try Self.write("atomic", to: folder.appendingPathComponent("report.md"), atomically: true) }),
+            ("state file save", { try Self.write("{}", to: folder.appendingPathComponent("current_state.json"), atomically: true) }),
+            ("write under outputs/", { try Self.write("o", to: folder.appendingPathComponent("outputs/turn_002.md")) }),
+            ("write under a dependency folder", { try Self.write("d", to: folder.appendingPathComponent("node_modules/pkg/more.js")) }),
+            ("file rename", {
+                try FileManager.default.moveItem(at: folder.appendingPathComponent("new.md"),
+                                                 to: folder.appendingPathComponent("renamed.md"))
+            }),
+            ("file removal", { try FileManager.default.removeItem(at: folder.appendingPathComponent("renamed.md")) }),
+            ("hidden file", { try Self.write("h", to: folder.appendingPathComponent(".another-hidden")) })
+        ]
+        for (label, change) in changes {
+            try change()
+            let walks = inventory.liveWalkCountForTesting
+            let answer = read()
+            #expect(inventory.liveWalkCountForTesting == walks, "\(label): served from memory")
+            #expect(answer == Self.liveWalk(folder), "\(label): same list as a fresh walk")
+        }
+    }
+
+    @Test("Directory and link changes drop the list, and the next read still matches a fresh walk")
+    func directoryChangesRebuild() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+
+        let changes: [(String, () throws -> Void)] = [
+            ("new folder with files", {
+                try Self.write("1", to: folder.appendingPathComponent("fresh/one.md"))
+                try Self.write("2", to: folder.appendingPathComponent("fresh/inner/two.md"))
+            }),
+            ("folder rename", {
+                try FileManager.default.moveItem(at: folder.appendingPathComponent("fresh"),
+                                                 to: folder.appendingPathComponent("moved"))
+            }),
+            ("folder renamed into a hidden name", {
+                try FileManager.default.moveItem(at: folder.appendingPathComponent("moved"),
+                                                 to: folder.appendingPathComponent("outputs/moved"))
+            }),
+            ("folder removal", { try FileManager.default.removeItem(at: folder.appendingPathComponent("data")) }),
+            ("symlink to a file inside", {
+                try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("link.md"),
+                                                           withDestinationURL: folder.appendingPathComponent("report.md"))
+            }),
+            ("symlink removal", { try FileManager.default.removeItem(at: folder.appendingPathComponent("link.md")) }),
+            ("non-ASCII name", { try Self.write("u", to: folder.appendingPathComponent("résumé.md")) })
+        ]
+        for (label, change) in changes {
+            try change()
+            #expect(read() == Self.liveWalk(folder), "\(label): same list as a fresh walk")
+            #expect(read() == Self.liveWalk(folder), "\(label): and again once rebuilt")
+        }
+    }
+
+    @Test("A task folder removed and created again is walked, never answered from the old stream")
+    func recreatedRootIsWalkedAgain() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+        try FileManager.default.removeItem(at: folder)
+        try Self.write("again", to: folder.appendingPathComponent("second-life.md"))
+        #expect(read() == Self.liveWalk(folder))
+        try Self.write("more", to: folder.appendingPathComponent("third.md"))
+        #expect(read() == Self.liveWalk(folder))
+        #expect(read() == Self.liveWalk(folder))
+    }
+
+    @Test("A change made just before a read is always seen")
+    func barrierCoversInFlightEvents() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        _ = inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false })
+        _ = inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false })
+        let walks = inventory.liveWalkCountForTesting
+        for index in 0..<40 {
+            let path = folder.appendingPathComponent("burst/f\(index % 4).md").path
+            if index == 0 { try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
+                                                                    withIntermediateDirectories: true) }
+            try Data("\(index)".utf8).write(to: URL(fileURLWithPath: path))
+            let listed = inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+            #expect(listed == Self.liveWalk(folder), "write \(index) is visible to the read right after it")
+        }
+        // The directory creation drops the list once; the writes after it are patched.
+        #expect(inventory.liveWalkCountForTesting <= walks + 2)
+    }
+
+    @Test("Small folders, injected file managers and nothing else are never served from memory")
+    func onlyLargeDefaultFoldersAreWatched() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = TaskFolderInventory(minimumWatchedFileCount: 50, barrierDirectory: barrier)
+        for _ in 0..<3 {
+            #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) == Self.liveWalk(folder))
+        }
+        #expect(!inventory.isWatchingForTesting(folder.path))
+        #expect(inventory.liveWalkCountForTesting == 3)
+
+        let watching = Self.inventory(barrier)
+        let other = FileManager()
+        for _ in 0..<3 {
+            _ = watching.entries(in: folder.path, fileManager: other, isCancelled: { false })
+        }
+        #expect(!watching.isWatchingForTesting(folder.path))
+        #expect(watching.servedFromMemoryCountForTesting == 0)
+    }
+
+    @Test("A derived value is kept while the list is unchanged and worked out again after a change")
+    func derivedValuesFollowTheList() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        var builds = 0
+        func count() -> Int? {
+            inventory.derived(in: folder.path, fileManager: .default, key: "count", isCancelled: { false }) { entries in
+                builds += 1
+                return entries.count
+            }
+        }
+        _ = count()
+        _ = count()
+        let afterBuild = builds
+        #expect(count() == Self.liveWalk(folder).count)
+        #expect(builds == afterBuild, "unchanged list: the kept value is returned")
+
+        try Self.write("x", to: folder.appendingPathComponent("added.md"))
+        #expect(count() == Self.liveWalk(folder).count)
+        #expect(builds == afterBuild + 1, "a patched list is a new version")
+
+        try Self.write("{}", to: folder.appendingPathComponent("current_state.json"), atomically: true)
+        try Self.write("y", to: folder.appendingPathComponent("added.md"))
+        let beforeEdit = builds
+        #expect(count() == Self.liveWalk(folder).count)
+        #expect(builds == beforeEdit + 1, "an edited file's new date is a new version too")
+        let unchanged = builds
+        try Self.write("{}", to: folder.appendingPathComponent("current_state.json"), atomically: true)
+        _ = count()
+        #expect(builds == unchanged, "a hidden file never invalidates the derived value")
+    }
+
+    @Test("A cancelled walk while building keeps nothing")
+    func cancelledBuildKeepsNothing() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        _ = inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false })
+        #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { true }) == nil)
+        let walks = inventory.liveWalkCountForTesting
+        #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) == Self.liveWalk(folder))
+        #expect(inventory.liveWalkCountForTesting == walks + 1, "the cancelled build was not kept")
+    }
+
+    @Test("Discovery and the files card read the shared inventory and list what they listed before")
+    func sharedReadersMatchTheWalk() async throws {
+        let folder = try Self.makeFolder()
+        defer {
+            TaskFolderInventory.shared.forget(folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let count = TaskFolderInventory.shared.minimumWatchedFileCount + 5
+        for index in 0..<count {
+            try Self.write("f\(index)", to: folder.appendingPathComponent("batch\(index % 9)/file\(index).md"))
+        }
+        try Self.seed(folder)
+        let expectedPaths = Self.liveWalk(folder).map(\.path)
+        let expectedDiscovery = TaskOutputDiscovery.walk(in: folder.path, isCancelled: { false })?.files ?? []
+        #expect(expectedDiscovery.count == expectedPaths.count)
+
+        await TaskFolderInventory.shared.prepare(folder.path)
+        #expect(TaskFolderInventory.shared.isWatchingForTesting(folder.path))
+        let served = TaskFolderInventory.shared.servedFromMemoryCountForTesting
+        #expect(TaskGeneratedFiles.files(in: folder.path) == expectedPaths)
+        #expect(TaskOutputDiscovery.files(in: folder.path) == expectedDiscovery)
+        #expect(TaskFolderInventory.shared.servedFromMemoryCountForTesting >= served + 2)
+
+        try Self.write("late", to: folder.appendingPathComponent("late.md"))
+        let withLate = TaskOutputDiscovery.files(in: folder.path)
+        #expect(withLate.map(\.relativePath).contains("late.md"))
+        #expect(TaskGeneratedFiles.files(in: folder.path) == Self.liveWalk(folder).map(\.path))
+    }
+}

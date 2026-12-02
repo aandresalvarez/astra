@@ -73,15 +73,18 @@ enum TaskGeneratedFiles: Sendable {
         files(in: folder, fileManager: fileManager, isCancelled: { false }) ?? []
     }
 
+    /// Through the task-folder inventory, which keeps `entries` for a large
+    /// folder and answers from memory while it is unchanged.
     static func files(in folder: String, fileManager: FileManager, isCancelled: () -> Bool) -> [String]? {
-        entries(in: folder, fileManager: fileManager, isCancelled: isCancelled)?.map(\.path)
+        TaskFolderInventory.shared.entries(in: folder, fileManager: fileManager, isCancelled: isCancelled)?.map(\.path)
     }
 
     /// The listing's values the walk reads in bulk with each directory,
     /// instead of one stat per entry.
     private static let walkKeys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]
 
-    /// The walk behind `files(in:)`, sorted by path.
+    /// The walk behind `files(in:)`, sorted by path. Only the inventory
+    /// (`TaskFolderInventory`, through `TaskGeneratedFileQuerySeam`) calls it.
     ///
     /// Each entry the enumerator lists that is not a symlink is already named
     /// by its resolved path: the root is resolved before the walk starts and

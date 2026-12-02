@@ -205,33 +205,40 @@ public enum TaskOutputDiscovery {
             if let count = counts[folderPath] { counts[folderPath] = count + 1 }
         }
         #endif
-        guard let entries = TaskGeneratedFileQuerySeam.required.entries(
+        // The inventory answers from memory while the folder is watched and
+        // unchanged, and walks otherwise; same entries either way. It also
+        // keeps this derivation (classify and sort every path, over a second
+        // on a 30,000-file folder) until the folder changes.
+        return TaskFolderInventory.shared.derived(
             in: folderPath,
             fileManager: fileManager,
+            // The sort below is locale-aware.
+            key: "TaskOutputDiscovery.walk|\(folderPath)|\(resolvedFolderPath)|\(Locale.current.identifier)",
             isCancelled: isCancelled
-        ) else { return nil }
-        var discovered: [TaskOutputDiscoveredFile] = []
-        var verifiedPaths = Set<String>()
-        for entry in entries {
-            guard !isCancelled() else { return nil }
-            if entry.isVerified {
-                guard let file = walkedFile(entry, taskFolderPath: folderPath, resolvedTaskFolderPath: resolvedFolderPath)
-                else { continue }
-                discovered.append(file)
-                verifiedPaths.insert(file.path)
-            } else if let file = discoveredFile(
-                path: entry.path,
-                taskFolderPath: folderPath,
-                resolvedTaskFolderPath: resolvedFolderPath,
-                fileManager: fileManager
-            ) {
-                discovered.append(file)
+        ) { entries in
+            var discovered: [TaskOutputDiscoveredFile] = []
+            var verifiedPaths = Set<String>()
+            for entry in entries {
+                guard !isCancelled() else { return nil }
+                if entry.isVerified {
+                    guard let file = walkedFile(entry, taskFolderPath: folderPath, resolvedTaskFolderPath: resolvedFolderPath)
+                    else { continue }
+                    discovered.append(file)
+                    verifiedPaths.insert(file.path)
+                } else if let file = discoveredFile(
+                    path: entry.path,
+                    taskFolderPath: folderPath,
+                    resolvedTaskFolderPath: resolvedFolderPath,
+                    fileManager: fileManager
+                ) {
+                    discovered.append(file)
+                }
             }
+            let files = discovered.sorted { lhs, rhs in
+                lhs.relativePath.localizedStandardCompare(rhs.relativePath) == .orderedAscending
+            }
+            return Walk(files: files, verifiedPaths: verifiedPaths)
         }
-        let files = discovered.sorted { lhs, rhs in
-            lhs.relativePath.localizedStandardCompare(rhs.relativePath) == .orderedAscending
-        }
-        return Walk(files: files, verifiedPaths: verifiedPaths)
     }
 
     #if DEBUG

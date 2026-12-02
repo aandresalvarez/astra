@@ -769,9 +769,7 @@ final class AgentRuntimeWorker {
         let inputProjection = TaskInputManifest(inputs: executionTask.inputs)
         let inputFolder = TaskWorkspaceAccess(task: executionTask).taskFolder
         do {
-            try await Task.detached(priority: .userInitiated) {
-                try inputProjection.persist(taskFolder: inputFolder)
-            }.value
+            try await inputProjection.persistOffMainActor(taskFolder: inputFolder)
         } catch {
             run.status = .failed
             run.completedAt = Date()

@@ -1,0 +1,682 @@
+import CoreServices
+import Darwin
+import Foundation
+import os
+import ASTRACore
+
+/// The one owner of what a task folder holds.
+///
+/// Every full walk of a task folder — the capsule's discovered files, the
+/// files card, deliverable verification at run close, the worker handoff, the
+/// fork manifest — ends in the same walk
+/// (`TaskGeneratedFileQuerying.entries`) with the same pruning rule:
+/// dependency folders are skipped whole, and only files whose relative path
+/// is displayable are kept. On a long task that walk lists ~30,000 files and
+/// cost 0.6–1.9 s, and one send or one run close asked for it several times,
+/// some of them on the main actor.
+///
+/// This keeps the walk's answer per large folder and keeps it current from
+/// the filesystem's own change feed (FSEvents, one stream per folder, one
+/// event per file). A file event re-reads that one file and updates the list
+/// in place; anything that could change more than that file (a directory or
+/// a symlink, dropped events, the root moving, a name it cannot match
+/// byte for byte) drops the list, and the next read walks again.
+///
+/// A read is only answered from memory after a barrier: a file created in a
+/// private directory, watched by its own stream, whose event must arrive
+/// before the folder's stream is flushed. FSEvents delivers in event order, so
+/// every change that completed before the read started has been applied by
+/// then. Without the barrier a change made a few milliseconds before the read
+/// would still be in flight (event delivery takes ~11 ms on this hardware, and
+/// a flush alone does not wait for it). If the barrier does not pass, the
+/// read walks live, as it always did.
+///
+/// Folders whose walk lists fewer than `minimumWatchedFileCount` files are
+/// never watched: their walk costs less than the barrier.
+///
+/// Known limit: a file that is also hard-linked from outside the folder and
+/// modified through that other path changes its modification date without
+/// an event under this root.
+public final class TaskFolderInventory: @unchecked Sendable {
+    public static let shared = TaskFolderInventory()
+
+    public let minimumWatchedFileCount: Int
+    public let maximumWatchedFolders: Int
+    private let barrierTimeout: TimeInterval
+    private let walk: @Sendable (String, FileManager, () -> Bool) -> [TaskGeneratedFileEntry]?
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let barrier: Barrier?
+
+    private struct State {
+        var folders: [String: WatchedFolder] = [:]
+        var clock: UInt64 = 0
+        var liveWalks = 0
+        var servedFromMemory = 0
+        var bypass = false
+    }
+
+    public init(
+        minimumWatchedFileCount: Int = 1_000,
+        maximumWatchedFolders: Int = 8,
+        barrierTimeout: TimeInterval = 2,
+        barrierDirectory: URL? = nil,
+        walk: (@Sendable (String, FileManager, () -> Bool) -> [TaskGeneratedFileEntry]?)? = nil
+    ) {
+        self.minimumWatchedFileCount = minimumWatchedFileCount
+        self.maximumWatchedFolders = maximumWatchedFolders
+        self.barrierTimeout = barrierTimeout
+        self.walk = walk ?? { folder, fileManager, isCancelled in
+            TaskGeneratedFileQuerySeam.required.entries(in: folder, fileManager: fileManager, isCancelled: isCancelled)
+        }
+        barrier = Barrier(directory: barrierDirectory ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("astra-folder-inventory", isDirectory: true))
+    }
+
+    deinit {
+        let folders = state.withLock { state -> [WatchedFolder] in
+            defer { state.folders.removeAll() }
+            return Array(state.folders.values)
+        }
+        folders.forEach { $0.stop() }
+    }
+
+    /// The walk's entries for `folder`, from memory when the folder is
+    /// watched and current, otherwise walked now. Same contract as
+    /// `TaskGeneratedFileQuerying.entries`: sorted by path, nil only when
+    /// `isCancelled` said so during a walk.
+    public func entries(
+        in folder: String,
+        fileManager: FileManager,
+        isCancelled: () -> Bool
+    ) -> [TaskGeneratedFileEntry]? {
+        read(folder, fileManager, isCancelled)?.entries
+    }
+
+    /// A value worked out from `folder`'s entries, kept beside the list for
+    /// as long as the list is unchanged, so a reader that re-derives the
+    /// whole list (sorting and classifying ~30,000 paths) pays for it once
+    /// per change instead of once per read. `key` must name everything
+    /// `build` depends on besides the entries. A walked (unwatched) answer
+    /// is derived and not kept.
+    public func derived<Value>(
+        in folder: String,
+        fileManager: FileManager,
+        key: String,
+        isCancelled: () -> Bool,
+        build: ([TaskGeneratedFileEntry]) -> Value?
+    ) -> Value? {
+        guard let read = read(folder, fileManager, isCancelled) else { return nil }
+        guard let source = read.source else { return build(read.entries) }
+        if let kept = source.derivedValue(key: key, version: read.version) as? Value {
+            return kept
+        }
+        guard let value = build(read.entries) else { return nil }
+        source.storeDerived(value, key: key, version: read.version)
+        return value
+    }
+
+    private struct Read {
+        let entries: [TaskGeneratedFileEntry]
+        /// The watched folder whose kept list this is; nil for a walk.
+        var source: WatchedFolder?
+        var version: UInt64 = 0
+    }
+
+    private func read(
+        _ folder: String,
+        _ fileManager: FileManager,
+        _ isCancelled: () -> Bool
+    ) -> Read? {
+        // An injected file manager may answer differently from the disk the
+        // stream watches, so only the default one is ever served from memory.
+        guard fileManager === FileManager.default, !folder.isEmpty, let barrier,
+              !state.withLock({ $0.bypass }) else {
+            return liveWalk(folder, fileManager, isCancelled).map { Read(entries: $0) }
+        }
+        let root = Self.walkRoot(folder)
+        if let retired = touch(root), retired.isRetired {
+            // The root moved or went away: a stream on the old path is not
+            // trusted to see a folder created again there.
+            forget(root)
+        }
+        if let watched = touch(root) {
+            guard barrier.pass(timeout: barrierTimeout) else {
+                return liveWalk(folder, fileManager, isCancelled).map { Read(entries: $0) }
+            }
+            if let kept = watched.currentEntries() {
+                state.withLock { $0.servedFromMemory += 1 }
+                return Read(entries: kept.entries, source: watched, version: kept.version)
+            }
+            // Watched, but the list was dropped: walk with the stream
+            // running, then keep the result unless the folder changed in a
+            // way the stream cannot patch while the walk ran.
+            let token = watched.beginBuild()
+            guard let walked = liveWalk(folder, fileManager, isCancelled) else {
+                watched.abandonBuild(token)
+                return nil
+            }
+            guard barrier.pass(timeout: barrierTimeout) else {
+                watched.abandonBuild(token)
+                return Read(entries: walked)
+            }
+            guard let kept = watched.finishBuild(token, walked: walked) else { return Read(entries: walked) }
+            return Read(entries: kept.entries, source: watched, version: kept.version)
+        }
+
+        guard let walked = liveWalk(folder, fileManager, isCancelled) else { return nil }
+        if walked.count >= minimumWatchedFileCount {
+            // The stream starts after this walk, so this walk is not kept;
+            // the next read walks once with the stream running.
+            startWatching(root)
+        }
+        return Read(entries: walked)
+    }
+
+    /// Brings `folder`'s list up to date off the calling actor, so that a
+    /// synchronous read on the main actor right after is served from memory.
+    public func prepare(_ folder: String) async {
+        guard !folder.isEmpty else { return }
+        await Task.detached(priority: .utility) { [self] in
+            _ = entries(in: folder, fileManager: .default, isCancelled: { false })
+            // A first walk of a large folder only starts the stream; the
+            // second walk is the one that is kept.
+            if let watched = state.withLock({ $0.folders[Self.walkRoot(folder)] }), !watched.hasEntries {
+                _ = entries(in: folder, fileManager: .default, isCancelled: { false })
+            }
+        }.value
+    }
+
+    /// Stops watching `folder` and forgets its list.
+    public func forget(_ folder: String) {
+        let watched = state.withLock { $0.folders.removeValue(forKey: Self.walkRoot(folder)) }
+        watched?.stop()
+    }
+
+    // MARK: - Internals
+
+    private func liveWalk(
+        _ folder: String,
+        _ fileManager: FileManager,
+        _ isCancelled: () -> Bool
+    ) -> [TaskGeneratedFileEntry]? {
+        state.withLock { $0.liveWalks += 1 }
+        return walk(folder, fileManager, isCancelled)
+    }
+
+    /// The root the walk lists under: resolved and standardized, as
+    /// `TaskGeneratedFiles.entries` names it.
+    static func walkRoot(_ folder: String) -> String {
+        URL(fileURLWithPath: folder).resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    private func touch(_ root: String) -> WatchedFolder? {
+        state.withLock { state in
+            guard let watched = state.folders[root] else { return nil }
+            state.clock += 1
+            watched.lastUse = state.clock
+            return watched
+        }
+    }
+
+    private func startWatching(_ root: String) {
+        guard let watched = WatchedFolder(walkRoot: root) else { return }
+        let evicted: [WatchedFolder] = state.withLock { state in
+            guard state.folders[root] == nil else { return [watched] }
+            state.clock += 1
+            watched.lastUse = state.clock
+            state.folders[root] = watched
+            var evicted: [WatchedFolder] = []
+            while state.folders.count > maximumWatchedFolders,
+                  let oldest = state.folders.min(by: { $0.value.lastUse < $1.value.lastUse }) {
+                state.folders.removeValue(forKey: oldest.key)
+                evicted.append(oldest.value)
+            }
+            return evicted
+        }
+        evicted.forEach { $0.stop() }
+    }
+
+    #if DEBUG
+    var liveWalkCountForTesting: Int { state.withLock { $0.liveWalks } }
+    /// Every read walks live while set, as before the inventory existed.
+    func setBypassForTesting(_ bypass: Bool) { state.withLock { $0.bypass = bypass } }
+    var servedFromMemoryCountForTesting: Int { state.withLock { $0.servedFromMemory } }
+    func isWatchingForTesting(_ folder: String) -> Bool {
+        state.withLock { $0.folders[Self.walkRoot(folder)] != nil }
+    }
+    #endif
+}
+
+// MARK: - One watched folder
+
+/// A folder's list and the stream that keeps it current. Everything mutable
+/// is confined to `queue`, which is also where the stream delivers.
+private final class WatchedFolder: @unchecked Sendable {
+    /// The prefix of every path the walk lists.
+    let walkRoot: String
+    /// `walkRoot` as the kernel names it (`/var` is `/private/var`), the form
+    /// FSEvents reports.
+    let realRoot: String
+    let queue: DispatchQueue
+    private var stream: FSEventStreamRef?
+    /// Read under `state` by the inventory's LRU; written there too.
+    var lastUse: UInt64 = 0
+
+    // Confined to `queue`.
+    private var listing: SortedEntries?
+    private var buildToken: UInt64 = 0
+    private var building = false
+    private var buildInvalidated = false
+    private var pendingPaths: Set<String> = []
+    private var retired = false
+    /// Advances with every change to `listing`; derived values are kept
+    /// for one version only.
+    private var version: UInt64 = 0
+    private var derived: [String: Any] = [:]
+    private var derivedVersion: UInt64 = 0
+
+    init?(walkRoot: String) {
+        guard let real = Self.realPath(walkRoot) else { return nil }
+        self.walkRoot = walkRoot
+        realRoot = real
+        queue = DispatchQueue(label: "astra.task-folder-inventory", qos: .utility)
+        var context = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passUnretained(self).toOpaque(),
+            retain: { info in
+                guard let info else { return nil }
+                _ = Unmanaged<WatchedFolder>.fromOpaque(info).retain()
+                return info
+            },
+            release: { info in
+                guard let info else { return }
+                Unmanaged<WatchedFolder>.fromOpaque(info).release()
+            },
+            copyDescription: nil
+        )
+        let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
+            guard let info else { return }
+            let folder = Unmanaged<WatchedFolder>.fromOpaque(info).takeUnretainedValue()
+            let names = unsafeBitCast(paths, to: NSArray.self)
+            for index in 0..<count {
+                guard let path = names[index] as? String else {
+                    folder.dropListing()
+                    continue
+                }
+                folder.apply(path: path, flags: flags[index])
+            }
+        }
+        let createFlags = UInt32(
+            kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents |
+            kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagWatchRoot
+        )
+        guard let stream = FSEventStreamCreate(
+            nil, callback, &context, [realRoot] as CFArray,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0, createFlags
+        ) else { return nil }
+        FSEventStreamSetDispatchQueue(stream, queue)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            return nil
+        }
+        self.stream = stream
+    }
+
+    func stop() {
+        queue.sync {
+            guard let stream else { return }
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            self.stream = nil
+            listing = nil
+            derived = [:]
+        }
+    }
+
+    var hasEntries: Bool { queue.sync { listing != nil } }
+
+    /// True once the root itself changed; the inventory then stops watching.
+    var isRetired: Bool { queue.sync { retired } }
+
+    /// The current list after delivering every event the service holds.
+    /// Call only after the inventory's barrier passed.
+    func currentEntries() -> (entries: [TaskGeneratedFileEntry], version: UInt64)? {
+        flush()
+        return queue.sync {
+            guard stream != nil, !retired, let listing else { return nil }
+            return (listing.entries, version)
+        }
+    }
+
+    func derivedValue(key: String, version: UInt64) -> Any? {
+        queue.sync { version == self.version && derivedVersion == version ? derived[key] : nil }
+    }
+
+    func storeDerived(_ value: Any, key: String, version: UInt64) {
+        queue.sync {
+            guard version == self.version else { return }
+            if derivedVersion != version {
+                derived = [:]
+                derivedVersion = version
+            }
+            derived[key] = value
+        }
+    }
+
+    func beginBuild() -> UInt64 {
+        queue.sync {
+            buildToken += 1
+            building = true
+            buildInvalidated = false
+            pendingPaths = []
+            return buildToken
+        }
+    }
+
+    func abandonBuild(_ token: UInt64) {
+        queue.sync {
+            guard token == buildToken else { return }
+            building = false
+            pendingPaths = []
+        }
+    }
+
+    /// Keeps `walked` as the list, with the files that changed while it was
+    /// walked re-read, and returns it. Nil when it cannot be kept.
+    func finishBuild(
+        _ token: UInt64,
+        walked: [TaskGeneratedFileEntry]
+    ) -> (entries: [TaskGeneratedFileEntry], version: UInt64)? {
+        flush()
+        return queue.sync {
+            guard token == buildToken, building else { return nil }
+            building = false
+            defer { pendingPaths = [] }
+            // A symlink comes back unverified and must be checked by its
+            // reader every time; the stream cannot see its target change.
+            guard stream != nil, !retired, !buildInvalidated, walked.allSatisfy(\.isVerified) else { return nil }
+            listing = SortedEntries(walked)
+            version += 1
+            for relative in pendingPaths.sorted() {
+                refresh(relative: relative)
+            }
+            guard let listing else { return nil }
+            return (listing.entries, version)
+        }
+    }
+
+    private func flush() {
+        guard let stream = queue.sync(execute: { stream }) else { return }
+        FSEventStreamFlushSync(stream)
+    }
+
+    // MARK: Events (on `queue`)
+
+    func dropListing() {
+        if listing != nil { version += 1 }
+        listing = nil
+        if building { buildInvalidated = true }
+    }
+
+    private static let invalidatingFlags = UInt32(
+        kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped |
+        kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagEventIdsWrapped |
+        kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMount | kFSEventStreamEventFlagUnmount
+    )
+
+    /// What one event means for the list. Only a plain file event is patched;
+    /// everything that could change more than one listed file drops it.
+    func apply(path: String, flags: UInt32) {
+        if flags & UInt32(kFSEventStreamEventFlagHistoryDone) != 0 { return }
+        if flags & UInt32(kFSEventStreamEventFlagRootChanged) != 0 { retired = true }
+        if flags & Self.invalidatingFlags != 0 {
+            dropListing()
+            return
+        }
+        guard listing != nil || building else { return }
+        guard let relative = relativePath(path) else {
+            dropListing()
+            return
+        }
+        // The root's own metadata: the walk never lists the root.
+        if relative.isEmpty { return }
+        // Nothing at or under a path the walk prunes or hides is ever listed.
+        if Self.isHiddenSubtree(relative) { return }
+
+        let isFile = flags & UInt32(kFSEventStreamEventFlagItemIsFile) != 0
+        let isDirectory = flags & UInt32(kFSEventStreamEventFlagItemIsDir) != 0
+        let isSymlink = flags & UInt32(kFSEventStreamEventFlagItemIsSymlink) != 0
+        guard isFile, !isDirectory, !isSymlink else {
+            dropListing()
+            return
+        }
+        guard TaskOutputArtifactPathPolicy.displayableUserArtifactRelativePath(relative, context: .taskFolder) != nil else {
+            return
+        }
+        if building { pendingPaths.insert(relative) }
+        refresh(relative: relative)
+    }
+
+    /// Re-reads one file and puts the list in the state a fresh walk would
+    /// give for it.
+    private func refresh(relative: String) {
+        guard listing != nil else { return }
+        let walkPath = walkRoot + "/" + relative
+        let kernelPath = realRoot + "/" + relative
+        switch Self.realPathOutcome(kernelPath) {
+        case .missing:
+            if listing?.remove(walkPath) == true { version += 1 }
+            return
+        case .unknown:
+            dropListing()
+            return
+        case .resolved(let resolved):
+            // A different spelling (case, Unicode form) or a link on the way:
+            // the walk would name this file differently, or not at all.
+            guard resolved == kernelPath else {
+                dropListing()
+                return
+            }
+        }
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]
+        // A fresh URL: no cached resource values.
+        guard let values = try? URL(fileURLWithPath: walkPath).resourceValues(forKeys: keys),
+              let isDirectory = values.isDirectory, let isSymlink = values.isSymbolicLink else {
+            if !FileManager.default.fileExists(atPath: walkPath) {
+                if listing?.remove(walkPath) == true { version += 1 }
+            } else {
+                dropListing()
+            }
+            return
+        }
+        guard !isSymlink else {
+            dropListing()
+            return
+        }
+        // The walk keeps whatever is not a directory, as it does here.
+        if isDirectory {
+            dropListing()
+            return
+        }
+        if listing?.upsert(TaskGeneratedFileEntry(verifiedPath: walkPath, modifiedAt: values.contentModificationDate)) == true {
+            version += 1
+        }
+    }
+
+    private func relativePath(_ path: String) -> String? {
+        // Matched byte for byte; a name outside ASCII may be spelled in
+        // another Unicode form than the walk's listing.
+        guard path.utf8.allSatisfy({ $0 < 0x80 }) else { return nil }
+        if path == realRoot { return "" }
+        guard path.hasPrefix(realRoot + "/") else { return nil }
+        return String(path.dropFirst(realRoot.count + 1))
+    }
+
+    /// True when no file at or below `relative` can be listed: the walk
+    /// prunes it, or a prefix rule of the policy hides it. A probe name no
+    /// name rule matches stands in for everything below.
+    static func isHiddenSubtree(_ relative: String) -> Bool {
+        if TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent(relative) { return true }
+        return TaskOutputArtifactPathPolicy.displayableUserArtifactRelativePath(relative, context: .taskFolder) == nil
+            && TaskOutputArtifactPathPolicy.displayableUserArtifactRelativePath(
+                relative + "/astra-inventory-probe", context: .taskFolder
+            ) == nil
+    }
+
+    enum RealPathOutcome { case resolved(String), missing, unknown }
+
+    static func realPathOutcome(_ path: String) -> RealPathOutcome {
+        guard let resolved = realpath(path, nil) else {
+            return errno == ENOENT || errno == ENOTDIR ? .missing : .unknown
+        }
+        defer { free(resolved) }
+        return .resolved(String(cString: resolved))
+    }
+
+    static func realPath(_ path: String) -> String? {
+        if case .resolved(let resolved) = realPathOutcome(path) { return resolved }
+        return nil
+    }
+}
+
+/// The walk's list, kept sorted by path the way the walk sorts it.
+private struct SortedEntries {
+    private(set) var entries: [TaskGeneratedFileEntry]
+
+    init(_ entries: [TaskGeneratedFileEntry]) {
+        self.entries = entries
+    }
+
+    private func index(of path: String) -> (index: Int, found: Bool) {
+        var low = 0
+        var high = entries.count
+        while low < high {
+            let middle = (low + high) / 2
+            let candidate = entries[middle].path
+            if candidate == path { return (middle, true) }
+            if candidate < path { low = middle + 1 } else { high = middle }
+        }
+        return (low, false)
+    }
+
+    /// True when the list changed.
+    mutating func upsert(_ entry: TaskGeneratedFileEntry) -> Bool {
+        let position = index(of: entry.path)
+        if position.found {
+            guard entries[position.index] != entry else { return false }
+            entries[position.index] = entry
+        } else {
+            entries.insert(entry, at: position.index)
+        }
+        return true
+    }
+
+    /// True when the list changed.
+    mutating func remove(_ path: String) -> Bool {
+        let position = index(of: path)
+        guard position.found else { return false }
+        entries.remove(at: position.index)
+        return true
+    }
+}
+
+// MARK: - Barrier
+
+/// Proof that the change feed has caught up with now: a file created here
+/// must come back through this directory's own stream. FSEvents hands events
+/// out in event-id order, so by then every earlier change under any watched
+/// folder has reached that folder's stream, and a flush delivers it.
+private final class Barrier: @unchecked Sendable {
+    private let directory: String
+    private let queue = DispatchQueue(label: "astra.task-folder-inventory.barrier", qos: .userInitiated)
+    private var stream: FSEventStreamRef?
+    private let condition = NSCondition()
+    /// Names a `pass` is waiting for, and those of them that came back.
+    /// Other events in the directory (removals, other processes) are ignored.
+    private var waiting: Set<String> = []
+    private var arrived: Set<String> = []
+    private let prefix = "\(getpid())-\(UUID().uuidString.prefix(8))-"
+    private let counter = OSAllocatedUnfairLock(initialState: UInt64(0))
+
+    init?(directory url: URL) {
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        guard let real = WatchedFolder.realPath(url.path) else { return nil }
+        directory = real
+        var context = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passUnretained(self).toOpaque(),
+            retain: nil, release: nil, copyDescription: nil
+        )
+        let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
+            guard let info else { return }
+            let barrier = Unmanaged<Barrier>.fromOpaque(info).takeUnretainedValue()
+            let names = unsafeBitCast(paths, to: NSArray.self)
+            barrier.condition.lock()
+            for index in 0..<count {
+                if let path = names[index] as? String {
+                    let name = (path as NSString).lastPathComponent
+                    if barrier.waiting.contains(name) { barrier.arrived.insert(name) }
+                }
+            }
+            barrier.condition.broadcast()
+            barrier.condition.unlock()
+        }
+        let createFlags = UInt32(
+            kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer
+        )
+        guard let stream = FSEventStreamCreate(
+            nil, callback, &context, [directory] as CFArray,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0, createFlags
+        ) else { return nil }
+        FSEventStreamSetDispatchQueue(stream, queue)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            return nil
+        }
+        self.stream = stream
+    }
+
+    deinit {
+        // The shared inventory lives for the process; only a test's own
+        // inventory gets here.
+        if let stream {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            // Let a callback already on the queue finish before `self` goes.
+            queue.sync {}
+        }
+    }
+
+    func pass(timeout: TimeInterval) -> Bool {
+        let number = counter.withLock { value -> UInt64 in
+            value += 1
+            return value
+        }
+        let name = prefix + String(number)
+        let path = directory + "/" + name
+        condition.lock()
+        waiting.insert(name)
+        condition.unlock()
+        defer {
+            condition.lock()
+            waiting.remove(name)
+            arrived.remove(name)
+            condition.unlock()
+        }
+        let descriptor = open(path, O_CREAT | O_WRONLY | O_EXCL, 0o600)
+        guard descriptor >= 0 else { return false }
+        close(descriptor)
+        defer { unlink(path) }
+        let deadline = Date().addingTimeInterval(timeout)
+        condition.lock()
+        defer { condition.unlock() }
+        while !arrived.contains(name) {
+            guard condition.wait(until: deadline) else { return arrived.contains(name) }
+        }
+        return true
+    }
+}

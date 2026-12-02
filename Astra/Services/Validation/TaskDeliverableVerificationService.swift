@@ -60,6 +60,9 @@ enum TaskDeliverableVerificationService {
         )
         let taskAccess = TaskWorkspaceAccess(task: task)
         let searchedWorkspacePath = workspacePath ?? taskAccess.effectiveWorkspacePath
+        // The listing below runs on this actor; bring the folder's inventory
+        // up to date off it first, so the listing is read from memory.
+        await TaskFolderInventory.shared.prepare(taskAccess.taskFolder)
         let discoveredFiles = TaskOutputDiscovery.files(
             for: task,
             run: run,
