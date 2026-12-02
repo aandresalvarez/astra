@@ -34,6 +34,8 @@ import ASTRACore
 /// Folders whose walk lists fewer than `minimumWatchedFileCount` files are
 /// never watched: their walk costs less than the barrier.
 ///
+/// A file with more than one link changes under every name when written
+/// through one, so its events drop the list instead of patching one name.
 /// Known limit: a file that is also hard-linked from outside the folder and
 /// modified through that other path changes its modification date without
 /// an event under this root.
@@ -53,7 +55,12 @@ public final class TaskFolderInventory: @unchecked Sendable {
         var liveWalks = 0
         var servedFromMemory = 0
         var bypass = false
+        /// Folders whose last walk listed fewer files than the threshold, so
+        /// `prepare` does not walk them for nothing. Bounded; cleared when full.
+        var knownSmall: Set<String> = []
     }
+
+    private static let knownSmallLimit = 512
 
     public init(
         minimumWatchedFileCount: Int = 1_000,
@@ -106,6 +113,9 @@ public final class TaskFolderInventory: @unchecked Sendable {
         build: ([TaskGeneratedFileEntry]) -> Value?
     ) -> Value? {
         guard let read = read(folder, fileManager, isCancelled) else { return nil }
+        // A kept answer costs nothing to serve, but a cancelled reader must
+        // still stop: its caller may go on to walk whatever it is handed.
+        if isCancelled() { return nil }
         guard let source = read.source else { return build(read.entries) }
         if let kept = source.derivedValue(key: key, version: read.version) as? Value {
             return kept
@@ -167,7 +177,10 @@ public final class TaskFolderInventory: @unchecked Sendable {
         if walked.count >= minimumWatchedFileCount {
             // The stream starts after this walk, so this walk is not kept;
             // the next read walks once with the stream running.
+            state.withLock { _ = $0.knownSmall.remove(root) }
             startWatching(root)
+        } else {
+            rememberSmall(root)
         }
         return Read(entries: walked)
     }
@@ -176,6 +189,11 @@ public final class TaskFolderInventory: @unchecked Sendable {
     /// synchronous read on the main actor right after is served from memory.
     public func prepare(_ folder: String) async {
         guard !folder.isEmpty else { return }
+        // A folder last seen below the threshold is not kept, so walking it
+        // here would only repeat the walk its reader does anyway. That reader
+        // still notices when it grows past the threshold.
+        let root = Self.walkRoot(folder)
+        if state.withLock({ $0.folders[root] == nil && $0.knownSmall.contains(root) }) { return }
         await Task.detached(priority: .utility) { [self] in
             _ = entries(in: folder, fileManager: .default, isCancelled: { false })
             // A first walk of a large folder only starts the stream; the
@@ -215,6 +233,13 @@ public final class TaskFolderInventory: @unchecked Sendable {
             state.clock += 1
             watched.lastUse = state.clock
             return watched
+        }
+    }
+
+    private func rememberSmall(_ root: String) {
+        state.withLock { state in
+            if state.knownSmall.count >= Self.knownSmallLimit { state.knownSmall.removeAll() }
+            state.knownSmall.insert(root)
         }
     }
 
@@ -448,7 +473,9 @@ private final class WatchedFolder: @unchecked Sendable {
         let isFile = flags & UInt32(kFSEventStreamEventFlagItemIsFile) != 0
         let isDirectory = flags & UInt32(kFSEventStreamEventFlagItemIsDir) != 0
         let isSymlink = flags & UInt32(kFSEventStreamEventFlagItemIsSymlink) != 0
-        guard isFile, !isDirectory, !isSymlink else {
+        // Another name for the same file inside the folder changed too.
+        let isHardLink = flags & UInt32(kFSEventStreamEventFlagItemIsHardlink | kFSEventStreamEventFlagItemIsLastHardlink) != 0
+        guard isFile, !isDirectory, !isSymlink, !isHardLink else {
             dropListing()
             return
         }

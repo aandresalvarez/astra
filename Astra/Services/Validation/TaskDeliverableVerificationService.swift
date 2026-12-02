@@ -63,6 +63,21 @@ enum TaskDeliverableVerificationService {
         // The listing below runs on this actor; bring the folder's inventory
         // up to date off it first, so the listing is read from memory.
         await TaskFolderInventory.shared.prepare(taskAccess.taskFolder)
+        // The task may have been deleted or cancelled while the folder was
+        // read; then nothing below may touch it or its context.
+        guard !task.isDeleted, task.modelContext != nil, !RuntimeSettlementCancellation.isCancelled(task) else {
+            return result(
+                profile: .notRequired,
+                level: .notApplicable,
+                status: "skipped",
+                canComplete: false,
+                requiresHumanReview: false,
+                summary: "Verification stopped: the task was cancelled or deleted.",
+                checks: [],
+                evidencePaths: [],
+                run: run
+            )
+        }
         let discoveredFiles = TaskOutputDiscovery.files(
             for: task,
             run: run,

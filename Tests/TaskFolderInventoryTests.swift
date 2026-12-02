@@ -247,6 +247,79 @@ struct TaskFolderInventoryTests {
         #expect(builds == unchanged, "a hidden file never invalidates the derived value")
     }
 
+    @Test("A cancelled reader is never handed a kept derived value")
+    func cancelledReaderGetsNoKeptDerivedValue() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        func count(cancelled: Bool) -> Int? {
+            inventory.derived(in: folder.path, fileManager: .default, key: "count", isCancelled: { cancelled }) { $0.count }
+        }
+        _ = count(cancelled: false)
+        #expect(count(cancelled: false) == Self.liveWalk(folder).count, "the value is kept")
+        #expect(count(cancelled: true) == nil)
+    }
+
+    @Test("Preparing a folder last seen small does not walk it again")
+    func prepareSkipsKnownSmallFolders() async throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = TaskFolderInventory(minimumWatchedFileCount: 50, barrierDirectory: barrier)
+        await inventory.prepare(folder.path)
+        #expect(inventory.liveWalkCountForTesting == 1, "an unknown folder is walked once to learn its size")
+        await inventory.prepare(folder.path)
+        #expect(inventory.liveWalkCountForTesting == 1, "a folder known to be small is left to its reader")
+
+        for index in 0..<60 {
+            try Self.write("n", to: folder.appendingPathComponent("grown/\(index).md"))
+        }
+        _ = inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false })
+        #expect(inventory.isWatchingForTesting(folder.path), "the reader notices the folder grew past the threshold")
+        await inventory.prepare(folder.path)
+        let walks = inventory.liveWalkCountForTesting
+        #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) == Self.liveWalk(folder))
+        #expect(inventory.liveWalkCountForTesting == walks, "a grown folder is prepared again")
+    }
+
+    @Test("A write through one of two hard links leaves both names as a fresh walk lists them")
+    func hardLinkedFilesStayCurrent() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let first = folder.appendingPathComponent("linked-a.md")
+        try Self.write("a", to: first)
+        try FileManager.default.linkItem(at: first, to: folder.appendingPathComponent("data/linked-b.md"))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)],
+                                              ofItemAtPath: first.path)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+        #expect(read() == Self.liveWalk(folder))
+
+        try Self.write("changed through a", to: first)
+        #expect(read() == Self.liveWalk(folder), "the other name's new date is listed too")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_650_000_000)],
+                                              ofItemAtPath: folder.appendingPathComponent("data/linked-b.md").path)
+        #expect(read() == Self.liveWalk(folder))
+    }
+
     @Test("A cancelled walk while building keeps nothing")
     func cancelledBuildKeepsNothing() throws {
         let folder = try Self.makeFolder()
