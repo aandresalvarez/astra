@@ -1234,8 +1234,13 @@ extension GitRepositoryPanelIntegrationTests {
             fake.currentBranch = "draft-second"
             intents.update(owner: composerOwner) { $0.preparedDraft = second }
             // No host replacement here: observation of the intent store must
-            // rebind the model while selectedTask remains nil.
-            try await waitForRail { git.currentBranch == "draft-second" }
+            // rebind the model while selectedTask remains nil. The fake's branch
+            // is shared by both roots, so a refresh still finishing for the first
+            // root can publish "draft-second" first; wait for the path as well.
+            try await waitForRail {
+                git.currentBranch == "draft-second"
+                    && git.activeWorkingPath == WorkspacePathPresentation.standardizedPath(secondRoot)
+            }
             #expect(git.activeWorkingPath == WorkspacePathPresentation.standardizedPath(secondRoot))
             #expect(docker.selectedEnvironment == .host)
             // The branch is published before the refresh's remaining async work.
