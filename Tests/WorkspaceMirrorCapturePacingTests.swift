@@ -316,6 +316,29 @@ struct WorkspaceMirrorCapturePacingTests {
         }
     }
 
+    @Test("A failed synchronous mirror during the wait re-arms the saved request")
+    func failedSynchronousMirrorRearms() async throws {
+        let (root, container, workspaces) = try fixture()
+        let workspace = workspaces[0]
+        let context = container.mainContext
+        defer { drain(workspaces, context: context); try? FileManager.default.removeItem(at: root) }
+        let reader = WorkspaceSavedAutoExport()
+        try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(1)) {
+            await (try save(workspace, name: "v1", reader: reader))?.value
+            _ = try save(workspace, name: "Saved", reader: reader)
+            // A directory where the mirror file goes makes the write fail.
+            let file = URL(fileURLWithPath: WorkspaceFileLayout.workspaceConfigFile(for: workspace.primaryPath))
+            try FileManager.default.removeItem(at: file)
+            try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+            #expect(!WorkspaceConfigManager.exportMirrorNow(workspace: workspace, modelContext: context))
+            #expect(WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))
+            try FileManager.default.removeItem(at: file)
+            await WorkspacePersistenceCoordinator.waitForPendingExport(workspaceID: workspace.id)
+            #expect(try mirrorName(workspace) == "Saved")
+            #expect(!WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))
+        }
+    }
+
     @Test("A store removed during the wait is not read")
     func removedStoreDuringWaitIsSkipped() async throws {
         let (root, container, workspaces) = try fixture()

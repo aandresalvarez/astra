@@ -216,7 +216,9 @@ actor WorkspaceSavedAutoExport {
             // A path move saved by a caller that did not request a new mirror
             // must not write the new workspace config into the old folder.
             let savedURL = URL(fileURLWithPath: WorkspaceFileLayout.workspaceConfigFile(for: prepared.config.primaryPath))
-            guard savedURL == url else { return nil }
+            // Compare paths: a URL made while a directory sat at the path
+            // carries a directory flag and is never == to the file URL.
+            guard savedURL.standardizedFileURL.path == url.standardizedFileURL.path else { return nil }
             return prepared
         } catch {
             AuditLoggingSeam.required.audit(.workspaceExported, category: "Persistence", fields: [

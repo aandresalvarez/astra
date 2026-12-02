@@ -425,6 +425,14 @@ public enum WorkspacePersistenceCoordinator {
         savedExports[workspaceID] = nil
     }
 
+    /// The retire before a failed synchronous mirror also ended the pending
+    /// request's read. Queue it again so the saved state still reaches the
+    /// mirror without waiting for another save or the quit drain.
+    static func rearmPendingSavedExport(workspace: Workspace, modelContext: ModelContext) {
+        guard savedExports[workspace.id] != nil, !workspace.isDeleted, !shouldSkipAutoExport() else { return }
+        enqueueSavedAutoExport(workspace: workspace, modelContext: modelContext)
+    }
+
     public static func scheduleAutoExport(
         workspace: Workspace?,
         modelContext: ModelContext,
