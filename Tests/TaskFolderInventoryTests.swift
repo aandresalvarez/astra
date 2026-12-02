@@ -320,6 +320,86 @@ struct TaskFolderInventoryTests {
         #expect(read() == Self.liveWalk(folder))
     }
 
+    @Test("A cancelled reader of a watched folder gets nil, not the kept list")
+    func cancelledReaderGetsNoKeptEntries() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        _ = inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false })
+        _ = inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false })
+        #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { true }) == nil)
+        #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) == Self.liveWalk(folder))
+    }
+
+    @Test("Links and aliases under hidden folders keep the list equal to a fresh walk")
+    func linksUnderHiddenFoldersStayCurrent() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let report = folder.appendingPathComponent("report.md")
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+        #expect(read() == Self.liveWalk(folder))
+
+        // A hidden hard-link alias of a listed file: writing through it
+        // changes the listed file's date.
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)],
+                                              ofItemAtPath: report.path)
+        try FileManager.default.linkItem(at: report, to: folder.appendingPathComponent("outputs/alias.md"))
+        #expect(read() == Self.liveWalk(folder))
+        try Self.write("through the hidden alias", to: folder.appendingPathComponent("outputs/alias.md"))
+        #expect(read() == Self.liveWalk(folder), "the listed name's new date is seen")
+
+        // A symlink under a hidden folder that the walk resolves to a listed file.
+        try FileManager.default.createSymbolicLink(
+            at: folder.appendingPathComponent("outputs/link.md"),
+            withDestinationURL: URL(fileURLWithPath: "../report.md")
+        )
+        #expect(read() == Self.liveWalk(folder))
+    }
+
+    @Test("Forgetting a folder while it is read never uses a released stream")
+    func forgetDuringReadsIsSafe() async throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        let path = folder.path
+        let expected = Self.liveWalk(folder)
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                var matched = true
+                for _ in 0..<150 {
+                    let read = inventory.entries(in: path, fileManager: .default, isCancelled: { false })
+                    matched = matched && read == expected
+                }
+                return matched
+            }
+            group.addTask {
+                for _ in 0..<150 { inventory.forget(path) }
+                return true
+            }
+            for await matched in group { #expect(matched) }
+        }
+    }
+
     @Test("A cancelled walk while building keeps nothing")
     func cancelledBuildKeepsNothing() throws {
         let folder = try Self.makeFolder()

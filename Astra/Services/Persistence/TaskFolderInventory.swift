@@ -153,6 +153,9 @@ public final class TaskFolderInventory: @unchecked Sendable {
             guard barrier.pass(timeout: barrierTimeout) else {
                 return liveWalk(folder, fileManager, isCancelled).map { Read(entries: $0) }
             }
+            // The barrier can take milliseconds; a reader cancelled by then
+            // gets nil, as a walk it cancelled would give it.
+            if isCancelled() { return nil }
             if let kept = watched.currentEntries() {
                 state.withLock { $0.servedFromMemory += 1 }
                 return Read(entries: kept.entries, source: watched, version: kept.version)
@@ -284,6 +287,10 @@ private final class WatchedFolder: @unchecked Sendable {
     let realRoot: String
     let queue: DispatchQueue
     private var stream: FSEventStreamRef?
+    /// Held for a whole flush and for `stop()`, so an eviction or `forget`
+    /// cannot release the stream while a flush is using it. Never taken on
+    /// `queue`: a flush waits for callbacks that run there.
+    private let lifecycle = NSLock()
     /// Read under `state` by the inventory's LRU; written there too.
     var lastUse: UInt64 = 0
 
@@ -349,6 +356,8 @@ private final class WatchedFolder: @unchecked Sendable {
     }
 
     func stop() {
+        lifecycle.lock()
+        defer { lifecycle.unlock() }
         queue.sync {
             guard let stream else { return }
             FSEventStreamStop(stream)
@@ -433,6 +442,8 @@ private final class WatchedFolder: @unchecked Sendable {
     }
 
     private func flush() {
+        lifecycle.lock()
+        defer { lifecycle.unlock() }
         guard let stream = queue.sync(execute: { stream }) else { return }
         FSEventStreamFlushSync(stream)
     }
@@ -467,18 +478,22 @@ private final class WatchedFolder: @unchecked Sendable {
         }
         // The root's own metadata: the walk never lists the root.
         if relative.isEmpty { return }
-        // Nothing at or under a path the walk prunes or hides is ever listed.
-        if Self.isHiddenSubtree(relative) { return }
+        // The walk never enters a dependency subtree, so nothing in it is
+        // ever listed. Every other hidden path is entered and only filtered:
+        // a link or folder there can still bring listed files with it.
+        if TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent(relative) { return }
 
         let isFile = flags & UInt32(kFSEventStreamEventFlagItemIsFile) != 0
         let isDirectory = flags & UInt32(kFSEventStreamEventFlagItemIsDir) != 0
         let isSymlink = flags & UInt32(kFSEventStreamEventFlagItemIsSymlink) != 0
-        // Another name for the same file inside the folder changed too.
+        // Another name for the same file changed too, even when this name is
+        // hidden and that one is listed.
         let isHardLink = flags & UInt32(kFSEventStreamEventFlagItemIsHardlink | kFSEventStreamEventFlagItemIsLastHardlink) != 0
         guard isFile, !isDirectory, !isSymlink, !isHardLink else {
             dropListing()
             return
         }
+        // A plain file the walk filters out is never listed.
         guard TaskOutputArtifactPathPolicy.displayableUserArtifactRelativePath(relative, context: .taskFolder) != nil else {
             return
         }
@@ -539,17 +554,6 @@ private final class WatchedFolder: @unchecked Sendable {
         if path == realRoot { return "" }
         guard path.hasPrefix(realRoot + "/") else { return nil }
         return String(path.dropFirst(realRoot.count + 1))
-    }
-
-    /// True when no file at or below `relative` can be listed: the walk
-    /// prunes it, or a prefix rule of the policy hides it. A probe name no
-    /// name rule matches stands in for everything below.
-    static func isHiddenSubtree(_ relative: String) -> Bool {
-        if TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent(relative) { return true }
-        return TaskOutputArtifactPathPolicy.displayableUserArtifactRelativePath(relative, context: .taskFolder) == nil
-            && TaskOutputArtifactPathPolicy.displayableUserArtifactRelativePath(
-                relative + "/astra-inventory-probe", context: .taskFolder
-            ) == nil
     }
 
     enum RealPathOutcome { case resolved(String), missing, unknown }
