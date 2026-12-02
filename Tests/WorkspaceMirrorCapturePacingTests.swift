@@ -14,6 +14,16 @@ private final class PacedTaskBox: @unchecked Sendable {
     var task: Task<Void, Never>? { lock.withLock { value } }
 }
 
+private final class ProjectionClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var starts: [ContinuousClock.Instant] = []
+    private var ends: [ContinuousClock.Instant] = []
+    func start() -> Int { lock.withLock { starts.append(.now); return starts.count } }
+    func end() { lock.withLock { ends.append(.now) } }
+    var startTimes: [ContinuousClock.Instant] { lock.withLock { starts } }
+    var endTimes: [ContinuousClock.Instant] { lock.withLock { ends } }
+}
+
 /// The saved mirror copies its store at most once per interval. Each test
 /// opts in through the task-local override, so other suites stay unpaced,
 /// and drains only its own workspaces (never the process-wide queue).
@@ -191,6 +201,68 @@ struct WorkspaceMirrorCapturePacingTests {
             #expect(WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))
             await waiting?.value
             #expect(try mirrorName(workspace) == "Newer")
+        }
+    }
+
+    @Test("A retire during the wait (an explicit mirror) is never overwritten by the waiting request")
+    func retireDuringWaitIsNotOverwritten() async throws {
+        let (root, container, workspaces) = try fixture()
+        let workspace = workspaces[0]
+        let context = container.mainContext
+        defer { drain(workspaces, context: context); try? FileManager.default.removeItem(at: root) }
+        let reader = WorkspaceSavedAutoExport()
+        try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(1)) {
+            await (try save(workspace, name: "v1", reader: reader))?.value
+            let waiting = try save(workspace, name: "Saved", reader: reader)
+            workspace.name = "Explicit"
+            #expect(WorkspaceConfigManager.exportMirrorNow(workspace: workspace, modelContext: context))
+            await waiting?.value
+            #expect(try mirrorName(workspace) == "Explicit")
+            #expect(await reader.savedMirrorStoreCopies == 1)
+        }
+    }
+
+    @Test("A store removed during the wait is not read")
+    func removedStoreDuringWaitIsSkipped() async throws {
+        let (root, container, workspaces) = try fixture()
+        let workspace = workspaces[0]
+        let context = container.mainContext
+        defer { try? FileManager.default.removeItem(at: root) }
+        let reader = WorkspaceSavedAutoExport()
+        try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(1)) {
+            await (try save(workspace, name: "v1", reader: reader))?.value
+            let waiting = try save(workspace, name: "Saved", reader: reader)
+            let store = root.appendingPathComponent("source.store")
+            try FileManager.default.moveItem(at: store, to: root.appendingPathComponent("moved.store"))
+            await waiting?.value
+            #expect(try mirrorName(workspace) == "v1")
+            #expect(await reader.savedMirrorStoreCopies == 1)
+            #expect(!WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))
+            withExtendedLifetime(context) {}
+        }
+    }
+
+    @Test("The interval runs from when the previous copy finished, not when its batch closed")
+    func intervalRunsFromPreviousFinish() async throws {
+        let (root, container, workspaces) = try fixture()
+        let workspace = workspaces[0]
+        defer { drain(workspaces, context: container.mainContext); try? FileManager.default.removeItem(at: root) }
+        let clock = ProjectionClock()
+        let reader = WorkspaceSavedAutoExport(beforeProjection: {
+            // The first projection is slow; later ones are not.
+            if clock.start() == 1 { try? await Task.sleep(for: .milliseconds(1_500)) }
+            clock.end()
+        })
+        try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(1)) {
+            let first = try save(workspace, name: "v1", reader: reader)
+            try await Task.sleep(for: .milliseconds(300))
+            let second = try save(workspace, name: "v2", reader: reader)
+            await first?.value
+            await second?.value
+            #expect(try mirrorName(workspace) == "v2")
+            let starts = clock.startTimes, ends = clock.endTimes
+            try #require(starts.count == 2 && ends.count == 2)
+            #expect(starts[1] - ends[0] >= .seconds(1), "The next copy waits a full interval after the slow one")
         }
     }
 

@@ -51,9 +51,16 @@ public enum WorkspaceMirrorCapturePacing {
         } else {
             let now = ContinuousClock.now
             let deadline = state.lastCapture.map { max(now, $0 + interval) } ?? now
-            batch = WorkspaceMirrorCaptureBatch(deadline: deadline, onClose: { closedAt in
-                stores[key]?.lastCapture = closedAt
-            })
+            batch = WorkspaceMirrorCaptureBatch(deadline: deadline, previous: state.open,
+                earliestStart: { stores[key]?.lastCapture.map { $0 + interval } },
+                // Closing blocks an immediate next batch; finishing moves the
+                // mark to when the copy and its projections actually ended,
+                // so the next copy starts a full interval after this one.
+                onClose: { closedAt in stores[key]?.lastCapture = closedAt },
+                onFinish: { finishedAt in
+                    let closedAt = stores[key]?.lastCapture ?? finishedAt
+                    stores[key]?.lastCapture = max(closedAt, finishedAt)
+                })
             state.open = batch
         }
         stores[key] = state
@@ -72,16 +79,44 @@ final class WorkspaceMirrorCaptureBatch {
     let id = UUID()
     let deadline: ContinuousClock.Instant
     private(set) var isClosed = false
+    private(set) var isFinished = false
     private var nextMember: Member = 0
     private var members: Set<Member> = []
     private var reserved: Set<Member> = []
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var readers: [ObjectIdentifier: WorkspaceSavedAutoExport] = [:]
     private let onClose: @MainActor (ContinuousClock.Instant) -> Void
+    private let onFinish: @MainActor (ContinuousClock.Instant) -> Void
+    private let nextAllowed: @MainActor () -> ContinuousClock.Instant?
 
-    init(deadline: ContinuousClock.Instant, onClose: @escaping @MainActor (ContinuousClock.Instant) -> Void) {
+    /// The store's batch before this one, always closed. Weak: once its
+    /// members are gone it has finished or never copied.
+    private weak var previous: WorkspaceMirrorCaptureBatch?
+    private var finishWaiters: [CheckedContinuation<Void, Never>] = []
+
+    init(deadline: ContinuousClock.Instant, previous: WorkspaceMirrorCaptureBatch?,
+         earliestStart: @escaping @MainActor () -> ContinuousClock.Instant?,
+         onClose: @escaping @MainActor (ContinuousClock.Instant) -> Void,
+         onFinish: @escaping @MainActor (ContinuousClock.Instant) -> Void) {
         self.deadline = deadline
+        self.previous = previous
+        self.nextAllowed = earliestStart
         self.onClose = onClose
+        self.onFinish = onFinish
+    }
+
+    /// Called by a member that reached the deadline, before closing: waits
+    /// while the previous copy is still running, then returns when the next
+    /// copy may start (nil: now). The interval counts from that copy's end.
+    func earliestStart() async -> ContinuousClock.Instant? {
+        guard !isClosed else { return nil }
+        if let previous, !previous.isFinished { await previous.untilFinished() }
+        return isClosed ? nil : nextAllowed()
+    }
+
+    private func untilFinished() async {
+        guard !isFinished else { return }
+        await withCheckedContinuation { finishWaiters.append($0) }
     }
 
     func join(_ reader: WorkspaceSavedAutoExport) -> Member {
@@ -109,7 +144,12 @@ final class WorkspaceMirrorCaptureBatch {
         members.remove(member)
         reserved.remove(member)
         releaseIfReserved()
-        guard members.isEmpty, isClosed else { return }
+        guard members.isEmpty, isClosed, !isFinished else { return }
+        isFinished = true
+        onFinish(.now)
+        let waiters = finishWaiters
+        finishWaiters = []
+        for waiter in waiters { waiter.resume() }
         let id = id
         let readers = Array(readers.values)
         self.readers = [:]

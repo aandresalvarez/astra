@@ -25,9 +25,10 @@ public enum WorkspacePersistenceCoordinator {
         let lease: WorkspaceSavedExportLease?
         // A committed save is still owed when setup cannot launch a job.
         var task: Task<Void, Never>?
-        // A paced request has no lease while it waits. This read revision,
-        // taken after its save, lets a later explicit write retire it.
-        var waitingReadRevision: Int? = nil
+        // A paced request has no lease while it waits. This read ticket,
+        // taken after its save, lets a later explicit write retire it, and
+        // its epoch tells the request that a retire happened meanwhile.
+        var waitingRead: WorkspaceAutoExportGate.ReadTicket? = nil
     }
 
     // Committed projections and unsaved debounce work are distinct obligations.
@@ -247,26 +248,50 @@ public enum WorkspacePersistenceCoordinator {
         }
         if paced, let joined = WorkspaceMirrorCapturePacing.join(container: container, reader: reader) {
             let batch = joined.batch, member = joined.member
-            savedExports[workspaceID]?.waitingReadRevision =
-                WorkspaceAutoExportGate.shared.beginRead(for: workspaceID.uuidString).revision
-            // Admission and the read reservation wait with the request. The
-            // task holds neither the context nor the container: the pending
-            // entry keeps only a weak context, as for an immediate request.
+            // Admit credential evidence now, while the saving context is
+            // clean: an edit made during the wait would make admission refuse.
+            guard admitCredentialEvidence(workspace: workspace, modelContext: modelContext) else {
+                batch.leave(member)
+                completion?(false)
+                return nil
+            }
+            let waitingRead = WorkspaceAutoExportGate.shared.beginRead(for: workspaceID.uuidString)
+            savedExports[workspaceID]?.waitingRead = waitingRead
+            // The task holds neither the context nor the container: the
+            // pending entry keeps only a weak context, as for an immediate request.
             savedExports[workspaceID]?.task = Task { @MainActor in
                 var written = false
                 defer {
                     batch.leave(member)
                     completion?(written)
                 }
-                do { try await Task.sleep(until: batch.deadline, clock: .continuous) } catch { return }
+                do {
+                    // Before the batch closes, wait for the store's previous
+                    // copy to finish and a full interval after it.
+                    var wake = batch.deadline
+                    while true {
+                        try await Task.sleep(until: wake, clock: .continuous)
+                        guard let later = await batch.earliestStart(), later > .now else { break }
+                        wake = later
+                    }
+                } catch { return }
                 batch.close()
                 guard !Task.isCancelled, let pending = savedExports[workspaceID], pending.id == requestID else { return }
-                guard let context = pending.context, !workspace.isDeleted, workspace.modelContext != nil else {
+                // A store removed or replaced during the wait is not read,
+                // even if its old context is still alive.
+                guard let context = pending.context,
+                      source.resolve(workspaceID: workspaceID.uuidString) != nil,
+                      !workspace.isDeleted, workspace.modelContext != nil else {
                     savedExports[workspaceID] = nil
                     return
                 }
-                guard let reserved = reserveSavedRead(workspace: workspace, modelContext: context,
-                    requestID: requestID, source: source) else { return }
+                // A retire (an explicit mirror, a deletion) during the wait
+                // drops every queued write; this request must not overwrite it.
+                // The obligation stays pending for the next save or the drain.
+                guard WorkspaceAutoExportGate.shared.readTicket(for: workspaceID.uuidString).epoch
+                        == waitingRead.epoch else { return }
+                let reserved = reserveSavedRead(workspace: workspace, modelContext: context,
+                    requestID: requestID, source: source)
                 await batch.reservedRead(member)
                 written = await publishSavedRead(lease: reserved.lease, source: source, workspace: workspace,
                     workspaceID: workspaceID, requestID: requestID, url: url, writer: writer, reader: reader,
@@ -274,11 +299,12 @@ public enum WorkspacePersistenceCoordinator {
             }
             return savedExports[workspaceID]?.task
         }
-        guard let lease = reserveSavedRead(workspace: workspace, modelContext: modelContext,
-            requestID: requestID, source: source)?.lease else {
+        guard admitCredentialEvidence(workspace: workspace, modelContext: modelContext) else {
             completion?(false)
             return nil
         }
+        let lease = reserveSavedRead(workspace: workspace, modelContext: modelContext,
+            requestID: requestID, source: source).lease
         savedExports[workspaceID]?.task = Task { @MainActor in
             var written = false
             defer { completion?(written) }
@@ -289,17 +315,20 @@ public enum WorkspacePersistenceCoordinator {
         return savedExports[workspaceID]?.task
     }
 
-    /// Admits credential evidence, then reserves the read. Admission may save
-    /// new evidence, so the reservation follows it: that save cannot
-    /// invalidate the projection being dispatched.
-    private static func reserveSavedRead(workspace: Workspace, modelContext: ModelContext, requestID: UUID,
-                                         source: WorkspaceSavedExportSource) -> (lease: WorkspaceSavedExportLease, reservedAt: UInt64)? {
+    /// Admission may save new evidence, so it runs before the read is
+    /// reserved: that save cannot invalidate the projection being dispatched.
+    private static func admitCredentialEvidence(workspace: Workspace, modelContext: ModelContext) -> Bool {
         do {
             try PluginCredentialEvidenceUpgrade.admit(workspace: workspace, context: modelContext)
+            return true
         } catch {
             logSkippedExport(workspace: workspace, reason: "credential_evidence_admission_failed")
-            return nil
+            return false
         }
+    }
+
+    private static func reserveSavedRead(workspace: Workspace, modelContext: ModelContext, requestID: UUID,
+                                         source: WorkspaceSavedExportSource) -> (lease: WorkspaceSavedExportLease, reservedAt: UInt64) {
         let ticket = WorkspaceAutoExportGate.shared.beginRead(for: workspace.id.uuidString)
         let reservedAt = DispatchTime.now().uptimeNanoseconds
         let lease = WorkspaceSavedExportLease(context: modelContext, workspace: workspace, ticket: ticket)
@@ -375,7 +404,7 @@ public enum WorkspacePersistenceCoordinator {
     static func autoExportDidWrite(_ ticket: WorkspaceAutoExportGate.Ticket) {
         guard let id = UUID(uuidString: ticket.workspaceID),
               let pending = savedExports[id],
-              let owed = pending.lease?.readTicket.revision ?? pending.waitingReadRevision,
+              let owed = pending.lease?.readTicket.revision ?? pending.waitingRead?.revision,
               WorkspaceAutoExportGate.shared.isCurrent(ticket) else { return }
         guard ticket.coveredReadRevision >= owed else { return }
         pending.task?.cancel()
