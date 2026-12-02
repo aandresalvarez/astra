@@ -24,6 +24,18 @@ private final class ProjectionClock: @unchecked Sendable {
     var endTimes: [ContinuousClock.Instant] { lock.withLock { ends } }
 }
 
+private actor ExplicitWriteLatch {
+    private var entered = false
+    private var released = false
+    private var waiter: CheckedContinuation<Void, Never>?
+    func pause() async {
+        entered = true
+        if !released { await withCheckedContinuation { waiter = $0 } }
+    }
+    var hasEntered: Bool { entered }
+    func release() { released = true; waiter?.resume(); waiter = nil }
+}
+
 /// The saved mirror copies its store at most once per interval. Each test
 /// opts in through the task-local override, so other suites stay unpaced,
 /// and drains only its own workspaces (never the process-wide queue).
@@ -216,9 +228,38 @@ struct WorkspaceMirrorCapturePacingTests {
             let waiting = try save(workspace, name: "Saved", reader: reader)
             workspace.name = "Explicit"
             #expect(WorkspaceConfigManager.exportMirrorNow(workspace: workspace, modelContext: context))
+            #expect(!WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id),
+                    "A successful synchronous mirror settles the waiting request; quit owes nothing")
             await waiting?.value
             #expect(try mirrorName(workspace) == "Explicit")
             #expect(await reader.savedMirrorStoreCopies == 1)
+        }
+    }
+
+    @Test("An explicit snapshot reserved during the wait is not overwritten when it writes after the deadline")
+    func explicitWriteBlockedAcrossDeadlineWins() async throws {
+        let (root, container, workspaces) = try fixture()
+        let workspace = workspaces[0]
+        let context = container.mainContext
+        defer { drain(workspaces, context: context); try? FileManager.default.removeItem(at: root) }
+        let reader = WorkspaceSavedAutoExport()
+        let latch = ExplicitWriteLatch()
+        try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(1)) {
+            await (try save(workspace, name: "v1", reader: reader))?.value
+            let waiting = try save(workspace, name: "Saved", reader: reader)
+            workspace.name = "Explicit"
+            let explicit = WorkspaceConfigManager.autoExport(workspace: workspace, modelContext: context,
+                writer: WorkspaceAutoExportWriter(beforeWrite: { await latch.pause() })) {
+                WorkspaceConfigManager.export(workspace: workspace, modelContext: context)
+            }
+            while await !latch.hasEntered { try await Task.sleep(for: .milliseconds(10)) }
+            await waiting?.value
+            await latch.release()
+            #expect(await explicit?.value == true)
+            #expect(try mirrorName(workspace) == "Explicit")
+            #expect(await reader.savedMirrorStoreCopies == 1)
+            #expect(!WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id),
+                    "The explicit write settles the request it replaced")
         }
     }
 

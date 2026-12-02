@@ -256,6 +256,7 @@ public enum WorkspacePersistenceCoordinator {
                 return nil
             }
             let waitingRead = WorkspaceAutoExportGate.shared.beginRead(for: workspaceID.uuidString)
+            let explicitMark = WorkspaceAutoExportGate.shared.explicitRevision(for: workspaceID.uuidString)
             savedExports[workspaceID]?.waitingRead = waitingRead
             // The task holds neither the context nor the container: the
             // pending entry keeps only a weak context, as for an immediate request.
@@ -288,8 +289,13 @@ public enum WorkspacePersistenceCoordinator {
                 // A retire (an explicit mirror, a deletion) during the wait
                 // drops every queued write; this request must not overwrite it.
                 // The obligation stays pending for the next save or the drain.
+                // Likewise an explicit snapshot reserved during the wait: it
+                // is newer in publication order even if it writes after the
+                // deadline, and a read reserved now would outrank it.
                 guard WorkspaceAutoExportGate.shared.readTicket(for: workspaceID.uuidString).epoch
-                        == waitingRead.epoch else { return }
+                        == waitingRead.epoch,
+                      WorkspaceAutoExportGate.shared.explicitRevision(for: workspaceID.uuidString)
+                        == explicitMark else { return }
                 let reserved = reserveSavedRead(workspace: workspace, modelContext: context,
                     requestID: requestID, source: source)
                 await batch.reservedRead(member)
@@ -409,6 +415,17 @@ public enum WorkspacePersistenceCoordinator {
         guard ticket.coveredReadRevision >= owed else { return }
         pending.task?.cancel()
         savedExports[id] = nil
+    }
+
+    /// A synchronous mirror written from the live context covers every save
+    /// made before it, so a paced request still waiting (no read reserved
+    /// yet) is settled instead of copying the store again, at its deadline
+    /// or in the quit drain. A request already reading is left to its gate.
+    static func settleWaitingSavedExport(workspaceID: UUID) {
+        guard let pending = savedExports[workspaceID], pending.lease == nil,
+              pending.waitingRead != nil else { return }
+        pending.task?.cancel()
+        savedExports[workspaceID] = nil
     }
 
     public static func scheduleAutoExport(

@@ -66,6 +66,12 @@ public final class WorkspaceAutoExportGate: @unchecked Sendable {
 
     func isCurrent(_ ticket: ExplicitTicket) -> Bool { lock.withLock { canPublish(ticket) } }
 
+    /// How many explicit snapshots were ever reserved for the workspace. A
+    /// paced saved-mirror request compares it across its wait.
+    func explicitRevision(for workspaceID: String) -> Int {
+        lock.withLock { explicitRevisions[workspaceID, default: 0] }
+    }
+
     private func canPublish(_ ticket: ExplicitTicket) -> Bool {
         epochs[ticket.workspaceID, default: 0] == ticket.epoch
             && publishedReadRevisions[ticket.workspaceID, default: 0] <= ticket.coveredReadRevision
