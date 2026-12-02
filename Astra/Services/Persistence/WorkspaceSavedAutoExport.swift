@@ -150,8 +150,35 @@ actor WorkspaceSavedAutoExport {
             isCurrent: { WorkspaceAutoExportGate.shared.isCurrent(readTicket) })
     }
 
+    /// A paced request may reuse its batch's store copy, but only one that
+    /// started after this request reserved its read: the copy then holds every
+    /// save the request owes, and sealing still rejects any later save that
+    /// affects this workspace.
+    struct BatchRead: Sendable {
+        let id: UUID
+        let readReservedAt: UInt64
+    }
+
+    private var batchCaptures: [UUID: (store: WorkspaceSavedExportSnapshot.CapturedStore, startedAt: UInt64)] = [:]
+    /// Store copies made for saved-mirror requests, for pacing evidence.
+    private(set) var savedMirrorStoreCopies = 0
+
+    func discardCapture(batch: UUID) { batchCaptures[batch] = nil }
+
+    private func captureStore(container: ModelContainer, workspaceID: String,
+                              batch: BatchRead?) throws -> WorkspaceSavedExportSnapshot.CapturedStore {
+        if let batch, let cached = batchCaptures[batch.id], cached.startedAt > batch.readReservedAt {
+            return cached.store
+        }
+        let startedAt = DispatchTime.now().uptimeNanoseconds
+        let captured = try WorkspaceSavedExportSnapshot.capture(container: container, workspaceID: workspaceID)
+        savedMirrorStoreCopies += 1
+        if let batch { batchCaptures[batch.id] = (captured, startedAt) }
+        return captured
+    }
+
     func prepareForExport(source: WorkspaceSavedExportSource, workspaceID: UUID, url: URL,
-                          lease: WorkspaceSavedExportLease) async -> Prepared? {
+                          lease: WorkspaceSavedExportLease, batch: BatchRead? = nil) async -> Prepared? {
         await prepareForExport(source: source, workspaceID: workspaceID, url: url,
             isCurrent: { lease.isCurrent }, read: { container in
                 if container.configurations.allSatisfy(\.isStoredInMemoryOnly) {
@@ -162,8 +189,8 @@ actor WorkspaceSavedAutoExport {
                 }
                 // Keep the expensive copy and traversal on this serialized
                 // actor. Only sealing yields to the source context's actor.
-                let captured = try WorkspaceSavedExportSnapshot.capture(container: container,
-                    workspaceID: workspaceID.uuidString)
+                let captured = try self.captureStore(container: container,
+                    workspaceID: workspaceID.uuidString, batch: batch)
                 guard await MainActor.run(body: {
                     source.resolve(workspaceID: workspaceID.uuidString) != nil && lease.seal()
                 }) else { return nil }

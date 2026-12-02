@@ -206,10 +206,17 @@ public enum WorkspacePersistenceCoordinator {
     /// authority on its own actor rather than faulting every task's history on
     /// the main actor at each settlement checkpoint. Keep the request pending
     /// through the write so termination can synchronously drain it.
+    ///
+    /// A paced request (the default) waits for its store's capture batch
+    /// (`WorkspaceMirrorCapturePacing`): one store copy per interval serves
+    /// every workspace saved meanwhile. A save made during the wait replaces
+    /// this request and joins the same copy. Explicit callers pass
+    /// `paced: false`, and the termination drain never waits.
     @discardableResult
     static func enqueueSavedAutoExport(workspace: Workspace, modelContext: ModelContext,
                                       writer: WorkspaceAutoExportWriter = .shared,
                                       reader: WorkspaceSavedAutoExport = .shared,
+                                      paced: Bool = true,
                                       completion: (@MainActor (Bool) -> Void)? = nil) -> Task<Void, Never>? {
         let workspaceID = workspace.id
         let container = modelContext.container
@@ -235,40 +242,87 @@ public enum WorkspacePersistenceCoordinator {
             completion?(false)
             return nil
         }
+        if paced, let joined = WorkspaceMirrorCapturePacing.join(container: container, reader: reader) {
+            let batch = joined.batch, member = joined.member
+            // Admission and the read reservation wait with the request. The
+            // task holds neither the context nor the container: the pending
+            // entry keeps only a weak context, as for an immediate request.
+            savedExports[workspaceID]?.task = Task { @MainActor in
+                var written = false
+                defer {
+                    batch.leave(member)
+                    completion?(written)
+                }
+                do { try await Task.sleep(until: batch.deadline, clock: .continuous) } catch { return }
+                batch.close()
+                guard !Task.isCancelled, let pending = savedExports[workspaceID], pending.id == requestID else { return }
+                guard let context = pending.context, !workspace.isDeleted, workspace.modelContext != nil else {
+                    savedExports[workspaceID] = nil
+                    return
+                }
+                guard let reserved = reserveSavedRead(workspace: workspace, modelContext: context,
+                    requestID: requestID, source: source) else { return }
+                await batch.reservedRead(member)
+                written = await publishSavedRead(lease: reserved.lease, source: source, workspace: workspace,
+                    workspaceID: workspaceID, requestID: requestID, url: url, writer: writer, reader: reader,
+                    batch: .init(id: batch.id, readReservedAt: reserved.reservedAt))
+            }
+            return savedExports[workspaceID]?.task
+        }
+        guard let lease = reserveSavedRead(workspace: workspace, modelContext: modelContext,
+            requestID: requestID, source: source)?.lease else {
+            completion?(false)
+            return nil
+        }
+        savedExports[workspaceID]?.task = Task { @MainActor in
+            var written = false
+            defer { completion?(written) }
+            guard !Task.isCancelled else { return }
+            written = await publishSavedRead(lease: lease, source: source, workspace: workspace,
+                workspaceID: workspaceID, requestID: requestID, url: url, writer: writer, reader: reader, batch: nil)
+        }
+        return savedExports[workspaceID]?.task
+    }
+
+    /// Admits credential evidence, then reserves the read. Admission may save
+    /// new evidence, so the reservation follows it: that save cannot
+    /// invalidate the projection being dispatched.
+    private static func reserveSavedRead(workspace: Workspace, modelContext: ModelContext, requestID: UUID,
+                                         source: WorkspaceSavedExportSource) -> (lease: WorkspaceSavedExportLease, reservedAt: UInt64)? {
         do {
             try PluginCredentialEvidenceUpgrade.admit(workspace: workspace, context: modelContext)
         } catch {
             logSkippedExport(workspace: workspace, reason: "credential_evidence_admission_failed")
-            completion?(false)
             return nil
         }
-        // Admission may save new evidence. Reserve the read only after it so
-        // its own save cannot invalidate the projection being dispatched.
-        let ticket = WorkspaceAutoExportGate.shared.beginRead(for: workspaceID.uuidString)
+        let ticket = WorkspaceAutoExportGate.shared.beginRead(for: workspace.id.uuidString)
+        let reservedAt = DispatchTime.now().uptimeNanoseconds
         let lease = WorkspaceSavedExportLease(context: modelContext, workspace: workspace, ticket: ticket)
-        savedExports[workspaceID] = PendingExport(id: requestID, workspace: workspace,
-            context: modelContext, source: source, lease: lease, task: nil)
-        savedExports[workspaceID]?.task = Task { @MainActor in
-            var written = false
-            defer {
-                completion?(written)
-                withExtendedLifetime(lease) {}
-            }
-            guard !Task.isCancelled else { return }
-            if let prepared = await reader.prepareForExport(source: source,
-                workspaceID: workspaceID, url: url, lease: lease),
-               !Task.isCancelled, let publication = lease.promote() {
-                written = await writer.write(prepared.config, to: url,
-                    workspaceID: workspaceID.uuidString, ticket: publication)
-            }
-            // An old completion must never erase a newer pending request.
-            if savedExports[workspaceID]?.id == requestID,
-               written || savedExports[workspaceID]?.context == nil || source.resolve() == nil ||
-                workspace.isDeleted || workspace.modelContext == nil {
-                savedExports[workspaceID] = nil
-            }
+        savedExports[workspace.id] = PendingExport(id: requestID, workspace: workspace,
+            context: modelContext, source: source, lease: lease, task: savedExports[workspace.id]?.task)
+        return (lease, reservedAt)
+    }
+
+    /// Takes the ID by value: the workspace model may be unusable once its
+    /// owner closes, so it is read only after the context checks below.
+    private static func publishSavedRead(lease: WorkspaceSavedExportLease, source: WorkspaceSavedExportSource,
+                                         workspace: Workspace, workspaceID: UUID, requestID: UUID, url: URL,
+                                         writer: WorkspaceAutoExportWriter, reader: WorkspaceSavedAutoExport,
+                                         batch: WorkspaceSavedAutoExport.BatchRead?) async -> Bool {
+        var written = false
+        if let prepared = await reader.prepareForExport(source: source,
+            workspaceID: workspaceID, url: url, lease: lease, batch: batch),
+           !Task.isCancelled, let publication = lease.promote() {
+            written = await writer.write(prepared.config, to: url,
+                workspaceID: workspaceID.uuidString, ticket: publication)
         }
-        return savedExports[workspaceID]?.task
+        // An old completion must never erase a newer pending request.
+        if savedExports[workspaceID]?.id == requestID,
+           written || savedExports[workspaceID]?.context == nil || source.resolve() == nil ||
+            workspace.isDeleted || workspace.modelContext == nil {
+            savedExports[workspaceID] = nil
+        }
+        return withExtendedLifetime(lease) { written }
     }
 
     /// Writes only durable state using the background projection reader. The
@@ -279,7 +333,7 @@ public enum WorkspacePersistenceCoordinator {
         if shouldSkipAutoExport() { return true }
         if workspace.primaryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
         let written = await withCheckedContinuation { continuation in
-            enqueueSavedAutoExport(workspace: workspace, modelContext: modelContext,
+            enqueueSavedAutoExport(workspace: workspace, modelContext: modelContext, paced: false,
                 completion: { continuation.resume(returning: $0) })
         }
         return written && !Task.isCancelled
