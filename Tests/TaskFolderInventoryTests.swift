@@ -541,6 +541,51 @@ struct TaskFolderInventoryTests {
         #expect(inventory.liveWalkCountForTesting == walks, "plain names under the root are patched, not walked")
     }
 
+    @Test("A folder seen small a while ago is prepared again, so growth is noticed off the main actor")
+    func smallFolderMarkExpires() async throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = TaskFolderInventory(minimumWatchedFileCount: 50, barrierDirectory: barrier, smallFolderMemory: 0)
+        await inventory.prepare(folder.path)
+        for index in 0..<60 {
+            try Self.write("n", to: folder.appendingPathComponent("grown/\(index).md"))
+        }
+        await inventory.prepare(folder.path)
+        #expect(inventory.isWatchingForTesting(folder.path), "preparation noticed the growth")
+        await inventory.prepare(folder.path)
+        let walks = inventory.liveWalkCountForTesting
+        #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) == Self.liveWalk(folder))
+        #expect(inventory.liveWalkCountForTesting == walks, "the reader after it is served from memory")
+    }
+
+    @Test("A listed file renamed into a hidden folder leaves the list")
+    func renameIntoHiddenFolderRemovesTheEntry() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("report.md"),
+                                         to: folder.appendingPathComponent("outputs/report.md"))
+        #expect(read() == Self.liveWalk(folder))
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("data/table.csv"),
+                                         to: folder.appendingPathComponent(".table.csv"))
+        #expect(read() == Self.liveWalk(folder))
+    }
+
     @Test("A cancelled walk while building keeps nothing")
     func cancelledBuildKeepsNothing() throws {
         let folder = try Self.makeFolder()

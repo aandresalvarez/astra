@@ -44,6 +44,7 @@ public final class TaskFolderInventory: @unchecked Sendable {
 
     public let minimumWatchedFileCount: Int
     public let maximumWatchedFolders: Int
+    private let smallFolderMemory: TimeInterval
     private let barrierTimeout: TimeInterval
     private let walk: @Sendable (String, FileManager, () -> Bool) -> TaskGeneratedFileWalk?
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -55,9 +56,10 @@ public final class TaskFolderInventory: @unchecked Sendable {
         var liveWalks = 0
         var servedFromMemory = 0
         var bypass = false
-        /// Folders whose last walk listed fewer files than the threshold, so
-        /// `prepare` does not walk them for nothing. Bounded; cleared when full.
-        var knownSmall: Set<String> = []
+        /// Folders whose last walk listed fewer files than the threshold, and
+        /// when, so `prepare` does not walk them for nothing. Bounded;
+        /// cleared when full.
+        var knownSmall: [String: Date] = [:]
     }
 
     private static let knownSmallLimit = 512
@@ -69,10 +71,12 @@ public final class TaskFolderInventory: @unchecked Sendable {
         maximumWatchedFolders: Int = 8,
         barrierTimeout: TimeInterval = 2,
         barrierDirectory: URL? = nil,
+        smallFolderMemory: TimeInterval = 60,
         walk: (@Sendable (String, FileManager, () -> Bool) -> TaskGeneratedFileWalk?)? = nil
     ) {
         self.minimumWatchedFileCount = minimumWatchedFileCount
         self.maximumWatchedFolders = maximumWatchedFolders
+        self.smallFolderMemory = smallFolderMemory
         self.barrierTimeout = barrierTimeout
         self.walk = walk ?? { folder, fileManager, isCancelled in
             TaskGeneratedFileQuerySeam.required.walk(in: folder, fileManager: fileManager, isCancelled: isCancelled)
@@ -196,7 +200,7 @@ public final class TaskFolderInventory: @unchecked Sendable {
         if walked.count >= minimumWatchedFileCount {
             // The stream starts after this walk, so this walk is not kept;
             // the next read walks once with the stream running.
-            state.withLock { _ = $0.knownSmall.remove(root) }
+            state.withLock { _ = $0.knownSmall.removeValue(forKey: root) }
             startWatching(root)
         } else {
             rememberSmall(root)
@@ -208,11 +212,16 @@ public final class TaskFolderInventory: @unchecked Sendable {
     /// synchronous read on the main actor right after is served from memory.
     public func prepare(_ folder: String, isCancelled: @escaping @Sendable () -> Bool = { false }) async {
         guard !folder.isEmpty, !Task.isCancelled, !isCancelled() else { return }
-        // A folder last seen below the threshold is not kept, so walking it
-        // here would only repeat the walk its reader does anyway. That reader
-        // still notices when it grows past the threshold.
+        // A folder seen below the threshold a moment ago is not kept, so
+        // walking it here would only repeat the walk its reader does anyway.
+        // An older answer is not trusted: an unwatched folder can grow past
+        // the threshold with no event, and its reader may be on the main actor.
         let root = Self.walkRoot(folder)
-        if state.withLock({ $0.folders[root] == nil && $0.knownSmall.contains(root) }) { return }
+        let skip = state.withLock { state in
+            state.folders[root] == nil
+                && state.knownSmall[root].map { Date().timeIntervalSince($0) < smallFolderMemory } == true
+        }
+        if skip { return }
         // The walks run detached, so the caller's cancellation is carried in
         // by hand and polled per entry, like any other walk.
         let taskCancelled = OSAllocatedUnfairLock(initialState: false)
@@ -266,7 +275,7 @@ public final class TaskFolderInventory: @unchecked Sendable {
     private func rememberSmall(_ root: String) {
         state.withLock { state in
             if state.knownSmall.count >= Self.knownSmallLimit { state.knownSmall.removeAll() }
-            state.knownSmall.insert(root)
+            state.knownSmall[root] = Date()
         }
     }
 
