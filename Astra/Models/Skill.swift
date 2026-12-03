@@ -398,12 +398,16 @@ public struct SkillKeychainCleanup: Codable, Equatable, Sendable {
         self.skillID = skillID
     }
 
+    /// True when the skill's secrets were cleared. The log line says which:
+    /// one that failed, as when the Keychain can't be opened, reports
+    /// `result=failed`, not a deletion.
     @discardableResult
     public func run() -> Bool {
         let cleared = SkillSecretSeam.required.deleteAllSecretsReportingResult(skillID: skillID)
         AuditLoggingSeam.required.audit(.skillDeleted, category: "Keychain", fields: [
-            "skill_id": skillID.uuidString
-        ])
+            "skill_id": skillID.uuidString,
+            "result": cleared ? "removed" : "failed"
+        ], level: cleared ? .info : .warning)
         return cleared
     }
 }
