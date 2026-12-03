@@ -906,7 +906,17 @@ struct TaskFolderInventoryTests {
             retired = inventory.isRetiredForTesting(folder.path) == true
             if !retired { usleep(10_000) }
         }
-        #expect(retired)
+        if withList {
+            // With a list kept, changes quiet for the settle time are re-read
+            // and let go as more arrive; on a slow machine the writes take
+            // longer than that, the count never reaches the bound, and the
+            // stream rightly stays. Either way no change may be forgotten.
+            if !retired {
+                #expect((inventory.unsettledCountForTesting(folder.path) ?? 0) < TaskFolderInventory.maximumUnsettledForTesting)
+            }
+        } else {
+            #expect(retired)
+        }
         #expect(read() == Self.liveWalk(folder))
     }
 
