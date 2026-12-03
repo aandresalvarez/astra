@@ -803,10 +803,9 @@ private final class WatchedFolder: @unchecked Sendable {
         // events, and every read re-resolves the links anyway.
         // A link's target can appear, go or change kind with no event under
         // the link's own name.
-        if listing != nil, links.contains(where: { Self.linkTarget($0.key) != $0.value }) {
-            dropListing()
-            return
-        }
+        // The list is dropped, but a plain file's event is still remembered
+        // below, so its write is followed into the next build.
+        var dropsList = listing != nil && links.contains(where: { Self.linkTarget($0.key) != $0.value })
 
         let isFile = flags & UInt32(kFSEventStreamEventFlagItemIsFile) != 0
         let isDirectory = flags & UInt32(kFSEventStreamEventFlagItemIsDir) != 0
@@ -827,15 +826,13 @@ private final class WatchedFolder: @unchecked Sendable {
         }
         // A plain file the walk filters out is never listed.
         guard TaskOutputArtifactPathPolicy.displayableUserArtifactRelativePath(relative, context: .taskFolder) != nil else {
+            if dropsList { dropListing() }
             return
         }
         // Under a root whose path is an alias (`/var` for `/private/var`)
         // the walk does not report a dangling link, so a file appearing or
         // going there may be one's target: walk again.
-        if walkRoot != realRoot, flags & Self.membershipFlags != 0 {
-            dropListing()
-            return
-        }
+        if walkRoot != realRoot, flags & Self.membershipFlags != 0 { dropsList = true }
         if building { pendingPaths.insert(relative) }
         // A folder nobody reads never settles; bound what it remembers.
         if unsettled.count >= Self.maximumUnsettled {
@@ -851,7 +848,7 @@ private final class WatchedFolder: @unchecked Sendable {
             }
         }
         unsettled[relative] = Date()
-        refresh(relative: relative)
+        if dropsList { dropListing() } else { refresh(relative: relative) }
     }
 
     /// Re-reads every file whose last event is under `settleTime` old, then

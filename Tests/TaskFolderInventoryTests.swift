@@ -1064,6 +1064,37 @@ struct TaskFolderInventoryTests {
         #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) == Self.liveWalk(folder))
     }
 
+    @Test("A file created under an aliased root drops the list and is still followed")
+    func fileUnderAliasedRootIsFollowed() throws {
+        let folder = try Self.makeAliasedFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+        #expect(inventory.hasKeptListForTesting(folder.path) == true)
+        // The seed's own writes may still be followed; nothing settles them
+        // without a read, so this count only grows from here.
+        let before = inventory.unsettledCountForTesting(folder.path) ?? 0
+        try Self.write("new", to: folder.appendingPathComponent("added.md"))
+        // A flush does not wait for an event still in flight: poll, bounded.
+        var dropped = false
+        for _ in 0..<300 where !dropped {
+            dropped = inventory.hasKeptListForTesting(folder.path) == false
+            if !dropped { usleep(10_000) }
+        }
+        #expect(dropped, "a file appearing may be a dangling link's target")
+        #expect((inventory.unsettledCountForTesting(folder.path) ?? 0) > before, "the new file is remembered for the next build")
+        #expect(read() == Self.liveWalk(folder))
+    }
+
     @Test("A folder with more links than can be tracked is never watched")
     func tooManyLinksStopsWatching() throws {
         let folder = try Self.makeFolder()
