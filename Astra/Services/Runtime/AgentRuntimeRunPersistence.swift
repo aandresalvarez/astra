@@ -80,6 +80,7 @@ enum AgentRuntimeRunPersistence {
             await TaskOutputDiscovery.prepareAsync(
                 in: folder, workspacePath: access.effectiveWorkspacePath, candidatePaths: candidatePaths)
         }
+        prepared.freshWalk = folderWalk
         #if DEBUG
         afterOutputScanForTesting?(folder)
         #endif
@@ -177,6 +178,8 @@ enum AgentRuntimeRunPersistence {
         // context. With the observation they answer from memory; without one
         // each scans the folder again under the actor.
         var outputObservation: TaskOutputObservation?
+        // Their refreshes read the folder as the scan did, never the kept list.
+        var scan: TaskOutputDiscovery.Preparation?
         if let handoffDiscoveredFiles {
             discoveredFiles = handoffDiscoveredFiles
         } else {
@@ -191,6 +194,7 @@ enum AgentRuntimeRunPersistence {
             }
             discoveredFiles = prepared.files
             outputObservation = prepared.observation
+            scan = prepared
         }
         // Bound the inline output blob now that the run is finalized. Session
         // history already captured the full output via recordSessionTurn before
@@ -213,18 +217,23 @@ enum AgentRuntimeRunPersistence {
         measureFinalizationPhase("policy_manifest", task: task, run: run, traceID: traceID) {
             AgentPolicyManifestService.recordPostRunSummary(task: task, run: run, modelContext: modelContext)
         }
+        func readingScan<T>(_ body: () -> T) -> T { scan?.reading(body) ?? body() }
         _ = measureFinalizationPhase("worker_handoff", task: task, run: run, traceID: traceID) {
-            TaskWorkerHandoffService.recordCreatedIfNeeded(
-                task: task,
-                run: run,
-                modelContext: modelContext,
-                discoveredFiles: discoveredFiles,
-                outputObservation: outputObservation
-            )
+            readingScan {
+                TaskWorkerHandoffService.recordCreatedIfNeeded(
+                    task: task,
+                    run: run,
+                    modelContext: modelContext,
+                    discoveredFiles: discoveredFiles,
+                    outputObservation: outputObservation
+                )
+            }
         }
         _ = measureFinalizationPhase("mission_checkpoint", task: task, run: run, traceID: traceID) {
-            MissionHardeningService.recordCheckpoint(task: task, run: run, modelContext: modelContext,
-                outputObservation: outputObservation)
+            readingScan {
+                MissionHardeningService.recordCheckpoint(task: task, run: run, modelContext: modelContext,
+                    outputObservation: outputObservation)
+            }
         }
 
         let finishedAt = Date()

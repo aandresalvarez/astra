@@ -964,10 +964,10 @@ final class AgentRuntimeWorker {
         // Compact only after this launch has proved native continuation safe.
         // Fresh handoffs (including changed signatures) keep the wider context.
         if auditPhase == .resume, approvedPlan == nil, nativeContinuationSessionID != nil {
-            prompt = autoSendGuidance(AgentContinuationPrompt.build(message: sessionMessage ?? startPayload,
+            prompt = autoSendGuidance(TaskFolderInventory.whileReading(folderWalk) { AgentContinuationPrompt.build(message: sessionMessage ?? startPayload,
                 task: executionTask, executionPolicy: executionPolicy,
                 permissionPolicy: launchPermissionPolicy, contextText: providerLaunchContextText,
-                repositoryStatus: githubRepositoryStatus, runEnvironment: runEnvironment))
+                repositoryStatus: githubRepositoryStatus, runEnvironment: runEnvironment) })
             if requiresWorkspaceConsultation {
                 prompt += "\n\n" + TaskWorkspaceConsultationPolicy.providerGuidance
             }

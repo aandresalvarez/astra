@@ -111,9 +111,20 @@ public enum TaskOutputDiscovery {
         /// The folder that was scanned. `files` are absolute paths inside it,
         /// so they describe the task only while this is still its folder.
         public var taskFolder: String? = nil
+        /// The real walk the scan read, for the readers that record from it
+        /// later; see `reading`.
+        public var freshWalk: TaskFolderInventory.FreshWalk? = nil
         public let requestedAt: UInt64
         public let startedAt: UInt64
         public let finishedAt: UInt64
+
+        /// Runs `body` reading the folder as the scan did: from its real walk,
+        /// never the list kept from file events. A reader that derives again
+        /// (no observation, or one dropped as stale) stays off that list too.
+        public func reading<T>(_ body: () throws -> T) rethrows -> T {
+            guard let freshWalk else { return try body() }
+            return try TaskFolderInventory.whileReading(freshWalk, body)
+        }
 
         /// No files, scanned nowhere: for a task gone before its scan.
         public static func empty() -> Preparation {

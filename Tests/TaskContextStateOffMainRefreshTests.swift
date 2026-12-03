@@ -917,6 +917,62 @@ struct TaskContextStateOffMainRefreshTests {
         #expect(undisturbed.observation != nil)
     }
 
+    /// With the observation dropped as stale, the turn record derives again.
+    /// That derive must read the scan's real walk too, never the kept list a
+    /// missed file event left wrong.
+    @Test("A dropped observation records from the scan's walk, not the kept list")
+    func droppedObservationRecordsFromTheWalk() async throws {
+        let fixture = try makeFixture("dropped-observation-missed-event")
+        let folder: String = fixture.folder
+        defer {
+            AgentRuntimeRunPersistence.afterOutputScanForTesting = nil
+            TaskFolderInventory.shared.forget(folder)
+            fixture.cleanup()
+        }
+        try populateOutputs(fixture)
+        let run = try latestRun(of: fixture)
+        let bulk = URL(fileURLWithPath: folder).appendingPathComponent("bulk", isDirectory: true)
+        try FileManager.default.createDirectory(at: bulk, withIntermediateDirectories: true)
+        for index in 0..<TaskFolderInventory.shared.minimumWatchedFileCount {
+            try Data("b".utf8).write(to: bulk.appendingPathComponent("f\(index).md"))
+        }
+        try Data("r".utf8).write(to: URL(fileURLWithPath: folder).appendingPathComponent("final_report.md"))
+        func inventoryRead() -> [TaskGeneratedFileEntry] {
+            TaskFolderInventory.shared.entries(in: folder, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = inventoryRead()
+        _ = inventoryRead()
+        #expect(TaskFolderInventory.shared.isWatchingForTesting(folder))
+        try await Task.sleep(for: .milliseconds(1_300))
+        AgentRuntimeRunPersistence.afterOutputScanForTesting = { scanned in
+            guard scanned == folder, let state = TaskContextStateManager.load(taskFolder: folder) else { return }
+            _ = TaskContextStateManager.saveState(state, taskFolder: folder)
+        }
+
+        let prepared = await AgentRuntimeRunPersistence.prepareOutputs(for: fixture.task, run: run)
+        #expect(prepared.observation == nil)
+        // The state file's own events come and go, and the paths they name
+        // settle (until then each read re-reads them); then the report's
+        // event is missed.
+        for _ in 0..<40 where TaskFolderInventory.shared.unsettledCountForTesting(folder) != 0 {
+            _ = inventoryRead()
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        TaskFolderInventory.shared.overwriteKeptListForTesting(
+            folder, inventoryRead().filter { !$0.path.hasSuffix("/final_report.md") })
+        #expect(!inventoryRead().contains { $0.path.hasSuffix("/final_report.md") }, "the kept list misses it")
+        func listsReport(_ files: [TaskOutputDiscoveredFile]) -> Bool { files.contains { $0.relativePath == "final_report.md" } }
+        #expect(!listsReport(TaskOutputDiscovery.files(in: folder)))
+        #expect(prepared.reading { listsReport(TaskOutputDiscovery.files(in: folder)) })
+        let task = fixture.task
+        #expect(prepared.reading {
+            AgentRuntimeRunPersistence.recordSessionTurn(task: task, run: run, message: "Write the report",
+                outputObservation: prepared.observation)
+        })
+        let saved = try String(contentsOfFile: (folder as NSString).appendingPathComponent("current_state.json"), encoding: .utf8)
+        #expect(saved.contains("final_report.md"))
+    }
+
     /// The handoff and the checkpoint each refresh the context while a run is
     /// finalized. Handed the settlement's observation, neither goes back to
     /// the folder.
