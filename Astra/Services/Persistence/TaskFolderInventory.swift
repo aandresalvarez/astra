@@ -41,12 +41,13 @@ import ASTRACore
 /// does not. Under heavy disk and CPU load the stream was seen to deliver a
 /// file's change after a later barrier, or never (a modification date set on
 /// a file written moments before produced no event), so a kept list can stay
-/// wrong until the next event for that file. Readers whose answer reaches the
-/// model or decides a run's outcome (the prompt at send, verification at run
-/// close) call `prepare` first, which walks the folder again off the main
-/// actor and keeps that walk: what they read is then no older than the
-/// `prepare`. The kept list alone serves the other readers, such as the files
-/// card, which read it again on the next change.
+/// wrong until the next event for that file. So the kept list only serves
+/// what is shown (the files card and the like), where a late event costs a
+/// moment's delay on screen. Readers whose answer reaches the model or is
+/// recorded (the prompt at send, verification and recorded outputs at run
+/// close) never read it: they take `freshWalk`, a real walk off the main
+/// actor, and read inside `whileReading`, where every read of a folder is
+/// that walk or another real one. No event, late or missing, reaches them.
 ///
 /// A file with more than one link changes under every name when written
 /// through one, so its events drop the list instead of patching one name.
@@ -138,6 +139,9 @@ public final class TaskFolderInventory: @unchecked Sendable {
         // A kept answer costs nothing to serve, but a cancelled reader must
         // still stop: its caller may go on to walk whatever it is handed.
         if isCancelled() { return nil }
+        if let fresh = read.fresh {
+            return fresh.derived(key: key) { build(read.entries) }
+        }
         guard let source = read.source else { return build(read.entries) }
         if let kept = source.derivedValue(key: key, version: read.version) as? Value {
             return kept
@@ -152,6 +156,8 @@ public final class TaskFolderInventory: @unchecked Sendable {
         /// The watched folder whose kept list this is; nil for a walk.
         var source: WatchedFolder?
         var version: UInt64 = 0
+        /// The fresh walk this was read from, inside `whileReading`.
+        var fresh: FreshWalk?
     }
 
     /// `rewalk` ignores a kept list and walks, then keeps that walk; see
@@ -162,6 +168,15 @@ public final class TaskFolderInventory: @unchecked Sendable {
         _ isCancelled: () -> Bool,
         rewalk: Bool = false
     ) -> Read? {
+        // Inside `whileReading`, a reader whose answer reaches the model or is
+        // recorded: never the kept list, only real walks.
+        if fileManager === FileManager.default, !folder.isEmpty, let fresh = Self.currentFreshWalk {
+            let root = Self.walkRoot(folder)
+            if let walked = fresh.entries(root) { return Read(entries: walked, fresh: fresh) }
+            guard let walked = liveWalk(folder, fileManager, isCancelled)?.entries else { return nil }
+            fresh.store(walked, root: root)
+            return Read(entries: walked, fresh: fresh)
+        }
         // An injected file manager may answer differently from the disk the
         // stream watches, so only the default one is ever served from memory.
         guard fileManager === FileManager.default, !folder.isEmpty, let barrier,
@@ -262,10 +277,11 @@ public final class TaskFolderInventory: @unchecked Sendable {
     }
 
     /// Walks `folder` again off the calling actor and keeps that walk, so a
-    /// synchronous read on the main actor right after is served from memory
-    /// and is no older than this call. A kept list is not trusted for this:
-    /// FSEvents can deliver a change late or not at all under load. When the
-    /// walk matches the kept list, the values derived from it are kept too.
+    /// synchronous read of the shown list right after is served from memory
+    /// and is no older than this call. When the walk matches the kept list,
+    /// the values derived from it are kept too. A reader whose answer reaches
+    /// the model takes `freshWalk` instead: an event can still be late or
+    /// missing after this.
     public func prepare(_ folder: String, isCancelled: @escaping @Sendable () -> Bool = { false }) async {
         guard !folder.isEmpty, !Task.isCancelled, !isCancelled() else { return }
         // A folder seen below the threshold a moment ago is not kept, so
@@ -294,6 +310,82 @@ public final class TaskFolderInventory: @unchecked Sendable {
         } onCancel: {
             taskCancelled.withLock { $0 = true }
         }
+    }
+
+    /// Real walks of task folders, for one reader whose answer reaches the
+    /// model or is recorded. Each folder is walked once per `FreshWalk`; the
+    /// values derived from that walk are kept beside it.
+    public final class FreshWalk: @unchecked Sendable {
+        private let lock = NSLock()
+        private var walks: [String: [TaskGeneratedFileEntry]] = [:]
+        private var derivedValues: [String: Any] = [:]
+
+        public init() {}
+
+        func entries(_ root: String) -> [TaskGeneratedFileEntry]? {
+            lock.lock(); defer { lock.unlock() }
+            return walks[root]
+        }
+
+        func store(_ entries: [TaskGeneratedFileEntry], root: String) {
+            lock.lock(); defer { lock.unlock() }
+            walks[root] = entries
+            // Derived values name their folder in their key, but a new walk
+            // of any folder must not be answered from an older one.
+            derivedValues = [:]
+        }
+
+        func derived<Value>(key: String, build: () -> Value?) -> Value? {
+            lock.lock()
+            if let kept = derivedValues[key] as? Value { lock.unlock(); return kept }
+            lock.unlock()
+            guard let value = build() else { return nil }
+            lock.lock(); derivedValues[key] = value; lock.unlock()
+            return value
+        }
+    }
+
+    @TaskLocal static var currentFreshWalk: FreshWalk?
+
+    /// Walks `folder` for real, off the calling actor, for a reader whose
+    /// answer reaches the model or is recorded. Read it inside `whileReading`.
+    /// `isCancelled` (or cancelling the calling task) stops the walk; the
+    /// reader then finds no walk of the folder and walks it itself.
+    /// `deriving` runs after the walk, still off the actor and inside
+    /// `whileReading`, so what it derives is kept for the reader.
+    public func freshWalk(
+        of folder: String,
+        isCancelled: @escaping @Sendable () -> Bool = { false },
+        deriving: (@Sendable () -> Void)? = nil
+    ) async -> FreshWalk {
+        let fresh = FreshWalk()
+        guard !folder.isEmpty, !Task.isCancelled, !isCancelled() else { return fresh }
+        let taskCancelled = OSAllocatedUnfairLock(initialState: false)
+        let stop: @Sendable () -> Bool = { taskCancelled.withLock { $0 } || isCancelled() }
+        await withTaskCancellationHandler {
+            await Task.detached(priority: .utility) { [self] in
+                guard let walked = liveWalk(folder, .default, stop)?.entries, !stop() else { return }
+                fresh.store(walked, root: Self.walkRoot(folder))
+                if let deriving { Self.whileReading(fresh, deriving) }
+            }.value
+        } onCancel: {
+            taskCancelled.withLock { $0 = true }
+        }
+        return fresh
+    }
+
+    /// Runs `body` with every task-folder read in it answered by `fresh`, or
+    /// by a real walk of a folder `fresh` has none of; never by a kept list.
+    public static func whileReading<T>(_ fresh: FreshWalk, _ body: () throws -> T) rethrows -> T {
+        try $currentFreshWalk.withValue(fresh, operation: body)
+    }
+
+    /// `whileReading` for an async `body`. A detached task started in `body`
+    /// does not inherit `fresh`; hand it on with `whileReading` there.
+    public static func whileReadingAsync<T>(
+        _ fresh: FreshWalk, _ body: () async throws -> T
+    ) async rethrows -> T {
+        try await $currentFreshWalk.withValue(fresh, operation: body)
     }
 
     /// Stops watching `folder` and forgets its list.

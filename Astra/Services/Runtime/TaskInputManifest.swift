@@ -35,17 +35,18 @@ struct TaskInputManifest: Codable, Equatable, Sendable {
 }
 
 extension TaskInputManifest {
-    /// `persist` off the main actor, then the task folder's inventory brought
-    /// up to date there too: the prompt built next lists the folder in its
-    /// context capsule on the main actor, and reads it from memory instead
-    /// of walking it there.
+    /// `persist` off the main actor, then a real walk of the task folder off
+    /// it too: the prompt built next lists the folder in its context capsule
+    /// on the main actor. Build it inside `TaskFolderInventory.whileReading`
+    /// with the walk returned, so it reads that walk, never a list kept from
+    /// file events, and does not walk the folder on the main actor.
     /// `isCancelled` stops the folder walk when the launch is stopped.
     func persistOffMainActor(
         taskFolder: String, isCancelled: @escaping @Sendable () -> Bool = { false }
-    ) async throws {
+    ) async throws -> TaskFolderInventory.FreshWalk {
         try await Task.detached(priority: .userInitiated) {
             try persist(taskFolder: taskFolder)
         }.value
-        await TaskFolderInventory.shared.prepare(taskFolder, isCancelled: isCancelled)
+        return await TaskOutputDiscovery.freshWalk(of: taskFolder, isCancelled: isCancelled)
     }
 }

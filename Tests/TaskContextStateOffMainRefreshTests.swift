@@ -744,6 +744,43 @@ struct TaskContextStateOffMainRefreshTests {
         #expect(prepared.files.contains { $0.relativePath == "bulk/unrecorded.md" })
     }
 
+    /// The prompt lists the task folder. A file event FSEvents delivers late,
+    /// or never, leaves the kept list wrong; the prompt must not see that.
+    @Test("A missed file event cannot change the prompt")
+    func missedEventCannotChangeThePrompt() async throws {
+        let fixture = try makeFixture("prompt-missed-event")
+        let folder: String = fixture.folder
+        defer {
+            TaskFolderInventory.shared.forget(folder)
+            fixture.cleanup()
+        }
+        let bulk = URL(fileURLWithPath: folder).appendingPathComponent("bulk", isDirectory: true)
+        try FileManager.default.createDirectory(at: bulk, withIntermediateDirectories: true)
+        for index in 0..<TaskFolderInventory.shared.minimumWatchedFileCount {
+            try Data("b".utf8).write(to: bulk.appendingPathComponent("f\(index).md"))
+        }
+        func inventoryRead() -> [TaskGeneratedFileEntry] {
+            TaskFolderInventory.shared.entries(in: folder, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        let report = URL(fileURLWithPath: folder).appendingPathComponent("final_report.md")
+        try Data("r".utf8).write(to: report)
+        _ = inventoryRead()
+        _ = inventoryRead()
+        #expect(TaskFolderInventory.shared.isWatchingForTesting(folder))
+        // Past the window in which recent writes are re-read on every read.
+        try await Task.sleep(for: .milliseconds(1_300))
+        let kept = inventoryRead()
+        #expect(kept.contains { $0.path.hasSuffix("/final_report.md") })
+        // As an event FSEvents never delivered would leave it.
+        TaskFolderInventory.shared.overwriteKeptListForTesting(folder, kept.filter { !$0.path.hasSuffix("/final_report.md") })
+        #expect(!inventoryRead().contains { $0.path.hasSuffix("/final_report.md") }, "the kept list misses it")
+        // The walk the send path takes (`TaskInputManifest.persistOffMainActor`).
+        let walk = await TaskOutputDiscovery.freshWalk(of: folder)
+        let task = fixture.task
+        let prompt = TaskFolderInventory.whileReading(walk) { TaskContextStateManager.refreshedPromptContext(for: task) } ?? ""
+        #expect(prompt.contains("final_report.md"))
+    }
+
     /// The state file can remember a file that no run, artifact or scan still
     /// names, such as an output deleted since. The derive filters those too,
     /// so the observation has to cover them or each is a lookup on the actor.

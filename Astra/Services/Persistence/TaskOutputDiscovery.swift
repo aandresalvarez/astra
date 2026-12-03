@@ -130,9 +130,11 @@ public enum TaskOutputDiscovery {
 
     public static func prepareAsync(in taskFolder: String) async -> Preparation {
         let requestedAt = DispatchTime.now().uptimeNanoseconds
+        let fresh = TaskFolderInventory.currentFreshWalk
         return await Task.detached(priority: .utility) {
             let startedAt = DispatchTime.now().uptimeNanoseconds
-            let files = files(in: taskFolder)
+            let files = fresh.map { fresh in TaskFolderInventory.whileReading(fresh) { files(in: taskFolder) } }
+                ?? files(in: taskFolder)
             var preparation = Preparation(files: files, requestedAt: requestedAt, startedAt: startedAt,
                 finishedAt: DispatchTime.now().uptimeNanoseconds)
             preparation.taskFolder = taskFolder
@@ -149,27 +151,36 @@ public enum TaskOutputDiscovery {
         candidatePaths: [String]
     ) async -> Preparation {
         let requestedAt = DispatchTime.now().uptimeNanoseconds
+        // A detached task does not inherit the caller's fresh walk.
+        let fresh = TaskFolderInventory.currentFreshWalk
         return await Task.detached(priority: .utility) {
-            let startedAt = DispatchTime.now().uptimeNanoseconds
-            // The derive also filters the paths `current_state.json` already
-            // remembers, and those can name a file that neither the model nor
-            // the folder still does. Read here, as the off-actor refresh does,
-            // or each one is a lookup back on the main actor.
-            let remembered: [String] = taskFolder.isEmpty
-                ? []
-                : TaskContextStateManager.loadResult(taskFolder: taskFolder).state?.filesChanged ?? []
-            let observation = TaskOutputObservation.observe(
-                taskFolder: taskFolder,
-                workspacePath: workspacePath,
-                paths: candidatePaths + remembered
-            )
-            let discovered = observation?.discoveredFiles ?? files(in: taskFolder)
-            var preparation = Preparation(files: discovered, requestedAt: requestedAt, startedAt: startedAt,
-                finishedAt: DispatchTime.now().uptimeNanoseconds)
-            preparation.observation = observation
-            preparation.taskFolder = taskFolder
-            return preparation
+            guard let fresh else { return prepare(taskFolder, workspacePath, candidatePaths, requestedAt) }
+            return TaskFolderInventory.whileReading(fresh) { prepare(taskFolder, workspacePath, candidatePaths, requestedAt) }
         }.value
+    }
+
+    private static func prepare(
+        _ taskFolder: String, _ workspacePath: String, _ candidatePaths: [String], _ requestedAt: UInt64
+    ) -> Preparation {
+        let startedAt = DispatchTime.now().uptimeNanoseconds
+        // The derive also filters the paths `current_state.json` already
+        // remembers, and those can name a file that neither the model nor
+        // the folder still does. Read here, as the off-actor refresh does,
+        // or each one is a lookup back on the main actor.
+        let remembered: [String] = taskFolder.isEmpty
+            ? []
+            : TaskContextStateManager.loadResult(taskFolder: taskFolder).state?.filesChanged ?? []
+        let observation = TaskOutputObservation.observe(
+            taskFolder: taskFolder,
+            workspacePath: workspacePath,
+            paths: candidatePaths + remembered
+        )
+        let discovered = observation?.discoveredFiles ?? files(in: taskFolder)
+        var preparation = Preparation(files: discovered, requestedAt: requestedAt, startedAt: startedAt,
+            finishedAt: DispatchTime.now().uptimeNanoseconds)
+        preparation.observation = observation
+        preparation.taskFolder = taskFolder
+        return preparation
     }
 
     public static func files(in taskFolder: String, fileManager: FileManager = .default) -> [TaskOutputDiscoveredFile] {
@@ -193,6 +204,17 @@ public enum TaskOutputDiscovery {
     public struct Walk: Sendable {
         public let files: [TaskOutputDiscoveredFile]
         public let verifiedPaths: Set<String>
+    }
+
+    /// A real walk of `taskFolder` off the calling actor, with this file list
+    /// derived from it there too, for a reader whose answer reaches the model
+    /// or is recorded. Read inside `TaskFolderInventory.whileReading`.
+    public static func freshWalk(
+        of taskFolder: String, isCancelled: @escaping @Sendable () -> Bool = { false }
+    ) async -> TaskFolderInventory.FreshWalk {
+        await TaskFolderInventory.shared.freshWalk(of: taskFolder, isCancelled: isCancelled) {
+            _ = walk(in: taskFolder, isCancelled: isCancelled)
+        }
     }
 
     public static func walk(

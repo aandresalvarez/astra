@@ -245,14 +245,14 @@ final class AgentRuntimeWorker {
         }
 
         isRunning = true; cancellationRequested = false // held while the plan prompt's task folder is walked fresh, off main
-        await TaskFolderInventory.shared.prepare(TaskWorkspaceAccess(task: launchTask).taskFolder) { [stopRequested] in stopRequested.withLock { $0 } }
+        let folderWalk = await TaskOutputDiscovery.freshWalk(of: TaskWorkspaceAccess(task: launchTask).taskFolder) { [stopRequested] in stopRequested.withLock { $0 } }
         isRunning = false; guard !cancellationRequested, !task.isDeleted, task.modelContext != nil, task.status != .cancelled else { return ApprovedPlanLaunchStop.settle(task: task, request: request, modelContext: modelContext) } // Stopped meanwhile
         TaskPlanService.recordExecutionStarted(planID: currentPlan.planID, task: task, modelContext: modelContext)
         let selectedRuntime = runtimeConfiguration.selectedRuntime(for: launchTask)
         AgentRuntimeLaunchRuntimeResolver.reconcilePersistedRuntime(
             task: launchTask, selectedRuntime: selectedRuntime, phase: "run")
-        let planPrompt = approvedStep.map { AgentPromptBuilder.buildApprovedPlanStepExecutionPrompt(for: launchTask, plan: currentPlan, step: $0) }
-            ?? AgentPromptBuilder.buildApprovedPlanExecutionPrompt(for: launchTask, plan: currentPlan)
+        let planPrompt = TaskFolderInventory.whileReading(folderWalk) { approvedStep.map { AgentPromptBuilder.buildApprovedPlanStepExecutionPrompt(for: launchTask, plan: currentPlan, step: $0) }
+            ?? AgentPromptBuilder.buildApprovedPlanExecutionPrompt(for: launchTask, plan: currentPlan) }
         let prompt = planPrompt + TaskPermissionContinuation.approvedPlanResumeGuidance(
             executionRequestID: executionRequestID, task: task, modelContext: modelContext)
         let runExecutionPolicy = Self.approvedPlanExecutionPolicy(
@@ -768,10 +768,10 @@ final class AgentRuntimeWorker {
             approvedSandboxReadablePaths: approvedSandboxPaths)
         run.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(runEnvironment.runSnapshot)
         let workspaceOrientation = await WorkspaceOrientationPromptGuidance.load(directory: executionPath)
-        let inputProjection = TaskInputManifest(inputs: executionTask.inputs)
         let inputFolder = TaskWorkspaceAccess(task: executionTask).taskFolder
+        let folderWalk: TaskFolderInventory.FreshWalk // the prompt below reads this real walk, never the kept list
         do {
-            try await inputProjection.persistOffMainActor(taskFolder: inputFolder) { [stopRequested] in stopRequested.withLock { $0 } }
+            folderWalk = try await TaskInputManifest(inputs: executionTask.inputs).persistOffMainActor(taskFolder: inputFolder) { [stopRequested] in stopRequested.withLock { $0 } }
         } catch {
             run.status = .failed
             run.completedAt = Date()
@@ -790,14 +790,14 @@ final class AgentRuntimeWorker {
             }
             return
         }
-        let basePrompt = (auditPhase == .resume && approvedPlan == nil
+        let basePrompt = TaskFolderInventory.whileReading(folderWalk) { (auditPhase == .resume && approvedPlan == nil
             ? AgentPromptBuilder.buildFreshFollowUpPrompt(message: sessionMessage ?? startPayload,
                 task: executionTask, executionPolicy: executionPolicy)
             : promptOverride) ?? buildPrompt(
             for: executionTask,
             executionPolicy: executionPolicy,
             capabilityResolutionSnapshot: capabilityResolutionSnapshot
-        )
+        ) }
         let policyPrompt = AskGitPullRequestWorkflowPolicy.appendingProviderGuidance(
             to: basePrompt,
             task: executionTask,
