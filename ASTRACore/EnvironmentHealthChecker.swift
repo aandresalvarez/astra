@@ -118,6 +118,14 @@ public struct EnvironmentHealthChecker: Sendable {
     private let envPath: String
     /// Explicit PATH to pass to `which`. Nil = inherit. Tests inject this.
     private let overridePath: String?
+    /// The environment both probe steps run with, read once per check. Nil =
+    /// inherit ASTRA's own. A CLI that is a script finds its interpreter on
+    /// this `PATH`, so it must be the one a task's run gets: opened from
+    /// Finder, the Dock or by Sparkle, ASTRA itself has launchd's
+    /// `/usr/bin:/bin:/usr/sbin:/sbin`, where `gcloud` finds only macOS's
+    /// Python 3.9 and refuses to load. The app passes its run environment
+    /// (`EnvironmentHealthChecker.runEnvironment`).
+    private let probeEnvironment: @Sendable () -> [String: String]?
     private let fallbackDirectories: [String]
     private let isExecutable: @Sendable (String) -> Bool
     private let isInstalled: @Sendable (String) -> Bool
@@ -126,6 +134,7 @@ public struct EnvironmentHealthChecker: Sendable {
         runner: BinaryRunner = ProcessBinaryRunner(),
         envPath: String = EnvironmentHealthChecker.defaultEnvPath,
         overridePath: String? = nil,
+        probeEnvironment: @escaping @Sendable () -> [String: String]? = { nil },
         fallbackDirectories: [String] = EnvironmentHealthChecker.defaultFallbackDirectories,
         isExecutable: @escaping @Sendable (String) -> Bool = {
             FileManager.default.isExecutableFile(atPath: $0)
@@ -135,6 +144,7 @@ public struct EnvironmentHealthChecker: Sendable {
         self.runner = runner
         self.envPath = envPath
         self.overridePath = overridePath
+        self.probeEnvironment = probeEnvironment
         self.fallbackDirectories = fallbackDirectories
         self.isExecutable = isExecutable
         self.isInstalled = isInstalled
@@ -169,7 +179,8 @@ public struct EnvironmentHealthChecker: Sendable {
             return .notChecked(detail: "Invalid probe timeout; use a positive, finite value no greater than 60 seconds.")
         }
         // Step 1: resolve path via `env which <binary>`.
-        let whichEnv: [String: String]? = overridePath.map { ["PATH": $0] }
+        let environment = probeEnvironment()
+        let whichEnv: [String: String]? = overridePath.map { ["PATH": $0] } ?? environment
         let whichResult = await runner.run(
             path: envPath,
             args: ["which", binary],
@@ -206,12 +217,13 @@ public struct EnvironmentHealthChecker: Sendable {
         }
 
         // Step 2: liveness probe. Run the resolved binary directly so we're
-        // not dependent on PATH for the second hop.
+        // not dependent on PATH for the second hop; the binary itself still
+        // reads PATH for its interpreter.
         let liveness = await runner.run(
             path: resolved,
             args: livenessArgs,
             timeout: timeout,
-            environment: nil
+            environment: environment
         )
 
         switch liveness.outcome {
