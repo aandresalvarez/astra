@@ -214,6 +214,13 @@ public final class TaskFolderInventory: @unchecked Sendable {
             // Before the barrier, so a target that changes after this is
             // either in the build's pending paths or a later event.
             let targets = Dictionary(links.map { ($0, WatchedFolder.linkTarget($0)) }, uniquingKeysWith: { first, _ in first })
+            // A link retargeted between the walk passing it and this sample
+            // leaves no event: the walk then listed what the sample no
+            // longer describes, so it is not kept.
+            guard walked.linksSeen.allSatisfy({ watched.agrees($0.value, with: targets[$0.key]) }) else {
+                watched.abandonBuild(token, droppingListing: rewalk)
+                return Read(entries: walked.entries)
+            }
             guard watched.passBarrier(barrier, timeout: barrierTimeout) else {
                 watched.abandonBuild(token, droppingListing: rewalk)
                 return Read(entries: walked.entries)
@@ -810,6 +817,23 @@ private final class WatchedFolder: @unchecked Sendable {
     enum RealPathOutcome { case resolved(String), missing, unknown }
 
     enum LinkTarget: Equatable { case file(String), directory(String), missing, unknown }
+
+    /// True when what the walk saw of a link is what `now` sampled.
+    func agrees(_ seen: TaskGeneratedFileLinkSeen, with now: LinkTarget?) -> Bool {
+        let target: String?
+        switch now {
+        case .file(let path), .directory(let path): target = path
+        case .missing, .unknown: target = nil
+        case nil: return false
+        }
+        switch seen {
+        case .resolved(let path): return target == path
+        case .unresolved: return target == nil
+        case .outsideRoot:
+            guard let target else { return true }
+            return target != realRoot && !target.hasPrefix(realRoot + "/")
+        }
+    }
 
     static func linkTarget(_ link: String) -> LinkTarget {
         switch realPathOutcome(link) {

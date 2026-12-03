@@ -128,6 +128,7 @@ enum TaskGeneratedFiles: Sendable {
 
         var entries: [TaskGeneratedFileEntry] = []
         var links: [String] = []
+        var linksSeen: [String: TaskGeneratedFileLinkSeen] = [:]
         // The broker's enumerator has already left out, with their subtrees,
         // the entries `shouldSkip` refuses for this intent.
         while let url = enumerator.nextObject() as? URL {
@@ -151,6 +152,7 @@ enum TaskGeneratedFiles: Sendable {
                 continue
             }
             links.append(url.path)
+            linksSeen[url.path] = .observe(url.path)
             let itemURL = url
                 .resolvingSymlinksInPath()
                 .standardizedFileURL
@@ -167,8 +169,11 @@ enum TaskGeneratedFiles: Sendable {
         }
         // Links the broker left out (they resolve outside the root) can be
         // pointed inside later with no event under the root.
-        links += (enumerator as? HostDirectoryEnumeratorSkips)?.skippedPaths ?? []
-        return TaskGeneratedFileWalk(entries: entries.sorted { $0.path < $1.path }, links: links)
+        for skipped in (enumerator as? HostDirectoryEnumeratorSkips)?.skippedPaths ?? [] {
+            links.append(skipped)
+            linksSeen[skipped] = .outsideRoot
+        }
+        return TaskGeneratedFileWalk(entries: entries.sorted { $0.path < $1.path }, links: links, linksSeen: linksSeen)
     }
 
     static func shouldDisplayTaskFolderFile(relativePath: String) -> Bool {

@@ -711,6 +711,40 @@ struct TaskFolderInventoryTests {
         #expect(read() == Self.liveWalk(folder))
     }
 
+    @Test("A link retargeted between the walk and its sample is not kept", arguments: [false, true])
+    func linkRetargetedDuringTheWalkIsNotKept(startsOutside: Bool) throws {
+        let folder = try Self.makeFolder()
+        let outside = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            for url in [folder, outside, barrier] { try? FileManager.default.removeItem(at: url) }
+        }
+        try Self.seed(folder)
+        try Self.write("outside", to: outside.appendingPathComponent("o.md"))
+        let outsideFile = outside.appendingPathComponent("o.md").path
+        let insideFile = folder.appendingPathComponent("report.md").path
+        let hop = outside.appendingPathComponent("hop").path
+        try FileManager.default.createSymbolicLink(atPath: hop, withDestinationPath: startsOutside ? outsideFile : insideFile)
+        try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("alias.md").path, withDestinationPath: hop)
+        let walks = OSAllocatedUnfairLock(initialState: 0)
+        let inventory = TaskFolderInventory(minimumWatchedFileCount: 0, barrierDirectory: barrier) { path, fileManager, isCancelled in
+            let walk = TaskGeneratedFiles.walk(in: path, fileManager: fileManager, isCancelled: isCancelled)
+            // The second walk is the one that would be kept: retarget the
+            // outside hop just after it passed the link.
+            if walks.withLock({ $0 += 1; return $0 }) == 2 {
+                try? FileManager.default.removeItem(atPath: hop)
+                try? FileManager.default.createSymbolicLink(atPath: hop, withDestinationPath: startsOutside ? insideFile : outsideFile)
+            }
+            return walk
+        }
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+        #expect(read() == Self.liveWalk(folder))
+    }
+
     @Test("A folder whose name holds a backslash is watched as the walk enters it")
     func backslashFolderNameIsNotADependencyFolder() throws {
         let folder = try Self.makeFolder()
