@@ -164,7 +164,7 @@ final class PluginRepairCoordinator: ObservableObject {
             let semantic = repair.checkExpect.flatMap(SemanticCheck.init(rawValue:))
             return semantic?.passes(stdout: result.stdout, stderr: result.stderr) ?? true
         }
-        let status = await EnvironmentHealthChecker(runner: runner, isInstalled: isInstalled).check(
+        let status = await EnvironmentHealthChecker.runEnvironment(runner: runner, isInstalled: isInstalled).check(
             binary: binary,
             livenessArgs: repair.checkArguments ?? ["--version"],
             semantic: repair.checkExpect.flatMap(SemanticCheck.init(rawValue:)),

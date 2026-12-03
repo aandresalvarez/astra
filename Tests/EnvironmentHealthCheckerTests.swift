@@ -370,6 +370,65 @@ struct EnvironmentHealthCheckerTests {
         #expect(status == .unresponsive(detail: "timed out after 3s"))
         #expect(await stub.recordedTimeouts().last == EnvironmentHealthChecker.defaultLivenessTimeout)
     }
+
+    @Test("Both probe steps run with the probe environment; without one they inherit ASTRA's")
+    func probeEnvironment_reachesWhichAndLiveness() async {
+        let runPATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        let given = await makeStub(responses: [
+            Self.gcloudWhich,
+            ("/opt/homebrew/bin/gcloud --version", RunResult(outcome: .exited(code: 0), stdout: "Google Cloud SDK 589.0.0\n", stderr: ""))
+        ])
+        let checker = EnvironmentHealthChecker(runner: given, probeEnvironment: { ["PATH": runPATH] })
+        #expect(await checker.check(CommonCLIPrerequisites.gcloud).isUsable)
+        #expect(await given.recordedEnvironments() == [["PATH": runPATH], ["PATH": runPATH]])
+
+        let inherited = await makeStub(responses: [Self.gcloudWhich])
+        _ = await EnvironmentHealthChecker(runner: inherited).check(CommonCLIPrerequisites.gcloud)
+        #expect(await inherited.recordedEnvironments() == [nil, nil])
+    }
+
+    /// Opened from Finder, the Dock or by Sparkle, ASTRA has launchd's
+    /// `/usr/bin:/bin:/usr/sbin:/sbin`. Run with that, `gcloud` found only
+    /// macOS's Python 3.9 and refused to load, so every launch that checked
+    /// the Google Cloud package failed while its run would have worked.
+    @Test("App CLI probes run with a task run's PATH, not the one ASTRA inherited")
+    func runEnvironment_carriesTheRunPATH() async throws {
+        let stub = await makeStub(responses: [
+            Self.gcloudWhich,
+            (Self.gcloudCredentialRefresh, RunResult(outcome: .exited(code: 0), stdout: "2026-12-04T00:00:00Z\n", stderr: ""))
+        ])
+        let status = await EnvironmentHealthChecker.runEnvironment(runner: stub, isInstalled: { _ in true })
+            .check(CommonCLIPrerequisites.gcloudAuth)
+
+        #expect(status.isUsable)
+        let environments = await stub.recordedEnvironments()
+        #expect(environments.count == 2)
+        for environment in environments {
+            let path = try #require(environment?["PATH"]).split(separator: ":").map(String.init)
+            for directory in RuntimeProcessEnvironment.wellKnownDirectories {
+                #expect(path.contains(directory), "probe PATH lacks \(directory)")
+            }
+        }
+    }
+
+    @Test("App code builds its CLI checkers with the run environment")
+    func appCheckers_useTheRunEnvironment() throws {
+        var root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        while !FileManager.default.fileExists(atPath: root.appendingPathComponent("Package.swift").path) {
+            guard root.path != "/" else { throw CocoaError(.fileNoSuchFile) }
+            root = root.deletingLastPathComponent()
+        }
+        let sources = try #require(FileManager.default.enumerator(at: root.appendingPathComponent("Astra"), includingPropertiesForKeys: nil))
+        var inheriting: [String] = []
+        for case let file as URL in sources where file.pathExtension == "swift" {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            // The factory itself is the one place that calls the initializer.
+            let calls = text.components(separatedBy: "EnvironmentHealthChecker(").count - 1
+            let allowed = text.contains("static func runEnvironment(") ? 1 : 0
+            if calls > allowed { inheriting.append(file.lastPathComponent) }
+        }
+        #expect(inheriting.isEmpty, "use EnvironmentHealthChecker.runEnvironment(...) in \(inheriting.sorted())")
+    }
 }
 
 // MARK: - SemanticCheck unit tests
