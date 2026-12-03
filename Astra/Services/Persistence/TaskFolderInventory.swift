@@ -718,15 +718,6 @@ private final class WatchedFolder: @unchecked Sendable {
             dropListing()
             return
         }
-        // With no list kept, file events are still remembered (see
-        // `settle`): a write that began before the next build walks the file
-        // may have no later event to report its end.
-        // A link's target can appear, go or change kind with no event under
-        // the link's own name.
-        if listing != nil, links.contains(where: { Self.linkTarget($0.key) != $0.value }) {
-            dropListing()
-            return
-        }
         guard let relative = relativePath(path) else {
             dropListing()
             return
@@ -746,6 +737,18 @@ private final class WatchedFolder: @unchecked Sendable {
         if relative.split(separator: "/").contains(where: {
             TaskOutputArtifactPathPolicy.isGeneratedDependencyDirectoryName(String($0))
         }) { return }
+
+        // With no list kept, file events are still remembered (see
+        // `settle`): a write that began before the next build walks the file
+        // may have no later event to report its end.
+        // Checked after the dependency skip: an install there sends many
+        // events, and every read re-resolves the links anyway.
+        // A link's target can appear, go or change kind with no event under
+        // the link's own name.
+        if listing != nil, links.contains(where: { Self.linkTarget($0.key) != $0.value }) {
+            dropListing()
+            return
+        }
 
         let isFile = flags & UInt32(kFSEventStreamEventFlagItemIsFile) != 0
         let isDirectory = flags & UInt32(kFSEventStreamEventFlagItemIsDir) != 0
