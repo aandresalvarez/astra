@@ -422,12 +422,7 @@ public enum WorkspacePersistenceCoordinator {
     static func settleWaitingSavedExport(workspace: Workspace, modelContext: ModelContext) {
         let workspaceID = workspace.id
         guard let pending = savedExports[workspaceID] else { return }
-        // Another context may hold a stale copy of this workspace; unless it
-        // has its own unsaved edits, its write can be no newer than the saved
-        // store, so let the request reread the store. Unsaved edits to this
-        // workspace are a newer explicit intent, which the retire protects.
-        // (Unrelated edits elsewhere in that context prove nothing.)
-        guard pending.context === modelContext || workspace.hasChanges else {
+        guard explicitSourceCovers(pending, workspace: workspace, modelContext: modelContext) else {
             rearmPendingSavedExport(workspaceID: workspaceID)
             return
         }
@@ -438,6 +433,27 @@ public enum WorkspacePersistenceCoordinator {
     /// The retire before a failed synchronous mirror also ended the pending
     /// request's read. Queue it again so the saved state still reaches the
     /// mirror without waiting for another save or the quit drain.
+    /// Another context may hold a stale copy of this workspace. Unless it has
+    /// unsaved edits affecting this workspace (its rows or children), its
+    /// write can be no newer than the saved store, so the pending request
+    /// must reread the store. Such edits are a newer explicit intent, which
+    /// the retire protects. Unrelated edits in that context prove nothing.
+    private static func explicitSourceCovers(_ pending: PendingExport, workspace: Workspace,
+                                             modelContext: ModelContext) -> Bool {
+        pending.context === modelContext
+            || WorkspaceExportChangeScope.capture(modelContext).affects(workspace, id: workspace.id)
+    }
+
+    /// Called once an explicit asynchronous export has reserved its ticket.
+    /// A snapshot from a context that does not cover the pending save would
+    /// otherwise settle it by revision alone; re-arming takes a newer read,
+    /// so that snapshot can neither settle nor outlast the saved state.
+    static func explicitExportReserved(workspace: Workspace, modelContext: ModelContext) {
+        guard let pending = savedExports[workspace.id],
+              !explicitSourceCovers(pending, workspace: workspace, modelContext: modelContext) else { return }
+        rearmPendingSavedExport(workspaceID: workspace.id)
+    }
+
     /// Re-queues with the request's own saving context and workspace.
     static func rearmPendingSavedExport(workspaceID: UUID) {
         guard let pending = savedExports[workspaceID], let context = pending.context,

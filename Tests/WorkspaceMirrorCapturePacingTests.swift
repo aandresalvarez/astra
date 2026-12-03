@@ -465,6 +465,60 @@ struct WorkspaceMirrorCapturePacingTests {
         }
     }
 
+    @Test("A stale asynchronous export from another context does not settle the saved request")
+    func otherContextStaleAutoExportKeepsRequest() async throws {
+        let (root, container, workspaces) = try fixture()
+        let workspace = workspaces[0]
+        let context = container.mainContext
+        let other = ModelContext(container)
+        other.autosaveEnabled = false
+        defer { drain(workspaces, context: context); try? FileManager.default.removeItem(at: root) }
+        let reader = WorkspaceSavedAutoExport()
+        let workspaceID = workspace.id
+        let stale = try #require(try other.fetch(FetchDescriptor<Workspace>(
+            predicate: #Predicate { $0.id == workspaceID })).first)
+        try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(1)) {
+            await (try save(workspace, name: "v1", reader: reader))?.value
+            _ = try save(workspace, name: "Saved", reader: reader)
+            let explicit = WorkspaceConfigManager.autoExport(workspace: stale, modelContext: other) {
+                WorkspaceConfigManager.export(workspace: stale, modelContext: other)
+            }
+            #expect(await explicit?.value == true)
+            #expect(WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))
+            await WorkspacePersistenceCoordinator.waitForPendingExport(workspaceID: workspace.id)
+            #expect(try mirrorName(workspace) == "Saved")
+        }
+    }
+
+    @Test("An unsaved child edit in another context counts as a newer explicit mirror")
+    func otherContextChildEditWins() async throws {
+        let (root, container, workspaces) = try fixture()
+        let workspace = workspaces[0]
+        let context = container.mainContext
+        let other = ModelContext(container)
+        other.autosaveEnabled = false
+        defer { other.rollback(); drain(workspaces, context: context); try? FileManager.default.removeItem(at: root) }
+        let reader = WorkspaceSavedAutoExport()
+        let workspaceID = workspace.id
+        try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(1)) {
+            await (try save(workspace, name: "v1", reader: reader))?.value
+            let waiting = try save(workspace, name: "Saved", reader: reader)
+            let copy = try #require(try other.fetch(FetchDescriptor<Workspace>(
+                predicate: #Predicate { $0.id == workspaceID })).first)
+            let task = try #require(copy.tasks.first)
+            task.title = "Explicit task"
+            #expect(!copy.hasChanges && other.hasChanges)
+            #expect(WorkspaceConfigManager.exportMirrorNow(workspace: copy, modelContext: other))
+            #expect(!WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))
+            await waiting?.value
+            try await Task.sleep(for: .seconds(1.5))
+            let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+            let config = try decoder.decode(WorkspaceConfigManager.WorkspaceConfig.self, from: Data(contentsOf:
+                URL(fileURLWithPath: WorkspaceFileLayout.workspaceConfigFile(for: workspace.primaryPath))))
+            #expect(config.tasks?.map(\.title) == ["Explicit task"])
+        }
+    }
+
     @Test("A store removed during the wait is not read")
     func removedStoreDuringWaitIsSkipped() async throws {
         let (root, container, workspaces) = try fixture()
