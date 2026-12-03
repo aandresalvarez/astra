@@ -918,9 +918,9 @@ struct TaskContextStateOffMainRefreshTests {
     }
 
     /// With the observation dropped as stale, the turn record derives again.
-    /// That derive must read the scan's real walk too, never the kept list a
-    /// missed file event left wrong.
-    @Test("A dropped observation records from the scan's walk, not the kept list")
+    /// That derive must read a real walk too (one taken after the newer
+    /// state), never the kept list a missed file event left wrong.
+    @Test("A dropped observation records from a real walk, not the kept list")
     func droppedObservationRecordsFromTheWalk() async throws {
         let fixture = try makeFixture("dropped-observation-missed-event")
         let folder: String = fixture.folder
@@ -946,6 +946,8 @@ struct TaskContextStateOffMainRefreshTests {
         try await Task.sleep(for: .milliseconds(1_300))
         AgentRuntimeRunPersistence.afterOutputScanForTesting = { scanned in
             guard scanned == folder, let state = TaskContextStateManager.load(taskFolder: folder) else { return }
+            // Written after the scan, as the refresh that saved the state saw.
+            try? Data("l".utf8).write(to: URL(fileURLWithPath: folder).appendingPathComponent("late_output.md"))
             _ = TaskContextStateManager.saveState(state, taskFolder: folder)
         }
 
@@ -964,6 +966,8 @@ struct TaskContextStateOffMainRefreshTests {
         func listsReport(_ files: [TaskOutputDiscoveredFile]) -> Bool { files.contains { $0.relativePath == "final_report.md" } }
         #expect(!listsReport(TaskOutputDiscovery.files(in: folder)))
         #expect(prepared.reading { listsReport(TaskOutputDiscovery.files(in: folder)) })
+        #expect(prepared.reading { TaskOutputDiscovery.files(in: folder).contains { $0.relativePath == "late_output.md" } },
+            "the fallback reads a walk older than the state it replaces")
         let task = fixture.task
         #expect(prepared.reading {
             AgentRuntimeRunPersistence.recordSessionTurn(task: task, run: run, message: "Write the report",

@@ -80,7 +80,6 @@ enum AgentRuntimeRunPersistence {
             await TaskOutputDiscovery.prepareAsync(
                 in: folder, workspacePath: access.effectiveWorkspacePath, candidatePaths: candidatePaths)
         }
-        prepared.freshWalk = folderWalk
         #if DEBUG
         afterOutputScanForTesting?(folder)
         #endif
@@ -88,7 +87,16 @@ enum AgentRuntimeRunPersistence {
         // view of the folder than this one. Deriving from the older view would
         // put it back, so the context is derived live instead, as it was
         // before there was an observation.
-        if !stateStamp.isCurrent { prepared.observation = nil }
+        // The fallback derive then reads a new real walk: the scan's is older
+        // than that state too.
+        if stateStamp.isCurrent {
+            prepared.freshWalk = folderWalk
+        } else {
+            prepared.observation = nil
+            prepared.freshWalk = await Task.detached(priority: .utility) {
+                await TaskFolderInventory.shared.freshWalk(of: folder)
+            }.value
+        }
         let resumedAt = DispatchTime.now().uptimeNanoseconds
         for (phase, milliseconds) in prepared.phaseMilliseconds(resumedAt: resumedAt) {
             PerformanceTelemetry.log("run_finalize_phase", durationMilliseconds: milliseconds,
