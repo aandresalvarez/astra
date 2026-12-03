@@ -253,6 +253,10 @@ struct TaskFolderInventoryTests {
         let beforeEdit = builds
         #expect(count() == Self.liveWalk(folder).count)
         #expect(builds == beforeEdit + 1, "an edited file's new date is a new version too")
+        // Let the edit's events land and its re-read window pass, so only
+        // the hidden write below can count.
+        usleep(1_200_000)
+        _ = count()
         let unchanged = builds
         try Self.write("{}", to: folder.appendingPathComponent("current_state.json"), atomically: true)
         _ = count()
@@ -808,9 +812,20 @@ struct TaskFolderInventoryTests {
         #expect(read() == Self.liveWalk(folder))
         // A new directory drops the list; the write after it has no list to patch.
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("fresh"), withIntermediateDirectories: true)
-        #expect(inventory.unsettledCountForTesting(folder.path) != nil)
+        var dropped = false
+        for _ in 0..<300 where !dropped {
+            dropped = inventory.hasKeptListForTesting(folder.path) == false
+            if !dropped { usleep(10_000) }
+        }
+        #expect(dropped, "the new directory dropped the list")
         try Self.write("late", to: folder.appendingPathComponent("report.md"))
-        #expect((inventory.unsettledCountForTesting(folder.path) ?? 0) >= 1, "remembered with no list kept")
+        // A flush does not wait for an event still in flight: poll, bounded.
+        var remembered = false
+        for _ in 0..<300 where !remembered {
+            remembered = (inventory.unsettledCountForTesting(folder.path) ?? 0) >= 1
+            if !remembered { usleep(10_000) }
+        }
+        #expect(remembered, "remembered with no list kept")
         #expect(read() == Self.liveWalk(folder))
     }
 

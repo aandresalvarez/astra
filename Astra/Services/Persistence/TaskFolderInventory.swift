@@ -362,6 +362,12 @@ public final class TaskFolderInventory: @unchecked Sendable {
         state.withLock { $0.folders[Self.walkRoot(folder)] }?.overwriteListingForTesting(entries)
     }
     static var maximumUnsettledForTesting: Int { WatchedFolder.maximumUnsettled }
+    /// After every event the service holds (`hasEntries` does not flush).
+    func hasKeptListForTesting(_ folder: String) -> Bool? {
+        guard let watched = state.withLock({ $0.folders[Self.walkRoot(folder)] }) else { return nil }
+        _ = watched.unsettledCountForTesting
+        return watched.hasEntries
+    }
     func isRetiredForTesting(_ folder: String) -> Bool? {
         state.withLock { $0.folders[Self.walkRoot(folder)] }?.isRetired
     }
