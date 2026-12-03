@@ -563,6 +563,44 @@ struct TaskFolderInventoryTests {
         #expect(read() == Self.liveWalk(folder), "and is kept again once it can be listed")
     }
 
+    @Test("A write to a name outside ASCII that goes on after its event drops the list built meanwhile")
+    func nonASCIINameWriteIsFollowedAfterItsEvent() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let accented = folder.appendingPathComponent("résumé.md")
+        try Self.write("a", to: accented)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+        try Self.write("changed", to: accented)
+        // A flush does not wait for an event still in flight: poll, bounded.
+        var followed = false
+        for _ in 0..<300 where !followed {
+            followed = (inventory.hardLinksFollowedForTesting(folder.path) ?? 0) >= 1
+            if !followed { usleep(10_000) }
+        }
+        #expect(followed, "the write is followed by stat")
+        #expect(read() == Self.liveWalk(folder))
+        #expect(inventory.hasKeptListForTesting(folder.path) == true)
+        // The write goes on with no event: stale dates, and a stamp that no
+        // longer matches the file.
+        let stale = Self.liveWalk(folder).map {
+            $0.path.hasSuffix(".md") && !$0.path.hasSuffix("report.md")
+                ? TaskGeneratedFileEntry(verifiedPath: $0.path, modifiedAt: Date(timeIntervalSince1970: 1_500_000_000)) : $0
+        }
+        inventory.overwriteKeptListForTesting(folder.path, stale)
+        _ = inventory.hardLinksFollowedForTesting(folder.path, forgetStamps: true)
+        #expect(read() == Self.liveWalk(folder), "the changed stat drops the list")
+    }
+
     @Test("A task folder whose path is not ASCII is still patched in memory")
     func nonASCIIRootIsPatched() throws {
         let folder = try Self.makeFolder().appendingPathComponent("José ñandú", isDirectory: true)

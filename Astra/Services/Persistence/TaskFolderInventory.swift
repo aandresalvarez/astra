@@ -431,9 +431,10 @@ private final class WatchedFolder: @unchecked Sendable {
     private var derived: [String: Any] = [:]
     /// Files with a recent event, and when; see `settle`.
     private var unsettled: [String: Date] = [:]
-    /// Hard-linked files with a recent event: what a stat found, and when
-    /// it last changed. Their other names are not known, so a change drops
-    /// the list instead of patching it; see `settleHardLinks`.
+    /// Files with a recent event that the list cannot be patched for (hard
+    /// links, whose other names are not known, and names outside ASCII):
+    /// what a stat found, and when it last changed. A change drops the list;
+    /// see `settleHardLinks`.
     private var hardLinks: [String: (stamp: HardLinkStamp?, last: Date)] = [:]
     /// What each link the kept list's walk met resolved to then.
     private var links: [String: LinkTarget] = [:]
@@ -765,6 +766,12 @@ private final class WatchedFolder: @unchecked Sendable {
             return
         }
         guard let relative = relativePath(path) else {
+            // A file under the root whose name cannot be matched against the
+            // list (outside ASCII) is followed by stat, as a hard link is:
+            // a write there can outlast its one event too.
+            let isPlainFile = flags & UInt32(kFSEventStreamEventFlagItemIsFile) != 0
+                && flags & UInt32(kFSEventStreamEventFlagItemIsDir | kFSEventStreamEventFlagItemIsSymlink) == 0
+            if isPlainFile, path.hasPrefix(realRoot + "/") { follow(byStat: path) }
             dropListing()
             return
         }
@@ -805,13 +812,7 @@ private final class WatchedFolder: @unchecked Sendable {
         if isHardLink, isFile, !isDirectory, !isSymlink {
             // A write can outlast its one event here too; follow the file
             // until it is quiet, as `settle` does for a plain one.
-            let kernelPath = realRoot + "/" + relative
-            if hardLinks[kernelPath] == nil, hardLinks.count >= Self.maximumUnsettled {
-                retired = true
-                hardLinks = [:]
-            } else {
-                hardLinks[kernelPath] = (Self.hardLinkStamp(kernelPath), Date())
-            }
+            follow(byStat: realRoot + "/" + relative)
             dropListing()
             return
         }
@@ -874,7 +875,18 @@ private final class WatchedFolder: @unchecked Sendable {
     private static let settleTime: TimeInterval = 1
     static let maximumUnsettled = 4_096
 
-    /// Stats every hard-linked file with a recent event. One that changed
+    /// Starts or restarts following `path` by stat; past the bound, the
+    /// stream is retired instead, as for too many unsettled files.
+    private func follow(byStat path: String) {
+        if hardLinks[path] == nil, hardLinks.count >= Self.maximumUnsettled {
+            retired = true
+            hardLinks = [:]
+        } else {
+            hardLinks[path] = (Self.hardLinkStamp(path), Date())
+        }
+    }
+
+    /// Stats every file followed by stat (see `hardLinks`). One that changed
     /// since the last stat is still being written, under names the list
     /// may hold: the list is dropped, and the file followed until a stat
     /// finds it as it was for longer than `settleTime`.
