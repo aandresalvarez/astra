@@ -65,8 +65,10 @@ enum TaskDeliverableVerificationService {
         let settlement = RuntimeSettlementExecutionScope.current
         await TaskFolderInventory.shared.prepare(taskAccess.taskFolder) { settlement?.isCancelled == true }
         // The task may have been deleted or cancelled while the folder was
-        // read; then nothing below may touch it or its context.
-        guard !task.isDeleted, task.modelContext != nil, !RuntimeSettlementCancellation.isCancelled(task) else {
+        // read, and a deleted task's runs go with it; then nothing below may
+        // touch either, or their context.
+        let runIsLive = run.map { !$0.isDeleted && $0.modelContext != nil } ?? true
+        guard runIsLive, !task.isDeleted, task.modelContext != nil, !RuntimeSettlementCancellation.isCancelled(task) else {
             return result(
                 profile: .notRequired,
                 level: .notApplicable,
@@ -76,7 +78,7 @@ enum TaskDeliverableVerificationService {
                 summary: "Verification stopped: the task was cancelled or deleted.",
                 checks: [],
                 evidencePaths: [],
-                run: run
+                run: runIsLive ? run : nil
             )
         }
         let discoveredFiles = TaskOutputDiscovery.files(

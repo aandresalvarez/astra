@@ -835,8 +835,8 @@ struct TaskFolderInventoryTests {
         #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) == Self.liveWalk(folder))
     }
 
-    @Test("A file changed while no list is kept is re-read when the next list is built")
-    func changesWithoutAListAreRemembered() throws {
+    @Test("A file changed while no list is kept is re-read when the next list is built", arguments: [false, true])
+    func changesWithoutAListAreRemembered(buildLater: Bool) throws {
         let folder = try Self.makeFolder()
         let barrier = try Self.makeFolder()
         defer {
@@ -866,7 +866,14 @@ struct TaskFolderInventoryTests {
             if !remembered { usleep(10_000) }
         }
         #expect(remembered, "remembered with no list kept")
+        // Built only after the event's own settle time: the file is still
+        // followed for a full interval from the build, as a write paused
+        // through it may go on with no further event.
+        if buildLater { usleep(1_200_000) }
         #expect(read() == Self.liveWalk(folder))
+        if buildLater {
+            #expect((inventory.unsettledCountForTesting(folder.path) ?? 0) >= 1, "followed after the build")
+        }
     }
 
     @Test("Too many changes with no list kept retire the stream instead of forgetting changes", arguments: [false, true])

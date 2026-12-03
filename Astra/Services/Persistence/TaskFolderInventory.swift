@@ -613,6 +613,11 @@ private final class WatchedFolder: @unchecked Sendable {
             listing = SortedEntries(walked)
             version += 1
             let now = Date()
+            // Every file followed starts a full settle interval from this
+            // list: an older event may be past its own while its write,
+            // paused through the walk, goes on with no further event.
+            for relative in unsettled.keys { unsettled[relative] = now }
+            for path in hardLinks.keys { hardLinks[path]?.last = now }
             for relative in pendingPaths.sorted() {
                 unsettled[relative] = now
                 refresh(relative: relative)

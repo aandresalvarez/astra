@@ -108,6 +108,23 @@ struct TaskDeliverableVerificationServiceTests {
         #expect(result.checks.contains { $0.id.hasPrefix("javascript.syntax") && $0.status == .warning })
     }
 
+    @Test("a run deleted while its folder is read is verified no further")
+    func deletedRunStopsVerification() async throws {
+        let fixture = try makeFixture(goal: "create a json file named config.json")
+        defer { try? FileManager.default.removeItem(atPath: fixture.root) }
+        let context = try #require(fixture.run.modelContext)
+        context.delete(fixture.run)
+
+        let result = await TaskDeliverableVerificationService.evaluate(
+            task: fixture.task,
+            run: fixture.run,
+            environment: TaskDeliverableVerificationEnvironment(checkJavaScriptSyntax: { _, _, _ in .passed })
+        )
+
+        #expect(result.status == "skipped")
+        #expect(!result.canComplete)
+    }
+
     @Test("missing required artifact stays a hard blocker")
     func missingRequiredArtifactHardBlocks() async throws {
         let fixture = try makeFixture(goal: "create a json file named config.json")
