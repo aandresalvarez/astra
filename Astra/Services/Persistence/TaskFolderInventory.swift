@@ -238,6 +238,9 @@ public final class TaskFolderInventory: @unchecked Sendable {
             return Read(entries: kept.entries, source: watched, version: kept.version)
         }
 
+        // Taken before the walk: the stream started after it replays every
+        // event since, so a write the walk met mid-way is still followed.
+        let walkStarted = FSEventsGetCurrentEventId()
         guard let walk = liveWalk(folder, fileManager, isCancelled) else { return nil }
         let walked = walk.entries
         // A barrier on another volume is not ordered against the folder's
@@ -251,7 +254,7 @@ public final class TaskFolderInventory: @unchecked Sendable {
             // The stream starts after this walk, so this walk is not kept;
             // the next read walks once with the stream running.
             state.withLock { _ = $0.knownSmall.removeValue(forKey: root) }
-            startWatching(root)
+            startWatching(root, since: walkStarted)
         } else {
             rememberSmall(root)
         }
@@ -337,8 +340,8 @@ public final class TaskFolderInventory: @unchecked Sendable {
         }
     }
 
-    private func startWatching(_ root: String) {
-        guard let barrier, let watched = WatchedFolder(walkRoot: root, barrierRoot: barrier.path) else { return }
+    private func startWatching(_ root: String, since: FSEventStreamEventId) {
+        guard let barrier, let watched = WatchedFolder(walkRoot: root, barrierRoot: barrier.path, since: since) else { return }
         let evicted: [WatchedFolder] = state.withLock { state in
             guard state.folders[root] == nil else { return [watched] }
             state.clock += 1
@@ -440,7 +443,9 @@ private final class WatchedFolder: @unchecked Sendable {
     private var links: [String: LinkTarget] = [:]
     private var derivedVersion: UInt64 = 0
 
-    init?(walkRoot: String, barrierRoot: String) {
+    /// `since` is an event id from before the walk that decided to watch
+    /// this folder; the stream replays what happened from then on.
+    init?(walkRoot: String, barrierRoot: String, since: FSEventStreamEventId) {
         guard let real = Self.realPath(walkRoot) else { return nil }
         self.walkRoot = walkRoot
         realRoot = real
@@ -478,7 +483,7 @@ private final class WatchedFolder: @unchecked Sendable {
         )
         guard let stream = FSEventStreamCreate(
             nil, callback, &context, [realRoot, barrierRoot] as CFArray,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0, createFlags
+            since, 0, createFlags
         ) else { return nil }
         FSEventStreamSetDispatchQueue(stream, queue)
         guard FSEventStreamStart(stream) else {

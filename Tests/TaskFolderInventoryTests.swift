@@ -1031,6 +1031,39 @@ struct TaskFolderInventoryTests {
         #expect(read() == Self.liveWalk(folder))
     }
 
+    @Test("A write during the walk that starts watching a folder is still followed")
+    func writeDuringTheFirstWalkIsFollowed() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let walks = OSAllocatedUnfairLock(initialState: 0)
+        let inventory = TaskFolderInventory(minimumWatchedFileCount: 0, barrierDirectory: barrier) { path, fileManager, isCancelled in
+            let walk = TaskGeneratedFiles.walk(in: path, fileManager: fileManager, isCancelled: isCancelled)
+            // The first walk, before any stream: a write lands as it ends.
+            if walks.withLock({ $0 += 1; return $0 }) == 1 {
+                try? Data("written during the walk".utf8).write(to: folder.appendingPathComponent("report.md"))
+                // Long enough for its event to be history, not in flight,
+                // by the time a stream starts.
+                usleep(1_500_000)
+            }
+            return walk
+        }
+        _ = inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false })
+        #expect(inventory.isWatchingForTesting(folder.path))
+        // A flush does not wait for an event still in flight: poll, bounded.
+        var followed = false
+        for _ in 0..<300 where !followed {
+            followed = (inventory.unsettledCountForTesting(folder.path) ?? 0) >= 1
+            if !followed { usleep(10_000) }
+        }
+        #expect(followed, "the stream replays the write from before it started")
+        #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) == Self.liveWalk(folder))
+    }
+
     @Test("A folder with more links than can be tracked is never watched")
     func tooManyLinksStopsWatching() throws {
         let folder = try Self.makeFolder()
