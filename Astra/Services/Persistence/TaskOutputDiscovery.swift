@@ -144,9 +144,9 @@ public enum TaskOutputDiscovery {
         let fresh = TaskFolderInventory.currentFreshWalk
         return await Task.detached(priority: .utility) {
             let startedAt = DispatchTime.now().uptimeNanoseconds
-            let files = fresh.map { fresh in TaskFolderInventory.whileReading(fresh) { files(in: taskFolder) } }
+            let listed = fresh.map { fresh in TaskFolderInventory.whileReading(fresh) { files(in: taskFolder) } }
                 ?? files(in: taskFolder)
-            var preparation = Preparation(files: files, requestedAt: requestedAt, startedAt: startedAt,
+            var preparation = Preparation(files: listed, requestedAt: requestedAt, startedAt: startedAt,
                 finishedAt: DispatchTime.now().uptimeNanoseconds)
             preparation.taskFolder = taskFolder
             return preparation
