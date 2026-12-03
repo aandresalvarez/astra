@@ -705,6 +705,45 @@ struct TaskContextStateOffMainRefreshTests {
         #expect(prepared.files.contains { $0.relativePath == "nested/deep/data.csv" })
     }
 
+    /// A Stop cancels the task that finalizes the run; its outputs are still
+    /// recorded durably, so they must come from a fresh walk all the same.
+    @Test("Finalizing after a Stop still walks the folder fresh")
+    func finalizingAfterAStopWalksFresh() async throws {
+        let fixture = try makeFixture("final-after-stop")
+        let folder: String = fixture.folder
+        defer {
+            TaskFolderInventory.shared.forget(folder)
+            fixture.cleanup()
+        }
+        try populateOutputs(fixture)
+        let bulk = URL(fileURLWithPath: folder).appendingPathComponent("bulk", isDirectory: true)
+        try FileManager.default.createDirectory(at: bulk, withIntermediateDirectories: true)
+        for index in 0..<TaskFolderInventory.shared.minimumWatchedFileCount {
+            try Data("b".utf8).write(to: bulk.appendingPathComponent("f\(index).md"))
+        }
+        try Data("u".utf8).write(to: bulk.appendingPathComponent("unrecorded.md"))
+        let run = try latestRun(of: fixture)
+        func inventoryRead() -> [TaskGeneratedFileEntry] {
+            TaskFolderInventory.shared.entries(in: folder, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = inventoryRead()
+        _ = inventoryRead()
+        #expect(TaskFolderInventory.shared.isWatchingForTesting(folder))
+        // Past the window in which recent writes are re-read on every read.
+        try await Task.sleep(for: .milliseconds(1_300))
+        let kept = inventoryRead()
+        // As an event FSEvents never delivered would leave it.
+        TaskFolderInventory.shared.overwriteKeptListForTesting(folder, kept.filter { !$0.path.hasSuffix("bulk/unrecorded.md") })
+        #expect(!inventoryRead().contains { $0.path.hasSuffix("bulk/unrecorded.md") }, "the kept list misses it")
+
+        let task = fixture.task
+        let prepared = await Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await AgentRuntimeRunPersistence.prepareOutputs(for: task, run: run)
+        }.value
+        #expect(prepared.files.contains { $0.relativePath == "bulk/unrecorded.md" })
+    }
+
     /// The state file can remember a file that no run, artifact or scan still
     /// names, such as an output deleted since. The derive filters those too,
     /// so the observation has to cover them or each is a lookup on the actor.
@@ -730,6 +769,35 @@ struct TaskContextStateOffMainRefreshTests {
         #expect(TaskOutputPathResolver.liveLookupCountForTesting == 0, "a remembered path was checked on the actor")
         let state = try #require(TaskContextStateManager.load(taskFolder: fixture.folder))
         #expect(state.filesChanged.contains(deleted))
+    }
+
+    @Test("A task deleted while its folder is walked for finalization is read no further")
+    func preparationStopsForADeletedTask() async throws {
+        let fixture = try makeFixture("prepare-deleted")
+        defer { fixture.cleanup() }
+        try populateOutputs(fixture)
+        let run = try latestRun(of: fixture)
+        let context = try #require(fixture.task.modelContext)
+        context.delete(fixture.task)
+
+        let prepared = await AgentRuntimeRunPersistence.prepareOutputs(for: fixture.task, run: run)
+
+        #expect(prepared.files.isEmpty, "no files are handed back to record on a deleted task")
+        #expect(prepared.observation == nil)
+    }
+
+    @Test("A run deleted while its folder is walked for finalization is read no further")
+    func preparationStopsForADeletedRun() async throws {
+        let fixture = try makeFixture("prepare-deleted-run")
+        defer { fixture.cleanup() }
+        try populateOutputs(fixture)
+        let run = try latestRun(of: fixture)
+        let context = try #require(run.modelContext)
+        context.delete(run)
+
+        let prepared = await AgentRuntimeRunPersistence.prepareOutputs(for: fixture.task, run: run)
+
+        #expect(prepared.files.isEmpty, "no files are handed back to record on a deleted run")
     }
 
     /// Recording the turn moves a legacy `tasks/<id>` folder to its current

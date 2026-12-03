@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftData
 import ASTRACore
 import ASTRAModels
@@ -7,7 +8,8 @@ import ASTRAPersistence
 @Observable
 final class AgentRuntimeWorker {
     private(set) var isRunning = false
-    private var cancellationRequested = false
+    private var cancellationRequested = false { didSet { stopRequested.withLock { $0 = cancellationRequested } } }
+    private let stopRequested = OSAllocatedUnfairLock(initialState: false) // read off the main actor
     private var currentExecutionOwner: RuntimeExecutionOwner?
     private var providerWait: RuntimeProviderWait?
     private(set) var requiresReplacement = false
@@ -242,15 +244,15 @@ final class AgentRuntimeWorker {
             return
         }
 
+        isRunning = true; cancellationRequested = false // held while the plan prompt's task folder is walked fresh, off main
+        await TaskFolderInventory.shared.prepare(TaskWorkspaceAccess(task: launchTask).taskFolder) { [stopRequested] in stopRequested.withLock { $0 } }
+        isRunning = false; guard !cancellationRequested, !task.isDeleted, task.modelContext != nil, task.status != .cancelled else { return ApprovedPlanLaunchStop.settle(task: task, request: request, modelContext: modelContext) } // Stopped meanwhile
         TaskPlanService.recordExecutionStarted(planID: currentPlan.planID, task: task, modelContext: modelContext)
         let selectedRuntime = runtimeConfiguration.selectedRuntime(for: launchTask)
         AgentRuntimeLaunchRuntimeResolver.reconcilePersistedRuntime(
             task: launchTask, selectedRuntime: selectedRuntime, phase: "run")
-        let planPrompt = if let approvedStep {
-            AgentPromptBuilder.buildApprovedPlanStepExecutionPrompt(for: launchTask, plan: currentPlan, step: approvedStep)
-        } else {
-            AgentPromptBuilder.buildApprovedPlanExecutionPrompt(for: launchTask, plan: currentPlan)
-        }
+        let planPrompt = approvedStep.map { AgentPromptBuilder.buildApprovedPlanStepExecutionPrompt(for: launchTask, plan: currentPlan, step: $0) }
+            ?? AgentPromptBuilder.buildApprovedPlanExecutionPrompt(for: launchTask, plan: currentPlan)
         let prompt = planPrompt + TaskPermissionContinuation.approvedPlanResumeGuidance(
             executionRequestID: executionRequestID, task: task, modelContext: modelContext)
         let runExecutionPolicy = Self.approvedPlanExecutionPolicy(
@@ -769,9 +771,7 @@ final class AgentRuntimeWorker {
         let inputProjection = TaskInputManifest(inputs: executionTask.inputs)
         let inputFolder = TaskWorkspaceAccess(task: executionTask).taskFolder
         do {
-            try await Task.detached(priority: .userInitiated) {
-                try inputProjection.persist(taskFolder: inputFolder)
-            }.value
+            try await inputProjection.persistOffMainActor(taskFolder: inputFolder) { [stopRequested] in stopRequested.withLock { $0 } }
         } catch {
             run.status = .failed
             run.completedAt = Date()
