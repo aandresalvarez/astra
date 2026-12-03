@@ -160,6 +160,20 @@ struct RuntimeCancellationReviewTests {
         #expect(InFlightPermissionCenter.shared.pendingAsks(taskID: task.id).isEmpty)
     }
 
+    @Test("A Stop during an approved plan's folder walk leaves the task cancelled, not Running")
+    func approvedPlanStoppedBeforeLaunchIsCancelled() throws {
+        let h = try HeadlessChatHarness()
+        defer { h.cleanup() }
+        let task = h.makeTask(runtime: .claudeCode, goal: "Stopped before launch", model: "test")
+        task.status = .running
+
+        ApprovedPlanLaunchStop.settle(task: task, modelContext: h.context)
+
+        #expect(task.status == .cancelled)
+        ApprovedPlanLaunchStop.settle(task: task, modelContext: h.context)
+        #expect(task.status == .cancelled, "settling twice changes nothing")
+    }
+
     @Test("Cancelling final plan validation preserves cancellation and emits no false failure or completion")
     func finalPlanCancellationHasNoLateVerdict() async throws {
         let h = try HeadlessChatHarness()
