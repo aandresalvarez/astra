@@ -165,12 +165,19 @@ struct RuntimeCancellationReviewTests {
         let h = try HeadlessChatHarness()
         defer { h.cleanup() }
         let task = h.makeTask(runtime: .claudeCode, goal: "Stopped before launch", model: "test")
+        guard case .success(let submitted) = ExecutionRequestSubmissionService.submitFollowUp(
+            message: "Run the plan", for: task, into: h.context) else {
+            Issue.record("Could not submit the request"); return
+        }
+        let request = try #require(try TaskTurnRequestRepository.request(id: submitted.requestID, in: h.context))
+        _ = TaskTurnRequestStateMachine.transition(request, to: .admitted)
         task.status = .running
 
-        ApprovedPlanLaunchStop.settle(task: task, modelContext: h.context)
+        ApprovedPlanLaunchStop.settle(task: task, request: request, modelContext: h.context)
 
         #expect(task.status == .cancelled)
-        ApprovedPlanLaunchStop.settle(task: task, modelContext: h.context)
+        #expect(request.state == .cancelled, "the request ends cancelled, not failed")
+        ApprovedPlanLaunchStop.settle(task: task, request: request, modelContext: h.context)
         #expect(task.status == .cancelled, "settling twice changes nothing")
     }
 

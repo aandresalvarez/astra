@@ -246,7 +246,7 @@ final class AgentRuntimeWorker {
 
         isRunning = true; cancellationRequested = false // held while the plan prompt's task folder is walked fresh, off main
         await TaskFolderInventory.shared.prepare(TaskWorkspaceAccess(task: launchTask).taskFolder) { [stopRequested] in stopRequested.withLock { $0 } }
-        isRunning = false; guard !cancellationRequested, !task.isDeleted, task.modelContext != nil, task.status != .cancelled else { return ApprovedPlanLaunchStop.settle(task: task, modelContext: modelContext) } // Stopped meanwhile
+        isRunning = false; guard !cancellationRequested, !task.isDeleted, task.modelContext != nil, task.status != .cancelled else { return ApprovedPlanLaunchStop.settle(task: task, request: request, modelContext: modelContext) } // Stopped meanwhile
         TaskPlanService.recordExecutionStarted(planID: currentPlan.planID, task: task, modelContext: modelContext)
         let selectedRuntime = runtimeConfiguration.selectedRuntime(for: launchTask)
         AgentRuntimeLaunchRuntimeResolver.reconcilePersistedRuntime(
