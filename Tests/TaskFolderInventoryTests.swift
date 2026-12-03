@@ -851,8 +851,15 @@ struct TaskFolderInventoryTests {
         for index in 0..<(TaskFolderInventory.maximumUnsettledForTesting + 500) {
             try Data("x".utf8).write(to: churn.appendingPathComponent("tmp\(index).md"))
         }
-        _ = inventory.unsettledCountForTesting(folder.path)
-        #expect(inventory.isRetiredForTesting(folder.path) == true)
+        // A flush does not wait for events still in flight, so poll, with a
+        // bound, for the stream to see enough of them to retire.
+        var retired = false
+        for _ in 0..<500 where !retired {
+            _ = inventory.unsettledCountForTesting(folder.path)
+            retired = inventory.isRetiredForTesting(folder.path) == true
+            if !retired { usleep(10_000) }
+        }
+        #expect(retired)
         #expect(read() == Self.liveWalk(folder))
     }
 
