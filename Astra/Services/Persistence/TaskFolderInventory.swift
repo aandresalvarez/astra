@@ -226,7 +226,10 @@ public final class TaskFolderInventory: @unchecked Sendable {
 
         guard let walk = liveWalk(folder, fileManager, isCancelled) else { return nil }
         let walked = walk.entries
-        if walked.count >= minimumWatchedFileCount {
+        // A barrier on another volume is not ordered against the folder's
+        // events (each volume keeps its own event journal), so such a folder
+        // is walked every time instead.
+        if walked.count >= minimumWatchedFileCount, Self.sameVolume(root, barrier.path) {
             // The stream starts after this walk, so this walk is not kept;
             // the next read walks once with the stream running.
             state.withLock { _ = $0.knownSmall.removeValue(forKey: root) }
@@ -291,6 +294,11 @@ public final class TaskFolderInventory: @unchecked Sendable {
 
     /// The root the walk lists under: resolved and standardized, as
     /// `TaskGeneratedFiles.entries` names it.
+    static func sameVolume(_ first: String, _ second: String) -> Bool {
+        var a = stat(), b = stat()
+        return stat(first, &a) == 0 && stat(second, &b) == 0 && a.st_dev == b.st_dev
+    }
+
     static func walkRoot(_ folder: String) -> String {
         URL(fileURLWithPath: folder).resolvingSymlinksInPath().standardizedFileURL.path
     }
@@ -472,6 +480,13 @@ private final class WatchedFolder: @unchecked Sendable {
                 return nil
             }
             settle()
+            // A link's chain can leave the root (an outside link retargeted),
+            // and nothing under the root reports that; at most
+            // `maximumKeptLinks` re-resolves per read.
+            if links.contains(where: { Self.linkTarget($0.key) != $0.value }) {
+                dropListing()
+                return nil
+            }
             guard let listing = self.listing else { return nil }
             return (listing.entries, version)
         }
@@ -663,7 +678,11 @@ private final class WatchedFolder: @unchecked Sendable {
         // The walk never enters a dependency subtree, so nothing in it is
         // ever listed. Every other hidden path is entered and only filtered:
         // a link or folder there can still bring listed files with it.
-        if TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent(relative) { return }
+        // Matched per physical component, as the walk prunes them: a name
+        // holding a backslash is one component on macOS.
+        if relative.split(separator: "/").contains(where: {
+            TaskOutputArtifactPathPolicy.isGeneratedDependencyDirectoryName(String($0))
+        }) { return }
 
         let isFile = flags & UInt32(kFSEventStreamEventFlagItemIsFile) != 0
         let isDirectory = flags & UInt32(kFSEventStreamEventFlagItemIsDir) != 0

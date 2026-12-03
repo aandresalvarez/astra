@@ -164,6 +164,9 @@ enum TaskGeneratedFiles: Sendable {
                 entries.append(TaskGeneratedFileEntry(unverifiedPath: itemURL.path))
             }
         }
+        // Links the broker left out (they resolve outside the root) can be
+        // pointed inside later with no event under the root.
+        links += (enumerator as? HostDirectoryEnumeratorSkips)?.skippedPaths ?? []
         return TaskGeneratedFileWalk(entries: entries.sorted { $0.path < $1.path }, links: links)
     }
 

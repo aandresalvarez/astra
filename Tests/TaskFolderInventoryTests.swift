@@ -685,6 +685,56 @@ struct TaskFolderInventoryTests {
         #expect(builds.withLock { $0 } == kept + 1, "a corrected list is a new version")
     }
 
+    @Test("A link out of the folder that is pointed back in is listed as a fresh walk lists it")
+    func outsideLinkRetargetedInside() throws {
+        let folder = try Self.makeFolder()
+        let outside = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            for url in [folder, outside, barrier] { try? FileManager.default.removeItem(at: url) }
+        }
+        try Self.seed(folder)
+        try Self.write("outside", to: outside.appendingPathComponent("o.md"))
+        let hop = outside.appendingPathComponent("hop").path
+        try FileManager.default.createSymbolicLink(atPath: hop, withDestinationPath: outside.appendingPathComponent("o.md").path)
+        try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("alias.md").path, withDestinationPath: hop)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        #expect(read() == Self.liveWalk(folder))
+
+        // Only the outside link changes: no event under the task folder.
+        try FileManager.default.removeItem(atPath: hop)
+        try FileManager.default.createSymbolicLink(atPath: hop, withDestinationPath: folder.appendingPathComponent("report.md").path)
+        #expect(read() == Self.liveWalk(folder))
+    }
+
+    @Test("A folder whose name holds a backslash is watched as the walk enters it")
+    func backslashFolderNameIsNotADependencyFolder() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let odd = folder.appendingPathComponent("scratch\\node_modules", isDirectory: true)
+        try FileManager.default.createDirectory(at: odd, withIntermediateDirectories: true)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        #expect(read() == Self.liveWalk(folder))
+        let before = Self.liveWalk(folder).count
+        try FileManager.default.createSymbolicLink(
+            atPath: odd.appendingPathComponent("alias.md").path, withDestinationPath: "../report.md")
+        #expect(Self.liveWalk(folder).count == before + 1, "the walk enters it and lists the link")
+        #expect(read() == Self.liveWalk(folder))
+    }
+
     @Test("Discovery and the files card read the shared inventory and list what they listed before")
     func sharedReadersMatchTheWalk() async throws {
         let folder = try Self.makeFolder()

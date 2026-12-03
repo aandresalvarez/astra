@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftData
 import ASTRACore
 import ASTRAModels
@@ -7,7 +8,8 @@ import ASTRAPersistence
 @Observable
 final class AgentRuntimeWorker {
     private(set) var isRunning = false
-    private var cancellationRequested = false
+    private var cancellationRequested = false { didSet { stopRequested.withLock { $0 = cancellationRequested } } }
+    private let stopRequested = OSAllocatedUnfairLock(initialState: false) // read off the main actor
     private var currentExecutionOwner: RuntimeExecutionOwner?
     private var providerWait: RuntimeProviderWait?
     private(set) var requiresReplacement = false
@@ -769,7 +771,7 @@ final class AgentRuntimeWorker {
         let inputProjection = TaskInputManifest(inputs: executionTask.inputs)
         let inputFolder = TaskWorkspaceAccess(task: executionTask).taskFolder
         do {
-            try await inputProjection.persistOffMainActor(taskFolder: inputFolder)
+            try await inputProjection.persistOffMainActor(taskFolder: inputFolder) { [stopRequested] in stopRequested.withLock { $0 } }
         } catch {
             run.status = .failed
             run.completedAt = Date()

@@ -39,10 +39,13 @@ extension TaskInputManifest {
     /// up to date there too: the prompt built next lists the folder in its
     /// context capsule on the main actor, and reads it from memory instead
     /// of walking it there.
-    func persistOffMainActor(taskFolder: String) async throws {
+    /// `isCancelled` stops the folder walk when the launch is stopped.
+    func persistOffMainActor(
+        taskFolder: String, isCancelled: @escaping @Sendable () -> Bool = { false }
+    ) async throws {
         try await Task.detached(priority: .userInitiated) {
             try persist(taskFolder: taskFolder)
         }.value
-        await TaskFolderInventory.shared.prepare(taskFolder)
+        await TaskFolderInventory.shared.prepare(taskFolder, isCancelled: isCancelled)
     }
 }
