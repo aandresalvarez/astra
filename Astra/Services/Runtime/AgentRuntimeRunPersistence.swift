@@ -65,6 +65,9 @@ enum AgentRuntimeRunPersistence {
         WorkspaceFileLayout.migrateLegacyTaskFolderIfNeeded(
             workspacePath: access.effectiveWorkspacePath, taskID: task.id)
         let folder = access.taskFolder
+        // The outputs recorded here are durable; a failed or cancelled run
+        // has no verification before it to walk the folder fresh.
+        await TaskFolderInventory.shared.prepare(folder)
         let stateStamp = TaskContextStateManager.StateFileStamp(taskFolder: folder)
         var prepared = await TaskOutputDiscovery.prepareAsync(
             in: folder,

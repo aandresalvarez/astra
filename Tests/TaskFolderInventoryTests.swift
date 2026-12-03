@@ -791,6 +791,53 @@ struct TaskFolderInventoryTests {
         #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) == Self.liveWalk(folder))
     }
 
+    @Test("A file changed while no list is kept is re-read when the next list is built")
+    func changesWithoutAListAreRemembered() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        #expect(read() == Self.liveWalk(folder))
+        // A new directory drops the list; the write after it has no list to patch.
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("fresh"), withIntermediateDirectories: true)
+        #expect(inventory.unsettledCountForTesting(folder.path) != nil)
+        try Self.write("late", to: folder.appendingPathComponent("report.md"))
+        #expect((inventory.unsettledCountForTesting(folder.path) ?? 0) >= 1, "remembered with no list kept")
+        #expect(read() == Self.liveWalk(folder))
+    }
+
+    @Test("A folder with more links than can be tracked stops being watched")
+    func tooManyLinksStopsWatching() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        for index in 0...TaskFolderInventory.maximumKeptLinks {
+            try FileManager.default.createSymbolicLink(
+                atPath: folder.appendingPathComponent("link\(index).md").path, withDestinationPath: "report.md")
+        }
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        #expect(inventory.isWatchingForTesting(folder.path))
+        #expect(read() == Self.liveWalk(folder))
+        #expect(!inventory.isWatchingForTesting(folder.path), "its stream slot is freed")
+        #expect(read() == Self.liveWalk(folder))
+    }
+
     @Test("Discovery and the files card read the shared inventory and list what they listed before")
     func sharedReadersMatchTheWalk() async throws {
         let folder = try Self.makeFolder()

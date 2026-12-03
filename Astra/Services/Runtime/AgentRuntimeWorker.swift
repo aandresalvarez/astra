@@ -248,9 +248,9 @@ final class AgentRuntimeWorker {
         let selectedRuntime = runtimeConfiguration.selectedRuntime(for: launchTask)
         AgentRuntimeLaunchRuntimeResolver.reconcilePersistedRuntime(
             task: launchTask, selectedRuntime: selectedRuntime, phase: "run")
-        // The plan prompt lists the task folder: walk it fresh first, off the main actor.
+        isRunning = true; cancellationRequested = false // held while the plan prompt's task folder is walked fresh, off main
         await TaskFolderInventory.shared.prepare(TaskWorkspaceAccess(task: launchTask).taskFolder) { [stopRequested] in stopRequested.withLock { $0 } }
-        guard !task.isDeleted, task.modelContext != nil else { return }
+        isRunning = false; guard !task.isDeleted, task.modelContext != nil else { return } // a Stop meanwhile is the task's status
         let planPrompt = approvedStep.map { AgentPromptBuilder.buildApprovedPlanStepExecutionPrompt(for: launchTask, plan: currentPlan, step: $0) }
             ?? AgentPromptBuilder.buildApprovedPlanExecutionPrompt(for: launchTask, plan: currentPlan)
         let prompt = planPrompt + TaskPermissionContinuation.approvedPlanResumeGuidance(

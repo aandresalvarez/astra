@@ -208,7 +208,11 @@ public final class TaskFolderInventory: @unchecked Sendable {
             // what each link resolved to and is dropped when that moves. A
             // walk that cannot name its links, or names too many, is not kept.
             guard let links = walked.links, links.count <= Self.maximumKeptLinks else {
+                // It can never be kept: free its stream slot for a large
+                // folder that can, and walk it live for a while.
                 watched.abandonBuild(token, droppingListing: rewalk)
+                forget(root)
+                rememberSmall(root)
                 return Read(entries: walked.entries)
             }
             // Before the barrier, so a target that changes after this is
@@ -580,6 +584,8 @@ private final class WatchedFolder: @unchecked Sendable {
                 unsettled[relative] = now
                 refresh(relative: relative)
             }
+            // Files written shortly before the walk reached them.
+            settle()
             guard let listing else { return nil }
             // The usual rewalk finds what the events already said: keep the
             // version, and with it the values derived from the list. No
@@ -598,11 +604,11 @@ private final class WatchedFolder: @unchecked Sendable {
 
     // MARK: Events (on `queue`)
 
+    /// Recently changed files stay remembered: the next build re-reads them.
     func dropListing() {
         if listing != nil { version += 1 }
         listing = nil
         links = [:]
-        unsettled = [:]
         if building { buildInvalidated = true }
     }
 
@@ -673,7 +679,9 @@ private final class WatchedFolder: @unchecked Sendable {
             dropListing()
             return
         }
-        guard listing != nil || building else { return }
+        // With no list kept, file events are still remembered (see
+        // `settle`): a write that began before the next build walks the file
+        // may have no later event to report its end.
         // A link's target can appear, go or change kind with no event under
         // the link's own name.
         if listing != nil, links.contains(where: { Self.linkTarget($0.key) != $0.value }) {
@@ -728,6 +736,7 @@ private final class WatchedFolder: @unchecked Sendable {
             if listing == nil { return }
             if unsettled.count >= Self.maximumUnsettled {
                 dropListing()
+                unsettled = [:]
                 return
             }
         }
