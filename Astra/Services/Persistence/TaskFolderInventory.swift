@@ -383,6 +383,10 @@ public final class TaskFolderInventory: @unchecked Sendable {
     }
     /// The hard-linked files followed, after every event the service holds.
     /// `forget` stands for a write that went on with no further event.
+    /// Delivers a made-up event, as the stream would.
+    func applyEventForTesting(_ folder: String, path: String, flags: UInt32) {
+        state.withLock { $0.folders[Self.walkRoot(folder)] }?.applyForTesting(path: path, flags: flags)
+    }
     func hardLinksFollowedForTesting(_ folder: String, forgetStamps: Bool = false) -> Int? {
         state.withLock { $0.folders[Self.walkRoot(folder)] }?.hardLinksFollowedForTesting(forgetStamps: forgetStamps)
     }
@@ -508,6 +512,11 @@ private final class WatchedFolder: @unchecked Sendable {
     var unsettledCountForTesting: Int {
         flush()
         return queue.sync { unsettled.count }
+    }
+
+    func applyForTesting(path: String, flags: UInt32) {
+        flush()
+        queue.sync { apply(path: path, flags: flags) }
     }
 
     func hardLinksFollowedForTesting(forgetStamps: Bool) -> Int {
@@ -673,6 +682,17 @@ private final class WatchedFolder: @unchecked Sendable {
         links = [:]
     }
 
+    /// Events were lost: a write among them is in no list of recent
+    /// changes, and a build after this could keep what it saw mid-write
+    /// with no later event to correct it. Retire this stream, as on an
+    /// overflow; the next read starts over with a new one.
+    private func retireForLostEvents() {
+        retired = true
+        dropListing()
+        unsettled = [:]
+        hardLinks = [:]
+    }
+
     private static let droppedFlags = UInt32(
         kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped |
         kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagEventIdsWrapped
@@ -731,11 +751,15 @@ private final class WatchedFolder: @unchecked Sendable {
         if flags & UInt32(kFSEventStreamEventFlagHistoryDone) != 0 { return }
         if path == barrierRoot || path.hasPrefix(barrierRoot + "/") {
             // Lost events in the barrier directory may have been lost here too.
-            if flags & Self.droppedFlags != 0 { dropListing() }
+            if flags & Self.droppedFlags != 0 { retireForLostEvents() }
             noteBarrier((path as NSString).lastPathComponent)
             return
         }
         if flags & UInt32(kFSEventStreamEventFlagRootChanged) != 0 { retired = true }
+        if flags & Self.droppedFlags != 0 {
+            retireForLostEvents()
+            return
+        }
         if flags & Self.invalidatingFlags != 0 {
             dropListing()
             return

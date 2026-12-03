@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 import os
 import Testing
@@ -967,6 +968,28 @@ struct TaskFolderInventoryTests {
         } else {
             #expect(retired)
         }
+        #expect(read() == Self.liveWalk(folder))
+    }
+
+    @Test("Lost events retire the stream, with or without a list kept", arguments: [false, true])
+    func lostEventsRetireTheStream(withList: Bool) throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        if withList { #expect(read() == Self.liveWalk(folder)) }
+        let real = try #require(URL(fileURLWithPath: folder.path).resolvingSymlinksInPath().path as String?)
+        inventory.applyEventForTesting(folder.path, path: real + "/report.md",
+            flags: UInt32(kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagItemModified | kFSEventStreamEventFlagItemIsFile))
+        #expect(inventory.isRetiredForTesting(folder.path) == true, "a later build could not know what was lost")
         #expect(read() == Self.liveWalk(folder))
     }
 
