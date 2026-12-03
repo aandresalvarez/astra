@@ -37,6 +37,17 @@ import ASTRACore
 /// Folders whose walk lists fewer than `minimumWatchedFileCount` files are
 /// never watched: their walk costs less than the barrier.
 ///
+/// The barrier orders what FSEvents delivers; it cannot bring back what it
+/// does not. Under heavy disk and CPU load the stream was seen to deliver a
+/// file's change after a later barrier, or never (a modification date set on
+/// a file written moments before produced no event), so a kept list can stay
+/// wrong until the next event for that file. Readers whose answer reaches the
+/// model or decides a run's outcome (the prompt at send, verification at run
+/// close) call `prepare` first, which walks the folder again off the main
+/// actor and keeps that walk: what they read is then no older than the
+/// `prepare`. The kept list alone serves the other readers, such as the files
+/// card, which read it again on the next change.
+///
 /// A file with more than one link changes under every name when written
 /// through one, so its events drop the list instead of patching one name.
 /// Known limits: a listed file that is also hard-linked from outside the
@@ -143,10 +154,13 @@ public final class TaskFolderInventory: @unchecked Sendable {
         var version: UInt64 = 0
     }
 
+    /// `rewalk` ignores a kept list and walks, then keeps that walk; see
+    /// `prepare`.
     private func read(
         _ folder: String,
         _ fileManager: FileManager,
-        _ isCancelled: () -> Bool
+        _ isCancelled: () -> Bool,
+        rewalk: Bool = false
     ) -> Read? {
         // An injected file manager may answer differently from the disk the
         // stream watches, so only the default one is ever served from memory.
@@ -161,28 +175,32 @@ public final class TaskFolderInventory: @unchecked Sendable {
             forget(root)
         }
         if let watched = touch(root) {
-            guard watched.passBarrier(barrier, timeout: barrierTimeout) else {
-                return liveWalk(folder, fileManager, isCancelled).map { Read(entries: $0.entries) }
-            }
-            // The barrier can take milliseconds; a reader cancelled by then
-            // gets nil, as a walk it cancelled would give it.
-            if isCancelled() { return nil }
-            if let kept = watched.currentEntries() {
-                state.withLock { $0.servedFromMemory += 1 }
-                if kept.entries.count < minimumWatchedFileCount {
-                    // It shrank: its stream slot is better spent on a large folder.
-                    forget(root)
-                    rememberSmall(root)
-                    return Read(entries: kept.entries)
+            if !rewalk {
+                guard watched.passBarrier(barrier, timeout: barrierTimeout) else {
+                    return liveWalk(folder, fileManager, isCancelled).map { Read(entries: $0.entries) }
                 }
-                return Read(entries: kept.entries, source: watched, version: kept.version)
+                // The barrier can take milliseconds; a reader cancelled by then
+                // gets nil, as a walk it cancelled would give it.
+                if isCancelled() { return nil }
+                if let kept = watched.currentEntries() {
+                    state.withLock { $0.servedFromMemory += 1 }
+                    if kept.entries.count < minimumWatchedFileCount {
+                        // It shrank: its stream slot is better spent on a large folder.
+                        forget(root)
+                        rememberSmall(root)
+                        return Read(entries: kept.entries)
+                    }
+                    return Read(entries: kept.entries, source: watched, version: kept.version)
+                }
             }
-            // Watched, but the list was dropped: walk with the stream
-            // running, then keep the result unless the folder changed in a
-            // way the stream cannot patch while the walk ran.
+            // Watched, but the list was dropped or is to be walked again:
+            // walk with the stream running, then keep the result unless the
+            // folder changed in a way the stream cannot patch while the walk
+            // ran. A rewalk that cannot be kept drops the old list too, so no
+            // later read is served what the rewalk was meant to replace.
             let token = watched.beginBuild()
             guard let walked = liveWalk(folder, fileManager, isCancelled) else {
-                watched.abandonBuild(token)
+                watched.abandonBuild(token, droppingListing: rewalk)
                 return nil
             }
             // A link can bring a file into the walk without an event under
@@ -190,14 +208,14 @@ public final class TaskFolderInventory: @unchecked Sendable {
             // what each link resolved to and is dropped when that moves. A
             // walk that cannot name its links, or names too many, is not kept.
             guard let links = walked.links, links.count <= Self.maximumKeptLinks else {
-                watched.abandonBuild(token)
+                watched.abandonBuild(token, droppingListing: rewalk)
                 return Read(entries: walked.entries)
             }
             // Before the barrier, so a target that changes after this is
             // either in the build's pending paths or a later event.
             let targets = Dictionary(links.map { ($0, WatchedFolder.linkTarget($0)) }, uniquingKeysWith: { first, _ in first })
             guard watched.passBarrier(barrier, timeout: barrierTimeout) else {
-                watched.abandonBuild(token)
+                watched.abandonBuild(token, droppingListing: rewalk)
                 return Read(entries: walked.entries)
             }
             guard let kept = watched.finishBuild(token, walked: walked.entries, links: targets) else {
@@ -219,8 +237,11 @@ public final class TaskFolderInventory: @unchecked Sendable {
         return Read(entries: walked)
     }
 
-    /// Brings `folder`'s list up to date off the calling actor, so that a
-    /// synchronous read on the main actor right after is served from memory.
+    /// Walks `folder` again off the calling actor and keeps that walk, so a
+    /// synchronous read on the main actor right after is served from memory
+    /// and is no older than this call. A kept list is not trusted for this:
+    /// FSEvents can deliver a change late or not at all under load. When the
+    /// walk matches the kept list, the values derived from it are kept too.
     public func prepare(_ folder: String, isCancelled: @escaping @Sendable () -> Bool = { false }) async {
         guard !folder.isEmpty, !Task.isCancelled, !isCancelled() else { return }
         // A folder seen below the threshold a moment ago is not kept, so
@@ -239,11 +260,11 @@ public final class TaskFolderInventory: @unchecked Sendable {
         let stop: @Sendable () -> Bool = { taskCancelled.withLock { $0 } || isCancelled() }
         await withTaskCancellationHandler {
             await Task.detached(priority: .utility) { [self] in
-                guard entries(in: folder, fileManager: .default, isCancelled: stop) != nil else { return }
+                guard read(folder, .default, stop, rewalk: true) != nil else { return }
                 // A first walk of a large folder only starts the stream; the
                 // second walk is the one that is kept.
                 if let watched = state.withLock({ $0.folders[root] }), !watched.hasEntries {
-                    _ = entries(in: folder, fileManager: .default, isCancelled: stop)
+                    _ = read(folder, .default, stop, rewalk: true)
                 }
             }.value
         } onCancel: {
@@ -315,6 +336,11 @@ public final class TaskFolderInventory: @unchecked Sendable {
     var servedFromMemoryCountForTesting: Int { state.withLock { $0.servedFromMemory } }
     func isWatchingForTesting(_ folder: String) -> Bool {
         state.withLock { $0.folders[Self.walkRoot(folder)] != nil }
+    }
+    /// Replaces the kept list as an event FSEvents never delivered would
+    /// leave it: no version change, no event.
+    func overwriteKeptListForTesting(_ folder: String, _ entries: [TaskGeneratedFileEntry]) {
+        state.withLock { $0.folders[Self.walkRoot(folder)] }?.overwriteListingForTesting(entries)
     }
     #endif
 }
@@ -426,6 +452,12 @@ private final class WatchedFolder: @unchecked Sendable {
 
     var hasEntries: Bool { queue.sync { listing != nil } }
 
+    #if DEBUG
+    func overwriteListingForTesting(_ entries: [TaskGeneratedFileEntry]) {
+        queue.sync { if listing != nil { listing = SortedEntries(entries) } }
+    }
+    #endif
+
     /// True once the root itself changed; the inventory then stops watching.
     var isRetired: Bool { queue.sync { retired } }
 
@@ -470,11 +502,12 @@ private final class WatchedFolder: @unchecked Sendable {
         }
     }
 
-    func abandonBuild(_ token: UInt64) {
+    func abandonBuild(_ token: UInt64, droppingListing: Bool = false) {
         queue.sync {
             guard token == buildToken else { return }
             building = false
             pendingPaths = []
+            if droppingListing { dropListing() }
         }
     }
 
@@ -490,12 +523,22 @@ private final class WatchedFolder: @unchecked Sendable {
             guard token == buildToken, building else { return nil }
             building = false
             defer { pendingPaths = [] }
+            // A walk that cannot be kept replaces a kept list all the same:
+            // a rewalk is asked for because that list may be wrong.
             // A symlink comes back unverified and must be checked by its
             // reader every time; the stream cannot see its target change.
-            guard stream != nil, !retired, !buildInvalidated, rootIsReachable, walked.allSatisfy(\.isVerified) else { return nil }
+            guard stream != nil, !retired, !buildInvalidated, rootIsReachable, walked.allSatisfy(\.isVerified) else {
+                dropListing()
+                return nil
+            }
             // A link's target may have changed after the walk passed the
             // link, and what the walk saw of it then is not known.
-            guard links.isEmpty || pendingPaths.isEmpty else { return nil }
+            guard links.isEmpty || pendingPaths.isEmpty else {
+                dropListing()
+                return nil
+            }
+            let previous = listing?.entries
+            let previousVersion = version
             // Sampled right after the walk, before the barrier: a target that
             // changed after that is seen as a change by the next event.
             self.links = links
@@ -507,6 +550,10 @@ private final class WatchedFolder: @unchecked Sendable {
                 refresh(relative: relative)
             }
             guard let listing else { return nil }
+            // The usual rewalk finds what the events already said: keep the
+            // version, and with it the values derived from the list. No
+            // version in between was ever handed out.
+            if listing.entries == previous { version = previousVersion }
             return (listing.entries, version)
         }
     }

@@ -629,6 +629,62 @@ struct TaskFolderInventoryTests {
         #expect(inventory.liveWalkCountForTesting == walks + 1, "the cancelled build was not kept")
     }
 
+    @Test("A change FSEvents never delivered is in the list after prepare")
+    func prepareReplacesAListThatMissedAnEvent() async throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        #expect(read() == Self.liveWalk(folder))
+        let fresh = Self.liveWalk(folder)
+        let missed = Array(fresh.dropFirst())
+        inventory.overwriteKeptListForTesting(folder.path, missed)
+        #expect(read() == missed, "the kept list alone cannot see a change it was never told about")
+
+        await inventory.prepare(folder.path)
+        let walks = inventory.liveWalkCountForTesting
+        #expect(read() == fresh, "prepare walks again and keeps that walk")
+        #expect(inventory.liveWalkCountForTesting == walks, "read from memory after prepare")
+    }
+
+    @Test("A prepare that finds what the events said keeps the derived values")
+    func prepareKeepsDerivedValuesWhenTheListHolds() async throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        let builds = OSAllocatedUnfairLock(initialState: 0)
+        func count() -> Int? {
+            inventory.derived(in: folder.path, fileManager: .default, key: "count", isCancelled: { false }) { entries in
+                builds.withLock { $0 += 1 }
+                return entries.count
+            }
+        }
+        _ = count()
+        _ = count()
+        let kept = builds.withLock { $0 }
+        await inventory.prepare(folder.path)
+        #expect(count() == Self.liveWalk(folder).count)
+        #expect(builds.withLock { $0 } == kept, "an unchanged rewalk keeps the version")
+
+        inventory.overwriteKeptListForTesting(folder.path, Array(Self.liveWalk(folder).dropFirst()))
+        await inventory.prepare(folder.path)
+        #expect(count() == Self.liveWalk(folder).count)
+        #expect(builds.withLock { $0 } == kept + 1, "a corrected list is a new version")
+    }
+
     @Test("Discovery and the files card read the shared inventory and list what they listed before")
     func sharedReadersMatchTheWalk() async throws {
         let folder = try Self.makeFolder()
