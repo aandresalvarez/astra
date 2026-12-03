@@ -350,6 +350,10 @@ public final class TaskFolderInventory: @unchecked Sendable {
     func overwriteKeptListForTesting(_ folder: String, _ entries: [TaskGeneratedFileEntry]) {
         state.withLock { $0.folders[Self.walkRoot(folder)] }?.overwriteListingForTesting(entries)
     }
+    static var maximumUnsettledForTesting: Int { WatchedFolder.maximumUnsettled }
+    func unsettledCountForTesting(_ folder: String) -> Int? {
+        state.withLock { $0.folders[Self.walkRoot(folder)] }?.unsettledCountForTesting
+    }
     #endif
 }
 
@@ -463,6 +467,11 @@ private final class WatchedFolder: @unchecked Sendable {
     #if DEBUG
     func overwriteListingForTesting(_ entries: [TaskGeneratedFileEntry]) {
         queue.sync { if listing != nil { listing = SortedEntries(entries) } }
+    }
+    /// After every event the service holds, without settling.
+    var unsettledCountForTesting: Int {
+        flush()
+        return queue.sync { unsettled.count }
     }
     #endif
 
@@ -706,6 +715,15 @@ private final class WatchedFolder: @unchecked Sendable {
             return
         }
         if building { pendingPaths.insert(relative) }
+        // A folder nobody reads never settles; bound what it remembers.
+        if unsettled.count >= Self.maximumUnsettled {
+            settle()
+            if listing == nil { return }
+            if unsettled.count >= Self.maximumUnsettled {
+                dropListing()
+                return
+            }
+        }
         unsettled[relative] = Date()
         refresh(relative: relative)
     }
@@ -726,6 +744,7 @@ private final class WatchedFolder: @unchecked Sendable {
     }
 
     private static let settleTime: TimeInterval = 1
+    static let maximumUnsettled = 4_096
 
     /// Re-reads one file and puts the list in the state a fresh walk would
     /// give for it.

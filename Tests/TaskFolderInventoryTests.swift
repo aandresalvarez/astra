@@ -735,6 +735,28 @@ struct TaskFolderInventoryTests {
         #expect(read() == Self.liveWalk(folder))
     }
 
+    @Test("A watched folder nobody reads remembers a bounded number of recent changes")
+    func unreadFolderBoundsItsRecentChanges() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        _ = inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false })
+        #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) == Self.liveWalk(folder))
+        let churn = folder.appendingPathComponent("data")
+        for index in 0..<(TaskFolderInventory.maximumUnsettledForTesting + 500) {
+            let file = churn.appendingPathComponent("tmp\(index).md")
+            try Data("x".utf8).write(to: file)
+            try FileManager.default.removeItem(at: file)
+        }
+        #expect((inventory.unsettledCountForTesting(folder.path) ?? 0) <= TaskFolderInventory.maximumUnsettledForTesting)
+        #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) == Self.liveWalk(folder))
+    }
+
     @Test("Discovery and the files card read the shared inventory and list what they listed before")
     func sharedReadersMatchTheWalk() async throws {
         let folder = try Self.makeFolder()

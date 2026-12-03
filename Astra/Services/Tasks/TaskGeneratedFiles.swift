@@ -83,8 +83,9 @@ enum TaskGeneratedFiles: Sendable {
     /// instead of one stat per entry.
     private static let walkKeys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]
 
-    /// The walk behind `files(in:)`, sorted by path. Only the inventory
-    /// (`TaskFolderInventory`, through `TaskGeneratedFileQuerySeam`) calls it.
+    /// The walk behind `files(in:)`, sorted by path. The inventory
+    /// (`TaskFolderInventory`, through `TaskGeneratedFileQuerySeam`) calls it,
+    /// and so does the fork manifest, whose file copies must not miss one.
     ///
     /// Each entry the enumerator lists that is not a symlink is already named
     /// by its resolved path: the root is resolved before the walk starts and
