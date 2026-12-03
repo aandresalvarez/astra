@@ -699,6 +699,56 @@ struct TaskFolderInventoryTests {
         #expect(inventory.liveWalkCountForTesting == walks, "read from memory after prepare")
     }
 
+    @Test("A preparation overtaken by another one of the same folder leaves no stale list behind")
+    func overtakenPreparationLeavesNoStaleList() async throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        // After warming up, the first walk (A's) waits until the second
+        // (B's) has started, and B's waits until A has returned.
+        let held = OSAllocatedUnfairLock(initialState: (armed: false, walks: 0))
+        let aWalking = DispatchSemaphore(value: 0), bWalking = DispatchSemaphore(value: 0)
+        let releaseA = DispatchSemaphore(value: 0), releaseB = DispatchSemaphore(value: 0)
+        let inventory = TaskFolderInventory(minimumWatchedFileCount: 0, barrierDirectory: barrier) { path, fileManager, isCancelled in
+            let walk = held.withLock { state -> Int in
+                guard state.armed else { return 0 }
+                state.walks += 1
+                return state.walks
+            }
+            // Bounded: a pooled thread is never held for good.
+            if walk == 1 { aWalking.signal(); _ = releaseA.wait(timeout: .now() + 10) }
+            if walk == 2 { bWalking.signal(); _ = releaseB.wait(timeout: .now() + 10) }
+            return TaskGeneratedFiles.walk(in: path, fileManager: fileManager, isCancelled: isCancelled)
+        }
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        #expect(read() == Self.liveWalk(folder))
+        // A change the stream never delivered: what the preparations are for.
+        let stale = Self.liveWalk(folder).map {
+            TaskGeneratedFileEntry(verifiedPath: $0.path, modifiedAt: Date(timeIntervalSince1970: 1_500_000_000))
+        }
+        inventory.overwriteKeptListForTesting(folder.path, stale)
+        held.withLock { $0.armed = true }
+
+        let a = Task.detached { await inventory.prepare(folder.path) }
+        #expect(aWalking.wait(timeout: .now() + 10) == .success)
+        let b = Task.detached { await inventory.prepare(folder.path) }
+        #expect(bWalking.wait(timeout: .now() + 10) == .success)
+        releaseA.signal()
+        await a.value
+        // A returned: whatever a reader is handed now is no older than A.
+        #expect(read() == Self.liveWalk(folder))
+        releaseB.signal()
+        await b.value
+        #expect(read() == Self.liveWalk(folder))
+    }
+
     @Test("A prepare that finds what the events said keeps the derived values")
     func prepareKeepsDerivedValuesWhenTheListHolds() async throws {
         let folder = try Self.makeFolder()

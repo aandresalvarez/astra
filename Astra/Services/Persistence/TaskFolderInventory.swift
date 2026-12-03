@@ -572,7 +572,12 @@ private final class WatchedFolder: @unchecked Sendable {
 
     func abandonBuild(_ token: UInt64, droppingListing: Bool = false) {
         queue.sync {
-            guard token == buildToken else { return }
+            // Overtaken by a newer build: that one is left to finish, but a
+            // rewalk was still asked for because the kept list may be wrong.
+            guard token == buildToken else {
+                if droppingListing { discardListing() }
+                return
+            }
             building = false
             pendingPaths = []
             if droppingListing { dropListing() }
@@ -588,7 +593,13 @@ private final class WatchedFolder: @unchecked Sendable {
     ) -> (entries: [TaskGeneratedFileEntry], version: UInt64)? {
         flush()
         return queue.sync {
-            guard token == buildToken, building else { return nil }
+            // Overtaken by a newer build (two preparations of one folder at
+            // once): that build is left to finish, and the list it replaces
+            // is not handed out meanwhile, as this walk was meant to replace it.
+            guard token == buildToken, building else {
+                discardListing()
+                return nil
+            }
             building = false
             defer { pendingPaths = [] }
             // A walk that cannot be kept replaces a kept list all the same:
@@ -650,10 +661,16 @@ private final class WatchedFolder: @unchecked Sendable {
 
     /// Recently changed files stay remembered: the next build re-reads them.
     func dropListing() {
+        discardListing()
+        if building { buildInvalidated = true }
+    }
+
+    /// Drops the kept list without touching a build under way, which walks
+    /// the folder for itself.
+    private func discardListing() {
         if listing != nil { version += 1 }
         listing = nil
         links = [:]
-        if building { buildInvalidated = true }
     }
 
     private static let droppedFlags = UInt32(
