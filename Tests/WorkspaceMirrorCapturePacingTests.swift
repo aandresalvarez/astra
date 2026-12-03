@@ -439,6 +439,32 @@ struct WorkspaceMirrorCapturePacingTests {
         }
     }
 
+    @Test("Unrelated unsaved edits in another context do not let its stale mirror settle the request")
+    func otherDirtyContextStaleMirrorKeepsRequest() async throws {
+        let (root, container, workspaces) = try fixture(workspaces: ["A", "B"])
+        let workspace = workspaces[0]
+        let context = container.mainContext
+        let other = ModelContext(container)
+        other.autosaveEnabled = false
+        defer { other.rollback(); drain(workspaces, context: context); try? FileManager.default.removeItem(at: root) }
+        let reader = WorkspaceSavedAutoExport()
+        let workspaceID = workspace.id, otherID = workspaces[1].id
+        let stale = try #require(try other.fetch(FetchDescriptor<Workspace>(
+            predicate: #Predicate { $0.id == workspaceID })).first)
+        let unrelated = try #require(try other.fetch(FetchDescriptor<Workspace>(
+            predicate: #Predicate { $0.id == otherID })).first)
+        try await WorkspaceMirrorCapturePacing.$intervalOverride.withValue(.seconds(1)) {
+            await (try save(workspace, name: "v1", reader: reader))?.value
+            _ = try save(workspace, name: "Saved", reader: reader)
+            unrelated.name = "Unrelated draft"
+            #expect(other.hasChanges && !stale.hasChanges)
+            #expect(WorkspaceConfigManager.exportMirrorNow(workspace: stale, modelContext: other))
+            #expect(WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))
+            await WorkspacePersistenceCoordinator.waitForPendingExport(workspaceID: workspace.id)
+            #expect(try mirrorName(workspace) == "Saved")
+        }
+    }
+
     @Test("A store removed during the wait is not read")
     func removedStoreDuringWaitIsSkipped() async throws {
         let (root, container, workspaces) = try fixture()

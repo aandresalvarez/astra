@@ -510,7 +510,7 @@ extension WorkspaceConfigManager {
         WorkspaceAutoExportGate.shared.retire(workspaceID: workspace.id.uuidString)
         let didExport = exportToFileResult(workspace: workspace, modelContext: modelContext, url: url).didExport
         if didExport {
-            WorkspacePersistenceCoordinator.settleWaitingSavedExport(workspaceID: workspace.id, modelContext: modelContext)
+            WorkspacePersistenceCoordinator.settleWaitingSavedExport(workspace: workspace, modelContext: modelContext)
         } else {
             WorkspacePersistenceCoordinator.rearmPendingSavedExport(workspaceID: workspace.id)
         }
