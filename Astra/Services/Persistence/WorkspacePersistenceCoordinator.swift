@@ -25,6 +25,10 @@ public enum WorkspacePersistenceCoordinator {
         let lease: WorkspaceSavedExportLease?
         // A committed save is still owed when setup cannot launch a job.
         var task: Task<Void, Never>?
+        // A paced request has no lease while it waits. This read ticket,
+        // taken after its save, lets a later explicit write retire it, and
+        // its epoch tells the request that a retire happened meanwhile.
+        var waitingRead: WorkspaceAutoExportGate.ReadTicket? = nil
     }
 
     // Committed projections and unsaved debounce work are distinct obligations.
@@ -206,10 +210,17 @@ public enum WorkspacePersistenceCoordinator {
     /// authority on its own actor rather than faulting every task's history on
     /// the main actor at each settlement checkpoint. Keep the request pending
     /// through the write so termination can synchronously drain it.
+    ///
+    /// A paced request (the default) waits for its store's capture batch
+    /// (`WorkspaceMirrorCapturePacing`): one store copy per interval serves
+    /// every workspace saved meanwhile. A save made during the wait replaces
+    /// this request and joins the same copy. Explicit callers pass
+    /// `paced: false`, and the termination drain never waits.
     @discardableResult
     static func enqueueSavedAutoExport(workspace: Workspace, modelContext: ModelContext,
                                       writer: WorkspaceAutoExportWriter = .shared,
                                       reader: WorkspaceSavedAutoExport = .shared,
+                                      paced: Bool = true,
                                       completion: (@MainActor (Bool) -> Void)? = nil) -> Task<Void, Never>? {
         let workspaceID = workspace.id
         let container = modelContext.container
@@ -235,40 +246,121 @@ public enum WorkspacePersistenceCoordinator {
             completion?(false)
             return nil
         }
-        do {
-            try PluginCredentialEvidenceUpgrade.admit(workspace: workspace, context: modelContext)
-        } catch {
-            logSkippedExport(workspace: workspace, reason: "credential_evidence_admission_failed")
+        if paced, let joined = WorkspaceMirrorCapturePacing.join(container: container, reader: reader) {
+            let batch = joined.batch, member = joined.member
+            // Admit credential evidence now, while the saving context is
+            // clean: an edit made during the wait would make admission refuse.
+            guard admitCredentialEvidence(workspace: workspace, modelContext: modelContext) else {
+                batch.leave(member)
+                completion?(false)
+                return nil
+            }
+            let waitingRead = WorkspaceAutoExportGate.shared.beginRead(for: workspaceID.uuidString)
+            savedExports[workspaceID]?.waitingRead = waitingRead
+            // The task holds neither the context nor the container: the
+            // pending entry keeps only a weak context, as for an immediate request.
+            savedExports[workspaceID]?.task = Task { @MainActor in
+                var written = false
+                defer {
+                    batch.leave(member)
+                    completion?(written)
+                }
+                do {
+                    // Before the batch closes, wait for the store's previous
+                    // copy to finish and a full interval after it.
+                    var wake = batch.deadline
+                    while true {
+                        try await Task.sleep(until: wake, clock: .continuous)
+                        guard let later = await batch.earliestStart(), later > .now else { break }
+                        wake = later
+                    }
+                } catch { return }
+                batch.close()
+                guard !Task.isCancelled, let pending = savedExports[workspaceID], pending.id == requestID else { return }
+                // A store removed or replaced during the wait is not read,
+                // even if its old context is still alive.
+                guard let context = pending.context,
+                      source.resolve(workspaceID: workspaceID.uuidString) != nil,
+                      !workspace.isDeleted, workspace.modelContext != nil else {
+                    savedExports[workspaceID] = nil
+                    return
+                }
+                // Read under the ticket taken at enqueue, so publication
+                // order is the save's: an explicit snapshot reserved during
+                // the wait still lands after (and over) this mirror, and if
+                // it fails this mirror still lands. A retire (an explicit
+                // mirror, a deletion) during the wait ends the ticket; the
+                // obligation then stays pending for the next save or the drain.
+                guard WorkspaceAutoExportGate.shared.isCurrent(waitingRead) else { return }
+                let reserved = reserveSavedRead(workspace: workspace, modelContext: context,
+                    requestID: requestID, source: source, ticket: waitingRead)
+                await batch.reservedRead(member)
+                written = await publishSavedRead(lease: reserved.lease, source: source, workspace: workspace,
+                    workspaceID: workspaceID, requestID: requestID, url: url, writer: writer, reader: reader,
+                    batch: .init(id: batch.id, readReservedAt: reserved.reservedAt))
+            }
+            return savedExports[workspaceID]?.task
+        }
+        guard admitCredentialEvidence(workspace: workspace, modelContext: modelContext) else {
             completion?(false)
             return nil
         }
-        // Admission may save new evidence. Reserve the read only after it so
-        // its own save cannot invalidate the projection being dispatched.
-        let ticket = WorkspaceAutoExportGate.shared.beginRead(for: workspaceID.uuidString)
-        let lease = WorkspaceSavedExportLease(context: modelContext, workspace: workspace, ticket: ticket)
-        savedExports[workspaceID] = PendingExport(id: requestID, workspace: workspace,
-            context: modelContext, source: source, lease: lease, task: nil)
+        let lease = reserveSavedRead(workspace: workspace, modelContext: modelContext,
+            requestID: requestID, source: source).lease
         savedExports[workspaceID]?.task = Task { @MainActor in
             var written = false
-            defer {
-                completion?(written)
-                withExtendedLifetime(lease) {}
-            }
+            defer { completion?(written) }
             guard !Task.isCancelled else { return }
-            if let prepared = await reader.prepareForExport(source: source,
-                workspaceID: workspaceID, url: url, lease: lease),
-               !Task.isCancelled, let publication = lease.promote() {
-                written = await writer.write(prepared.config, to: url,
-                    workspaceID: workspaceID.uuidString, ticket: publication)
-            }
-            // An old completion must never erase a newer pending request.
-            if savedExports[workspaceID]?.id == requestID,
-               written || savedExports[workspaceID]?.context == nil || source.resolve() == nil ||
-                workspace.isDeleted || workspace.modelContext == nil {
-                savedExports[workspaceID] = nil
-            }
+            written = await publishSavedRead(lease: lease, source: source, workspace: workspace,
+                workspaceID: workspaceID, requestID: requestID, url: url, writer: writer, reader: reader, batch: nil)
         }
         return savedExports[workspaceID]?.task
+    }
+
+    /// Admission may save new evidence, so it runs before the read is
+    /// reserved: that save cannot invalidate the projection being dispatched.
+    private static func admitCredentialEvidence(workspace: Workspace, modelContext: ModelContext) -> Bool {
+        do {
+            try PluginCredentialEvidenceUpgrade.admit(workspace: workspace, context: modelContext)
+            return true
+        } catch {
+            logSkippedExport(workspace: workspace, reason: "credential_evidence_admission_failed")
+            return false
+        }
+    }
+
+    private static func reserveSavedRead(workspace: Workspace, modelContext: ModelContext, requestID: UUID,
+                                         source: WorkspaceSavedExportSource,
+                                         ticket waitingTicket: WorkspaceAutoExportGate.ReadTicket? = nil)
+                                         -> (lease: WorkspaceSavedExportLease, reservedAt: UInt64) {
+        let ticket = waitingTicket ?? WorkspaceAutoExportGate.shared.beginRead(for: workspace.id.uuidString)
+        let reservedAt = DispatchTime.now().uptimeNanoseconds
+        let lease = WorkspaceSavedExportLease(context: modelContext, workspace: workspace, ticket: ticket)
+        savedExports[workspace.id] = PendingExport(id: requestID, workspace: workspace,
+            context: modelContext, source: source, lease: lease, task: savedExports[workspace.id]?.task)
+        return (lease, reservedAt)
+    }
+
+    /// Takes the ID by value: the workspace model may be unusable once its
+    /// owner closes, so it is read only after the context checks below.
+    private static func publishSavedRead(lease: WorkspaceSavedExportLease, source: WorkspaceSavedExportSource,
+                                         workspace: Workspace, workspaceID: UUID, requestID: UUID, url: URL,
+                                         writer: WorkspaceAutoExportWriter, reader: WorkspaceSavedAutoExport,
+                                         batch: WorkspaceSavedAutoExport.BatchRead?) async -> Bool {
+        var written = false
+        if let prepared = await reader.prepareForExport(source: source,
+            workspaceID: workspaceID, url: url, lease: lease, batch: batch),
+           !Task.isCancelled, let publication = lease.promote() {
+            written = await writer.write(prepared.config, to: url,
+                workspaceID: workspaceID.uuidString, ticket: publication)
+        }
+        // An old completion must never erase a newer pending request.
+        if savedExports[workspaceID]?.id == requestID,
+           written || savedExports[workspaceID]?.context == nil || source.resolve() == nil ||
+            workspace.isDeleted || workspace.modelContext == nil {
+            savedExports[workspaceID] = nil
+        }
+        return withExtendedLifetime(lease) { written }
     }
 
     /// Writes only durable state using the background projection reader. The
@@ -279,7 +371,7 @@ public enum WorkspacePersistenceCoordinator {
         if shouldSkipAutoExport() { return true }
         if workspace.primaryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
         let written = await withCheckedContinuation { continuation in
-            enqueueSavedAutoExport(workspace: workspace, modelContext: modelContext,
+            enqueueSavedAutoExport(workspace: workspace, modelContext: modelContext, paced: false,
                 completion: { continuation.resume(returning: $0) })
         }
         return written && !Task.isCancelled
@@ -315,11 +407,58 @@ public enum WorkspacePersistenceCoordinator {
     /// coordinator request. Failed writes and later/debounced saves stay owed.
     static func autoExportDidWrite(_ ticket: WorkspaceAutoExportGate.Ticket) {
         guard let id = UUID(uuidString: ticket.workspaceID),
-              let pending = savedExports[id], let lease = pending.lease,
+              let pending = savedExports[id],
+              let owed = pending.lease?.readTicket.revision ?? pending.waitingRead?.revision,
               WorkspaceAutoExportGate.shared.isCurrent(ticket) else { return }
-        guard ticket.coveredReadRevision >= lease.readTicket.revision else { return }
+        guard ticket.coveredReadRevision >= owed else { return }
         pending.task?.cancel()
         savedExports[id] = nil
+    }
+
+    /// A synchronous mirror written from the live context covers every save
+    /// made before it, and the retire before it already ended any pending
+    /// read. Settle the request (waiting or reading) instead of leaving it
+    /// owed, which would copy the store again at its deadline or at quit.
+    static func settleWaitingSavedExport(workspace: Workspace, modelContext: ModelContext) {
+        let workspaceID = workspace.id
+        guard let pending = savedExports[workspaceID] else { return }
+        guard explicitSourceCovers(pending, workspace: workspace, modelContext: modelContext) else {
+            rearmPendingSavedExport(workspaceID: workspaceID)
+            return
+        }
+        pending.task?.cancel()
+        savedExports[workspaceID] = nil
+    }
+
+    /// The retire before a failed synchronous mirror also ended the pending
+    /// request's read. Queue it again so the saved state still reaches the
+    /// mirror without waiting for another save or the quit drain.
+    /// Another context may hold a stale copy of this workspace. Unless it has
+    /// unsaved edits affecting this workspace (its rows or children), its
+    /// write can be no newer than the saved store, so the pending request
+    /// must reread the store. Such edits are a newer explicit intent, which
+    /// the retire protects. Unrelated edits in that context prove nothing.
+    private static func explicitSourceCovers(_ pending: PendingExport, workspace: Workspace,
+                                             modelContext: ModelContext) -> Bool {
+        pending.context === modelContext
+            || WorkspaceExportChangeScope.capture(modelContext).affects(workspace, id: workspace.id)
+    }
+
+    /// Called once an explicit asynchronous export has reserved its ticket.
+    /// A snapshot from a context that does not cover the pending save would
+    /// otherwise settle it by revision alone; re-arming takes a newer read,
+    /// so that snapshot can neither settle nor outlast the saved state.
+    static func explicitExportReserved(workspace: Workspace, modelContext: ModelContext) {
+        guard let pending = savedExports[workspace.id],
+              !explicitSourceCovers(pending, workspace: workspace, modelContext: modelContext) else { return }
+        rearmPendingSavedExport(workspaceID: workspace.id)
+    }
+
+    /// Re-queues with the request's own saving context and workspace.
+    static func rearmPendingSavedExport(workspaceID: UUID) {
+        guard let pending = savedExports[workspaceID], let context = pending.context,
+              !pending.workspace.isDeleted, !shouldSkipAutoExport() else { return }
+        enqueueSavedAutoExport(workspace: pending.workspace, modelContext: context)
     }
 
     public static func scheduleAutoExport(
@@ -410,6 +549,11 @@ public enum WorkspacePersistenceCoordinator {
         drainPendingExports(modelContext: modelContext, workspaceIDs: [workspaceID])
     }
 
+    @discardableResult
+    static func flushPendingExportsSynchronously(workspaceIDs: Set<UUID>, modelContext: ModelContext) -> Int {
+        drainPendingExports(modelContext: modelContext, workspaceIDs: workspaceIDs)
+    }
+
     private static func drainPendingExports(modelContext: ModelContext, workspaceIDs: Set<UUID>?) -> Int {
         let saved = savedExports.filter { workspaceIDs?.contains($0.key) ?? true }
         let debounced = debouncedExports.filter { workspaceIDs?.contains($0.key) ?? true }
@@ -443,10 +587,13 @@ public enum WorkspacePersistenceCoordinator {
         // same path is a different authority, even if the old context survives.
         var savedContexts = Set<ObjectIdentifier>()
         var exported = 0
+        // Save and admit every entry first, so one store copy per container,
+        // taken afterwards, holds all of them (pacing can leave many pending).
+        var admittedEntries: [(workspaceID: UUID, entry: PendingExport, context: ModelContext,
+                               container: ModelContainer)] = []
         for (workspaceID, entry) in pending {
             guard let context = entry.context,
                   let container = entry.source.resolve(workspaceID: workspaceID.uuidString) else { continue }
-            defer { withExtendedLifetime(container) {} }
             if workspaceIDs != nil && context.hasChanges {
                 savedExports[workspaceID] = entry
                 continue
@@ -456,15 +603,33 @@ public enum WorkspacePersistenceCoordinator {
                 saveWithoutAutoExport(modelContext: context,
                     auditFields: ["operation": "pending_export_drain"])
             }
-            var admitted = false
             do {
                 try PluginCredentialEvidenceUpgrade.admit(workspace: entry.workspace, context: context)
-                admitted = true
+                admittedEntries.append((workspaceID, entry, context, container))
+            } catch {
+                savedExports[workspaceID] = entry
+                AuditLoggingSeam.required.audit(.workspaceExported, category: "Persistence", fields: [
+                    "result": "auto_export_failed", "operation": "pending_export_drain_saved_rows",
+                    "workspace_id": workspaceID.uuidString, "error_type": String(describing: type(of: error))
+                ], level: .error)
+            }
+        }
+        var captures: [ObjectIdentifier: Result<WorkspaceSavedExportSnapshot.CapturedStore, Error>] = [:]
+        for (workspaceID, entry, context, container) in admittedEntries {
+            defer { withExtendedLifetime(container) {} }
+            do {
                 // Use only stable IDs and freshly read committed rows, even
                 // after successful saves: an old context may have invalidated
                 // lazy relationship snapshots after rollback or replacement.
+                let key = ObjectIdentifier(container)
                 guard let prepared = try WorkspaceSavedAutoExport.prepareForTermination(
-                    container: container, workspaceID: workspaceID),
+                    container: container, workspaceID: workspaceID, captured: {
+                        if let cached = captures[key] { return try cached.get() }
+                        let result = Result { try WorkspaceSavedExportSnapshot.capture(container: container,
+                            workspaceID: workspaceID.uuidString) }
+                        captures[key] = result
+                        return try result.get()
+                    }),
                       entry.source.resolve(workspaceID: workspaceID.uuidString) != nil,
                       let url = WorkspaceConfigManager.autoExportTarget(for: prepared.config.primaryPath).url else { continue }
                 guard registerMirror(path: prepared.config.primaryPath, workspaceID: workspaceID,
@@ -473,7 +638,6 @@ public enum WorkspacePersistenceCoordinator {
                     workspaceID: workspaceID.uuidString, to: url)
                 if result.didExport { exported += 1 }
             } catch {
-                if !admitted { savedExports[workspaceID] = entry }
                 AuditLoggingSeam.required.audit(.workspaceExported, category: "Persistence", fields: [
                     "result": "auto_export_failed", "operation": "pending_export_drain_saved_rows",
                     "workspace_id": workspaceID.uuidString, "error_type": String(describing: type(of: error))

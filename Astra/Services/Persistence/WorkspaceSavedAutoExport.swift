@@ -110,13 +110,16 @@ actor WorkspaceSavedAutoExport {
 
     /// A failed quit-time save must not mirror the source context's unsaved
     /// edits. Termination may synchronously read only its committed authority.
-    @MainActor static func prepareForTermination(container: ModelContainer, workspaceID: UUID) throws -> Prepared? {
+    /// `captured` lets one quit-time drain share a store copy across every
+    /// pending workspace; the caller takes it after all their saves.
+    @MainActor static func prepareForTermination(container: ModelContainer, workspaceID: UUID,
+        captured: (() throws -> WorkspaceSavedExportSnapshot.CapturedStore)? = nil) throws -> Prepared? {
         if container.configurations.allSatisfy(\.isStoredInMemoryOnly) {
             return try prepareRows(container: container, workspaceID: workspaceID)
         }
-        return try WorkspaceSavedExportSnapshot.read(container: container, workspaceID: workspaceID.uuidString) {
-            try prepareRows(container: $0, workspaceID: workspaceID)
-        }
+        let store = try captured?() ?? WorkspaceSavedExportSnapshot.capture(container: container,
+            workspaceID: workspaceID.uuidString)
+        return try store.read { try prepareRows(container: $0, workspaceID: workspaceID) }
     }
 
     nonisolated private static func prepareRows(container: ModelContainer, workspaceID: UUID) throws -> Prepared? {
@@ -150,8 +153,38 @@ actor WorkspaceSavedAutoExport {
             isCurrent: { WorkspaceAutoExportGate.shared.isCurrent(readTicket) })
     }
 
+    /// A paced request may reuse its batch's store copy, but only one that
+    /// started after this request reserved its read: the copy then holds every
+    /// save the request owes, and sealing still rejects any later save that
+    /// affects this workspace.
+    struct BatchRead: Sendable {
+        let id: UUID
+        let readReservedAt: UInt64
+    }
+
+    // A failed copy is shared too: the other members must not retry the
+    // whole-store copy while storage is failing.
+    private var batchCaptures: [UUID: (store: Result<WorkspaceSavedExportSnapshot.CapturedStore, Error>,
+                                       startedAt: UInt64)] = [:]
+    /// Store copies made for saved-mirror requests, for pacing evidence.
+    private(set) var savedMirrorStoreCopies = 0
+
+    func discardCapture(batch: UUID) { batchCaptures[batch] = nil }
+
+    private func captureStore(container: ModelContainer, workspaceID: String,
+                              batch: BatchRead?) throws -> WorkspaceSavedExportSnapshot.CapturedStore {
+        if let batch, let cached = batchCaptures[batch.id], cached.startedAt > batch.readReservedAt {
+            return try cached.store.get()
+        }
+        let startedAt = DispatchTime.now().uptimeNanoseconds
+        savedMirrorStoreCopies += 1
+        let captured = Result { try WorkspaceSavedExportSnapshot.capture(container: container, workspaceID: workspaceID) }
+        if let batch { batchCaptures[batch.id] = (captured, startedAt) }
+        return try captured.get()
+    }
+
     func prepareForExport(source: WorkspaceSavedExportSource, workspaceID: UUID, url: URL,
-                          lease: WorkspaceSavedExportLease) async -> Prepared? {
+                          lease: WorkspaceSavedExportLease, batch: BatchRead? = nil) async -> Prepared? {
         await prepareForExport(source: source, workspaceID: workspaceID, url: url,
             isCurrent: { lease.isCurrent }, read: { container in
                 if container.configurations.allSatisfy(\.isStoredInMemoryOnly) {
@@ -162,8 +195,8 @@ actor WorkspaceSavedAutoExport {
                 }
                 // Keep the expensive copy and traversal on this serialized
                 // actor. Only sealing yields to the source context's actor.
-                let captured = try WorkspaceSavedExportSnapshot.capture(container: container,
-                    workspaceID: workspaceID.uuidString)
+                let captured = try self.captureStore(container: container,
+                    workspaceID: workspaceID.uuidString, batch: batch)
                 guard await MainActor.run(body: {
                     source.resolve(workspaceID: workspaceID.uuidString) != nil && lease.seal()
                 }) else { return nil }
@@ -189,7 +222,9 @@ actor WorkspaceSavedAutoExport {
             // A path move saved by a caller that did not request a new mirror
             // must not write the new workspace config into the old folder.
             let savedURL = URL(fileURLWithPath: WorkspaceFileLayout.workspaceConfigFile(for: prepared.config.primaryPath))
-            guard savedURL == url else { return nil }
+            // Compare paths: a URL made while a directory sat at the path
+            // carries a directory flag and is never == to the file URL.
+            guard savedURL.standardizedFileURL.path == url.standardizedFileURL.path else { return nil }
             return prepared
         } catch {
             AuditLoggingSeam.required.audit(.workspaceExported, category: "Persistence", fields: [

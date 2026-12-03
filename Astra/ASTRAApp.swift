@@ -761,6 +761,9 @@ public struct ASTRAApp: App {
         // The person's plugin source store, from here on only: the test
         // bootstrap runs `registerAll()` but never this.
         PluginSourceStore.launchedApp()
+        // At most one store copy per five minutes for the workspace mirrors;
+        // the test bootstrap never calls this, so suites stay unpaced.
+        WorkspaceMirrorCapturePacing.launchedApp()
 
         // A production bundle outside Applications is an installer launcher,
         // not a normal ASTRA session. Give SwiftUI an in-memory container so
