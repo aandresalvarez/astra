@@ -244,13 +244,13 @@ final class AgentRuntimeWorker {
             return
         }
 
+        isRunning = true; cancellationRequested = false // held while the plan prompt's task folder is walked fresh, off main
+        await TaskFolderInventory.shared.prepare(TaskWorkspaceAccess(task: launchTask).taskFolder) { [stopRequested] in stopRequested.withLock { $0 } }
+        isRunning = false; guard !cancellationRequested, !task.isDeleted, task.modelContext != nil, task.status != .cancelled else { return } // Stopped meanwhile
         TaskPlanService.recordExecutionStarted(planID: currentPlan.planID, task: task, modelContext: modelContext)
         let selectedRuntime = runtimeConfiguration.selectedRuntime(for: launchTask)
         AgentRuntimeLaunchRuntimeResolver.reconcilePersistedRuntime(
             task: launchTask, selectedRuntime: selectedRuntime, phase: "run")
-        isRunning = true; cancellationRequested = false // held while the plan prompt's task folder is walked fresh, off main
-        await TaskFolderInventory.shared.prepare(TaskWorkspaceAccess(task: launchTask).taskFolder) { [stopRequested] in stopRequested.withLock { $0 } }
-        isRunning = false; guard !task.isDeleted, task.modelContext != nil else { return } // a Stop meanwhile is the task's status
         let planPrompt = approvedStep.map { AgentPromptBuilder.buildApprovedPlanStepExecutionPrompt(for: launchTask, plan: currentPlan, step: $0) }
             ?? AgentPromptBuilder.buildApprovedPlanExecutionPrompt(for: launchTask, plan: currentPlan)
         let prompt = planPrompt + TaskPermissionContinuation.approvedPlanResumeGuidance(

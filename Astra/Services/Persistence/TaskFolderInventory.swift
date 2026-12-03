@@ -207,7 +207,10 @@ public final class TaskFolderInventory: @unchecked Sendable {
             // its own name (its target appears), so the kept list carries
             // what each link resolved to and is dropped when that moves. A
             // walk that cannot name its links, or names too many, is not kept.
-            guard let links = walked.links, links.count <= Self.maximumKeptLinks else {
+            // A walk with too many links, or with a link it lists (unverified:
+            // its reader checks it every time), can never be kept.
+            guard let links = walked.links, links.count <= Self.maximumKeptLinks,
+                  walked.entries.allSatisfy(\.isVerified) else {
                 // It can never be kept: free its stream slot for a large
                 // folder that can, and walk it live for a while.
                 watched.abandonBuild(token, droppingListing: rewalk)
@@ -599,6 +602,12 @@ private final class WatchedFolder: @unchecked Sendable {
             // The usual rewalk finds what the events already said: keep the
             // version, and with it the values derived from the list. No
             // version in between was ever handed out.
+            // A link retargeted after the sample, with no event under the
+            // folder, would make this walk wrong as it is returned.
+            if self.links.contains(where: { Self.linkTarget($0.key) != $0.value }) {
+                dropListing()
+                return nil
+            }
             if listing.entries == previous { version = previousVersion }
             return (listing.entries, version)
         }
@@ -765,9 +774,16 @@ private final class WatchedFolder: @unchecked Sendable {
         guard listing != nil, !unsettled.isEmpty else { return }
         let now = Date()
         for (relative, last) in unsettled.sorted(by: { $0.key < $1.key }) {
+            let before = version
             refresh(relative: relative)
-            if now.timeIntervalSince(last) > Self.settleTime { unsettled.removeValue(forKey: relative) }
             if listing == nil { return }
+            if version != before {
+                // Still changing: a write can outlast its one event, so it
+                // is followed until a re-read finds it as it was.
+                unsettled[relative] = now
+            } else if now.timeIntervalSince(last) > Self.settleTime {
+                unsettled.removeValue(forKey: relative)
+            }
         }
     }
 

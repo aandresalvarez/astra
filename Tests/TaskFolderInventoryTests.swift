@@ -880,6 +880,32 @@ struct TaskFolderInventoryTests {
         #expect(read() == Self.liveWalk(folder))
     }
 
+    @Test("A walk with an entry it could not verify is walked once per read and stops being watched")
+    func unverifiedWalkIsWalkedOncePerRead() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let walks = OSAllocatedUnfairLock(initialState: 0)
+        let inventory = TaskFolderInventory(minimumWatchedFileCount: 0, barrierDirectory: barrier) { path, fileManager, isCancelled in
+            walks.withLock { $0 += 1 }
+            guard let walk = TaskGeneratedFiles.walk(in: path, fileManager: fileManager, isCancelled: isCancelled) else { return nil }
+            let extra = TaskGeneratedFileEntry(unverifiedPath: (path as NSString).appendingPathComponent("unread.md"))
+            return TaskGeneratedFileWalk(entries: walk.entries + [extra], links: walk.links, linksSeen: walk.linksSeen)
+        }
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        let before = walks.withLock { $0 }
+        _ = read()
+        #expect(walks.withLock { $0 } == before + 1, "one walk, not a build walk and then a live one")
+        #expect(!inventory.isWatchingForTesting(folder.path), "its stream slot is freed")
+    }
+
     @Test("Discovery and the files card read the shared inventory and list what they listed before")
     func sharedReadersMatchTheWalk() async throws {
         let folder = try Self.makeFolder()
