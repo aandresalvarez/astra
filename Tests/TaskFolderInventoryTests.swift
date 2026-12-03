@@ -336,6 +336,46 @@ struct TaskFolderInventoryTests {
         #expect(read() == Self.liveWalk(folder))
     }
 
+    @Test("A write through a hard link that goes on after its event drops the list built meanwhile")
+    func hardLinkWriteIsFollowedAfterItsEvent() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let first = folder.appendingPathComponent("linked-a.md")
+        try Self.write("a", to: first)
+        try FileManager.default.linkItem(at: first, to: folder.appendingPathComponent("data/linked-b.md"))
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+        try Self.write("changed through a", to: first)
+        // A flush does not wait for an event still in flight: poll, bounded.
+        var followed = false
+        for _ in 0..<300 where !followed {
+            followed = (inventory.hardLinksFollowedForTesting(folder.path) ?? 0) >= 1
+            if !followed { usleep(10_000) }
+        }
+        #expect(followed, "the write through a hard link is followed")
+        #expect(read() == Self.liveWalk(folder))
+        // The list just built holds the dates a stat found then. The write
+        // goes on with no event: stand for it with stale dates and a stamp
+        // that no longer matches the file.
+        let stale = Self.liveWalk(folder).map {
+            $0.path.hasSuffix("linked-a.md") || $0.path.hasSuffix("linked-b.md")
+                ? TaskGeneratedFileEntry(verifiedPath: $0.path, modifiedAt: Date(timeIntervalSince1970: 1_500_000_000)) : $0
+        }
+        #expect(inventory.hasKeptListForTesting(folder.path) == true)
+        inventory.overwriteKeptListForTesting(folder.path, stale)
+        _ = inventory.hardLinksFollowedForTesting(folder.path, forgetStamps: true)
+        #expect(read() == Self.liveWalk(folder), "the changed stat drops the list")
+    }
+
     @Test("A cancelled reader of a watched folder gets nil, not the kept list")
     func cancelledReaderGetsNoKeptEntries() throws {
         let folder = try Self.makeFolder()

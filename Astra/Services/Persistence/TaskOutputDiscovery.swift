@@ -115,6 +115,12 @@ public enum TaskOutputDiscovery {
         public let startedAt: UInt64
         public let finishedAt: UInt64
 
+        /// No files, scanned nowhere: for a task gone before its scan.
+        public static func empty() -> Preparation {
+            let now = DispatchTime.now().uptimeNanoseconds
+            return Preparation(files: [], requestedAt: now, startedAt: now, finishedAt: now)
+        }
+
         public func phaseMilliseconds(resumedAt: UInt64) -> [String: Double] {
             ["output_discovery_queue": Double(startedAt - requestedAt) / 1_000_000,
              "output_discovery_io": Double(finishedAt - startedAt) / 1_000_000,

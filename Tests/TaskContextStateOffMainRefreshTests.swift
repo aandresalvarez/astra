@@ -771,6 +771,21 @@ struct TaskContextStateOffMainRefreshTests {
         #expect(state.filesChanged.contains(deleted))
     }
 
+    @Test("A task deleted while its folder is walked for finalization is read no further")
+    func preparationStopsForADeletedTask() async throws {
+        let fixture = try makeFixture("prepare-deleted")
+        defer { fixture.cleanup() }
+        try populateOutputs(fixture)
+        let run = try latestRun(of: fixture)
+        let context = try #require(fixture.task.modelContext)
+        context.delete(fixture.task)
+
+        let prepared = await AgentRuntimeRunPersistence.prepareOutputs(for: fixture.task, run: run)
+
+        #expect(prepared.files.isEmpty, "no files are handed back to record on a deleted task")
+        #expect(prepared.observation == nil)
+    }
+
     /// Recording the turn moves a legacy `tasks/<id>` folder to its current
     /// place. Scanned before that move, the files would be named where they
     /// no longer are by the time finalization persists them.

@@ -193,6 +193,8 @@ enum RuntimeTurnSettlementService {
             // record here and the handoff and checkpoint in finalization. This
             // is the hop finalization made anyway, taken one step earlier.
             let outputs = await AgentRuntimeRunPersistence.prepareOutputs(for: task, run: run)
+            // Deleted while its folder was walked: nothing is left to settle.
+            guard !task.isDeleted, task.modelContext != nil else { return false }
             guard sessionProjection?() ?? AgentRuntimeRunPersistence.recordSessionTurn(task: task, run: run,
                 message: message, outputObservation: outputs.observation) else {
                 throw Failure.recoverySubmissionFailed

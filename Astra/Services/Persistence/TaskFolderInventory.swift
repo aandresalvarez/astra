@@ -381,6 +381,11 @@ public final class TaskFolderInventory: @unchecked Sendable {
     func unsettledCountForTesting(_ folder: String) -> Int? {
         state.withLock { $0.folders[Self.walkRoot(folder)] }?.unsettledCountForTesting
     }
+    /// The hard-linked files followed, after every event the service holds.
+    /// `forget` stands for a write that went on with no further event.
+    func hardLinksFollowedForTesting(_ folder: String, forgetStamps: Bool = false) -> Int? {
+        state.withLock { $0.folders[Self.walkRoot(folder)] }?.hardLinksFollowedForTesting(forgetStamps: forgetStamps)
+    }
     #endif
 }
 
@@ -422,6 +427,10 @@ private final class WatchedFolder: @unchecked Sendable {
     private var derived: [String: Any] = [:]
     /// Files with a recent event, and when; see `settle`.
     private var unsettled: [String: Date] = [:]
+    /// Hard-linked files with a recent event: what a stat found, and when
+    /// it last changed. Their other names are not known, so a change drops
+    /// the list instead of patching it; see `settleHardLinks`.
+    private var hardLinks: [String: (stamp: HardLinkStamp?, last: Date)] = [:]
     /// What each link the kept list's walk met resolved to then.
     private var links: [String: LinkTarget] = [:]
     private var derivedVersion: UInt64 = 0
@@ -499,6 +508,14 @@ private final class WatchedFolder: @unchecked Sendable {
     var unsettledCountForTesting: Int {
         flush()
         return queue.sync { unsettled.count }
+    }
+
+    func hardLinksFollowedForTesting(forgetStamps: Bool) -> Int {
+        flush()
+        return queue.sync {
+            if forgetStamps { for path in hardLinks.keys { hardLinks[path]?.stamp = nil } }
+            return hardLinks.count
+        }
     }
     #endif
 
@@ -736,6 +753,19 @@ private final class WatchedFolder: @unchecked Sendable {
         // Another name for the same file changed too, even when this name is
         // hidden and that one is listed.
         let isHardLink = flags & UInt32(kFSEventStreamEventFlagItemIsHardlink | kFSEventStreamEventFlagItemIsLastHardlink) != 0
+        if isHardLink, isFile, !isDirectory, !isSymlink {
+            // A write can outlast its one event here too; follow the file
+            // until it is quiet, as `settle` does for a plain one.
+            let kernelPath = realRoot + "/" + relative
+            if hardLinks[kernelPath] == nil, hardLinks.count >= Self.maximumUnsettled {
+                retired = true
+                hardLinks = [:]
+            } else {
+                hardLinks[kernelPath] = (Self.hardLinkStamp(kernelPath), Date())
+            }
+            dropListing()
+            return
+        }
         guard isFile, !isDirectory, !isSymlink, !isHardLink else {
             dropListing()
             return
@@ -775,6 +805,7 @@ private final class WatchedFolder: @unchecked Sendable {
     /// of that write into the event already sent, so the file read then can
     /// stay wrong with no later event to correct it.
     private func settle() {
+        settleHardLinks()
         guard listing != nil, !unsettled.isEmpty else { return }
         let now = Date()
         for (relative, last) in unsettled.sorted(by: { $0.key < $1.key }) {
@@ -793,6 +824,36 @@ private final class WatchedFolder: @unchecked Sendable {
 
     private static let settleTime: TimeInterval = 1
     static let maximumUnsettled = 4_096
+
+    /// Stats every hard-linked file with a recent event. One that changed
+    /// since the last stat is still being written, under names the list
+    /// may hold: the list is dropped, and the file followed until a stat
+    /// finds it as it was for longer than `settleTime`.
+    private func settleHardLinks() {
+        guard listing != nil, !hardLinks.isEmpty else { return }
+        let now = Date()
+        for (path, tracked) in hardLinks {
+            let stamp = Self.hardLinkStamp(path)
+            if stamp != tracked.stamp {
+                hardLinks[path] = (stamp, now)
+                dropListing()
+            } else if now.timeIntervalSince(tracked.last) > Self.settleTime {
+                hardLinks.removeValue(forKey: path)
+            }
+        }
+    }
+
+    struct HardLinkStamp: Equatable {
+        let size: Int64
+        let seconds: Int
+        let nanoseconds: Int
+    }
+
+    static func hardLinkStamp(_ path: String) -> HardLinkStamp? {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return nil }
+        return HardLinkStamp(size: Int64(info.st_size), seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec)
+    }
 
     /// Re-reads one file and puts the list in the state a fresh walk would
     /// give for it.

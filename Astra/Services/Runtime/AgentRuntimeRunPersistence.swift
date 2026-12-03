@@ -69,6 +69,9 @@ enum AgentRuntimeRunPersistence {
         // has no verification before it to walk the folder fresh. Detached:
         // a Stop cancels this task, and its outputs are recorded all the same.
         await Task.detached(priority: .utility) { await TaskFolderInventory.shared.prepare(folder) }.value
+        // The task may have been deleted while its folder was walked: read
+        // nothing more from it, and hand back no files to record.
+        guard !task.isDeleted, task.modelContext != nil else { return .empty() }
         let stateStamp = TaskContextStateManager.StateFileStamp(taskFolder: folder)
         var prepared = await TaskOutputDiscovery.prepareAsync(
             in: folder,
