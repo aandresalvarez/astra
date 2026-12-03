@@ -586,6 +586,32 @@ struct TaskFolderInventoryTests {
         #expect(read() == Self.liveWalk(folder))
     }
 
+    @Test("A watched folder that shrinks below the threshold stops being watched")
+    func shrunkFolderIsRetired() throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        for index in 0..<60 {
+            try Self.write("n", to: folder.appendingPathComponent("many/\(index).md"))
+        }
+        let inventory = TaskFolderInventory(minimumWatchedFileCount: 50, barrierDirectory: barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        _ = read()
+        #expect(inventory.isWatchingForTesting(folder.path))
+        for index in 0..<20 {
+            try FileManager.default.removeItem(at: folder.appendingPathComponent("many/\(index).md"))
+        }
+        #expect(read() == Self.liveWalk(folder))
+        #expect(!inventory.isWatchingForTesting(folder.path))
+        #expect(read() == Self.liveWalk(folder))
+    }
+
     @Test("A cancelled walk while building keeps nothing")
     func cancelledBuildKeepsNothing() throws {
         let folder = try Self.makeFolder()

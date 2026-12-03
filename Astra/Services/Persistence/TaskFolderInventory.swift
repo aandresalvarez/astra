@@ -23,22 +23,27 @@ import ASTRACore
 /// byte for byte) drops the list, and the next read walks again.
 ///
 /// A read is only answered from memory after a barrier: a file created in a
-/// private directory, watched by its own stream, whose event must arrive
-/// before the folder's stream is flushed. FSEvents delivers in event order, so
+/// private directory that the folder's own stream also watches, whose event
+/// must come back through that stream. One stream delivers in event order, so
 /// every change that completed before the read started has been applied by
 /// then. Without the barrier a change made a few milliseconds before the read
 /// would still be in flight (event delivery takes ~11 ms on this hardware, and
-/// a flush alone does not wait for it). If the barrier does not pass, the
-/// read walks live, as it always did.
+/// a flush alone does not wait for it). The barrier must be on the folder's
+/// own stream: two streams are not ordered against each other, and under
+/// load a barrier on a stream of its own came back ahead of a folder's
+/// earlier change. If the barrier does not pass, the read walks live, as it
+/// always did.
 ///
 /// Folders whose walk lists fewer than `minimumWatchedFileCount` files are
 /// never watched: their walk costs less than the barrier.
 ///
 /// A file with more than one link changes under every name when written
 /// through one, so its events drop the list instead of patching one name.
-/// Known limit: a file that is also hard-linked from outside the folder and
-/// modified through that other path changes its modification date without
-/// an event under this root.
+/// Known limits: a listed file that is also hard-linked from outside the
+/// folder, or from a dependency folder inside it (whose events are ignored:
+/// package managers hard-link every file there), and modified through that
+/// other name changes its modification date without an event the list
+/// acts on.
 public final class TaskFolderInventory: @unchecked Sendable {
     public static let shared = TaskFolderInventory()
 
@@ -48,7 +53,7 @@ public final class TaskFolderInventory: @unchecked Sendable {
     private let barrierTimeout: TimeInterval
     private let walk: @Sendable (String, FileManager, () -> Bool) -> TaskGeneratedFileWalk?
     private let state = OSAllocatedUnfairLock(initialState: State())
-    private let barrier: Barrier?
+    private let barrier: BarrierDirectory?
 
     private struct State {
         var folders: [String: WatchedFolder] = [:]
@@ -81,7 +86,7 @@ public final class TaskFolderInventory: @unchecked Sendable {
         self.walk = walk ?? { folder, fileManager, isCancelled in
             TaskGeneratedFileQuerySeam.required.walk(in: folder, fileManager: fileManager, isCancelled: isCancelled)
         }
-        barrier = Barrier(directory: barrierDirectory ?? FileManager.default.temporaryDirectory
+        barrier = BarrierDirectory(barrierDirectory ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("astra-folder-inventory", isDirectory: true))
     }
 
@@ -156,7 +161,7 @@ public final class TaskFolderInventory: @unchecked Sendable {
             forget(root)
         }
         if let watched = touch(root) {
-            guard barrier.pass(timeout: barrierTimeout) else {
+            guard watched.passBarrier(barrier, timeout: barrierTimeout) else {
                 return liveWalk(folder, fileManager, isCancelled).map { Read(entries: $0.entries) }
             }
             // The barrier can take milliseconds; a reader cancelled by then
@@ -164,6 +169,12 @@ public final class TaskFolderInventory: @unchecked Sendable {
             if isCancelled() { return nil }
             if let kept = watched.currentEntries() {
                 state.withLock { $0.servedFromMemory += 1 }
+                if kept.entries.count < minimumWatchedFileCount {
+                    // It shrank: its stream slot is better spent on a large folder.
+                    forget(root)
+                    rememberSmall(root)
+                    return Read(entries: kept.entries)
+                }
                 return Read(entries: kept.entries, source: watched, version: kept.version)
             }
             // Watched, but the list was dropped: walk with the stream
@@ -185,7 +196,7 @@ public final class TaskFolderInventory: @unchecked Sendable {
             // Before the barrier, so a target that changes after this is
             // either in the build's pending paths or a later event.
             let targets = Dictionary(links.map { ($0, WatchedFolder.linkTarget($0)) }, uniquingKeysWith: { first, _ in first })
-            guard barrier.pass(timeout: barrierTimeout) else {
+            guard watched.passBarrier(barrier, timeout: barrierTimeout) else {
                 watched.abandonBuild(token)
                 return Read(entries: walked.entries)
             }
@@ -280,7 +291,7 @@ public final class TaskFolderInventory: @unchecked Sendable {
     }
 
     private func startWatching(_ root: String) {
-        guard let watched = WatchedFolder(walkRoot: root) else { return }
+        guard let barrier, let watched = WatchedFolder(walkRoot: root, barrierRoot: barrier.path) else { return }
         let evicted: [WatchedFolder] = state.withLock { state in
             guard state.folders[root] == nil else { return [watched] }
             state.clock += 1
@@ -319,6 +330,12 @@ private final class WatchedFolder: @unchecked Sendable {
     /// FSEvents reports.
     let realRoot: String
     let queue: DispatchQueue
+    /// The barrier directory, watched by this folder's stream too.
+    let barrierRoot: String
+    private let barrierArrivals = NSCondition()
+    /// Barrier names a pass waits for, and those of them that came back.
+    private var barrierWaiting: Set<String> = []
+    private var barrierArrived: Set<String> = []
     private var stream: FSEventStreamRef?
     /// Held for a whole flush and for `stop()`, so an eviction or `forget`
     /// cannot release the stream while a flush is using it. Never taken on
@@ -338,14 +355,17 @@ private final class WatchedFolder: @unchecked Sendable {
     /// for one version only.
     private var version: UInt64 = 0
     private var derived: [String: Any] = [:]
+    /// Files with a recent event, and when; see `settle`.
+    private var unsettled: [String: Date] = [:]
     /// What each link the kept list's walk met resolved to then.
     private var links: [String: LinkTarget] = [:]
     private var derivedVersion: UInt64 = 0
 
-    init?(walkRoot: String) {
+    init?(walkRoot: String, barrierRoot: String) {
         guard let real = Self.realPath(walkRoot) else { return nil }
         self.walkRoot = walkRoot
         realRoot = real
+        self.barrierRoot = barrierRoot
         queue = DispatchQueue(label: "astra.task-folder-inventory", qos: .utility)
         var context = FSEventStreamContext(
             version: 0,
@@ -378,7 +398,7 @@ private final class WatchedFolder: @unchecked Sendable {
             kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagWatchRoot
         )
         guard let stream = FSEventStreamCreate(
-            nil, callback, &context, [realRoot] as CFArray,
+            nil, callback, &context, [realRoot, barrierRoot] as CFArray,
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0, createFlags
         ) else { return nil }
         FSEventStreamSetDispatchQueue(stream, queue)
@@ -414,11 +434,13 @@ private final class WatchedFolder: @unchecked Sendable {
     func currentEntries() -> (entries: [TaskGeneratedFileEntry], version: UInt64)? {
         flush()
         return queue.sync {
-            guard stream != nil, !retired, let listing else { return nil }
+            guard stream != nil, !retired, listing != nil else { return nil }
             guard rootIsReachable else {
                 dropListing()
                 return nil
             }
+            settle()
+            guard let listing = self.listing else { return nil }
             return (listing.entries, version)
         }
     }
@@ -479,7 +501,9 @@ private final class WatchedFolder: @unchecked Sendable {
             self.links = links
             listing = SortedEntries(walked)
             version += 1
+            let now = Date()
             for relative in pendingPaths.sorted() {
+                unsettled[relative] = now
                 refresh(relative: relative)
             }
             guard let listing else { return nil }
@@ -500,7 +524,50 @@ private final class WatchedFolder: @unchecked Sendable {
         if listing != nil { version += 1 }
         listing = nil
         links = [:]
+        unsettled = [:]
         if building { buildInvalidated = true }
+    }
+
+    private static let droppedFlags = UInt32(
+        kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped |
+        kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagEventIdsWrapped
+    )
+
+    private func noteBarrier(_ name: String) {
+        barrierArrivals.lock()
+        if barrierWaiting.contains(name) {
+            barrierArrived.insert(name)
+            barrierArrivals.broadcast()
+        }
+        barrierArrivals.unlock()
+    }
+
+    /// Creates a file in the barrier directory and waits for its event on
+    /// this folder's stream: every change to the folder made before this
+    /// call has then been applied. Not on `queue`.
+    fileprivate func passBarrier(_ barrier: BarrierDirectory, timeout: TimeInterval) -> Bool {
+        let name = barrier.nextName()
+        let path = barrierRoot + "/" + name
+        barrierArrivals.lock()
+        barrierWaiting.insert(name)
+        barrierArrivals.unlock()
+        defer {
+            barrierArrivals.lock()
+            barrierWaiting.remove(name)
+            barrierArrived.remove(name)
+            barrierArrivals.unlock()
+        }
+        let descriptor = open(path, O_CREAT | O_WRONLY | O_EXCL, 0o600)
+        guard descriptor >= 0 else { return false }
+        close(descriptor)
+        defer { unlink(path) }
+        let deadline = Date().addingTimeInterval(timeout)
+        barrierArrivals.lock()
+        defer { barrierArrivals.unlock() }
+        while !barrierArrived.contains(name) {
+            guard barrierArrivals.wait(until: deadline) else { return barrierArrived.contains(name) }
+        }
+        return true
     }
 
     private static let membershipFlags = UInt32(
@@ -517,6 +584,12 @@ private final class WatchedFolder: @unchecked Sendable {
     /// everything that could change more than one listed file drops it.
     func apply(path: String, flags: UInt32) {
         if flags & UInt32(kFSEventStreamEventFlagHistoryDone) != 0 { return }
+        if path == barrierRoot || path.hasPrefix(barrierRoot + "/") {
+            // Lost events in the barrier directory may have been lost here too.
+            if flags & Self.droppedFlags != 0 { dropListing() }
+            noteBarrier((path as NSString).lastPathComponent)
+            return
+        }
         if flags & UInt32(kFSEventStreamEventFlagRootChanged) != 0 { retired = true }
         if flags & Self.invalidatingFlags != 0 {
             dropListing()
@@ -567,8 +640,26 @@ private final class WatchedFolder: @unchecked Sendable {
             return
         }
         if building { pendingPaths.insert(relative) }
+        unsettled[relative] = Date()
         refresh(relative: relative)
     }
+
+    /// Re-reads every file whose last event is under `settleTime` old, then
+    /// forgets those that have been quiet longer. An event can come while
+    /// the write it reports is still going on, and the kernel folds the rest
+    /// of that write into the event already sent, so the file read then can
+    /// stay wrong with no later event to correct it.
+    private func settle() {
+        guard listing != nil, !unsettled.isEmpty else { return }
+        let now = Date()
+        for (relative, last) in unsettled.sorted(by: { $0.key < $1.key }) {
+            refresh(relative: relative)
+            if now.timeIntervalSince(last) > Self.settleTime { unsettled.removeValue(forKey: relative) }
+            if listing == nil { return }
+        }
+    }
+
+    private static let settleTime: TimeInterval = 1
 
     /// Re-reads one file and puts the list in the state a fresh walk would
     /// give for it.
@@ -703,99 +794,23 @@ private struct SortedEntries {
 
 // MARK: - Barrier
 
-/// Proof that the change feed has caught up with now: a file created here
-/// must come back through this directory's own stream. FSEvents hands events
-/// out in event-id order, so by then every earlier change under any watched
-/// folder has reached that folder's stream, and a flush delivers it.
-private final class Barrier: @unchecked Sendable {
-    private let directory: String
-    private let queue = DispatchQueue(label: "astra.task-folder-inventory.barrier", qos: .userInitiated)
-    private var stream: FSEventStreamRef?
-    private let condition = NSCondition()
-    /// Names a `pass` is waiting for, and those of them that came back.
-    /// Other events in the directory (removals, other processes) are ignored.
-    private var waiting: Set<String> = []
-    private var arrived: Set<String> = []
+/// The private directory barrier files are created in, and their names.
+/// Every watched folder's stream watches it too; see `passBarrier`.
+private final class BarrierDirectory: @unchecked Sendable {
+    let path: String
     private let prefix = "\(getpid())-\(UUID().uuidString.prefix(8))-"
     private let counter = OSAllocatedUnfairLock(initialState: UInt64(0))
 
-    init?(directory url: URL) {
+    init?(_ url: URL) {
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         guard let real = WatchedFolder.realPath(url.path) else { return nil }
-        directory = real
-        var context = FSEventStreamContext(
-            version: 0,
-            info: Unmanaged.passUnretained(self).toOpaque(),
-            retain: nil, release: nil, copyDescription: nil
-        )
-        let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
-            guard let info else { return }
-            let barrier = Unmanaged<Barrier>.fromOpaque(info).takeUnretainedValue()
-            let names = unsafeBitCast(paths, to: NSArray.self)
-            barrier.condition.lock()
-            for index in 0..<count {
-                if let path = names[index] as? String {
-                    let name = (path as NSString).lastPathComponent
-                    if barrier.waiting.contains(name) { barrier.arrived.insert(name) }
-                }
-            }
-            barrier.condition.broadcast()
-            barrier.condition.unlock()
-        }
-        let createFlags = UInt32(
-            kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer
-        )
-        guard let stream = FSEventStreamCreate(
-            nil, callback, &context, [directory] as CFArray,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0, createFlags
-        ) else { return nil }
-        FSEventStreamSetDispatchQueue(stream, queue)
-        guard FSEventStreamStart(stream) else {
-            FSEventStreamInvalidate(stream)
-            FSEventStreamRelease(stream)
-            return nil
-        }
-        self.stream = stream
+        path = real
     }
 
-    deinit {
-        // The shared inventory lives for the process; only a test's own
-        // inventory gets here.
-        if let stream {
-            FSEventStreamStop(stream)
-            FSEventStreamInvalidate(stream)
-            FSEventStreamRelease(stream)
-            // Let a callback already on the queue finish before `self` goes.
-            queue.sync {}
-        }
-    }
-
-    func pass(timeout: TimeInterval) -> Bool {
-        let number = counter.withLock { value -> UInt64 in
+    func nextName() -> String {
+        prefix + String(counter.withLock { value -> UInt64 in
             value += 1
             return value
-        }
-        let name = prefix + String(number)
-        let path = directory + "/" + name
-        condition.lock()
-        waiting.insert(name)
-        condition.unlock()
-        defer {
-            condition.lock()
-            waiting.remove(name)
-            arrived.remove(name)
-            condition.unlock()
-        }
-        let descriptor = open(path, O_CREAT | O_WRONLY | O_EXCL, 0o600)
-        guard descriptor >= 0 else { return false }
-        close(descriptor)
-        defer { unlink(path) }
-        let deadline = Date().addingTimeInterval(timeout)
-        condition.lock()
-        defer { condition.unlock() }
-        while !arrived.contains(name) {
-            guard condition.wait(until: deadline) else { return arrived.contains(name) }
-        }
-        return true
+        })
     }
 }
