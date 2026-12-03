@@ -953,6 +953,8 @@ struct TaskContextStateOffMainRefreshTests {
 
         let prepared = await AgentRuntimeRunPersistence.prepareOutputs(for: fixture.task, run: run)
         #expect(prepared.observation == nil)
+        // After the scan, before anything reads the fallback.
+        try Data("l".utf8).write(to: URL(fileURLWithPath: folder).appendingPathComponent("later_still.md"))
         // The state file's own events come and go, and the paths they name
         // settle (until then each read re-reads them); then the report's
         // event is missed.
@@ -968,6 +970,8 @@ struct TaskContextStateOffMainRefreshTests {
         #expect(prepared.reading { listsReport(TaskOutputDiscovery.files(in: folder)) })
         #expect(prepared.reading { TaskOutputDiscovery.files(in: folder).contains { $0.relativePath == "late_output.md" } },
             "the fallback reads a walk older than the state it replaces")
+        #expect(prepared.reading { TaskOutputDiscovery.files(in: folder).contains { $0.relativePath == "later_still.md" } },
+            "the fallback walked before it was read")
         let task = fixture.task
         #expect(prepared.reading {
             AgentRuntimeRunPersistence.recordSessionTurn(task: task, run: run, message: "Write the report",
@@ -975,6 +979,28 @@ struct TaskContextStateOffMainRefreshTests {
         })
         let saved = try String(contentsOfFile: (folder as NSString).appendingPathComponent("current_state.json"), encoding: .utf8)
         #expect(saved.contains("final_report.md"))
+    }
+
+    /// A state saved while the folder is walked can describe a newer folder
+    /// than the walk, so it counts as moved, as one saved during the scan does.
+    @Test("A state file saved during the folder walk drops the observation")
+    func stateSavedDuringTheWalkDropsTheObservation() async throws {
+        let fixture = try makeFixture("walk-superseded")
+        defer {
+            AgentRuntimeRunPersistence.afterFolderWalkForTesting = nil
+            fixture.cleanup()
+        }
+        try populateOutputs(fixture)
+        let run = try latestRun(of: fixture)
+        let folder: String = fixture.folder
+        AgentRuntimeRunPersistence.afterFolderWalkForTesting = { walked in
+            guard walked == folder, var state = TaskContextStateManager.load(taskFolder: folder) else { return }
+            state.filesChanged.append("saved-during-the-walk.md")
+            _ = TaskContextStateManager.saveState(state, taskFolder: folder)
+        }
+
+        let prepared = await AgentRuntimeRunPersistence.prepareOutputs(for: fixture.task, run: run)
+        #expect(prepared.observation == nil)
     }
 
     /// The handoff and the checkpoint each refresh the context while a run is

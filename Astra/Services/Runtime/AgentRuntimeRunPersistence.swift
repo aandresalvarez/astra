@@ -70,11 +70,16 @@ enum AgentRuntimeRunPersistence {
         // failed or cancelled run has no verification before it). The scan
         // derives its file list off the actor itself. Detached: a Stop
         // cancels this task, and its outputs are recorded all the same.
+        // The state stamp is taken before the walk: a state saved while the
+        // folder is walked may describe a newer folder than the walk.
+        let stateStamp = TaskContextStateManager.StateFileStamp(taskFolder: folder)
         let folderWalk = await Task.detached(priority: .utility) { await TaskFolderInventory.shared.freshWalk(of: folder) }.value
+        #if DEBUG
+        afterFolderWalkForTesting?(folder)
+        #endif
         // The task (and its runs with it) may have been deleted while its folder was walked: read
         // nothing more from it, and hand back no files to record.
         guard !task.isDeleted, task.modelContext != nil, !run.isDeleted, run.modelContext != nil else { return .empty() }
-        let stateStamp = TaskContextStateManager.StateFileStamp(taskFolder: folder)
         let candidatePaths = TaskOutputObservation.candidatePaths(for: task)
         var prepared = await TaskFolderInventory.whileReadingAsync(folderWalk) {
             await TaskOutputDiscovery.prepareAsync(
@@ -83,19 +88,17 @@ enum AgentRuntimeRunPersistence {
         #if DEBUG
         afterOutputScanForTesting?(folder)
         #endif
-        // A state file saved while the scan was away may come from a newer
-        // view of the folder than this one. Deriving from the older view would
-        // put it back, so the context is derived live instead, as it was
-        // before there was an observation.
-        // The fallback derive then reads a new real walk: the scan's is older
-        // than that state too.
+        // A state file saved while the folder was walked or scanned may come
+        // from a newer view of the folder than this one. Deriving from the
+        // older view would put it back, so the context is derived live
+        // instead, as it was before there was an observation: an empty walk
+        // walks the folder when it is read, so it is never older than the
+        // state it records over, and never the list kept from file events.
         if stateStamp.isCurrent {
             prepared.freshWalk = folderWalk
         } else {
             prepared.observation = nil
-            prepared.freshWalk = await Task.detached(priority: .utility) {
-                await TaskFolderInventory.shared.freshWalk(of: folder)
-            }.value
+            prepared.freshWalk = TaskFolderInventory.FreshWalk()
         }
         let resumedAt = DispatchTime.now().uptimeNanoseconds
         for (phase, milliseconds) in prepared.phaseMilliseconds(resumedAt: resumedAt) {
@@ -110,6 +113,8 @@ enum AgentRuntimeRunPersistence {
     /// returns and before its state stamp is checked. Handed the scanned
     /// folder, so a test can ignore other tests' settlements.
     static var afterOutputScanForTesting: ((String) -> Void)?
+    /// The same, right after the folder walk the scan reads.
+    static var afterFolderWalkForTesting: ((String) -> Void)?
     #endif
 
     @discardableResult
