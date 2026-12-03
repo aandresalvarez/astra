@@ -77,6 +77,12 @@ extension WorkspaceConfigManager {
             return nil
         }
         let ticket = WorkspaceAutoExportGate.shared.reserveExport(for: workspaceID)
+        // Pending saved requests live on the main actor, as do their contexts.
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                WorkspacePersistenceCoordinator.explicitExportReserved(workspace: workspace, modelContext: modelContext)
+            }
+        }
         return Task.detached(priority: .utility) {
             await writer.write(config, to: url, workspaceID: workspaceID, ticket: ticket)
         }

@@ -31,8 +31,12 @@ enum WorkspaceSavedExportSnapshot {
         }
     }
 
+    /// Test seam: observes, or fails, each whole-store copy.
+    @TaskLocal static var captureHook: (@Sendable () throws -> Void)?
+
     static func capture(container: ModelContainer, workspaceID: String) throws -> CapturedStore {
-        try WorkspacePersistenceWork.snapshotCopy(workspaceID: workspaceID) {
+        try captureHook?()
+        return try WorkspacePersistenceWork.snapshotCopy(workspaceID: workspaceID) {
             guard container.configurations.count == 1,
                   let source = container.configurations.first, !source.isStoredInMemoryOnly else {
                 throw SnapshotError.unsupportedStoreConfiguration
