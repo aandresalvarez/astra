@@ -814,6 +814,33 @@ struct TaskFolderInventoryTests {
         #expect(read() == Self.liveWalk(folder))
     }
 
+    @Test("Too many changes with no list kept retire the stream instead of forgetting changes", arguments: [false, true])
+    func overflowRetiresTheStream(withList: Bool) throws {
+        let folder = try Self.makeFolder()
+        let barrier = try Self.makeFolder()
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: barrier)
+        }
+        try Self.seed(folder)
+        let inventory = Self.inventory(barrier)
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = read()
+        #expect(read() == Self.liveWalk(folder))
+        if !withList {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent("fresh"), withIntermediateDirectories: true)
+        }
+        let churn = folder.appendingPathComponent("data")
+        for index in 0..<(TaskFolderInventory.maximumUnsettledForTesting + 500) {
+            try Data("x".utf8).write(to: churn.appendingPathComponent("tmp\(index).md"))
+        }
+        _ = inventory.unsettledCountForTesting(folder.path)
+        #expect(inventory.isRetiredForTesting(folder.path) == true)
+        #expect(read() == Self.liveWalk(folder))
+    }
+
     @Test("A folder with more links than can be tracked stops being watched")
     func tooManyLinksStopsWatching() throws {
         let folder = try Self.makeFolder()

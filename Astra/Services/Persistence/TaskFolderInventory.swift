@@ -362,6 +362,9 @@ public final class TaskFolderInventory: @unchecked Sendable {
         state.withLock { $0.folders[Self.walkRoot(folder)] }?.overwriteListingForTesting(entries)
     }
     static var maximumUnsettledForTesting: Int { WatchedFolder.maximumUnsettled }
+    func isRetiredForTesting(_ folder: String) -> Bool? {
+        state.withLock { $0.folders[Self.walkRoot(folder)] }?.isRetired
+    }
     func unsettledCountForTesting(_ folder: String) -> Int? {
         state.withLock { $0.folders[Self.walkRoot(folder)] }?.unsettledCountForTesting
     }
@@ -733,8 +736,11 @@ private final class WatchedFolder: @unchecked Sendable {
         // A folder nobody reads never settles; bound what it remembers.
         if unsettled.count >= Self.maximumUnsettled {
             settle()
-            if listing == nil { return }
             if unsettled.count >= Self.maximumUnsettled {
+                // Too many to remember, so a later build could not re-read
+                // them all. Retire this stream: the next read forgets it and
+                // starts over with a new one, as for a folder seen first.
+                retired = true
                 dropListing()
                 unsettled = [:]
                 return
