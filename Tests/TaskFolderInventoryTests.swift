@@ -856,7 +856,7 @@ struct TaskFolderInventoryTests {
         #expect(read() == Self.liveWalk(folder))
     }
 
-    @Test("A folder with more links than can be tracked stops being watched")
+    @Test("A folder with more links than can be tracked is never watched")
     func tooManyLinksStopsWatching() throws {
         let folder = try Self.makeFolder()
         let barrier = try Self.makeFolder()
@@ -873,14 +873,13 @@ struct TaskFolderInventoryTests {
         func read() -> [TaskGeneratedFileEntry] {
             inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
         }
-        _ = read()
-        #expect(inventory.isWatchingForTesting(folder.path))
         #expect(read() == Self.liveWalk(folder))
-        #expect(!inventory.isWatchingForTesting(folder.path), "its stream slot is freed")
+        #expect(!inventory.isWatchingForTesting(folder.path), "a walk that cannot be kept starts no stream")
         #expect(read() == Self.liveWalk(folder))
+        #expect(!inventory.isWatchingForTesting(folder.path))
     }
 
-    @Test("A walk with an entry it could not verify is walked once per read and stops being watched")
+    @Test("A walk with an entry it could not verify is walked once per read and never watched")
     func unverifiedWalkIsWalkedOncePerRead() throws {
         let folder = try Self.makeFolder()
         let barrier = try Self.makeFolder()
@@ -900,10 +899,11 @@ struct TaskFolderInventoryTests {
             inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
         }
         _ = read()
+        #expect(!inventory.isWatchingForTesting(folder.path), "a walk that cannot be kept starts no stream")
         let before = walks.withLock { $0 }
         _ = read()
-        #expect(walks.withLock { $0 } == before + 1, "one walk, not a build walk and then a live one")
-        #expect(!inventory.isWatchingForTesting(folder.path), "its stream slot is freed")
+        #expect(walks.withLock { $0 } == before + 1, "one walk per read")
+        #expect(!inventory.isWatchingForTesting(folder.path))
     }
 
     @Test("Discovery and the files card read the shared inventory and list what they listed before")

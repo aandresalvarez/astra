@@ -243,7 +243,11 @@ public final class TaskFolderInventory: @unchecked Sendable {
         // A barrier on another volume is not ordered against the folder's
         // events (each volume keeps its own event journal), so such a folder
         // is walked every time instead.
-        if walked.count >= minimumWatchedFileCount, Self.sameVolume(root, barrier.path) {
+        // A walk that could never be kept (links it cannot name, too many
+        // links, or an entry it could not verify) starts no stream: one
+        // would only take a slot from a folder that can be kept.
+        let keepable = walk.links.map { $0.count <= Self.maximumKeptLinks } == true && walked.allSatisfy(\.isVerified)
+        if keepable, walked.count >= minimumWatchedFileCount, Self.sameVolume(root, barrier.path) {
             // The stream starts after this walk, so this walk is not kept;
             // the next read walks once with the stream running.
             state.withLock { _ = $0.knownSmall.removeValue(forKey: root) }
