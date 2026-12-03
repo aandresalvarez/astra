@@ -160,6 +160,22 @@ struct RuntimeCancellationReviewTests {
         #expect(InFlightPermissionCenter.shared.pendingAsks(taskID: task.id).isEmpty)
     }
 
+    @Test("Settlement stops at a deleted task without writing to it or its run")
+    func settlementStopsAtADeletedTask() throws {
+        let h = try HeadlessChatHarness()
+        defer { h.cleanup() }
+        let task = h.makeTask(runtime: .claudeCode, goal: "Deleted while validated", model: "test")
+        let run = TaskRun(task: task)
+        h.context.insert(run)
+        run.status = .running
+        h.context.delete(task)
+        h.context.delete(run)
+
+        #expect(RuntimeSettlementCancellation.isGone(task: task, run: run))
+        #expect(RuntimeSettlementCancellation.applyIfNeeded(task: task, run: run, context: h.context))
+        #expect(run.status == .running, "a deleted run is not written to")
+    }
+
     @Test("A Stop during an approved plan's folder walk leaves the task cancelled, not Running")
     func approvedPlanStoppedBeforeLaunchIsCancelled() throws {
         let h = try HeadlessChatHarness()

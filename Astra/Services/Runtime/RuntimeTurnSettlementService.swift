@@ -178,8 +178,11 @@ enum RuntimeTurnSettlementService {
                     autoExport: autoExport)
                 try await RuntimeTurnOutcomeService.apply(checkpoint: checkpoint, task: task, run: run,
                     modelContext: modelContext, permissionPromotionPersistence: permissionPromotionPersistence)
+                // Deleted while validation ran: nothing is left to settle.
+                guard !RuntimeSettlementCancellation.isGone(task: task, run: run) else { return false }
                 RuntimeSettlementCancellation.applyIfNeeded(task: task, run: run, context: modelContext)
                 await validatePlan(checkpoint: checkpoint, task: task, run: run, modelContext: modelContext)
+                guard !RuntimeSettlementCancellation.isGone(task: task, run: run) else { return false }
                 // Validation effects are durable before writing derived files.
                 // Projection I/O failures can retry without re-executing work.
                 RuntimeSettlementProgress.stagePrepared(task: task, run: run, modelContext: modelContext,
@@ -194,7 +197,7 @@ enum RuntimeTurnSettlementService {
             // is the hop finalization made anyway, taken one step earlier.
             let outputs = await AgentRuntimeRunPersistence.prepareOutputs(for: task, run: run)
             // Deleted while its folder was walked: nothing is left to settle.
-            guard !task.isDeleted, task.modelContext != nil, !run.isDeleted, run.modelContext != nil else { return false }
+            guard !RuntimeSettlementCancellation.isGone(task: task, run: run) else { return false }
             guard sessionProjection?() ?? AgentRuntimeRunPersistence.recordSessionTurn(task: task, run: run,
                 message: message, outputObservation: outputs.observation) else {
                 throw Failure.recoverySubmissionFailed
