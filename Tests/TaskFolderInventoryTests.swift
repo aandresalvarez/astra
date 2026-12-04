@@ -1173,4 +1173,43 @@ struct TaskFolderInventoryTests {
         #expect(withLate.map(\.relativePath).contains("late.md"))
         #expect(TaskGeneratedFiles.files(in: folder.path) == Self.liveWalk(folder).map(\.path))
     }
+
+    @Test("A cancelled reader inside a fresh walk gets nil, not the walk")
+    func cancelledReaderGetsNoFreshWalk() async throws {
+        let folder = try Self.makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Self.seed(folder)
+        let fresh = await TaskOutputDiscovery.freshWalk(of: folder.path)
+        let inventory = TaskFolderInventory.shared
+        TaskFolderInventory.whileReading(fresh) {
+            #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { true }) == nil)
+            #expect(inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) == Self.liveWalk(folder))
+        }
+    }
+
+    @Test("A fresh walk a state save overtook is walked again before it is read")
+    func overtakenFreshWalkIsWalkedAgain() async throws {
+        let folder = try Self.makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Self.seed(folder)
+        let state = folder.appendingPathComponent("current_state.json")
+        try Self.write("{}", to: state, atomically: true)
+        let fresh = await TaskOutputDiscovery.freshWalk(of: folder.path)
+        let inventory = TaskFolderInventory.shared
+        func read() -> [TaskGeneratedFileEntry] {
+            inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        // A file the walk never saw, then a save from a view that did.
+        try Self.write("late", to: folder.appendingPathComponent("late.md"))
+        let beforeSave = TaskFolderInventory.whileReading(fresh) { read() }
+        #expect(!beforeSave.contains { $0.path.hasSuffix("late.md") }, "unsaved: the walk is read as it was taken")
+        try Self.write("{\"saved\":1}", to: state, atomically: true)
+        #expect(!fresh.isCurrent)
+        #expect(TaskFolderInventory.whileReading(fresh) { read() } == Self.liveWalk(folder))
+        #expect(fresh.isCurrent, "the reader's own read re-stamps the walk")
+        let current = await TaskOutputDiscovery.current(fresh, of: folder.path)
+        #expect(current === fresh, "a current walk is kept")
+        try Self.write("{\"saved\":2}", to: state, atomically: true)
+        #expect(await TaskOutputDiscovery.current(fresh, of: folder.path) !== fresh)
+    }
 }

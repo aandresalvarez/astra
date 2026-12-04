@@ -223,9 +223,27 @@ public enum TaskOutputDiscovery {
     public static func freshWalk(
         of taskFolder: String, isCancelled: @escaping @Sendable () -> Bool = { false }
     ) async -> TaskFolderInventory.FreshWalk {
-        await TaskFolderInventory.shared.freshWalk(of: taskFolder, isCancelled: isCancelled) {
-            _ = walk(in: taskFolder, isCancelled: isCancelled)
+        // The state is stamped before the walk: a save during it means the
+        // walk may be older than what was saved, so walk again. Three times
+        // overtaken, the reader gets an empty walk and walks for itself.
+        for _ in 0..<3 {
+            let stamp = TaskContextStateManager.StateFileStamp(taskFolder: taskFolder)
+            let fresh = await TaskFolderInventory.shared.freshWalk(of: taskFolder, isCancelled: isCancelled) {
+                _ = walk(in: taskFolder, isCancelled: isCancelled)
+            }
+            fresh.stamp(stamp, taskFolder: taskFolder)
+            if fresh.isCurrent || Task.isCancelled || isCancelled() { return fresh }
         }
+        return TaskFolderInventory.FreshWalk()
+    }
+
+    /// `walk` itself while no save of the task's state has overtaken it,
+    /// else a new `freshWalk`; for a reader that suspended since the walk.
+    public static func current(
+        _ walk: TaskFolderInventory.FreshWalk, of taskFolder: String,
+        isCancelled: @escaping @Sendable () -> Bool = { false }
+    ) async -> TaskFolderInventory.FreshWalk {
+        walk.isCurrent ? walk : await freshWalk(of: taskFolder, isCancelled: isCancelled)
     }
 
     public static func walk(

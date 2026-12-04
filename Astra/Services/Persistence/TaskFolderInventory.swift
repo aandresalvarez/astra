@@ -172,7 +172,8 @@ public final class TaskFolderInventory: @unchecked Sendable {
         // recorded: never the kept list, only real walks.
         if fileManager === FileManager.default, !folder.isEmpty, let fresh = Self.currentFreshWalk {
             let root = Self.walkRoot(folder)
-            if let walked = fresh.entries(root) { return Read(entries: walked, fresh: fresh) }
+            // A cancelled reader gets nil here too, as it would from a walk.
+            if let walked = fresh.entries(root) { return isCancelled() ? nil : Read(entries: walked, fresh: fresh) }
             guard let walked = liveWalk(folder, fileManager, isCancelled)?.entries else { return nil }
             fresh.store(walked, root: root)
             return Read(entries: walked, fresh: fresh)
@@ -319,8 +320,40 @@ public final class TaskFolderInventory: @unchecked Sendable {
         private let lock = NSLock()
         private var walks: [String: [TaskGeneratedFileEntry]] = [:]
         private var derivedValues: [String: Any] = [:]
+        /// The task folder whose `current_state.json` was stamped before the
+        /// walk, and that stamp. A prompt build saves that state from what it
+        /// reads, so a walk some save has overtaken must not be read.
+        private var stateStamp: (folder: String, stamp: TaskContextStateManager.StateFileStamp)?
 
         public init() {}
+
+        /// Ties this walk to `taskFolder`'s state as `stamp` saw it, taken
+        /// before the walk started.
+        func stamp(_ stamp: TaskContextStateManager.StateFileStamp, taskFolder: String) {
+            lock.lock(); defer { lock.unlock() }
+            stateStamp = (taskFolder, stamp)
+        }
+
+        /// False once the task's state was saved by anyone after the stamp.
+        public var isCurrent: Bool {
+            lock.lock(); let stamped = stateStamp; lock.unlock()
+            return stamped?.stamp.isCurrent ?? true
+        }
+
+        /// Before a read: drops walks a save has overtaken, so the reader walks
+        /// for real. After it: the reader's own saves came from this walk, so
+        /// they re-stamp it.
+        func dropIfOvertaken() {
+            lock.lock(); defer { lock.unlock() }
+            guard let stamped = stateStamp, !stamped.stamp.isCurrent else { return }
+            walks = [:]; derivedValues = [:]
+        }
+
+        func restamp() {
+            lock.lock(); defer { lock.unlock() }
+            guard let folder = stateStamp?.folder else { return }
+            stateStamp = (folder, TaskContextStateManager.StateFileStamp(taskFolder: folder))
+        }
 
         func entries(_ root: String) -> [TaskGeneratedFileEntry]? {
             lock.lock(); defer { lock.unlock() }
@@ -376,8 +409,12 @@ public final class TaskFolderInventory: @unchecked Sendable {
 
     /// Runs `body` with every task-folder read in it answered by `fresh`, or
     /// by a real walk of a folder `fresh` has none of; never by a kept list.
+    /// A walk the task's state was saved past since is dropped first, so
+    /// `body` never derives that state from an older view than the save's.
     public static func whileReading<T>(_ fresh: FreshWalk, _ body: () throws -> T) rethrows -> T {
-        try $currentFreshWalk.withValue(fresh, operation: body)
+        fresh.dropIfOvertaken()
+        defer { fresh.restamp() }
+        return try $currentFreshWalk.withValue(fresh, operation: body)
     }
 
     /// `whileReading` for an async `body`. A detached task started in `body`
@@ -385,7 +422,9 @@ public final class TaskFolderInventory: @unchecked Sendable {
     public static func whileReadingAsync<T>(
         _ fresh: FreshWalk, _ body: () async throws -> T
     ) async rethrows -> T {
-        try await $currentFreshWalk.withValue(fresh, operation: body)
+        fresh.dropIfOvertaken()
+        defer { fresh.restamp() }
+        return try await $currentFreshWalk.withValue(fresh, operation: body)
     }
 
     /// Stops watching `folder` and forgets its list.

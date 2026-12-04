@@ -769,7 +769,7 @@ final class AgentRuntimeWorker {
         run.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(runEnvironment.runSnapshot)
         let workspaceOrientation = await WorkspaceOrientationPromptGuidance.load(directory: executionPath)
         let inputFolder = TaskWorkspaceAccess(task: executionTask).taskFolder
-        let folderWalk: TaskFolderInventory.FreshWalk // the prompt below reads this real walk, never the kept list
+        var folderWalk: TaskFolderInventory.FreshWalk // the prompt below reads this real walk, never the kept list
         do {
             folderWalk = try await TaskInputManifest(inputs: executionTask.inputs).persistOffMainActor(taskFolder: inputFolder) { [stopRequested] in stopRequested.withLock { $0 } }
         } catch {
@@ -961,9 +961,9 @@ final class AgentRuntimeWorker {
         // session may predate the orientation and whose folder may have changed.
         let orientedPrompt = workspaceOrientation.appending(to: prompt) + historyGuidance + reviewThreadGuidance
         let promptWithoutResume = repositoryInstructions?.appending(to: orientedPrompt) ?? orientedPrompt
-        // Compact only after this launch has proved native continuation safe.
-        // Fresh handoffs (including changed signatures) keep the wider context.
+        // Compact only after this launch has proved native continuation safe; fresh handoffs (including changed signatures) keep the wider context.
         if auditPhase == .resume, approvedPlan == nil, nativeContinuationSessionID != nil {
+            folderWalk = await TaskOutputDiscovery.current(folderWalk, of: inputFolder) { [stopRequested] in stopRequested.withLock { $0 } } // walked again if a save overtook it
             TaskFolderInventory.whileReading(folderWalk) { prompt = autoSendGuidance(AgentContinuationPrompt.build(message: sessionMessage ?? startPayload,
                 task: executionTask, executionPolicy: executionPolicy,
                 permissionPolicy: launchPermissionPolicy, contextText: providerLaunchContextText,
