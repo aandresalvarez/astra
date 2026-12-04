@@ -590,10 +590,11 @@ final class GitHubChangeService {
     }
 
     /// Whether the change is known not to have been made. `gh api` reports a
-    /// refusal as `gh: <message> (HTTP 4xx)`, and a GraphQL error as
-    /// `gh: <message>`; `error connecting to <host>` is `gh`'s report of a
-    /// name that did not resolve, so nothing was sent. Anything else — a
-    /// timeout, a dropped connection, a 5xx — is not an answer, and the change
+    /// refusal as `gh: <message> (HTTP 4xx)`, or as a bare `gh: HTTP 4xx` when
+    /// the answer carried no message, and a GraphQL error as `gh: <message>`;
+    /// `error connecting to <host>` is `gh`'s report of a name that did not
+    /// resolve, so nothing was sent. Anything else — a timeout, a dropped
+    /// connection, a 5xx in either spelling — is not an answer, and the change
     /// may have been made.
     static func isDefiniteRefusal(_ message: String, graphQL: Bool) -> Bool {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -604,9 +605,20 @@ final class GitHubChangeService {
             return true
         }
         guard lower.hasPrefix("gh: ") else { return false }
-        if lower.range(of: #"\(http 4[0-9]{2}\)"#, options: .regularExpression) != nil { return true }
-        guard graphQL, !lower.contains("(http ") else { return false }
+        // A status decides before anything else: a gateway's `HTTP 502` on a
+        // GraphQL call is not a GraphQL error, and the reply may be posted.
+        if let status = httpStatus(in: lower) { return (400..<500).contains(status) }
+        guard graphQL else { return false }
         return !lower.contains("something went wrong") && !lower.contains("timed out") && !lower.contains("timeout")
+    }
+
+    /// The status in `gh api`'s report, lowercased: `gh: <message> (http 422)`,
+    /// or `gh: http 502` when the answer carried no message of its own.
+    private static func httpStatus(in lower: String) -> Int? {
+        guard let match = lower.range(of: #"\(http [0-9]{3}\)|^gh: http [0-9]{3}\b"#, options: .regularExpression) else {
+            return nil
+        }
+        return Int(lower[match].filter(\.isNumber))
     }
 
     /// `gh`'s words, bounded: they go to the agent and into the log.

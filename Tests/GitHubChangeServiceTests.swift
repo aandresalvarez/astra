@@ -176,6 +176,14 @@ struct GitHubChangeServiceTests {
         #expect(GitHubChangeService.isDefiniteRefusal("gh: Could not resolve to a node with the global id of 'x'", graphQL: true))
         #expect(GitHubChangeService.isDefiniteRefusal("GitHub CLI (gh) is not installed.", graphQL: false))
         #expect(!GitHubChangeService.isDefiniteRefusal("gh: Bad Gateway (HTTP 502)", graphQL: false))
+        // Without a message of its own, gh prints the bare status. A gateway's
+        // 5xx on a GraphQL call is not a GraphQL error: the reply may be posted.
+        #expect(GitHubChangeService.isDefiniteRefusal("gh: HTTP 404", graphQL: false))
+        #expect(GitHubChangeService.isDefiniteRefusal("gh: HTTP 403\ngh: This API operation needs the \"repo\" scope.", graphQL: true))
+        #expect(!GitHubChangeService.isDefiniteRefusal("gh: HTTP 502", graphQL: true))
+        #expect(!GitHubChangeService.isDefiniteRefusal("gh: HTTP 504\n", graphQL: true))
+        #expect(!GitHubChangeService.isDefiniteRefusal("gh: HTTP 502", graphQL: false))
+        #expect(!GitHubChangeService.isDefiniteRefusal("gh: Server Error (HTTP 500)", graphQL: true))
         #expect(!GitHubChangeService.isDefiniteRefusal("gh: Something went wrong while executing your query", graphQL: true))
         #expect(!GitHubChangeService.isDefiniteRefusal("gh: unexpected answer", graphQL: false))
         #expect(!GitHubChangeService.isDefiniteRefusal("git timed out after 300s", graphQL: true))
