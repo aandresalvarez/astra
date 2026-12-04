@@ -35,9 +35,17 @@ struct PluginMigrationUnreadableCredentialTests {
             #expect(legacy.unreadable.originPackageID == legacy.package.id)
             legacy.expectLegacyValuesIntact()
 
-            // Later launches retry it; nothing about it changes until its
-            // values are re-entered.
-            #expect(PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package]))
+            // A later launch can't read it either: bound, it leaves a pass
+            // nothing to do, so none runs (three such accounts ran this one
+            // twice at every launch). A launch that can read it still moves it.
+            let pending = PluginActivationMigration.pendingWork(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault)
+            #expect(!pending.needsPass)
+            #expect(pending.accountsAwaitingReentry == [legacy.unreadable.id])
+            #expect(PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
+                vault: KeychainSecretStore()))
+            // Run anyway, the pass changes nothing about it until its values
+            // are re-entered.
             let again = try PluginActivationMigration.migrate(modelContext: env.context, packages: [legacy.package],
                 vault: legacy.vault)
             #expect(again.accountsAwaitingReentry == report.accountsAwaitingReentry)
@@ -89,6 +97,9 @@ struct PluginMigrationUnreadableCredentialTests {
             #expect(legacy.unreadable.originComponentID == legacy.component)
             #expect(legacy.unreadable.credentialNamespaceID == nil)
             legacy.expectLegacyValuesIntact()
+            // Releasing that provenance needs the values read first: a launch
+            // that can't read them has nothing to do; one that can does.
+            #expect(!PluginActivationMigration.needsMigration(modelContext: env.context, packages: [], vault: legacy.vault))
             #expect(PluginActivationMigration.needsMigration(modelContext: env.context, packages: []))
 
             let failure = try ConnectorCredentialEditor.save(
@@ -100,6 +111,107 @@ struct PluginMigrationUnreadableCredentialTests {
             #expect(legacy.unreadable.originPackageID == nil)
             #expect(legacy.unreadable.currentCredentialValue(forKey: "TRACKER_TOKEN") == "reentered-token")
             #expect(!PluginActivationMigration.needsMigration(modelContext: env.context, packages: []))
+        }
+    }
+
+    @Test("An unreadable shared account no activation would take calls for no pass until one would")
+    func unreadableUnboundAccountWaitsForAnActivation() throws {
+        try withLegacyAccounts { legacy in
+            let env = legacy.env
+            // A shared account of a plugin that is here but on nowhere.
+            legacy.unreadable.workspace = nil
+            legacy.unreadable.isGlobal = true
+            env.workspace.legacyEnabledCapabilityIDs = []
+            env.workspace.legacyInstalledPluginIDs = []
+            env.workspace.legacyInstalledPluginVersions = []
+            try env.context.save()
+            let report = try PluginActivationMigration.migrate(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault)
+            #expect(report.accountsBound == 0)
+            #expect(report.accountsAwaitingReentry.keys.sorted() == [legacy.unreadable.id])
+            #expect(legacy.readable.originPackageID == nil)
+            #expect(legacy.unreadable.accountBindings.isEmpty)
+            #expect(legacy.unreadable.originPackageID == legacy.package.id)
+            let unbound = PluginActivationMigration.pendingWork(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault)
+            #expect(!unbound.needsPass)
+            #expect(unbound.accountsAwaitingReentry == [legacy.unreadable.id])
+
+            // The workspace lists the account by itself beside its plugin's
+            // activation, off: the pass leaves it there, its own, unbound.
+            WorkspaceCapabilityActivation.mutate(env.workspace) { state in
+                state.recordInstalledPlugin(id: legacy.package.id, version: legacy.package.version)
+                state.enableGlobalConnector(legacy.unreadable.id.uuidString)
+            }
+            let activation = try #require(WorkspaceCapabilityActivation.activation(for: legacy.package.id, in: env.workspace))
+            WorkspaceCapabilityActivation.setKnownComponents(PluginRuntimeProjection.componentIDs(of: legacy.package),
+                on: activation)
+            try env.context.save()
+            #expect(!activation.isEnabled)
+            #expect(!PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault))
+
+            // Turned on, the activation takes it: binding reads no value.
+            WorkspaceCapabilityActivation.mutate(env.workspace) { $0.enableCapability(legacy.package.id) }
+            try env.context.save()
+            #expect(activation.isEnabled)
+            #expect(PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault))
+            let bound = try PluginActivationMigration.migrate(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault)
+            #expect(bound.accountsBound == 1)
+            #expect(bound.accountsAwaitingReentry.keys.sorted() == [legacy.unreadable.id])
+            #expect(legacy.unreadable.accountBindings.contains { !$0.isDeleted && $0.componentID == legacy.component })
+            #expect(legacy.unreadable.credentialNamespaceID == nil)
+            legacy.expectLegacyValuesIntact()
+            #expect(!PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault))
+        }
+    }
+
+    @Test("An unreadable shared account bound in one workspace is bound where another turns its plugin on")
+    func unreadableSharedAccountBindsInAnotherWorkspace() throws {
+        try withLegacyAccounts { legacy in
+            let env = legacy.env
+            // Both accounts shared: neither is the first workspace's own.
+            for account in [legacy.readable, legacy.unreadable] {
+                account.workspace = nil
+                account.isGlobal = true
+            }
+            let path = env.disk.root.appendingPathComponent("second")
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+            let second = Workspace(name: "Second", primaryPath: path.path)
+            env.context.insert(second)
+            try env.context.save()
+            let report = try PluginActivationMigration.migrate(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault)
+            #expect(report.accountsBound == 2)
+            #expect(report.accountsAwaitingReentry.keys.sorted() == [legacy.unreadable.id])
+            #expect(legacy.unreadable.accountBindings.filter { !$0.isDeleted }.count == 1)
+            #expect(!PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault))
+
+            // The second workspace turns the plugin on: the pass would bind
+            // the account there too, and binding reads no value.
+            WorkspaceCapabilityActivation.mutate(second) { state in
+                state.recordInstalledPlugin(id: legacy.package.id, version: legacy.package.version)
+                state.enableCapability(legacy.package.id)
+            }
+            let activation = try #require(WorkspaceCapabilityActivation.activation(for: legacy.package.id, in: second))
+            WorkspaceCapabilityActivation.setKnownComponents(PluginRuntimeProjection.componentIDs(of: legacy.package),
+                on: activation)
+            try env.context.save()
+            #expect(PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault))
+            let bound = try PluginActivationMigration.migrate(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault)
+            // Each shared account: a pass binds every one it would.
+            #expect(bound.accountsBound == 2)
+            #expect(activation.accounts(forComponent: legacy.component).map(\.id).contains(legacy.unreadable.id))
+            #expect(legacy.unreadable.credentialNamespaceID == nil)
+            legacy.expectLegacyValuesIntact()
+            #expect(!PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault))
         }
     }
 
