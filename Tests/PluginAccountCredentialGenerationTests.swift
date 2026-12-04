@@ -351,6 +351,35 @@ struct PluginAccountCredentialGenerationTests {
         }
     }
 
+    /// Re-entering a key moves the account to a new namespace and journals
+    /// the one it left, which the next pass removes. Its log line names the
+    /// account, so it must say it retired that namespace, and that it worked:
+    /// read as `connector.deleted` alone it looked like deleting the account.
+    @Test("Collecting a replaced credential's namespace logs a retired generation, not a deleted connector")
+    func collectionLogsARetiredGeneration() throws {
+        try AstraSecureKeychainTestSupport.withPrivateVault {
+            let env = try Fixture()
+            defer { env.disk.disk.removeFiles() }
+            _ = try env.enable("first-token")
+            let current = try env.enable("replacement-token")
+            let journal = try #require(try ConnectorCredentialGenerationJournal(modelContext: env.disk.context))
+            #expect(try !journal.pending().isEmpty)
+            let capture = CredentialCleanupLogCapture()
+
+            #expect(journal.resumePending(modelContext: env.disk.context) > 0)
+
+            #expect(try journal.pending().isEmpty)
+            let lines = capture.lines(naming: current.id)
+            #expect(!lines.isEmpty)
+            for line in lines {
+                #expect(line.message.contains("cleanup=retired_generation"), "\(line.message)")
+                #expect(line.message.contains("result=removed"), "\(line.message)")
+                #expect(line.logLevel == .info)
+            }
+            #expect(current.currentCredentialValue(forKey: "API_TOKEN") == "replacement-token")
+        }
+    }
+
     @Test("Collection waits for a complete recovery scan", arguments: [
         WorkspaceRecoveryTrust.State.pending, .vouchedWithoutScan, .untrusted
     ])

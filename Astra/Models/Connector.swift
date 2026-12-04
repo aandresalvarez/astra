@@ -874,12 +874,23 @@ public struct ConnectorKeychainCleanup: Codable, Equatable, Sendable {
             includesOutlookCredentials: includesOutlookCredentials != false)
     }
 
+    /// Why a cleanup runs: its connector was deleted, or a live connector's
+    /// credentials moved to a new namespace and this is the one it left
+    /// (`ConnectorCredentialGenerationJournal`). The log line names it, so
+    /// retiring a live connector's old namespace isn't read as a deletion.
+    public enum Cause: String, Sendable {
+        case deletedConnector = "deleted_connector"
+        case retiredGeneration = "retired_generation"
+    }
+
     /// True when every credential namespace was cleared, so a caller with a
     /// durable record can keep it for a retry otherwise. Namespaces in
     /// `sparing` are still used by a live connector and are left alone, as
-    /// is the Outlook registry entry when `keepRegistryEntry` is set.
+    /// is the Outlook registry entry when `keepRegistryEntry` is set. The
+    /// log line says which it was: a cleanup that failed, as when the
+    /// Keychain can't be opened, reports `result=failed`, not a deletion.
     @discardableResult
-    public func run(sparing: Set<String> = [], keepRegistryEntry: Bool = false) -> Bool {
+    public func run(sparing: Set<String> = [], keepRegistryEntry: Bool = false, cause: Cause = .deletedConnector) -> Bool {
         // The registry entry is cleanup too: a stale one is still handed to
         // approved runs, so a failure to remove it keeps the cleanup owed.
         var registryCleared = true
@@ -887,11 +898,14 @@ public struct ConnectorKeychainCleanup: Codable, Equatable, Sendable {
             registryCleared = OutlookMailConnectionSeam.required.removeFromRegistry(connectorID: connectorID)
         }
         let cleared = ConnectorSecretSeam.required.deleteAllCredentialsReportingResult(facts: secretFacts, sparing: sparing)
+            && registryCleared
         AuditLoggingSeam.required.audit(.connectorDeleted, category: "Keychain", fields: [
             "connector_id": connectorID.uuidString,
-            "service_type": serviceType
-        ])
-        return cleared && registryCleared
+            "service_type": serviceType,
+            "cleanup": cause.rawValue,
+            "result": cleared ? "removed" : "failed"
+        ], level: cleared ? .info : .warning)
+        return cleared
     }
 }
 
