@@ -153,6 +153,72 @@ struct GitHubHostControlPolicyTests {
         #expect(GitHubHostControlPolicy.denialReason(for: ["pr", "create", "--title", "x"]) != nil)
         #expect(GitHubHostControlPolicy.denialReason(for: ["run", "watch", "1"]) != nil)
     }
+
+    /// "Not read-only" alone read as "ASTRA forbids the change", and the agent
+    /// handed the user a draft to paste.
+    @Test("A refused write this tool has no operation for names the run's shell", arguments: [
+        ["pr", "create", "--title", "x"],
+        ["pr", "ready", "1"],
+        ["issue", "create", "--title", "x"]
+    ])
+    func refusedWriteNamesTheShell(_ arguments: [String]) throws {
+        let reason = try #require(GitHubHostControlPolicy.denialReason(for: arguments))
+        #expect(reason.contains("does not allow GitHub operation"))
+        #expect(reason.hasSuffix(GitHubHostControlPolicy.changeRouteHint))
+    }
+
+    /// A comment or an edit is a change this tool makes itself, by operation.
+    /// Sending the agent to its shell for one would bypass that, and would
+    /// strand a run that has no shell.
+    @Test("A refused comment or edit names the tool's own operations", arguments: [
+        ["pr", "comment", "1", "--body", "x"],
+        ["pr", "edit", "1", "--title", "x"],
+        ["issue", "comment", "1", "--body", "x"]
+    ])
+    func refusedCommentNamesTheOperations(_ arguments: [String]) throws {
+        let reason = try #require(GitHubHostControlPolicy.denialReason(for: arguments))
+        #expect(reason.contains("does not allow GitHub operation"))
+        #expect(reason.hasSuffix(GitHubHostControlPolicy.typedChangeHint))
+        #expect(!reason.contains("run's own shell"))
+        for operation in GitHubChangeHostControlOperations.operations {
+            #expect(reason.contains(operation), "\(operation)")
+        }
+    }
+
+    /// An API write can be any change, so it is told about both routes: the
+    /// operations first, the shell for what they do not cover.
+    @Test("A refused API write names the operations, then the shell", arguments: [
+        ["api", "graphql", "-f", "query=mutation{}"],
+        ["api", "repos/example/project/issues/1/comments", "-f", "body=x"],
+        ["api", "--method", "PATCH", "repos/example/project/pulls/1"]
+    ])
+    func refusedAPIWriteNamesBothRoutes(_ arguments: [String]) throws {
+        let reason = try #require(GitHubHostControlPolicy.denialReason(for: arguments))
+        #expect(reason.contains("does not allow GitHub operation"))
+        #expect(reason.contains(GitHubHostControlPolicy.typedChangeHint))
+        #expect(reason.hasSuffix("For any other change the user asked for, run the `gh` command in the run's own shell"))
+    }
+
+    /// The hint sends the agent to its own shell, so it stays off a merge or
+    /// a close, off a review (that goes through the review file), and off
+    /// everything that is not a pull request, issue or API request.
+    @Test("Other refusals point at neither route", arguments: [
+        ["pr", "merge", "1"],
+        ["pr", "close", "1"],
+        ["pr", "review", "1", "--approve"],
+        ["issue", "close", "1"],
+        ["auth", "token"],
+        ["run", "watch", "1"],
+        ["workflow", "run", "ci.yml"],
+        ["repo", "delete", "example/project"],
+        ["secret", "set", "TOKEN"],
+        ["pr", "view", "1", "--web"]
+    ])
+    func otherRefusalsDoNotPointAtTheShell(_ arguments: [String]) throws {
+        let reason = try #require(GitHubHostControlPolicy.denialReason(for: arguments))
+        #expect(!reason.contains("run's own shell"))
+        #expect(!reason.contains("post_comment"))
+    }
 }
 
 private final class PinRecordingRunner: HostControlProcessRunning {

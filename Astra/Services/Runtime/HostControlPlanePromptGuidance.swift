@@ -19,6 +19,13 @@ enum HostControlPlanePromptGuidance {
     /// never given, could not find another way, and reported the change
     /// impossible. Stating the wrong transport is the same failure as stating
     /// none, so each run is told about exactly one.
+    ///
+    /// The dead end is the connector's, and the text has to say so. A task with
+    /// Jira and GitHub both in scope carries this contract beside the GitHub
+    /// skill, where an unscoped "say the change cannot be made through ASTRA
+    /// and stop" also reads as the answer to a pull-request comment. GitHub
+    /// changes have their own routes (`PluginCatalog`'s GitHub skill): the
+    /// host-control change operations, or the run's own `git` and `gh`.
     static func mutationUnderReviewContract(usesHostControlCLIRelay: Bool) -> String {
         let transport = usesHostControlCLIRelay
             ? """
@@ -28,11 +35,13 @@ enum HostControlPlanePromptGuidance {
             On Jira the proposals are `propose_issue` (a new ticket), `propose_comment` (a comment on an existing ticket; say whether it is `public` or `internal`), `propose_update` (edit an existing ticket's fields), and `propose_transition` (move a ticket to another status; read `get_transitions` first for the ids). Call them on `mcp__astra_host__jira` and pass the fields as arguments.
             """
         return """
-        \(stagedWritesMarker) Where a typed operation exists to propose a change, call it, report that the proposal is staged for the user's review, and stop. When the user asks you to file, send, reply, comment, update, or move something, that is a request to propose it: stage it and say it is waiting for their review. \(transport) A reply saying nothing was sent is the operation succeeding. ASTRA performs the write itself, after the user reads the exact payload and decides to send it, using a credential you are never given. Do not retry a staged proposal, do not stage the same change twice hoping the second one sends, and never substitute a script, curl command, or written instructions that would have someone run the write with an API token — moving a credential out of ASTRA and into a shell is worse than the change not happening. If no propose operation exists for what you were asked to change, say the change cannot be made through ASTRA and stop.
+        \(stagedWritesMarker) Where a typed operation exists to propose a change, call it, report that the proposal is staged for the user's review, and stop. When the user asks you to file, send, reply, comment, update, or move something, that is a request to propose it: stage it and say it is waiting for their review. \(transport) A reply saying nothing was sent is the operation succeeding. ASTRA performs the write itself, after the user reads the exact payload and decides to send it, using a credential you are never given. Do not retry a staged proposal, do not stage the same change twice hoping the second one sends, and never substitute a script, curl command, or written instructions that would have someone run the write with an API token — moving a credential out of ASTRA and into a shell is worse than the change not happening. If the connector has no propose operation for what you were asked to change, say the change cannot be made through ASTRA and stop. \(connectorScopeMarker)
         """
     }
 
     static let stagedWritesMarker = "Writes through host control-plane connectors are staged, not sent."
+
+    static let connectorScopeMarker = "This contract covers connector services such as Jira. It does not cover a Git or GitHub change the user asked for; when the GitHub skill is in this prompt, its rules decide that."
 
     /// The contract above, and the GitHub capability's review rule
     /// (`PluginCatalog`), describe a level that asks first. In Auto ASTRA sends

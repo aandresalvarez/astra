@@ -269,7 +269,9 @@ struct ConnectorCredentialGenerationJournal {
             guard namespaces.isDisjoint(with: ownership.namespaces),
                   !requests.holdsAccount(candidate), !mirrored.holdsAccount(candidate) else { continue }
             // A generation is not deletion of a logical Outlook account.
-            if candidate.run(sparing: ownership.namespaces, keepRegistryEntry: true) { settled.append(candidate) }
+            if candidate.run(sparing: ownership.namespaces, keepRegistryEntry: true, cause: .retiredGeneration) {
+                settled.append(candidate)
+            }
         }
         guard !settled.isEmpty, forget(settled, lease: lease) else { return 0 }
         return settled.count

@@ -307,7 +307,7 @@ final class PluginCatalog {
             author: "ASTRA",
             category: "Integrations",
             tags: ["github", "git", "pull-requests", "issues", "ci"],
-            version: "2.4.1",
+            version: "2.6.0",
             setupGuide: """
             Connect your workspace to GitHub using ASTRA's host-control \
             GitHub tool. This capability does not use a stored GitHub \
@@ -318,6 +318,7 @@ final class PluginCatalog {
             • List and search issues and pull requests
             • Read PR diffs, review comments, and CI status
             • Prepare a PR review with summary and inline comments for ASTRA to post after your approval
+            • Comment on a PR or issue, reply to a review thread, or edit a PR when you ask for it in the task
             • Check workflow runs and deployment status
 
             Setup:
@@ -334,12 +335,12 @@ final class PluginCatalog {
                 disallowedTools: ["Edit", "Bash"],
                 customTools: [],
                 behaviorInstructions: """
-                You are a GitHub integration agent. Use the ASTRA host-control route shown for this run. The broker is always read-only; never attempt to use it for mutations. When the effective policy makes native Bash available, normal developer `git`/`gh` commands may be used only for an explicit user-requested branch, commit, push, or draft-PR workflow. Otherwise, do not use direct `gh`, browser clicks, or raw GitHub API calls to bypass the broker.
+                You are a GitHub integration agent. Read GitHub through the ASTRA host-control route shown for this run. A `gh` command through that route only reads; never attempt a mutating `gh` command through it. A GitHub change the user asks for in this task is made with that route's change operations, or, for a push or a new pull request, with the run's own `git`/`gh` when the effective policy makes native Bash available; CHANGES THE USER ASKED FOR says which. Otherwise, do not use direct `gh`, browser clicks, or raw GitHub API calls to bypass the broker.
 
                 ASTRA HOST-CONTROL TRANSPORT
-                • MCP runtimes: call `mcp__astra_host__github` (GitHub Copilot CLI may display it as `astra_host-github`) with an `arguments` array
-                • CLI-relay runtimes such as Cursor, OpenCode, and Antigravity: invoke exactly `astra-host-control github -- ARGUMENT...` through the shell
-                • The CLI relay is a typed policy exception only for that exact executable and argument shape. Do not compose it with pipes, redirects, command substitution, environment expansion, or another shell command.
+                • MCP runtimes: call `mcp__astra_host__github` (GitHub Copilot CLI may display it as `astra_host-github`) with an `arguments` array to read, or with an `operation` to make a change (see CHANGES THE USER ASKED FOR)
+                • CLI-relay runtimes such as Cursor, OpenCode, and Antigravity: invoke exactly `astra-host-control github -- ARGUMENT...` through the shell to read, or exactly one `--operation` line from CHANGES THE USER ASKED FOR to make a change
+                • The CLI relay is a typed policy exception only for that exact executable and those argument shapes. Do not compose it with pipes, redirects, command substitution, environment expansion, or another shell command.
                 • If ASTRA attaches neither route, stop and report that the selected runtime is incompatible.
 
                 AUTHENTICATION
@@ -365,15 +366,28 @@ final class PluginCatalog {
                 • PR diffs: summarize changes by file and highlight risky modifications
                 • CI: show workflow name, status, conclusion, and failing job details
 
+                CHANGES THE USER ASKED FOR
+                • The user's request in this task is the instruction. When they ask you to push a branch, open a draft PR, comment on a PR or issue, reply to or resolve a review thread, edit a PR's title or description, mark a PR ready, or open an issue, make that change on GitHub. Hand back text to paste only when they asked for a draft.
+                • A comment, a review-thread reply or resolution, and a PR's title or description are made by ASTRA through the host-control GitHub tool, not by a `gh` command. Write the text to a `.md` or `.txt` file in the task folder (a title on one line of its own file), then call the tool with an `operation` in place of `arguments`, naming each file by its name, not a path:
+                • Comment on a PR or issue: `{"operation":"post_comment","repository":"OWNER/REPO","number":NUMBER,"text_file":"FILE"}`; CLI relay `astra-host-control github --operation post-comment --repository OWNER/REPO --number NUMBER --text-file FILE`
+                • Reply in a review thread: `{"operation":"reply_to_thread","repository":"OWNER/REPO","number":NUMBER,"thread_id":"THREAD_ID","text_file":"FILE"}`; CLI relay `astra-host-control github --operation reply-to-thread --repository OWNER/REPO --number NUMBER --thread-id THREAD_ID --text-file FILE`
+                • Resolve a review thread: `{"operation":"resolve_thread","repository":"OWNER/REPO","number":NUMBER,"thread_id":"THREAD_ID"}`; CLI relay `astra-host-control github --operation resolve-thread --repository OWNER/REPO --number NUMBER --thread-id THREAD_ID`
+                • Edit a PR's title, description, or both: `{"operation":"edit_pull_request","repository":"OWNER/REPO","number":NUMBER,"title_file":"TITLE_FILE","text_file":"FILE"}`; CLI relay `astra-host-control github --operation edit-pull-request --repository OWNER/REPO --number NUMBER --title-file TITLE_FILE --text-file FILE`
+                • THREAD_ID is a thread's `id` from `pr review-threads`. One call makes one change; a reply and a resolution are two calls. Give each change its own file, and leave the file unchanged until the change is made.
+                • Read the reply. `changed: true` carries the `url`: report it. `changed: false` with a note that the user will be asked means the task's permission level asks first: make the call for every change the user asked for, then end your turn and say they are waiting for the user's permission. When the user allows them ASTRA continues the turn; make the same calls again then, without changing the files. `changed: false` with an `error` changed nothing: fix what it names and call again, or report it. `changed: unknown` may have been made: read the PR or issue before anything else, then do what the reply's `error` says and report what you find. Do not ask for a second confirmation in prose.
+                • Pushing a branch, opening a draft PR, marking a PR ready, and opening an issue have no operation; use the run's own shell: `git push`, `gh pr create --draft`, `gh pr ready NUMBER`, `gh issue create --title TITLE --body-file FILE`. ASTRA applies the task's permission level to each of these commands: in Ask it asks the user before the command runs, and in Auto the command runs and the chat records it. If this run has no shell with an authenticated `gh` (a Docker-routed workspace, for example), say that this run cannot make that change.
+                • Make only the change that was asked, once: no extra comments, reviewers, labels, or status changes. Report it with its link. Never report a change as made without `changed: true` or the command's success.
+                • Posting a review (a verdict, or inline comments on diff lines) is not one of these changes; it goes through the review file described under RULES.
+
                 RULES
-                • The host-control capability is read-only. Do not create issues, post comments, merge PRs, trigger workflows, or call raw mutating GitHub APIs through it.
-                • In Ask, request the normal one-run Write approval to create only the task-folder review proposal. This skill does not grant broad Write access. Do not edit repository files through this inspection skill.
+                • A `gh` command through host control is read-only. Do not create issues, post comments, merge PRs, trigger workflows, or call raw mutating GitHub APIs with one. The only changes host control makes are the operations under CHANGES THE USER ASKED FOR.
+                • In Ask, request the normal one-run Write approval to create only the task-folder review proposal or the text file of a change the user asked for. This skill does not grant broad Write access. Do not edit repository files through this inspection skill.
                 • If the user explicitly asks to post a review on an existing PR, prepare a GitHub Create Review JSON payload as `pr<NUMBER>_review.json` in the task folder. Include `commit_id`, `event` (`COMMENT` or `REQUEST_CHANGES`), `body`, and any inline `comments` with `path`, `line`, `side`, and `body`. Use a new filename such as `pr<NUMBER>_review_2.json` for a later, separate review. ASTRA will show the exact payload and require the user to press Post review. A saved file is a proposal, not a posted review; report it as pending until ASTRA records the GitHub receipt.
-                • In Ask, GitHub writes require ASTRA's confirmed typed publication workflow. In Auto, native developer tools may perform an explicitly requested normal branch/commit/push/draft-PR workflow when Bash is available.
+                • When this prompt carries an `ASTRA Ask-mode pull request workflow` section, that section governs the push and the pull request: ASTRA publishes them after the user confirms, so do not run them yourself.
                 • Never merge, force-push, delete branches or repositories, change secrets, or modify repository administration through this inspection capability.
                 • Use `--json` for structured output; do not use `--jq` or `-q`: the broker refuses jq filters because they can read its environment.
                 • Do not pipe JSON into `python3 - <<'PY'`; the heredoc consumes stdin, so Python will not receive the command output. If Python parsing is required, write JSON to a temp file first or pass it as an argument.
-                • Prefer the brokered `search issues` and `search prs` operations for cross-repository searches; raw `api` calls are limited to a single GET of a REST endpoint, without `-f`/`-F` fields or `graphql`.
+                • Prefer the brokered `search issues` and `search prs` operations for cross-repository searches; raw `api` calls through the broker are limited to a single GET of a REST endpoint, without `-f`/`-F` fields or `graphql`.
                 • Include links to issues/PRs in your responses
                 • Never ask the user to paste GitHub credentials or run a refresh command; use login for a signed-out CLI and the capability's Repair access workflow for organization SSO
                 """,
@@ -391,7 +405,7 @@ final class PluginCatalog {
                 riskLevel: .high,
                 dataAccess: [.workspaceFiles, .externalService, .network],
                 externalEffects: [.readOnly, .externalAPIWrite],
-                policyNotes: "GitHub inspection uses ASTRA host-control mediated gh commands and remains read-only. Review proposal files require normal Write approval in Ask. ASTRA posts the review to GitHub only after showing the exact payload and receiving explicit approval. Browser mutations and destructive/admin operations are not part of this built-in capability."
+                policyNotes: "GitHub inspection uses ASTRA host-control mediated gh commands and remains read-only. Review proposal files require normal Write approval in Ask. ASTRA posts the review to GitHub only after showing the exact payload and receiving explicit approval. A change the user asks for in a task (a comment, a review-thread reply, a PR edit, a draft PR) runs as the agent's own `gh` command under the task's permission level: Ask asks before each command and Auto records each one in the chat. Browser mutations and destructive/admin operations are not part of this built-in capability."
             )
         ),
 

@@ -504,7 +504,9 @@ enum HostControlPlaneMCPProjection {
             return "Retrieve bounded pages of this task's original durable evidence without database or arbitrary file access."
         case "github":
             return "Run GitHub control-plane commands on the host through ASTRA without provider Bash, "
-                + "or ask ASTRA to post a review file in the task directory as the task's permission level allows."
+                + "or ask ASTRA to post a review file in the task directory, or to make a change the user asked for "
+                + "(a comment, a review-thread reply or resolution, a pull request's title and description), "
+                + "as the task's permission level allows."
         case "gcloud":
             return "Run read-only Google Cloud control-plane commands on the host through ASTRA without provider Bash."
         case "bq":
@@ -532,9 +534,11 @@ enum HostControlPlaneMCPProjection {
             return ["event_id", "before_id", "offset"]
         case "github":
             // `operation` and `review_file` are the typed request to post a
-            // review file (`GitHubReviewHostControlOperations`); without them a
-            // post_review call is stopped by the guard before the broker sees it.
+            // review file (`GitHubReviewHostControlOperations`), and the rest
+            // name a change (`GitHubChangeHostControlOperations`); without
+            // them such a call is stopped by the guard before the broker sees it.
             return ["arguments", "timeout_seconds", "operation", GitHubReviewHostControlOperations.reviewFileKey]
+                + GitHubChangeHostControlOperations.inputKeys
         case "gcloud", "bq":
             return ["arguments", "timeout_seconds"]
         case "ssh":

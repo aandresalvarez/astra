@@ -64,7 +64,8 @@ enum GitHubHostControlPolicy {
             }
             if let reason = apiReadDenialReason(apiArguments) {
                 return denial(operation, reason: reason + ". "
-                    + "For inline PR comments use pr review-threads NUMBER --repo OWNER/REPO")
+                    + "For inline PR comments use pr review-threads NUMBER --repo OWNER/REPO. " + typedChangeHint
+                    + ". For any other change the user asked for, run the `gh` command in the run's own shell")
             }
             return nil
         default:
@@ -77,10 +78,45 @@ enum GitHubHostControlPolicy {
             return denial(operation, reason: "a read-only subcommand is required")
         }
         guard subcommands.contains(subcommand) else {
-            return denial(operation, reason: "the subcommand is not read-only")
+            let reason = "the subcommand is not read-only"
+            if typedChangeSubcommands[operation.command]?.contains(subcommand) == true {
+                return denial(operation, reason: reason + ". " + typedChangeHint)
+            }
+            return denial(operation, reason: changeRouteSubcommands[operation.command]?.contains(subcommand) == true
+                ? reason + ". " + changeRouteHint : reason)
         }
         return nil
     }
+
+    /// Said where an agent most likely reached for a write. "Not read-only"
+    /// alone reads as "ASTRA forbids the change", and the agent then hands the
+    /// user text to paste. The route is its own shell. Whether the command
+    /// asks first there is the app's answer for the task's level; this tool
+    /// only names the route and never reads a level.
+    static let changeRouteHint = "A gh command through this tool only reads GitHub. To make a change the user asked for, "
+        + "run the `gh` command in the run's own shell; ASTRA applies the task's permission level to it"
+
+    /// The same, for a change this tool makes itself when asked by operation
+    /// (`GitHubChangeHostControlOperations`): the route is the operation, not
+    /// the agent's shell, so it works in a run that has none.
+    static let typedChangeHint = "A gh command through this tool only reads GitHub. To comment, reply in or resolve a "
+        + "review thread, or edit a pull request's title or description for the user, call this tool with operation "
+        + "post_comment, reply_to_thread, resolve_thread or edit_pull_request instead of arguments; "
+        + "ASTRA makes the change as the task's permission level allows"
+
+    /// The writes the GitHub skill tells the agent to make with its own `gh`.
+    /// A merge or a close is not on that list, and a review goes through the
+    /// review file, so those refusals keep the plain reason.
+    private static let changeRouteSubcommands: [String: Set<String>] = [
+        "pr": ["create", "ready"],
+        "issue": ["create"]
+    ]
+
+    /// The writes this tool makes itself, by operation.
+    private static let typedChangeSubcommands: [String: Set<String>] = [
+        "pr": ["comment", "edit"],
+        "issue": ["comment"]
+    ]
 
     private static func denial(_ operation: Operation, reason: String) -> String {
         "github does not allow GitHub operation '\(operation.displayName)': \(reason)"

@@ -21,6 +21,7 @@ struct AgentRuntimeGitHubRoutingTests {
         #expect(prompt.contains("do not prove repository membership"))
         #expect(prompt.contains("Never claim broad, full"))
         #expect(prompt.contains("Authentication never grants mutation authority"))
+        #expect(prompt.contains("What you may change comes from the user's request in this task and that policy."))
     }
 
     @Test("Verified repository guidance scopes the exact proof")
