@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import SwiftUI
 import ASTRACore
 import ASTRAModels
@@ -13,7 +14,7 @@ import ASTRAPersistence
 ///
 /// It follows the same shape as `recomputeHeaderFileItems`: a syscall-free
 /// signature gates a `.task(id:)`, the roots are hoisted on the main actor, and
-/// the walk itself happens in a detached task.
+/// the store read and the walk happen in a detached task.
 extension TaskMainView {
     /// Cheap, syscall-free signature for the decision dock's artifact list.
     ///
@@ -36,25 +37,43 @@ extension TaskMainView {
 
     func recomputeDecisionArtifactPaths() async {
         let generatedFilePaths = threadViewModel.generatedFilePaths
-        // Mapped on the main actor: a SwiftData relationship cannot be read
-        // from the detached task below, and `\.path` is all the filter needs.
-        let storedArtifactPaths = task.artifacts.map(\.path)
+        // Not `task.artifacts`: that loads every row whole, contents included,
+        // and froze the app for seconds on long tasks. Only the rows this
+        // context has not saved are taken here; the store has the rest.
+        let owner = task.persistentModelID
+        let pending = TaskStoredArtifactPathsReader.pending(ownedBy: owner, in: modelContext)
+        let container = modelContext.container
         let access = TaskWorkspaceAccess(task: task)
         let roots = TaskDecisionArtifactPathFilter.Roots(
             workspacePath: access.effectiveWorkspacePath,
             taskFolder: access.taskFolder
         )
-        let paths = await Task.detached(priority: .userInitiated) {
-            TaskDecisionDockContextBuilder.artifactPaths(
+        let read = Task.detached(priority: .userInitiated) {
+            let context = ModelContext(container)
+            context.autosaveEnabled = false
+            let storedArtifactPaths = try TaskStoredArtifactPathsReader.paths(
+                ownedBy: owner,
+                pending: pending,
+                modelContext: context
+            )
+            try Task.checkCancellation()
+            return TaskDecisionDockContextBuilder.artifactPaths(
                 generatedFilePaths: generatedFilePaths,
                 storedArtifactPaths: TaskDecisionArtifactPathFilter.userFacingPaths(
                     storedArtifactPaths: storedArtifactPaths,
                     roots: roots
                 )
             )
-        }.value
-        // Under `.task(id:)`: don't apply a result whose inputs are now stale.
-        guard !Task.isCancelled else { return }
-        decisionArtifactPathsCache = paths
+        }
+        do {
+            let paths = try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
+            // Under `.task(id:)`: don't apply a result whose inputs are now stale.
+            guard !Task.isCancelled, owner == task.persistentModelID else { return }
+            decisionArtifactPathsCache = paths
+        } catch is CancellationError {
+            return
+        } catch {
+            AppLogger.error("Decision artifact paths could not be read: \(error.localizedDescription)", category: "UI")
+        }
     }
 }

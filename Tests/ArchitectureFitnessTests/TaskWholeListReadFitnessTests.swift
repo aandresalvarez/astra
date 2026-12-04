@@ -116,8 +116,7 @@ struct TaskWholeListReadFitnessTests {
         "Astra/Services/Tasks/TaskForkPolicyService.swift": 1,
         "Astra/Services/Tasks/TaskQueue+ScheduleResults.swift": 1,
         "Astra/Services/Tasks/TaskWorkerHandoffService.swift": 1,
-        "Astra/Services/Validation/TaskDeliverableExpectation.swift": 1,
-        "Astra/Views/TaskMainViewDecisionArtifacts.swift": 1
+        "Astra/Services/Validation/TaskDeliverableExpectation.swift": 1
     ]
 
     @Test("No file reads a task's event or artifact list in more places than it did")
