@@ -1289,8 +1289,9 @@ public final class HostControlMCPServer {
                 name: "github",
                 description: "Run GitHub CLI control-plane commands on the host through ASTRA without provider Bash, "
                     + "including inline PR review threads through pr review-threads and pr thread-comments, "
-                    + "or ask ASTRA to post a pull-request review file you wrote with operation post_review. "
-                    + "ASTRA posts it only as the task's permission level allows; the reply says whether it was posted.",
+                    + "or ask ASTRA to post a pull-request review file you wrote with operation post_review, or to make a "
+                    + "change the user asked for with post_comment, reply_to_thread, resolve_thread or edit_pull_request. "
+                    + "ASTRA acts only as the task's permission level allows; the reply says what happened.",
                 argumentDescription: "Arguments for gh. ASTRA also provides \(GitHubReviewReadCommand.usage) "
                     + "Use reviewThreads.pageInfo for more threads and a thread's comments.pageInfo for more replies. Omit with operation."
             )),

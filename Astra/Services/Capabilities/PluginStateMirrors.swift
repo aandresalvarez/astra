@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import ASTRACore
 import ASTRAModels
 import ASTRAPersistence
 
@@ -21,8 +22,18 @@ enum PluginStateMirrors {
         return ((workspace.map { [$0] } ?? []) + mirroring).filter { seen.insert($0.id).inserted }
     }
 
-    /// Writes the mirrors a saved change to `workspace`'s plugin state and
-    /// to `accounts` left stale. False when one couldn't be written.
+    /// Asks for the mirrors a saved change to `workspace`'s plugin state and
+    /// to `accounts` left stale. False when the scope couldn't be read, so no
+    /// mirror was asked for, or when `export` reports one it couldn't write.
+    ///
+    /// By default each mirror is a saved-state export
+    /// (`WorkspacePersistenceCoordinator.scheduleSavedMirrorExport`): it reads
+    /// the store with its own context, writes off the main actor and is
+    /// drained at quit like every other pending export. Nothing here gates a
+    /// later step on the mirror. Rewriting them in place instead
+    /// (`exportMirrorsNow`) serialized every task of every affected workspace
+    /// on the main actor, one workspace after another: closing a connector
+    /// editor froze the app for 4.6 s in 0.1.32.
     @discardableResult
     static func exportAfterSave(
         workspace: Workspace?,
@@ -33,7 +44,23 @@ enum PluginStateMirrors {
     ) -> Bool {
         guard let mirrored = try? affectedWorkspaces(workspace: workspace, accounts: accounts,
             modelContext: modelContext, fetchWorkspaces: fetchWorkspaces) else { return false }
-        guard let export else { return WorkspaceConfigManager.exportMirrorsNow(mirrored, modelContext: modelContext) }
+        let export: (Workspace) -> Bool = export ?? { affected in
+            guard !WorkspacePersistenceCoordinator.shouldSkipAutoExport() else { return true }
+            // No mirror folder, no mirror to refresh: a request for one would
+            // stay pending until quit. As `exportMirrorNow` did, an unset
+            // folder counts as done and a missing one as not written.
+            let target = WorkspaceConfigManager.autoExportTarget(for: affected.primaryPath)
+            guard target.url != nil else {
+                guard target.reason != "primary_path_empty" else { return true }
+                AuditLoggingSeam.required.audit(.workspaceExported, category: "Persistence", fields: [
+                    "result": "mirror_target_unavailable", "reason": target.reason,
+                    "workspace_id": affected.id.uuidString
+                ], level: .warning)
+                return false
+            }
+            WorkspacePersistenceCoordinator.scheduleSavedMirrorExport(workspace: affected, modelContext: modelContext)
+            return true
+        }
         var seen = Set<UUID>()
         return mirrored.filter { seen.insert($0.id).inserted }.reduce(true) { export($1) && $0 }
     }

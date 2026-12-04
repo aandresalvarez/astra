@@ -66,7 +66,8 @@ enum ExternalActionRecordPresentation {
         case .connectorCredentialUse: "key"
         case .connectorMutation: "ticket"
         case .gitPullRequestPublication: "arrow.triangle.pull"
-        case .githubReviewPublication, .githubThreadReply: "text.bubble"
+        case .githubReviewPublication, .githubThreadReply, .githubComment: "text.bubble"
+        case .githubPullRequestEdit: "pencil"
         case .githubThreadResolution: "checkmark.bubble"
         case .agentCommand: "terminal"
         }

@@ -63,6 +63,20 @@ struct MirrorScopeFailsClosedTests {
         withExtendedLifetime(container) {}
     }
 
+    @Test("A post-save export leaves nothing pending for a workspace without a mirror folder")
+    func postSaveExportSkipsWorkspacesWithoutAFolder() throws {
+        let (container, workspace, account) = try Self.workspaceWithAccount()
+        let context = container.mainContext
+        // The fixture's folder does not exist: its mirror is owed but can't be written.
+        #expect(!PluginStateMirrors.exportAfterSave(workspace: workspace, accounts: [account], modelContext: context))
+        // An unset folder owes no mirror.
+        workspace.primaryPath = ""
+        try context.save()
+        #expect(PluginStateMirrors.exportAfterSave(workspace: workspace, accounts: [account], modelContext: context))
+        #expect(!WorkspacePersistenceCoordinator.pendingExportWorkspaceIDs.contains(workspace.id))
+        withExtendedLifetime(container) {}
+    }
+
     @Test("An account row shows the name this workspace knows the account by")
     func accountRowShowsTheWorkspaceAlias() throws {
         let container = try Self.container()
