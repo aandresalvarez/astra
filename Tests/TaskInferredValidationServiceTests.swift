@@ -189,6 +189,26 @@ struct TaskInferredValidationServiceTests {
         #expect(result.canComplete, "no required artifact names the file that is gone")
     }
 
+    @Test("A stopped settlement does not list the task folder for the automatic baseline")
+    func automaticBaselineSkipsOnceSettlementIsStopped() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(atPath: fixture.root) }
+        try "Masterball notes".write(
+            toFile: (fixture.folder as NSString).appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let scope = RuntimeSettlementExecutionScope(mayLaunch: true)
+        scope.cancel()
+
+        let result = await RuntimeSettlementExecutionScope.$current.withValue(scope) {
+            await TaskInferredValidationService.runAutomaticBaselineIfNeeded(
+                task: fixture.task,
+                modelContext: fixture.context
+            )
+        }
+
+        #expect(!result.didRun, "stopped during the walk: no listing on the main actor after it")
+        #expect(!fixture.task.events.contains { $0.type == TaskValidationEventTypes.contractCreated })
+    }
+
     @Test("automatic baseline skips when a validation contract already exists")
     func automaticBaselineSkipsWhenValidationContractAlreadyExists() async throws {
         let fixture = try makeFixture()

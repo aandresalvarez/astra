@@ -145,7 +145,9 @@ enum TaskInferredValidationService {
             settlement?.isCancelled == true
         }
         return await TaskFolderInventory.whileReadingAsync(folderWalk) {
-            guard !task.isDeleted,
+            // Stopped during the walk: it may be empty, and listing past it
+            // would walk again on the main actor before settlement notices.
+            guard !task.isDeleted, !RuntimeSettlementCancellation.isCancelled(task),
                   shouldRunAutomaticBaseline(for: task, workspacePath: workspacePath) else {
                 return .notRequired
             }
