@@ -49,6 +49,10 @@ struct GitHubRequestedChangeGuidanceTests {
         #expect(text.contains("The broker is always read-only"))
         #expect(text.contains(HostControlPlanePromptGuidance.reviewPostingMarker))
         #expect(text.contains("ASTRA Ask-mode pull request workflow"))
+        // The broker's limit on `api` must not read as a ban on the GraphQL
+        // commands the section tells the agent to run in its own shell.
+        #expect(text.contains("raw `api` calls through the broker are limited"))
+        #expect(text.contains("That limit is the broker's"))
     }
 
     @Test("Every command the skill names asks in Ask and is recorded in Auto")

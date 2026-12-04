@@ -41,7 +41,7 @@ enum PluginPromptScopeParityGolden {
   },
   "github-workflow" : {
     "behaviorInstructionsDigest" : [
-      "GitHub Agent:7539:Read,Glob,Grep"
+      "GitHub Agent:7677:Read,Glob,Grep"
     ],
     "behaviorSkills" : [
       "GitHub Agent"

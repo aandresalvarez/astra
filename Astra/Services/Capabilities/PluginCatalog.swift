@@ -383,7 +383,7 @@ final class PluginCatalog {
                 • Never merge, force-push, delete branches or repositories, change secrets, or modify repository administration through this inspection capability.
                 • Use `--json` for structured output; do not use `--jq` or `-q`: the broker refuses jq filters because they can read its environment.
                 • Do not pipe JSON into `python3 - <<'PY'`; the heredoc consumes stdin, so Python will not receive the command output. If Python parsing is required, write JSON to a temp file first or pass it as an argument.
-                • Prefer the brokered `search issues` and `search prs` operations for cross-repository searches; raw `api` calls are limited to a single GET of a REST endpoint, without `-f`/`-F` fields or `graphql`.
+                • Prefer the brokered `search issues` and `search prs` operations for cross-repository searches; raw `api` calls through the broker are limited to a single GET of a REST endpoint, without `-f`/`-F` fields or `graphql`. That limit is the broker's: the `gh api graphql` commands under CHANGES THE USER ASKED FOR run in the run's own shell.
                 • Include links to issues/PRs in your responses
                 • Never ask the user to paste GitHub credentials or run a refresh command; use login for a signed-out CLI and the capability's Repair access workflow for organization SSO
                 """,
