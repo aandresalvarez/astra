@@ -247,7 +247,7 @@ final class AgentRuntimeWorker {
         isRunning = true; cancellationRequested = false // held while the plan prompt's task folder is walked fresh, off main
         let folderWalk = await TaskOutputDiscovery.freshWalk(of: TaskWorkspaceAccess(task: launchTask).taskFolder) { [stopRequested] in stopRequested.withLock { $0 } }
         isRunning = false; guard !cancellationRequested, !task.isDeleted, task.modelContext != nil, task.status != .cancelled else { return ApprovedPlanLaunchStop.settle(task: task, request: request, modelContext: modelContext) } // Stopped meanwhile
-        TaskPlanService.recordExecutionStarted(planID: currentPlan.planID, task: task, modelContext: modelContext)
+        _ = TaskFolderInventory.whileReading(folderWalk) { TaskPlanService.recordExecutionStarted(planID: currentPlan.planID, task: task, modelContext: modelContext) } // its context save reads and re-stamps the walk
         let selectedRuntime = runtimeConfiguration.selectedRuntime(for: launchTask)
         AgentRuntimeLaunchRuntimeResolver.reconcilePersistedRuntime(
             task: launchTask, selectedRuntime: selectedRuntime, phase: "run")
@@ -964,10 +964,10 @@ final class AgentRuntimeWorker {
         // Compact only after this launch has proved native continuation safe; fresh handoffs (including changed signatures) keep the wider context.
         if auditPhase == .resume, approvedPlan == nil, nativeContinuationSessionID != nil {
             folderWalk = await TaskOutputDiscovery.current(folderWalk, of: inputFolder) { [stopRequested] in stopRequested.withLock { $0 } } // walked again if a save overtook it
-            TaskFolderInventory.whileReading(folderWalk) { prompt = autoSendGuidance(AgentContinuationPrompt.build(message: sessionMessage ?? startPayload,
+            if !cancellationRequested { TaskFolderInventory.whileReading(folderWalk) { prompt = autoSendGuidance(AgentContinuationPrompt.build(message: sessionMessage ?? startPayload,
                 task: executionTask, executionPolicy: executionPolicy,
                 permissionPolicy: launchPermissionPolicy, contextText: providerLaunchContextText,
-                repositoryStatus: githubRepositoryStatus, runEnvironment: runEnvironment)) }
+                repositoryStatus: githubRepositoryStatus, runEnvironment: runEnvironment)) } } // stopped meanwhile: the guard below settles it
             if requiresWorkspaceConsultation {
                 prompt += "\n\n" + TaskWorkspaceConsultationPolicy.providerGuidance
             }
