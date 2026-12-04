@@ -135,15 +135,36 @@ enum TaskInferredValidationService {
         workspacePath: String? = nil,
         commandRunner: ValidationCommandRunning = ShellValidationCommandRunner()
     ) async -> TaskValidationContractEvaluation {
-        guard shouldRunAutomaticBaseline(for: task, workspacePath: workspacePath) else {
-            return .notRequired
+        // The cheap gates first: what follows walks the task folder for real.
+        guard !hasCheapBaselineExclusion(for: task) else { return .notRequired }
+        // The artifacts this baseline requires are listed from a real walk,
+        // never the kept list: a late or missed file event must not make it
+        // require a file that is gone, or miss one that is there.
+        let settlement = RuntimeSettlementExecutionScope.current
+        let folderWalk = await TaskOutputDiscovery.freshWalk(of: TaskWorkspaceAccess(task: task).taskFolder) {
+            settlement?.isCancelled == true
         }
-        return await run(
-            task: task,
-            modelContext: modelContext,
-            workspacePath: workspacePath,
-            commandRunner: commandRunner
-        )
+        return await TaskFolderInventory.whileReadingAsync(folderWalk) {
+            guard !task.isDeleted,
+                  shouldRunAutomaticBaseline(for: task, workspacePath: workspacePath) else {
+                return .notRequired
+            }
+            return await run(
+                task: task,
+                modelContext: modelContext,
+                workspacePath: workspacePath,
+                commandRunner: commandRunner
+            )
+        }
+    }
+
+    @MainActor
+    private static func hasCheapBaselineExclusion(for task: AgentTask) -> Bool {
+        task.isDeleted
+            || task.status != .completed
+            || task.validationStrategy != .manual
+            || hasValidationContractEvidence(for: task)
+            || hasTerminalDeliverableVerification(for: task)
     }
 
     private static func preferredFile(from files: [TaskOutputDiscoveredFile]) -> TaskOutputDiscoveredFile {
