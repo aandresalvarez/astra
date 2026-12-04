@@ -22,6 +22,8 @@ import ASTRAPersistence
 ///   earlier build saved) is bound with its legacy slots as they are and
 ///   reported as awaiting re-entry; the rest of the pass goes on without it,
 ///   and re-entering its values (`ConnectorCredentialEditor`) publishes them.
+///   Until then a later launch runs the pass for it only to bind it, or once
+///   its vault can read those values (`needsMigration`).
 /// - An unedited plugin skill's settings move to each activation that used
 ///   it (secret ones into a private activation generation), the
 ///   templates and schedules that named it are pointed at the projected ID,
@@ -98,7 +100,20 @@ enum PluginActivationMigration {
     /// Runs the migration against the app's store when it has legacy state.
     static func migrateIfNeeded(modelContext context: ModelContext) {
         let packages = currentDefinitions()
-        guard needsMigration(modelContext: context, packages: packages) else { return }
+        let pending = pendingWork(modelContext: context, packages: packages)
+        guard pending.needsPass else {
+            // Not a failure: nothing a pass could move for these until the
+            // person re-enters their values, which the connector's Secrets ask for.
+            if !pending.accountsAwaitingReentry.isEmpty {
+                AppLogger.audit(.capabilityEnabled, category: "Capabilities", fields: [
+                    "migration": "plugin_activations_v21",
+                    "result": "skipped_awaiting_reentry",
+                    "accounts_awaiting_reentry": String(pending.accountsAwaitingReentry.count),
+                    "connector_ids": pending.accountsAwaitingReentry.map(\.uuidString).sorted().joined(separator: ",")
+                ])
+            }
+            return
+        }
         do {
             let report = try migrate(modelContext: context, packages: packages)
             let awaiting = !report.accountsAwaitingReentry.isEmpty || !report.skillsAwaitingReentry.isEmpty
@@ -145,10 +160,28 @@ enum PluginActivationMigration {
 
     /// Legacy state to move, or an activation (one a mirror without history
     /// restored) whose known components were never seeded.
-    static func needsMigration(modelContext: ModelContext, packages: [PluginPackage]? = nil) -> Bool {
+    ///
+    /// An account holding a value this build can't read is pending only for
+    /// what a pass can do without reading it: binding it to an activation of
+    /// its plugin. Copying its values, and releasing the provenance that
+    /// names their slot, wait for the person to re-enter them, which no
+    /// launch does by itself (an earlier ad-hoc build's items never open to
+    /// a later one); a launch whose vault can read them, an unlocked one,
+    /// still moves them. (Counted as pending, three such accounts ran the
+    /// whole pass twice at every launch, changing nothing.)
+    static func needsMigration(modelContext: ModelContext, packages: [PluginPackage]? = nil,
+                               vault: SecretStore = KeychainSecretStore()) -> Bool {
+        pendingWork(modelContext: modelContext, packages: packages, vault: vault).needsPass
+    }
+
+    /// `needsMigration`, and the accounts it found waiting for the person
+    /// rather than for a pass. Those are complete only when no pass is needed.
+    static func pendingWork(
+        modelContext: ModelContext, packages: [PluginPackage]? = nil, vault: SecretStore = KeychainSecretStore()
+    ) -> (needsPass: Bool, accountsAwaitingReentry: [UUID]) {
         let workspaces = (try? modelContext.fetch(FetchDescriptor<Workspace>())) ?? []
         if workspaces.contains(where: { !$0.legacyEnabledCapabilityIDs.isEmpty || !$0.legacyInstalledPluginIDs.isEmpty }) {
-            return true
+            return (true, [])
         }
         let definitions = packages ?? currentDefinitions()
         let withComponents = Set(definitions
@@ -156,7 +189,7 @@ enum PluginActivationMigration {
             .map(\.id))
         let activations = (try? modelContext.fetch(FetchDescriptor<PluginActivation>())) ?? []
         if activations.contains(where: { $0.knownComponentIDs.isEmpty && withComponents.contains($0.pluginID) }) {
-            return true
+            return (true, [])
         }
         // Rows kept while a plugin was missing, and its definition is back.
         if workspaces.contains(where: { workspace in
@@ -164,7 +197,7 @@ enum PluginActivationMigration {
                 withComponents.contains(pluginID) && WorkspaceCapabilityActivation.activation(for: pluginID, in: workspace) != nil
             }
         }) {
-            return true
+            return (true, [])
         }
         // A chosen file's activation waiting for its plugin, which is here.
         if workspaces.contains(where: { workspace in
@@ -172,20 +205,39 @@ enum PluginActivationMigration {
                 withComponents.contains(pluginID) && WorkspaceCapabilityActivation.activation(for: pluginID, in: workspace) != nil
             }
         }) {
-            return true
+            return (true, [])
         }
         let skills = (try? modelContext.fetch(FetchDescriptor<Skill>())) ?? []
-        if skills.contains(where: isPluginOrigin) { return true }
+        if skills.contains(where: isPluginOrigin) { return (true, []) }
         let tools = (try? modelContext.fetch(FetchDescriptor<LocalTool>())) ?? []
-        if tools.contains(where: isPluginOrigin) { return true }
+        if tools.contains(where: isPluginOrigin) { return (true, []) }
         let connectors = (try? modelContext.fetch(FetchDescriptor<Connector>())) ?? []
         let definitionIDs = Set(definitions.map(\.id))
-        return connectors.contains { account in
-            isPluginOrigin(account) && (
-                account.accountBindings.filter { !$0.isDeleted }.isEmpty
-                || !definitionIDs.contains(trimmed(account.originPackageID))
-                || (account.credentialNamespaceID == nil && !account.credentialKeys.isEmpty)
-            )
+        var awaitingReentry: [UUID] = []
+        for account in connectors where isPluginOrigin(account) {
+            let pluginID = trimmed(account.originPackageID)
+            let unbound = account.accountBindings.filter { !$0.isDeleted }.isEmpty
+            let defined = definitionIDs.contains(pluginID)
+            let legacyValues = account.credentialNamespaceID == nil && !account.credentialKeys.isEmpty
+            guard unbound || !defined || legacyValues else { continue }
+            // Only now, with nothing else pending, read the vault: the same
+            // reads the pass would make before it deferred the account.
+            guard legacyValues, !ConnectorCredentialEditor.unreadableKeys(of: account, vault: vault).isEmpty else {
+                return (true, [])
+            }
+            if unbound && defined && hasActivation(of: pluginID, toBind: account, in: workspaces) { return (true, []) }
+            awaitingReentry.append(account.id)
+        }
+        return (false, awaitingReentry)
+    }
+
+    /// An activation the pass would bind `account` to: its workspace's, or
+    /// any workspace's for a shared one (`migrate`'s `targets`).
+    private static func hasActivation(of pluginID: String, toBind account: Connector, in workspaces: [Workspace]) -> Bool {
+        let owner = account.isGlobal ? nil : account.workspace
+        return workspaces.contains { workspace in
+            (owner.map { $0.id == workspace.id } ?? true)
+                && WorkspaceCapabilityActivation.activation(for: pluginID, in: workspace) != nil
         }
     }
 
