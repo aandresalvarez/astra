@@ -19,6 +19,7 @@ import HostControlToolSupport
 final class BrokeredExternalActionHandler {
     typealias CoordinatorFactory = @MainActor (ModelContext) -> ConnectorMutationCoordinator
     typealias ReviewServiceFactory = @MainActor (ModelContext) -> GitHubReviewPublicationService
+    typealias ChangeServiceFactory = @MainActor (ModelContext) -> GitHubChangeService
     typealias GrantPersistence = @MainActor (AgentTask, ModelContext) -> Bool
 
     /// Whether this run's level opens a connector without asking.
@@ -30,15 +31,22 @@ final class BrokeredExternalActionHandler {
     private let policyLevel: AgentPolicyLevel
     private let makeCoordinator: CoordinatorFactory
     private let makeReviewService: ReviewServiceFactory
+    private let makeChangeService: ChangeServiceFactory
     private let persistGrant: GrantPersistence
+    /// The one-time approvals this run launched with: what the user allowed in
+    /// answer to a permission card, which is how a level that asks lets a
+    /// GitHub change through.
+    private let approvalGrants: [PermissionGrant]
 
     init(
         modelContext: ModelContext,
         taskID: UUID,
         runID: UUID,
         policyLevel: AgentPolicyLevel,
+        approvalGrants: [PermissionGrant] = [],
         makeCoordinator: @escaping CoordinatorFactory = { ConnectorMutationCoordinator(modelContext: $0) },
         makeReviewService: @escaping ReviewServiceFactory = { GitHubReviewPublicationService(modelContext: $0) },
+        makeChangeService: @escaping ChangeServiceFactory = { GitHubChangeService(modelContext: $0) },
         persistGrant: @escaping GrantPersistence = BrokeredCredentialApprovalDiscovery.saveAutoGrant
     ) {
         self.modelContext = modelContext
@@ -47,7 +55,9 @@ final class BrokeredExternalActionHandler {
         self.policyLevel = policyLevel
         self.makeCoordinator = makeCoordinator
         self.makeReviewService = makeReviewService
+        self.makeChangeService = makeChangeService
         self.persistGrant = persistGrant
+        self.approvalGrants = approvalGrants
         mayAllowHeldBackConnectors = !ExternalActionPolicy.asksUser(for: .connectorCredentialUse, level: policyLevel)
     }
 
@@ -164,6 +174,79 @@ final class BrokeredExternalActionHandler {
         }
     }
 
+    /// A GitHub change the user asked for. In Auto it is made now. Where the
+    /// level asks, it is made only once the user allowed a permission card
+    /// naming this exact change (`GitHubChangeApproval`); until then it is
+    /// recorded, so the run's end can ask about it, and nothing is sent.
+    func makeGitHubChange(_ request: GitHubChangeRequest) async -> BrokeredExternalActionOutcome {
+        // The run the broker was bound to, as the other writes require: a
+        // change is recorded under it, and asked about when it ends.
+        guard let task = task(), let run = task.runs.first(where: { $0.id == runID }) else {
+            return .refused(message: "ASTRA could not find the run that asked for this change, so nothing was "
+                + "changed on GitHub.")
+        }
+        let service = makeChangeService(modelContext)
+        let authorization: ExternalActionAuthorization
+        if !ExternalActionPolicy.asksUser(for: request.change.externalActionKind, level: policyLevel) {
+            authorization = .autoPolicy
+        } else if GitHubChangeApproval.isApproved(request, task: task, grants: approvalGrants) {
+            authorization = .userReviewed
+        } else {
+            // The user is asked only about a change that can be made: text
+            // GitHub would not take is refused now, not after they allowed it.
+            do {
+                _ = try GitHubChangeService.readContent(task: task, request: request)
+            } catch {
+                return .refused(message: error.localizedDescription)
+            }
+            // Nor about a comment or a reply ASTRA would then decline to
+            // send twice.
+            if let held = GitHubChangeService.repeatRefusal(of: request, task: task) {
+                return held.isUncertain
+                    ? .uncertain(message: held.localizedDescription)
+                    : .refused(message: held.localizedDescription)
+            }
+            if let file = GitHubChangeApproval.fileNamedWithOtherText(by: request, task: task, run: run) {
+                return .refused(message: "\(file) was the text of another GitHub change that is waiting for the "
+                    + "user's answer, and it holds other text now, so that change can no longer be made as asked. "
+                    + "Nothing was changed. Each change keeps its own file until it is made: write this text to a "
+                    + "file with another name and ask again, and put the earlier text back in \(file) if that "
+                    + "change is still wanted.")
+            }
+            guard GitHubChangeApproval.hasRoom(for: request, task: task, run: run) else {
+                return .refused(message: "ASTRA asks the user about at most "
+                    + "\(GitHubChangeApproval.maximumChangesPerRequest) GitHub changes at a time, and that many are "
+                    + "already waiting for their answer. Nothing was changed. End your turn so the user can answer, "
+                    + "and ask for the rest after that.")
+            }
+            // The reply tells the agent the user will be asked about this
+            // change. That holds only once the request is recorded, so one
+            // that cannot be saved is refused rather than promised.
+            do {
+                try service.recordRequest(task: task, request: request, run: run)
+            } catch {
+                audit("github_change_request_unrecorded", error: error, uncertain: false)
+                return .refused(message: "ASTRA could not record this request, so the user would not be asked "
+                    + "about it (\(error.localizedDescription)). Ask again.")
+            }
+            return .awaitingReview
+        }
+        do {
+            let record = try await service.perform(task: task, request: request, run: run, authorization: authorization)
+            return .performed(BrokeredExternalActionReceipt(identifier: nil, url: record.url))
+        } catch let error as GitHubChangeError {
+            audit("github_change_refused", error: error, uncertain: error.isUncertain)
+            return error.isUncertain
+                ? .uncertain(message: error.localizedDescription)
+                : .refused(message: error.localizedDescription)
+        } catch {
+            // Thrown before anything was dispatched: a file that could not be
+            // written for `gh`, or text that could not be encoded.
+            audit("github_change_refused", error: error, uncertain: false)
+            return .refused(message: error.localizedDescription)
+        }
+    }
+
     /// The caller's timeout, kept inside the broker's wait: a send that
     /// outlived it would answer "not known yet" for a write that finished.
     /// Below, only the broker's own one-second floor: a caller that asked for
@@ -233,6 +316,16 @@ final class BrokeredExternalActionBridge: BrokeredExternalActionRequesting, @unc
 
     func postGitHubReview(_ request: GitHubReviewPostRequest) -> BrokeredExternalActionOutcome {
         wait { await $0.postGitHubReview(request) }
+    }
+
+    func makeGitHubChange(_ request: GitHubChangeRequest) -> BrokeredExternalActionOutcome {
+        // Unlike a staged proposal, a change leaves nothing behind for the
+        // run's end to find, so "the user will be asked" is only said by the
+        // handler, once it has recorded the request.
+        guard !Thread.isMainThread else {
+            return .refused(message: "ASTRA could not take this request, so nothing was changed on GitHub. Ask again.")
+        }
+        return wait { await $0.makeGitHubChange(request) }
     }
 
     private func wait(

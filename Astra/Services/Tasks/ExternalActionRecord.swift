@@ -1,5 +1,6 @@
 import Foundation
 import ASTRAModels
+import HostControlToolSupport
 
 /// One action ASTRA took outside the machine, as the chat shows it.
 ///
@@ -43,6 +44,7 @@ enum ExternalActionRecordProjection {
     static let sources: [any ExternalActionRecordSource.Type] = [
         ConnectorMutationRecordSource.self,
         GitHubReviewRecordSource.self,
+        GitHubChangeRecordSource.self,
         GitPullRequestRecordSource.self,
         ObservedExternalActionRecordSource.self
     ]
@@ -165,6 +167,53 @@ enum GitHubReviewRecordSource: ExternalActionRecordSource {
             authorization: receipt.authorization ?? .userReviewed,
             timestamp: timestamp,
             legacyNotices: receipt.reviewURL.map { ["Posted GitHub review: \($0)"] } ?? []
+        )
+    }
+}
+
+/// A GitHub change ASTRA made because the agent asked the GitHub tool for it:
+/// `github.change.receipt`.
+enum GitHubChangeRecordSource: ExternalActionRecordSource {
+    static let eventTypes: Set<String> = [GitHubChangeEventTypes.receipt]
+
+    static func record(payload: Data, eventID: UUID, timestamp: Date) -> ExternalActionRecord? {
+        guard let receipt = ExternalActionRecordProjection.decode(GitHubChangeRecord.self, from: payload),
+              let change = GitHubChangeRequest.Change(rawValue: receipt.change) else {
+            return nil
+        }
+        // The link is GitHub's answer, confirmed against the request before
+        // the receipt was written; only an https link on github.com is shown.
+        let url = receipt.url.flatMap(URL.init(string:)).flatMap { url in
+            url.scheme == "https" && url.host?.lowercased() == "github.com" ? url : nil
+        }
+        let title: String
+        switch change {
+        case .comment:
+            // An issue and a pull request take a comment at the same address;
+            // which one this is shows in where GitHub put it.
+            let noun = url?.path.contains("/issues/") == true ? "issue" : "pull request"
+            title = "Commented on \(noun) #\(receipt.number)"
+        case .threadReply:
+            title = "Replied in a review thread on pull request #\(receipt.number)"
+        case .threadResolution:
+            title = "Resolved a review thread on pull request #\(receipt.number)"
+        case .pullRequestEdit:
+            let part = switch (receipt.titleFileName != nil, receipt.textFileName != nil) {
+            case (true, true): "title and description"
+            case (true, false): "title"
+            default: "description"
+            }
+            title = "Changed the \(part) of pull request #\(receipt.number)"
+        }
+        return ExternalActionRecord(
+            id: eventID,
+            kind: change.externalActionKind,
+            title: title,
+            destination: receipt.repository,
+            url: url,
+            authorization: receipt.authorization ?? .userReviewed,
+            timestamp: timestamp,
+            legacyNotices: []
         )
     }
 }

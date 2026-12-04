@@ -24,7 +24,8 @@ enum HostControlPlanePromptGuidance {
     /// Jira and GitHub both in scope carries this contract beside the GitHub
     /// skill, where an unscoped "say the change cannot be made through ASTRA
     /// and stop" also reads as the answer to a pull-request comment. GitHub
-    /// changes go through the run's own `gh` (`PluginCatalog`'s GitHub skill).
+    /// changes have their own routes (`PluginCatalog`'s GitHub skill): the
+    /// host-control change operations, or the run's own `git` and `gh`.
     static func mutationUnderReviewContract(usesHostControlCLIRelay: Bool) -> String {
         let transport = usesHostControlCLIRelay
             ? """

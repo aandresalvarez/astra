@@ -1058,7 +1058,7 @@ final class AgentRuntimeWorker {
                 modelContext: modelContext,
                 taskID: task.id,
                 runID: run.id,
-                policyLevel: manifest.policyLevel,
+                policyLevel: manifest.policyLevel, approvalGrants: manifest.approvalGrants,
                 makeCoordinator: { coordinatorFactory?($0) ?? ConnectorMutationCoordinator(modelContext: $0) },
                 makeReviewService: { reviewServiceFactory?($0) ?? GitHubReviewPublicationService(modelContext: $0) }
             )),
