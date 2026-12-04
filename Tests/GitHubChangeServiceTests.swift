@@ -102,12 +102,18 @@ struct GitHubChangeServiceTests {
             "api", "repos/example/repo/pulls/12", "--hostname", "github.com", "--method", "PATCH"
         ])
         #expect(await cli.inputs().last == ["title": "Fix the build", "body": "Why."])
+        // An empty description is one GitHub takes: it clears the pull request's.
+        #expect(await handler.makeGitHubChange(try fixture.edit(title: "Fix the build", description: "\n")) == resolved)
+        #expect(await cli.inputs().last == ["title": "Fix the build", "body": ""])
         #expect(fixture.shownRecords.map(\.title) == [
             "Resolved a review thread on pull request #12",
             "Resolved a review thread on pull request #12",
+            "Changed the title and description of pull request #12",
             "Changed the title and description of pull request #12"
         ])
-        #expect(fixture.shownRecords.map(\.kind) == [.githubThreadResolution, .githubThreadResolution, .githubPullRequestEdit])
+        #expect(fixture.shownRecords.map(\.kind) == [
+            .githubThreadResolution, .githubThreadResolution, .githubPullRequestEdit, .githubPullRequestEdit
+        ])
     }
 
     @Test("A comment already posted is not posted again")
@@ -239,13 +245,27 @@ struct GitHubChangeServiceTests {
         #expect(await cli.argumentLists().count == 1)
         #expect(fixture.eventTypes.isEmpty)
 
-        fixture.run.status = .completed
-        guard case .refused(let ended) = await fixture.handler(level: .autonomous, cli: cli)
-            .makeGitHubChange(try fixture.comment("Looks good.")) else {
-            Issue.record("a change was sent for a run that had ended")
+        // The wait counts from when the tool asked, not from when ASTRA got to it.
+        let queued = Date().addingTimeInterval(-(GitHubChangeService.longestCheckSeconds + 1))
+        guard case .refused(let late) = await fixture.handler(level: .autonomous, cli: cli)
+            .makeGitHubChange(try fixture.comment("Looks good."), askedAt: queued) else {
+            Issue.record("a change was sent after its caller had stopped waiting")
             return
         }
-        #expect(ended.contains("has ended"))
+        #expect(late.contains("took too long"))
+
+        // A run whose provider has returned still says running until it is
+        // settled; one that was settled says so.
+        let endings: [(TaskRun) -> Void] = [{ $0.completedAt = Date() }, { $0.completedAt = nil; $0.status = .completed }]
+        for end in endings {
+            end(fixture.run)
+            guard case .refused(let ended) = await fixture.handler(level: .autonomous, cli: cli)
+                .makeGitHubChange(try fixture.comment("Looks good.")) else {
+                Issue.record("a change was sent for a run that had ended")
+                return
+            }
+            #expect(ended.contains("has ended"))
+        }
         #expect(await cli.argumentLists().count == 1)
         #expect(fixture.eventTypes.isEmpty)
     }
@@ -457,6 +477,32 @@ struct GitHubChangeServiceTests {
         #expect(GitHubChangeApproval.offerPendingRequests(task: fixture.task, run: fixture.run, modelContext: fixture.context) == 2)
     }
 
+    @Test("A change waiting on an earlier run's card keeps its file too")
+    func carriedChangeKeepsItsFile() async throws {
+        let fixture = try Fixture()
+        let cli = FakeCLI()
+        let first = try fixture.reply("For the first thread.")
+        #expect(await fixture.handler(level: .review, cli: cli).makeGitHubChange(first) == .awaitingReview)
+        #expect(GitHubChangeApproval.offerPendingRequests(task: fixture.task, run: fixture.run, modelContext: fixture.context) == 1)
+
+        // Another card continued the turn, and the reply still waits on its own.
+        let next = fixture.newRun()
+        let handler = fixture.handler(level: .review, cli: cli, run: next)
+        let second = try fixture.reply("For the second thread.", thread: "PRRT_kwDOExample34")
+        guard case .refused(let message) = await handler.makeGitHubChange(second) else {
+            Issue.record("a reply took the file of one that waits on an earlier card")
+            return
+        }
+        #expect(message.contains("Each change keeps its own file"))
+
+        // With the first text back and the second in its own file, the next card names both.
+        try fixture.write("For the first thread.", to: "reply.md")
+        #expect(await handler.makeGitHubChange(
+            try fixture.reply("For the second thread.", file: "reply2.md", thread: "PRRT_kwDOExample34")
+        ) == .awaitingReview)
+        #expect(GitHubChangeApproval.offerPendingRequests(task: fixture.task, run: next, modelContext: fixture.context) == 2)
+    }
+
     @Test("A level that asks does not promise a card for a comment already posted, and asks again for a resolution")
     func sentChangesAreAnsweredBeforeAsking() async throws {
         let fixture = try Fixture()
@@ -581,6 +627,9 @@ struct GitHubChangeServiceTests {
         let next = fixture.newRun()
         #expect(GitHubChangeApproval.offerPendingRequests(task: fixture.task, run: next, modelContext: fixture.context) == 0)
         #expect(!TaskRuntimePermissionOpenRequestStore.hasOpenRequest(for: fixture.task))
+        // The change the user left behind no longer holds its file.
+        #expect(await fixture.handler(level: .review, cli: cli, run: next)
+            .makeGitHubChange(try fixture.reply("Something else.", file: "reply1.md")) == .awaitingReview)
     }
 
     @Test("One card asks about at most twenty changes, and the call past that says so")
@@ -621,6 +670,12 @@ struct GitHubChangeServiceTests {
             return
         }
         #expect(message.contains("on one line"))
+        guard case .refused(let blank) = await fixture.handler(level: .review, cli: cli)
+            .makeGitHubChange(try fixture.comment(" \n")) else {
+            Issue.record("a comment without text was promised to the user")
+            return
+        }
+        #expect(blank.contains("is empty"))
         #expect(fixture.eventTypes.isEmpty)
         #expect(GitHubChangeApproval.offerPendingRequests(task: fixture.task, run: fixture.run, modelContext: fixture.context) == 0)
     }

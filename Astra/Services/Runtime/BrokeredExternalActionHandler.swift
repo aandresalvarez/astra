@@ -178,7 +178,11 @@ final class BrokeredExternalActionHandler {
     /// level asks, it is made only once the user allowed a permission card
     /// naming this exact change (`GitHubChangeApproval`); until then it is
     /// recorded, so the run's end can ask about it, and nothing is sent.
-    func makeGitHubChange(_ request: GitHubChangeRequest) async -> BrokeredExternalActionOutcome {
+    /// `askedAt` is when the tool asked (see `GitHubChangeService.perform`).
+    func makeGitHubChange(
+        _ request: GitHubChangeRequest,
+        askedAt: Date? = nil
+    ) async -> BrokeredExternalActionOutcome {
         // The run the broker was bound to, as the other writes require: a
         // change is recorded under it, and asked about when it ends.
         guard let task = task(), let run = task.runs.first(where: { $0.id == runID }) else {
@@ -232,7 +236,9 @@ final class BrokeredExternalActionHandler {
             return .awaitingReview
         }
         do {
-            let record = try await service.perform(task: task, request: request, run: run, authorization: authorization)
+            let record = try await service.perform(
+                task: task, request: request, run: run, authorization: authorization, askedAt: askedAt
+            )
             return .performed(BrokeredExternalActionReceipt(identifier: nil, url: record.url))
         } catch let error as GitHubChangeError {
             audit("github_change_refused", error: error, uncertain: error.isUncertain)
@@ -325,7 +331,11 @@ final class BrokeredExternalActionBridge: BrokeredExternalActionRequesting, @unc
         guard !Thread.isMainThread else {
             return .refused(message: "ASTRA could not take this request, so nothing was changed on GitHub. Ask again.")
         }
-        return wait { await $0.makeGitHubChange(request) }
+        // This thread stops waiting a fixed time from now, however long the
+        // call below is queued for the main actor, so the handler counts from
+        // here too.
+        let askedAt = Date()
+        return wait { await $0.makeGitHubChange(request, askedAt: askedAt) }
     }
 
     private func wait(

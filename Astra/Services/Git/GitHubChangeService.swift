@@ -114,10 +114,12 @@ final class GitHubChangeService {
     /// GitHub's limit for a comment or a description.
     static let maximumTextCharacters = 65_536
     static let maximumTitleCharacters = 256
-    /// How long the checks before a change may take. The agent's call stops
-    /// waiting after `BrokeredExternalActionBridge.defaultTimeoutSeconds` and
-    /// is told the outcome is not known, so a change must not be first sent
-    /// after that: past this, nothing is sent.
+    /// How long after the tool asked a change may still be first sent: the
+    /// wait for the main actor and the checks before the change both count.
+    /// The agent's call stops waiting after
+    /// `BrokeredExternalActionBridge.defaultTimeoutSeconds` and is told the
+    /// outcome is not known, so past this nothing is sent. What is left
+    /// between the two covers writing the call's input and saving its record.
     static let longestCheckSeconds: TimeInterval = 180
 
     private let modelContext: ModelContext
@@ -157,14 +159,17 @@ final class GitHubChangeService {
         }
     }
 
-    /// Makes the change and returns its receipt.
+    /// Makes the change and returns its receipt. `askedAt` is when the tool
+    /// asked, which is when its caller started waiting; without it the wait
+    /// is counted from here.
     func perform(
         task: AgentTask,
         request: GitHubChangeRequest,
         run: TaskRun,
-        authorization: ExternalActionAuthorization
+        authorization: ExternalActionAuthorization,
+        askedAt: Date? = nil
     ) async throws -> GitHubChangeRecord {
-        let started = now()
+        let started = askedAt ?? now()
         let content = try Self.readContent(task: task, request: request)
         var record = GitHubChangeRecord(request: request, authorization: authorization)
         try Self.refuseRepeat(of: record, change: request.change, task: task)
@@ -182,14 +187,17 @@ final class GitHubChangeService {
             // change may have been dispatched meanwhile.
             try Self.refuseRepeat(of: record, change: request.change, task: task)
         }
-        // The same wait can outlast the agent's call and the run itself.
-        // Nothing has been sent yet, so this is still a clean "not made".
+        // That wait, and the one for the main actor before this call began,
+        // can outlast the agent's call and the run itself. Nothing has been
+        // sent yet, so this is still a clean "not made".
         guard now().timeIntervalSince(started) < Self.longestCheckSeconds else {
             throw GitHubChangeError.rejected(
                 "Checking this change with GitHub took too long, so nothing was changed. Ask again."
             )
         }
-        guard run.status == .running, task.status != .cancelled else {
+        // A run whose provider has returned keeps its running status until it
+        // is settled, so the time it completed is read as well.
+        guard run.status == .running, run.completedAt == nil, task.status != .cancelled else {
             throw GitHubChangeError.rejected(
                 "The run that asked for this change has ended, so nothing was changed on GitHub."
             )
@@ -380,7 +388,10 @@ final class GitHubChangeService {
         var content = Content()
         if let text = try read(request.text, limit: maximumTextBytes) {
             let trimmed = text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
-            guard !trimmed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            // GitHub takes an empty description, and it clears the pull
+            // request's. A comment or a reply needs text.
+            guard request.change == .pullRequestEdit
+                || !trimmed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw GitHubChangeError.invalid("\(request.text?.fileName ?? "The text file") is empty.")
             }
             guard trimmed.count <= maximumTextCharacters else {

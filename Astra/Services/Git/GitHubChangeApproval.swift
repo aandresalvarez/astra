@@ -79,13 +79,22 @@ enum GitHubChangeApproval {
     /// a reply that was sent already. The card names what allowing it would
     /// make.
     static func pendingCommands(task: AgentTask, run: TaskRun) -> [String] {
+        askedCommands(task: task, run: run).filter { command in
+            guard let target = GitHubChangeHostControlOperations.targets(inCommand: command)?.first else { return false }
+            return (try? GitHubChangeService.readContent(task: task, request: request(for: target))) != nil
+        }
+    }
+
+    /// The changes asked for and neither made nor let go, whatever their
+    /// files hold now: those an open card still asks about within the turn,
+    /// then this run's own, without a comment or a reply sent already.
+    private static func askedCommands(task: AgentTask, run: TaskRun) -> [String] {
         var commands: [String] = []
         let sent = GitHubChangeService.sentCommands(task: task)
         func add(_ command: String) {
             guard !commands.contains(command),
                   let targets = GitHubChangeHostControlOperations.targets(inCommand: command), targets.count == 1,
-                  targets[0].change.leavesSameResultWhenRepeated || !sent.contains(command),
-                  (try? GitHubChangeService.readContent(task: task, request: request(for: targets[0]))) != nil else {
+                  targets[0].change.leavesSameResultWhenRepeated || !sent.contains(command) else {
                 return
             }
             commands.append(command)
@@ -101,17 +110,17 @@ enum GitHubChangeApproval {
         return commands
     }
 
-    /// The file this request names that an earlier request of the run named
-    /// with other text. The file holds one text, so the earlier change can no
-    /// longer be made as asked, and one card cannot name both: twelve replies
-    /// written one after another into `reply.md` would reach the user as one.
+    /// The file this request names that a change still waiting named with
+    /// other text: an earlier request of the run, or one an earlier run's
+    /// open card carries. The file holds one text, so the earlier change can
+    /// no longer be made as asked, and one card cannot name both: twelve
+    /// replies written one after another into `reply.md` would reach the user
+    /// as one.
     static func fileNamedWithOtherText(by request: GitHubChangeRequest, task: AgentTask, run: TaskRun) -> String? {
         let named = [request.text, request.title].compactMap { $0 }
         guard !named.isEmpty else { return nil }
-        for record in TaskHistoryRead.records(for: task, ofTypes: [GitHubChangeEventTypes.requested])
-        where record.runID == run.id {
-            guard let command = GitHubChangeService.decoded(record)?.command,
-                  let target = GitHubChangeHostControlOperations.targets(inCommand: command)?.first else { continue }
+        for command in askedCommands(task: task, run: run) {
+            guard let target = GitHubChangeHostControlOperations.targets(inCommand: command)?.first else { continue }
             for (fileName, digest) in [
                 (target.textFileName, target.expectedTextDigest), (target.titleFileName, target.expectedTitleDigest)
             ] {
