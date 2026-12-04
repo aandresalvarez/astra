@@ -159,6 +159,15 @@ final class GitHubChangeService {
         }
     }
 
+    /// Whether the run can still ask for a change or have one made. A run
+    /// whose provider has returned keeps its running status until it is
+    /// settled, so the time it completed is read as well.
+    static func isOpen(_ run: TaskRun, task: AgentTask) -> Bool {
+        run.status == .running && run.completedAt == nil && task.status != .cancelled
+    }
+
+    static let endedRunMessage = "The run that asked for this change has ended, so nothing was changed on GitHub."
+
     /// Makes the change and returns its receipt. `askedAt` is when the tool
     /// asked, which is when its caller started waiting; without it the wait
     /// is counted from here.
@@ -195,13 +204,7 @@ final class GitHubChangeService {
                 "Checking this change with GitHub took too long, so nothing was changed. Ask again."
             )
         }
-        // A run whose provider has returned keeps its running status until it
-        // is settled, so the time it completed is read as well.
-        guard run.status == .running, run.completedAt == nil, task.status != .cancelled else {
-            throw GitHubChangeError.rejected(
-                "The run that asked for this change has ended, so nothing was changed on GitHub."
-            )
-        }
+        guard Self.isOpen(run, task: task) else { throw GitHubChangeError.rejected(Self.endedRunMessage) }
 
         let call = try Self.call(for: request, content: content)
         let inputURL = FileManager.default.temporaryDirectory

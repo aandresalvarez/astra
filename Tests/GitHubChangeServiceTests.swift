@@ -266,6 +266,14 @@ struct GitHubChangeServiceTests {
             }
             #expect(ended.contains("has ended"))
         }
+        // Nor does a level that asks record a request for a run past its end:
+        // the asking happened there, and no card would name it.
+        guard case .refused(let asked) = await fixture.handler(level: .review, cli: cli)
+            .makeGitHubChange(try fixture.comment("Looks good.")) else {
+            Issue.record("a run that had ended was told the user would be asked")
+            return
+        }
+        #expect(asked.contains("has ended"))
         #expect(await cli.argumentLists().count == 1)
         #expect(fixture.eventTypes.isEmpty)
     }
@@ -632,6 +640,20 @@ struct GitHubChangeServiceTests {
             .makeGitHubChange(try fixture.reply("Something else.", file: "reply1.md")) == .awaitingReview)
     }
 
+    @Test("A turn the user has already written past leaves no card")
+    func noCardForATurnTheUserLeft() async throws {
+        let fixture = try Fixture()
+        let cli = FakeCLI()
+        #expect(await fixture.handler(level: .review, cli: cli).makeGitHubChange(try fixture.reply("Done.")) == .awaitingReview)
+        // Sent while the run was still going: allowing a card bound to this
+        // run would continue nothing.
+        fixture.context.insert(TaskEvent(task: fixture.task, type: "user.message", payload: "Never mind, look at the tests."))
+        try fixture.context.save()
+
+        #expect(GitHubChangeApproval.offerPendingRequests(task: fixture.task, run: fixture.run, modelContext: fixture.context) == 0)
+        #expect(!TaskRuntimePermissionOpenRequestStore.hasOpenRequest(for: fixture.task))
+    }
+
     @Test("One card asks about at most twenty changes, and the call past that says so")
     func cardHasRoomForTwenty() async throws {
         let fixture = try Fixture()
@@ -648,6 +670,14 @@ struct GitHubChangeServiceTests {
             return
         }
         #expect(message.contains("at most 20 GitHub changes"))
+        // A waiting change keeps its place while its file holds other text:
+        // the text can be put back before the run ends.
+        try fixture.write("Something else.", to: "reply1.md")
+        guard case .refused = await handler.makeGitHubChange(try fixture.reply("One more.", file: "extra.md")) else {
+            Issue.record("a place on the card was given away while its change still waited")
+            return
+        }
+        try fixture.write("Done 1.", to: "reply1.md")
         // One that is already waiting is still answered as waiting.
         #expect(await handler.makeGitHubChange(try #require(first)) == .awaitingReview)
         #expect(GitHubChangeApproval.offerPendingRequests(task: fixture.task, run: fixture.run, modelContext: fixture.context) == 20)

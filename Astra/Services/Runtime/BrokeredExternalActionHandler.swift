@@ -196,6 +196,11 @@ final class BrokeredExternalActionHandler {
         } else if GitHubChangeApproval.isApproved(request, task: task, grants: approvalGrants) {
             authorization = .userReviewed
         } else {
+            // The asking happens when the run ends. A request that reaches
+            // ASTRA after that would be recorded where no card names it.
+            guard GitHubChangeService.isOpen(run, task: task) else {
+                return .refused(message: GitHubChangeService.endedRunMessage)
+            }
             // The user is asked only about a change that can be made: text
             // GitHub would not take is refused now, not after they allowed it.
             do {

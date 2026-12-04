@@ -135,11 +135,13 @@ enum GitHubChangeApproval {
         return nil
     }
 
-    /// Whether this change can still be asked about in the run's card.
+    /// Whether this change can still be asked about in the run's card. A
+    /// waiting change keeps its place whatever its file holds now: the text
+    /// can be put back before the run ends, and the card asks about it again.
     static func hasRoom(for request: GitHubChangeRequest, task: AgentTask, run: TaskRun) -> Bool {
-        let pending = pendingCommands(task: task, run: run)
-        return pending.count < maximumChangesPerRequest
-            || pending.contains(GitHubChangeHostControlOperations.relayCommand(for: request))
+        let asked = askedCommands(task: task, run: run)
+        return asked.count < maximumChangesPerRequest
+            || asked.contains(GitHubChangeHostControlOperations.relayCommand(for: request))
     }
 
     /// Turns the changes waiting for the user into one permission card, bound
@@ -149,7 +151,15 @@ enum GitHubChangeApproval {
     static func offerPendingRequests(task: AgentTask, run: TaskRun, modelContext: ModelContext) -> Int {
         guard task.status != .cancelled else { return 0 }
         let open = openCards(for: task)
-        let commands = Array(pendingCommands(task: task, run: run).prefix(maximumChangesPerRequest))
+        let pending = pendingCommands(task: task, run: run)
+        guard !pending.isEmpty || !open.isEmpty else { return 0 }
+        // The user can have moved on from this turn already: a message sent
+        // while the run was going, or a turn queued behind it. "Allow once"
+        // asks `isCurrent` and would continue nothing, so a turn they left
+        // gets no card, and one still open is closed.
+        let continuation = TaskPermissionContinuation.capture(task: task, run: run, modelContext: modelContext)
+        let current = (try? TaskPermissionContinuation.isCurrent(continuation, task: task, modelContext: modelContext)) ?? true
+        let commands = current ? Array(pending.prefix(maximumChangesPerRequest)) : []
         var offer: GitHubChangeOfferRecord?
         var payload: String?
         if !commands.isEmpty {
@@ -181,13 +191,15 @@ enum GitHubChangeApproval {
                     grants: grants,
                     requestID: asked.requestID
                 ),
-                continuation: TaskPermissionContinuation.capture(task: task, run: run, modelContext: modelContext)
+                continuation: continuation
             )
         }
         // A card an earlier run left cannot be allowed once this run exists.
         // Its changes are on the new card when they were carried, and the dock
         // shows one card either way.
-        let replaced = open.filter { $0.requestID != offer?.requestID && ($0.runID != run.id || offer != nil) }
+        let replaced = open.filter {
+            $0.requestID != offer?.requestID && ($0.runID != run.id || offer != nil || !current)
+        }
         guard offer != nil || !replaced.isEmpty else { return 0 }
         for card in replaced {
             TaskRuntimePermissionOpenRequestStore.resolveOpenRequest(requestID: card.requestID, task: task)
