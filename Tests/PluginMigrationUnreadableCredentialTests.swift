@@ -114,11 +114,13 @@ struct PluginMigrationUnreadableCredentialTests {
         }
     }
 
-    @Test("An unreadable account no activation can take calls for no pass until one can")
+    @Test("An unreadable shared account no activation would take calls for no pass until one would")
     func unreadableUnboundAccountWaitsForAnActivation() throws {
         try withLegacyAccounts { legacy in
             let env = legacy.env
-            // The plugin is here, but on in no workspace.
+            // A shared account of a plugin that is here but on nowhere.
+            legacy.unreadable.workspace = nil
+            legacy.unreadable.isGlobal = true
             env.workspace.legacyEnabledCapabilityIDs = []
             env.workspace.legacyInstalledPluginIDs = []
             env.workspace.legacyInstalledPluginVersions = []
@@ -135,12 +137,24 @@ struct PluginMigrationUnreadableCredentialTests {
             #expect(!unbound.needsPass)
             #expect(unbound.accountsAwaitingReentry == [legacy.unreadable.id])
 
-            // Binding reads no value: an activation of its plugin is work.
-            WorkspaceCapabilityActivation.updateActivation(for: legacy.package.id, in: env.workspace) { activation in
-                WorkspaceCapabilityActivation.setKnownComponents(
-                    PluginRuntimeProjection.componentIDs(of: legacy.package), on: activation)
+            // The workspace lists the account by itself beside its plugin's
+            // activation, off: the pass leaves it there, its own, unbound.
+            WorkspaceCapabilityActivation.mutate(env.workspace) { state in
+                state.recordInstalledPlugin(id: legacy.package.id, version: legacy.package.version)
+                state.enableGlobalConnector(legacy.unreadable.id.uuidString)
             }
+            let activation = try #require(WorkspaceCapabilityActivation.activation(for: legacy.package.id, in: env.workspace))
+            WorkspaceCapabilityActivation.setKnownComponents(PluginRuntimeProjection.componentIDs(of: legacy.package),
+                on: activation)
             try env.context.save()
+            #expect(!activation.isEnabled)
+            #expect(!PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault))
+
+            // Turned on, the activation takes it: binding reads no value.
+            WorkspaceCapabilityActivation.mutate(env.workspace) { $0.enableCapability(legacy.package.id) }
+            try env.context.save()
+            #expect(activation.isEnabled)
             #expect(PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
                 vault: legacy.vault))
             let bound = try PluginActivationMigration.migrate(modelContext: env.context, packages: [legacy.package],

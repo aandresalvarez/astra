@@ -212,12 +212,15 @@ enum PluginActivationMigration {
         let tools = (try? modelContext.fetch(FetchDescriptor<LocalTool>())) ?? []
         if tools.contains(where: isPluginOrigin) { return (true, []) }
         let connectors = (try? modelContext.fetch(FetchDescriptor<Connector>())) ?? []
-        let definitionIDs = Set(definitions.map(\.id))
+        let packagesByID = Dictionary(definitions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let storeActivations = workspaces.flatMap { workspace in
+            WorkspaceCapabilityActivation.activations(of: workspace).map { (workspace, $0) }
+        }
         var awaitingReentry: [UUID] = []
         for account in connectors where isPluginOrigin(account) {
             let pluginID = trimmed(account.originPackageID)
             let unbound = account.accountBindings.filter { !$0.isDeleted }.isEmpty
-            let defined = definitionIDs.contains(pluginID)
+            let defined = packagesByID[pluginID] != nil
             let legacyValues = account.credentialNamespaceID == nil && !account.credentialKeys.isEmpty
             guard unbound || !defined || legacyValues else { continue }
             // Only now, with nothing else pending, read the vault: the same
@@ -225,19 +228,59 @@ enum PluginActivationMigration {
             guard legacyValues, !ConnectorCredentialEditor.unreadableKeys(of: account, vault: vault).isEmpty else {
                 return (true, [])
             }
-            if unbound && defined && hasActivation(of: pluginID, toBind: account, in: workspaces) { return (true, []) }
+            if unbound && defined && !bindingTargets(of: account, among: storeActivations.filter { $0.1.pluginID == pluginID },
+                packagesByID: packagesByID, connectors: connectors).isEmpty {
+                return (true, [])
+            }
             awaitingReentry.append(account.id)
         }
         return (false, awaitingReentry)
     }
 
-    /// An activation the pass would bind `account` to: its workspace's, or
-    /// any workspace's for a shared one (`migrate`'s `targets`).
-    private static func hasActivation(of pluginID: String, toBind account: Connector, in workspaces: [Workspace]) -> Bool {
+    /// Where a pass binds `account`: each component it serves, on each of
+    /// its plugin's `activations` in its scope (its workspace's, or every
+    /// one for a shared account) that neither turned it on by itself nor gave
+    /// the component its own account. `migrate` binds these, less those it
+    /// already has; `pendingWork` asks whether there are any.
+    private static func bindingTargets(
+        of account: Connector, among activations: [(Workspace, PluginActivation)],
+        packagesByID: [String: PluginPackage], connectors: [Connector]
+    ) -> [(Workspace, PluginActivation, String)] {
+        let pluginID = trimmed(account.originPackageID)
         let owner = account.isGlobal ? nil : account.workspace
-        return workspaces.contains { workspace in
-            (owner.map { $0.id == workspace.id } ?? true)
-                && WorkspaceCapabilityActivation.activation(for: pluginID, in: workspace) != nil
+        let using = activations.filter { workspace, _ in
+            (owner.map { $0.id == workspace.id } ?? true) && !usesOnItsOwn(workspace, pluginID, \.globalConnectorIDs, account.id)
+        }
+        // A legacy unstamped account served every matching declaration.
+        // Preserve that graph rather than choosing only its first match.
+        return connectorComponentIDs(account, package: packagesByID[pluginID]).flatMap { componentID in
+            using.filter { !replacedShared(account, componentID: componentID, in: $0.0,
+                connectors: connectors, packagesByID: packagesByID) }
+                .map { ($0.0, $0.1, componentID) }
+        }
+    }
+
+    /// A workspace that lists a shared plugin row with the plugin not on
+    /// there turned it on by itself: V19's Disable took a plugin's rows off
+    /// the lists, so one listed beside an off activation was turned on again
+    /// on its own. It keeps the row on, as its own.
+    private static func usesOnItsOwn(_ workspace: Workspace, _ pluginID: String,
+                                     _ list: KeyPath<WorkspaceCapabilityActivationState, [String]>, _ rowID: UUID) -> Bool {
+        WorkspaceCapabilityActivation.state(of: workspace)[keyPath: list].contains(rowID.uuidString)
+            && WorkspaceCapabilityActivation.activation(for: pluginID, in: workspace)?.isEnabled != true
+    }
+
+    /// A workspace that gave a component its own account (scoped inputs)
+    /// stopped listing the shared one: it isn't bound there.
+    private static func replacedShared(_ connector: Connector, componentID: String, in workspace: Workspace,
+                                       connectors: [Connector], packagesByID: [String: PluginPackage]) -> Bool {
+        guard connector.isGlobal,
+              !WorkspaceCapabilityActivation.state(of: workspace).globalConnectorIDs.contains(connector.id.uuidString)
+        else { return false }
+        let pluginID = trimmed(connector.originPackageID)
+        return connectors.contains { other in
+            !other.isGlobal && other.workspace?.id == workspace.id && trimmed(other.originPackageID) == pluginID
+                && connectorComponentIDs(other, package: packagesByID[pluginID]).contains(componentID)
         }
     }
 
@@ -325,33 +368,12 @@ enum PluginActivationMigration {
                 guard let owner else { return all }
                 return all.filter { $0.0.id == owner.id }
             }
-            // A workspace that lists a shared plugin row with the plugin not
-            // on there turned it on by itself: V19's Disable took a plugin's
-            // rows off the lists, so one listed beside an off activation was
-            // turned on again on its own. It keeps the row on, as its own.
-            func usesOnItsOwn(_ workspace: Workspace, _ pluginID: String, _ list: KeyPath<WorkspaceCapabilityActivationState, [String]>, _ rowID: UUID) -> Bool {
-                WorkspaceCapabilityActivation.state(of: workspace)[keyPath: list].contains(rowID.uuidString)
-                    && WorkspaceCapabilityActivation.activation(for: pluginID, in: workspace)?.isEnabled != true
-            }
             // Shared plugin skills a workspace turned on without the plugin
             // are kept as authored rows there, with their tools and accounts.
             let independentSkillIDs = Set(skills.filter { skill in
                 guard isPluginOrigin(skill), skill.isGlobal else { return false }
                 return workspaces.contains { usesOnItsOwn($0, trimmed(skill.originPackageID), \.globalSkillIDs, skill.id) }
             }.map(\.id))
-            // A workspace that gave a component its own account (scoped
-            // inputs) stopped listing the shared one: it isn't bound there.
-            func replacedShared(_ connector: Connector, componentID: String, in workspace: Workspace) -> Bool {
-                guard connector.isGlobal,
-                      !WorkspaceCapabilityActivation.state(of: workspace).globalConnectorIDs.contains(connector.id.uuidString)
-                else { return false }
-                let pluginID = trimmed(connector.originPackageID)
-                return connectors.contains { other in
-                    !other.isGlobal && other.workspace?.id == workspace.id && trimmed(other.originPackageID) == pluginID
-                        && connectorComponentIDs(other, package: packagesByID[pluginID]).contains(componentID)
-                }
-            }
-
             var accountsToDetach: [Connector] = []
             // Original V20 selections take precedence; V19 falls back to the
             // oldest account when it has no recorded service default.
@@ -368,15 +390,8 @@ enum PluginActivationMigration {
                     if releasable { CapabilityResourceOrigin.releaseProvenance(of: connector) }
                     continue
                 }
-                let componentIDs = connectorComponentIDs(connector, package: packagesByID[pluginID])
-                let using = targets(pluginID: pluginID, owner: connector.isGlobal ? nil : connector.workspace)
-                    .filter { !usesOnItsOwn($0.0, pluginID, \.globalConnectorIDs, connector.id) }
-                // A legacy unstamped account served every matching declaration.
-                // Preserve that graph rather than choosing only its first match.
-                let bindings = componentIDs.flatMap { componentID in
-                    using.filter { !replacedShared(connector, componentID: componentID, in: $0.0) }
-                        .map { ($0.0, $0.1, componentID) }
-                }
+                let bindings = bindingTargets(of: connector, among: activationsByPlugin[pluginID] ?? [],
+                    packagesByID: packagesByID, connectors: connectors)
                 guard !bindings.isEmpty else {
                     if releasable { CapabilityResourceOrigin.releaseProvenance(of: connector) }
                     continue
