@@ -4,7 +4,7 @@ import Foundation
 /// How the broker asks ASTRA to act outside the machine for the run it serves.
 ///
 /// The broker never sends anything itself. It stages a connector write, or reads
-/// a review file the agent names, and asks. ASTRA answers from the run's
+/// a review or text file the agent names, and asks. ASTRA answers from the run's
 /// permission level, which the broker never reads: where that level asks first
 /// the answer is `awaitingReview` and the user decides later in a sheet; where
 /// it does not, ASTRA sends through the same checks the sheet uses and answers
@@ -21,6 +21,10 @@ public protocol BrokeredExternalActionRequesting: Sendable {
     func sendStagedConnectorMutation(_ request: StagedConnectorMutationRequest) -> BrokeredExternalActionOutcome
     /// Asks ASTRA to post a pull-request review file the agent wrote.
     func postGitHubReview(_ request: GitHubReviewPostRequest) -> BrokeredExternalActionOutcome
+    /// Asks ASTRA to make one GitHub change the user asked for: a comment, a
+    /// review-thread reply or resolution, or a pull request's title and
+    /// description.
+    func makeGitHubChange(_ request: GitHubChangeRequest) -> BrokeredExternalActionOutcome
     /// Whether ASTRA would ever open a held-back connector for this run. When it
     /// would not, the broker is given no held-back value to open.
     var mayAllowHeldBackConnectors: Bool { get }
@@ -104,6 +108,67 @@ public struct GitHubReviewPostRequest: Equatable, Sendable {
     public init(fileName: String, contentDigest: String) {
         self.fileName = fileName
         self.contentDigest = contentDigest
+    }
+}
+
+/// One change on github.com the agent asks ASTRA to make for the user.
+///
+/// The target is spelled out and the text is named, never carried: a comment is
+/// prose, and prose does not survive a shell argument or belong in a tool
+/// input the run guard reads. ASTRA resolves each name against its own record
+/// of the task folder and uses the file only while it still holds the bytes
+/// the broker read, so what goes out is what the agent asked about.
+public struct GitHubChangeRequest: Equatable, Sendable {
+    /// The four changes, by the operation name the tool takes.
+    public enum Change: String, Equatable, Sendable, CaseIterable {
+        /// A comment on a pull request or an issue.
+        case comment = "post_comment"
+        /// A reply in a pull-request review thread.
+        case threadReply = "reply_to_thread"
+        /// Marking a pull-request review thread resolved.
+        case threadResolution = "resolve_thread"
+        /// A pull request's title, its description, or both.
+        case pullRequestEdit = "edit_pull_request"
+    }
+
+    /// A file directly under the task folder, and the SHA-256 of the bytes the
+    /// broker read from it when the agent asked.
+    public struct NamedText: Equatable, Sendable {
+        public let fileName: String
+        public let contentDigest: String
+
+        public init(fileName: String, contentDigest: String) {
+            self.fileName = fileName
+            self.contentDigest = contentDigest
+        }
+    }
+
+    public let change: Change
+    /// `OWNER/REPO` on github.com.
+    public let repository: String
+    /// The pull request's number; for a comment, a pull request's or an issue's.
+    public let number: Int
+    /// The review thread's node id, for a reply or a resolution.
+    public let threadID: String?
+    /// The comment, the reply, or the pull request's new description.
+    public let text: NamedText?
+    /// The pull request's new title.
+    public let title: NamedText?
+
+    public init(
+        change: Change,
+        repository: String,
+        number: Int,
+        threadID: String? = nil,
+        text: NamedText? = nil,
+        title: NamedText? = nil
+    ) {
+        self.change = change
+        self.repository = repository
+        self.number = number
+        self.threadID = threadID
+        self.text = text
+        self.title = title
     }
 }
 

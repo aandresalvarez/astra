@@ -1751,7 +1751,7 @@ struct RunPermissionManifestTests {
         })
         #expect(manifest.providerRender.runtimeSupportTools.contains { descriptor in
             descriptor.name == HostControlPlaneMCPProjection.providerToolPermission(for: "github")
-                && descriptor.allowedInputKeys == ["arguments", "operation", "review_file", "timeout_seconds"]
+                && descriptor.allowedInputKeys == ["arguments", "number", "operation", "repository", "review_file", "text_file", "text_sha256", "thread_id", "timeout_seconds", "title_file", "title_sha256"]
         })
         #expect(!manifest.providerRender.allowedTools.contains { tool in
             let lower = tool.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -2461,7 +2461,7 @@ struct RunPermissionManifestTests {
         })
         #expect(manifest.providerRender.runtimeSupportTools.contains { descriptor in
             descriptor.name == HostControlPlaneMCPProjection.providerToolPermission(for: "github")
-                && descriptor.allowedInputKeys == ["arguments", "operation", "review_file", "timeout_seconds"]
+                && descriptor.allowedInputKeys == ["arguments", "number", "operation", "repository", "review_file", "text_file", "text_sha256", "thread_id", "timeout_seconds", "title_file", "title_sha256"]
         })
         #expect(!manifest.providerRender.allowedTools.contains { tool in
             let lower = tool.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

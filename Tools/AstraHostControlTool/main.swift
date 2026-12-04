@@ -374,6 +374,13 @@ private enum AstraHostControlBrokerCLI {
                 "operation": GitHubReviewHostControlOperations.postReview,
                 GitHubReviewHostControlOperations.reviewFileKey: remaining[1]
             ])
+        case "github" where remaining.first == GitHubChangeHostControlOperations.operationOption:
+            // A request for ASTRA to make one GitHub change, not a gh command.
+            // The broker's own rule decides what a well-formed one is.
+            guard let changeArguments = GitHubChangeHostControlOperations.arguments(fromCLI: remaining) else {
+                throw HostControlBrokerCLIError.invalidArguments
+            }
+            return Invocation(tool: tool, arguments: changeArguments)
         case "github", "gcloud", "bq":
             let commandArguments = remaining.first == "--"
                 ? Array(remaining.dropFirst())
@@ -567,6 +574,10 @@ private enum AstraHostControlBrokerCLI {
       astra-host-control redcap --operation status|project|metadata|user|record|report [--alias NAME] [--fields A,B] [--forms A,B] [--records 1,2] [--report-id N] [--raw-or-label raw|label]
       astra-host-control ssh --alias NAME
       astra-host-control github --post-review NAME.json
+      astra-host-control github --operation post-comment --repository OWNER/REPO --number N --text-file NAME.md
+      astra-host-control github --operation reply-to-thread --repository OWNER/REPO --number N --thread-id ID --text-file NAME.md
+      astra-host-control github --operation resolve-thread --repository OWNER/REPO --number N --thread-id ID
+      astra-host-control github --operation edit-pull-request --repository OWNER/REPO --number N [--title-file NAME.txt] [--text-file NAME.md]
       astra-host-control github|gcloud|bq -- ARGUMENT...
 
     redcap record and report write their rows to a file under the task
@@ -583,6 +594,12 @@ private enum AstraHostControlBrokerCLI {
     github --post-review asks ASTRA to post a review file you wrote in the
     task folder, as the permission level allows; the reply says whether it
     was posted.
+
+    github --operation asks ASTRA to make one change the user asked for on
+    a pull request or issue: a comment, a review-thread reply or
+    resolution, or a pull request's title and description. The text is a
+    .md or .txt file you wrote in the task folder, named, not a path. The
+    reply says whether the change was made or is waiting for the user.
     """
 }
 

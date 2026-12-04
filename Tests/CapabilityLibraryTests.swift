@@ -957,7 +957,7 @@ struct CapabilityLibraryTests {
         #expect(packages.first { $0.id == "github-workflow" }?.localTools.isEmpty == true)
         #expect(packages.first { $0.id == "github-workflow" }?.prerequisites.map(\.binary) == ["gh", "gh"])
         let github = packages.first { $0.id == "github-workflow" }
-        #expect(github?.version == "2.5.0")
+        #expect(github?.version == "2.6.0")
         #expect(github?.skills.first?.allowedTools.contains("Write") == false)
         #expect(github?.skills.first?.disallowedTools.contains("Write") == false)
         #expect(github?.skills.first?.behaviorInstructions.contains(
@@ -975,13 +975,14 @@ struct CapabilityLibraryTests {
         #expect(github?.skills.first?.behaviorInstructions.contains("gh api /search/issues") == false)
         #expect(github?.skills.first?.behaviorInstructions.contains("do not use `--jq` or `-q`") == true)
         #expect(github?.skills.first?.behaviorInstructions.contains("Prefer `--json` with `--jq`") == false)
-        #expect(github?.skills.first?.behaviorInstructions.contains("The host-control capability is read-only") == true)
-        // A change the user asked for is made with the run's own `gh`
-        // (`GitHubRequestedChangeGuidanceTests`); in Ask, ASTRA's typed
-        // workflow still owns the push and the pull request.
+        #expect(github?.skills.first?.behaviorInstructions.contains("A `gh` command through host control is read-only") == true)
+        // A comment, a thread reply or resolution and a PR edit the user asked
+        // for are host-control operations (`GitHubRequestedChangeGuidanceTests`),
+        // not `gh` commands; in Ask, ASTRA's typed workflow still owns the push
+        // and the pull request.
         #expect(github?.skills.first?.behaviorInstructions.contains("ASTRA Ask-mode pull request workflow") == true)
-        #expect(github?.skills.first?.behaviorInstructions.contains("gh pr comment NUMBER --body-file FILE") == true)
-        #expect(github?.skills.first?.behaviorInstructions.contains("gh issue create") == false)
+        #expect(github?.skills.first?.behaviorInstructions.contains("\"operation\":\"post_comment\"") == true)
+        #expect(github?.skills.first?.behaviorInstructions.contains("gh pr comment") == false)
         #expect(packages.first { $0.id == "redcap-workflow" }?.connectors.map(\.baseURL) == ["https://redcap.stanford.edu/api/"])
         #expect(packages.first { $0.id == "redcap-workflow" }?.connectors.first?.credentialHints.map(\.key) == ["REDCAP_API_TOKEN"])
         for archived in ["google-drive-browser", "google-workspace", "security-auditor",

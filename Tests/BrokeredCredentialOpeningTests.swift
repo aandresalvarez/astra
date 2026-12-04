@@ -281,6 +281,7 @@ struct BrokeredCredentialOpeningTests {
             .awaitingReview
         }
         func postGitHubReview(_: GitHubReviewPostRequest) -> BrokeredExternalActionOutcome { .awaitingReview }
+        func makeGitHubChange(_: GitHubChangeRequest) -> BrokeredExternalActionOutcome { .awaitingReview }
     }
 
     @Test("Held-back values stay out of the broker's environment, and opening one adds only its own")
