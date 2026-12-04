@@ -169,6 +169,52 @@ struct PluginMigrationUnreadableCredentialTests {
         }
     }
 
+    @Test("An unreadable shared account bound in one workspace is bound where another turns its plugin on")
+    func unreadableSharedAccountBindsInAnotherWorkspace() throws {
+        try withLegacyAccounts { legacy in
+            let env = legacy.env
+            // Both accounts shared: neither is the first workspace's own.
+            for account in [legacy.readable, legacy.unreadable] {
+                account.workspace = nil
+                account.isGlobal = true
+            }
+            let path = env.disk.root.appendingPathComponent("second")
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+            let second = Workspace(name: "Second", primaryPath: path.path)
+            env.context.insert(second)
+            try env.context.save()
+            let report = try PluginActivationMigration.migrate(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault)
+            #expect(report.accountsBound == 2)
+            #expect(report.accountsAwaitingReentry.keys.sorted() == [legacy.unreadable.id])
+            #expect(legacy.unreadable.accountBindings.filter { !$0.isDeleted }.count == 1)
+            #expect(!PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault))
+
+            // The second workspace turns the plugin on: the pass would bind
+            // the account there too, and binding reads no value.
+            WorkspaceCapabilityActivation.mutate(second) { state in
+                state.recordInstalledPlugin(id: legacy.package.id, version: legacy.package.version)
+                state.enableCapability(legacy.package.id)
+            }
+            let activation = try #require(WorkspaceCapabilityActivation.activation(for: legacy.package.id, in: second))
+            WorkspaceCapabilityActivation.setKnownComponents(PluginRuntimeProjection.componentIDs(of: legacy.package),
+                on: activation)
+            try env.context.save()
+            #expect(PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault))
+            let bound = try PluginActivationMigration.migrate(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault)
+            // Each shared account: a pass binds every one it would.
+            #expect(bound.accountsBound == 2)
+            #expect(activation.accounts(forComponent: legacy.component).map(\.id).contains(legacy.unreadable.id))
+            #expect(legacy.unreadable.credentialNamespaceID == nil)
+            legacy.expectLegacyValuesIntact()
+            #expect(!PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault))
+        }
+    }
+
     /// The real vault, except that the named namespaces refuse reads the way
     /// items an earlier ad-hoc build wrote refuse this one. Shared with
     /// `PluginMigrationUnreadableSkillSecretTests`.

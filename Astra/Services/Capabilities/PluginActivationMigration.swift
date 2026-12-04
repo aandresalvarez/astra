@@ -162,8 +162,8 @@ enum PluginActivationMigration {
     /// restored) whose known components were never seeded.
     ///
     /// An account holding a value this build can't read is pending only for
-    /// what a pass can do without reading it: binding it to an activation of
-    /// its plugin. Copying its values, and releasing the provenance that
+    /// what a pass can do without reading it: binding it where it would and
+    /// isn't bound yet. Copying its values, and releasing the provenance that
     /// names their slot, wait for the person to re-enter them, which no
     /// launch does by itself (an earlier ad-hoc build's items never open to
     /// a later one); a launch whose vault can read them, an unlocked one,
@@ -228,8 +228,9 @@ enum PluginActivationMigration {
             guard legacyValues, !ConnectorCredentialEditor.unreadableKeys(of: account, vault: vault).isEmpty else {
                 return (true, [])
             }
-            if unbound && defined && !bindingTargets(of: account, among: storeActivations.filter { $0.1.pluginID == pluginID },
-                packagesByID: packagesByID, connectors: connectors).isEmpty {
+            if defined, bindingTargets(of: account, among: storeActivations.filter { $0.1.pluginID == pluginID },
+                packagesByID: packagesByID, connectors: connectors)
+                .contains(where: { !isBound(account, componentID: $0.2, on: $0.1) }) {
                 return (true, [])
             }
             awaitingReentry.append(account.id)
@@ -241,7 +242,7 @@ enum PluginActivationMigration {
     /// its plugin's `activations` in its scope (its workspace's, or every
     /// one for a shared account) that neither turned it on by itself nor gave
     /// the component its own account. `migrate` binds these, less those it
-    /// already has; `pendingWork` asks whether there are any.
+    /// already has (`isBound`); `pendingWork` asks whether any are left.
     private static func bindingTargets(
         of account: Connector, among activations: [(Workspace, PluginActivation)],
         packagesByID: [String: PluginPackage], connectors: [Connector]
@@ -258,6 +259,10 @@ enum PluginActivationMigration {
                 connectors: connectors, packagesByID: packagesByID) }
                 .map { ($0.0, $0.1, componentID) }
         }
+    }
+
+    private static func isBound(_ account: Connector, componentID: String, on activation: PluginActivation) -> Bool {
+        activation.bindings.contains { $0.account?.id == account.id && $0.componentID == componentID }
     }
 
     /// A workspace that lists a shared plugin row with the plugin not on
@@ -400,7 +405,7 @@ enum PluginActivationMigration {
                     accountsToDetach.append(connector)
                 }
                 for (workspace, activation, componentID) in bindings
-                where !activation.bindings.contains(where: { $0.account?.id == connector.id && $0.componentID == componentID }) {
+                where !isBound(connector, componentID: componentID, on: activation) {
                     PluginV20AccountChoices.bind(connector, componentID: componentID, to: activation, in: workspace)
                     let id = connector.id.uuidString
                     if workspace.enabledGlobalConnectorIDs.contains(id) {
