@@ -7,13 +7,14 @@ import ASTRAPersistence
 
 /// Everything a finished run left for the user to decide, collected in one pass.
 ///
-/// A run can leave two kinds of unfinished business behind, and neither one
+/// A run can leave several kinds of unfinished business behind, and none
 /// announces itself over the stream. The agent can stage a connector write that
-/// only the app may send. And the agent can reach for a brokered connector whose
-/// saved credentials this turn's wording did not unseal, which is the run asking
-/// for something the launch had no way to know it would want.
+/// only the app may send. The agent can ask for a GitHub change that the task's
+/// level asks the user about first. And the agent can reach for a brokered
+/// connector whose saved credentials this turn's wording did not unseal, which
+/// is the run asking for something the launch had no way to know it would want.
 ///
-/// Both are found by looking, once, at the boundary. Once because a scan on
+/// All are found by looking, once, at the boundary. Once because a scan on
 /// every dock rebuild would put filesystem work inside a SwiftUI view body, and
 /// at the boundary because that is the first moment the run is done producing
 /// them. They are collected together so the worker has one place to call and one
@@ -90,5 +91,13 @@ enum RunBoundaryDiscovery {
             policyLevel: policyLevel,
             runFinishedCleanly: runFinishedCleanly
         )
+        // The GitHub changes the agent asked for where the level asks first:
+        // each was answered "the user will be asked", and this is the asking.
+        // One card for all of them, bound to the run so that allowing it
+        // continues the turn. Last, because the dock shows the latest request
+        // and this one holds the turn. Persists itself.
+        if ExternalActionPolicy.asksUser(for: .githubComment, level: policyLevel) {
+            GitHubChangeApproval.offerPendingRequests(task: task, run: run, modelContext: modelContext)
+        }
     }
 }

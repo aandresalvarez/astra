@@ -46,6 +46,10 @@ enum HostControlCLIRelayPolicy {
             // Exactly one bare review file name, as the binary's own parser and
             // the broker accept: nothing else rides along with a request to post.
             return tokens.count == 4 && GitHubReviewHostControlOperations.isReviewFileName(tokens[3])
+        case "github" where tokens.count > 2 && tokens[2] == GitHubChangeHostControlOperations.operationOption:
+            // One change, spelled exactly as the binary's parser and the broker
+            // accept it: the same rule decides all three.
+            return GitHubChangeHostControlOperations.arguments(fromCLI: Array(tokens.dropFirst(2))) != nil
         case "github", "gcloud", "bq":
             let arguments = tokens.dropFirst(2).drop(while: { $0 == "--" })
             return !arguments.isEmpty
@@ -56,8 +60,9 @@ enum HostControlCLIRelayPolicy {
 
     /// A relay call whose outcome ASTRA's own typed workflow records: a Jira
     /// proposal, sent and receipted in Auto and offered for review below it,
-    /// or a request to post a GitHub review file. Only a call `allows`
-    /// accepts, so it is that one command with nothing beside or inside it.
+    /// a request to post a GitHub review file, or a request to make a GitHub
+    /// change. Only a call `allows` accepts, so it is that one command with
+    /// nothing beside or inside it.
     static func isTypedExternalAction(_ command: String) -> Bool {
         guard allows(command), let tokens = shellTokens(command), tokens.count > 2 else { return false }
         switch tokens[1].lowercased() {
@@ -66,6 +71,7 @@ enum HostControlCLIRelayPolicy {
                 .map { JiraHostControlOperations.proposalOperations.contains(jiraOperation($0)) } == true
         case "github":
             return tokens[2] == GitHubReviewHostControlOperations.postReviewOption
+                || tokens[2] == GitHubChangeHostControlOperations.operationOption
         default:
             return false
         }

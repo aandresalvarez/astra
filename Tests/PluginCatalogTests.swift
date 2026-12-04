@@ -297,7 +297,7 @@ struct PluginCatalogBuiltInTests {
         let package = try #require(PluginCatalog.builtInPackages.first { $0.id == "github-workflow" })
         let skill = try #require(package.skills.first)
 
-        #expect(package.version == "2.5.0")
+        #expect(package.version == "2.6.0")
         #expect(!skill.allowedTools.contains("Write"))
         #expect(!skill.disallowedTools.contains("Write"))
         let subagentGrants = PermissionPolicy.restricted.subAgentPermissions(allowedTools: skill.allowedTools)

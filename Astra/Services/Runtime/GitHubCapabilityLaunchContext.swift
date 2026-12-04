@@ -42,7 +42,7 @@ enum GitHubCapabilityLaunchContext {
         - \(readiness)
         - `gh auth status` and OAuth scope names describe the active token; they do not prove repository membership, organization SSO authorization, repository access, or write authority.
         - Never claim broad, full, organization, repository, or mutation access beyond the exact operation ASTRA verified.
-        - For an explicit owner/repo read request, use ASTRA's read-only host-control GitHub tool and ground the access claim in that repository-specific result.
+        - For an explicit owner/repo read request, read through ASTRA's host-control GitHub tool and ground the access claim in that repository-specific result.
         - Authentication never grants mutation authority or permission to bypass ASTRA's resolved tools and effective launch policy. What you may change comes from the user's request in this task and that policy.
         """
     }

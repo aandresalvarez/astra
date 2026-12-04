@@ -354,6 +354,7 @@ private final class RecordingRequester: BrokeredExternalActionRequesting, @unche
     private let outcome: BrokeredExternalActionOutcome
     private var connector: [StagedConnectorMutationRequest] = []
     private var review: [GitHubReviewPostRequest] = []
+    private var change: [GitHubChangeRequest] = []
 
     init(outcome: BrokeredExternalActionOutcome) {
         self.outcome = outcome
@@ -361,6 +362,7 @@ private final class RecordingRequester: BrokeredExternalActionRequesting, @unche
 
     var connectorRequests: [StagedConnectorMutationRequest] { lock.withLock { connector } }
     var reviewRequests: [GitHubReviewPostRequest] { lock.withLock { review } }
+    var changeRequests: [GitHubChangeRequest] { lock.withLock { change } }
 
     func sendStagedConnectorMutation(_ request: StagedConnectorMutationRequest) -> BrokeredExternalActionOutcome {
         lock.withLock { connector.append(request) }
@@ -369,6 +371,11 @@ private final class RecordingRequester: BrokeredExternalActionRequesting, @unche
 
     func postGitHubReview(_ request: GitHubReviewPostRequest) -> BrokeredExternalActionOutcome {
         lock.withLock { review.append(request) }
+        return outcome
+    }
+
+    func makeGitHubChange(_ request: GitHubChangeRequest) -> BrokeredExternalActionOutcome {
+        lock.withLock { change.append(request) }
         return outcome
     }
 }
