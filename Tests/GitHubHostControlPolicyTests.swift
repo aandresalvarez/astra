@@ -153,6 +153,45 @@ struct GitHubHostControlPolicyTests {
         #expect(GitHubHostControlPolicy.denialReason(for: ["pr", "create", "--title", "x"]) != nil)
         #expect(GitHubHostControlPolicy.denialReason(for: ["run", "watch", "1"]) != nil)
     }
+
+    /// "Not read-only" alone read as "ASTRA forbids the change", and the agent
+    /// handed the user a draft to paste.
+    @Test("A refused pull request, issue or API write names the route for the change", arguments: [
+        ["pr", "create", "--title", "x"],
+        ["pr", "comment", "1", "--body", "x"],
+        ["pr", "edit", "1", "--title", "x"],
+        ["pr", "ready", "1"],
+        ["issue", "create", "--title", "x"],
+        ["issue", "comment", "1", "--body", "x"],
+        ["api", "graphql", "-f", "query=mutation{}"],
+        ["api", "repos/example/project/issues/1/comments", "-f", "body=x"],
+        ["api", "--method", "PATCH", "repos/example/project/pulls/1"]
+    ])
+    func refusedWriteNamesTheRoute(_ arguments: [String]) throws {
+        let reason = try #require(GitHubHostControlPolicy.denialReason(for: arguments))
+        #expect(reason.contains("does not allow GitHub operation"))
+        #expect(reason.hasSuffix(GitHubHostControlPolicy.changeRouteHint))
+    }
+
+    /// The hint sends the agent to its own shell, so it stays off a merge or
+    /// a close, off a review (that goes through the review file), and off
+    /// everything that is not a pull request, issue or API request.
+    @Test("Other refusals do not point at the run's shell", arguments: [
+        ["pr", "merge", "1"],
+        ["pr", "close", "1"],
+        ["pr", "review", "1", "--approve"],
+        ["issue", "close", "1"],
+        ["auth", "token"],
+        ["run", "watch", "1"],
+        ["workflow", "run", "ci.yml"],
+        ["repo", "delete", "example/project"],
+        ["secret", "set", "TOKEN"],
+        ["pr", "view", "1", "--web"]
+    ])
+    func otherRefusalsDoNotPointAtTheShell(_ arguments: [String]) throws {
+        let reason = try #require(GitHubHostControlPolicy.denialReason(for: arguments))
+        #expect(!reason.contains("run's own shell"))
+    }
 }
 
 private final class PinRecordingRunner: HostControlProcessRunning {
