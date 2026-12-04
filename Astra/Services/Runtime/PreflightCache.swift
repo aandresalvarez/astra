@@ -34,7 +34,7 @@ public actor PreflightCache {
     private var entries: [String: Entry] = [:]
 
     public init(
-        checker: EnvironmentHealthChecker = EnvironmentHealthChecker(),
+        checker: EnvironmentHealthChecker = .runEnvironment(),
         ttl: TimeInterval = PreflightCache.defaultTTL,
         now: @escaping @Sendable () -> Date = { Date() },
         contextualProbe: ContextualHealthProbe? = nil
@@ -133,4 +133,22 @@ public actor PreflightCache {
     }
 
     public func cachedCount() -> Int { entries.count }
+}
+
+public extension EnvironmentHealthChecker {
+    /// The checker ASTRA's own CLI probes use: each probe runs with the
+    /// environment a task's run gets (`RuntimeProcessEnvironment.enriched()`),
+    /// so a check passes or fails as the run would. ASTRA's inherited
+    /// environment is launchd's when it is opened from Finder, the Dock or by
+    /// Sparkle, and only `open` from a shell hands it the user's `PATH`.
+    static func runEnvironment(
+        runner: BinaryRunner = ProcessBinaryRunner(),
+        isInstalled: @escaping @Sendable (String) -> Bool = { TrustedExecutablePath.isInstalled($0) }
+    ) -> EnvironmentHealthChecker {
+        EnvironmentHealthChecker(
+            runner: runner,
+            probeEnvironment: { RuntimeProcessEnvironment.enriched() },
+            isInstalled: isInstalled
+        )
+    }
 }

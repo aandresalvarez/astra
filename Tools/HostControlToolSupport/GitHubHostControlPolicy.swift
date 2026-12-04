@@ -64,7 +64,7 @@ enum GitHubHostControlPolicy {
             }
             if let reason = apiReadDenialReason(apiArguments) {
                 return denial(operation, reason: reason + ". "
-                    + "For inline PR comments use pr review-threads NUMBER --repo OWNER/REPO")
+                    + "For inline PR comments use pr review-threads NUMBER --repo OWNER/REPO. " + changeRouteHint)
             }
             return nil
         default:
@@ -77,10 +77,28 @@ enum GitHubHostControlPolicy {
             return denial(operation, reason: "a read-only subcommand is required")
         }
         guard subcommands.contains(subcommand) else {
-            return denial(operation, reason: "the subcommand is not read-only")
+            let reason = "the subcommand is not read-only"
+            return denial(operation, reason: changeRouteSubcommands[operation.command]?.contains(subcommand) == true
+                ? reason + ". " + changeRouteHint : reason)
         }
         return nil
     }
+
+    /// Said where an agent most likely reached for a write. "Not read-only"
+    /// alone reads as "ASTRA forbids the change", and the agent then hands the
+    /// user text to paste. The route is its own shell. Whether the command
+    /// asks first there is the app's answer for the task's level; this tool
+    /// only names the route and never reads a level.
+    static let changeRouteHint = "This tool only reads GitHub. To make a change the user asked for, "
+        + "run the `gh` command in the run's own shell; ASTRA applies the task's permission level to it"
+
+    /// The writes the GitHub skill tells the agent to make with its own `gh`.
+    /// A merge or a close is not on that list, and a review goes through the
+    /// review file, so those refusals keep the plain reason.
+    private static let changeRouteSubcommands: [String: Set<String>] = [
+        "pr": ["create", "comment", "edit", "ready"],
+        "issue": ["create", "comment"]
+    ]
 
     private static func denial(_ operation: Operation, reason: String) -> String {
         "github does not allow GitHub operation '\(operation.displayName)': \(reason)"

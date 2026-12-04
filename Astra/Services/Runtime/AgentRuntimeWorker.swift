@@ -1957,7 +1957,7 @@ final class AgentRuntimeWorker {
     /// stale cached failure. Scenario tests swap this for a checker wired
     /// to `InstantSuccessBinaryRunner` so the check never shells out to
     /// real host CLIs.
-    var environmentHealthChecker = EnvironmentHealthChecker()
+    var environmentHealthChecker = EnvironmentHealthChecker.runEnvironment()
 #if DEBUG
     var connectorPreflightOverrideForTesting: (() async -> Bool)?
 #endif
