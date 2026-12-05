@@ -413,6 +413,19 @@ final class RuntimeExecutionOwner {
         guard isActive else { return }
         guard record.state != .notStarted else { return }
         record.stopProof = proof
+        // The process table answered for this Mac while work could also reach
+        // another machine. Whatever the outcome of the turn, the jobs found now
+        // are the ones a later release must find ended, so a record that goes
+        // missing is not an ended job. Saved with the proof, before anything
+        // can read that observation, and never replaced later.
+        if task.isLive, record.pendingSSHJobSetDigest == nil, proof?.managedSSHOnly != true,
+           proof?.localSurvivors != nil, proof?.remoteWorkExcluded == false {
+            do {
+                if let identity = try RuntimeWorkspaceRemoteJobs.releaseEvidence(task: task, owner: record, context: context).identity {
+                    record.pendingSSHJobSetDigest = identity
+                }
+            } catch { record.pendingSSHJobSetDigest = "unreadable" }
+        }
         record.limits.tokensSpent = RuntimeUsageArithmetic.adding(record.limits.tokensSpent, tokens)
         record.limits.turnsRemaining = max(0, record.limits.turnsRemaining - max(1, turns))
         record.limits.secondsRemaining = max(0, record.limits.secondsRemaining - max(0, seconds))

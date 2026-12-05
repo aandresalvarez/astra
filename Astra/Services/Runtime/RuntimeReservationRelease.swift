@@ -183,6 +183,8 @@ enum RuntimeReservationRelease {
 
         // Set when an execution's receipt recorded SSH jobs at its exit.
         var recordedSSHJobs = false
+        // Earlier executions that recorded their own job set at exit.
+        var retainedJobSets: [(RuntimeExecutionOwnerRecord, String)] = []
 
         func ask(_ execution: RuntimeExecutionOwnerRecord) {
             asked.insert(execution.executionID.uuidString)
@@ -198,7 +200,10 @@ enum RuntimeReservationRelease {
                 if beforeBoot { answeredByRestart = true }
                 else { hold(execution.settlementInProgress == true && !supervisorGone ? .settling : .settlementUnconfirmed) }
             }
-            if execution.pendingSSHJobSetDigest != nil { recordedSSHJobs = true }
+            if let digest = execution.pendingSSHJobSetDigest {
+                recordedSSHJobs = true
+                if execution.executionID != saved.executionID { retainedJobSets.append((execution, digest)) }
+            }
             guard !neverLaunched(execution) else { return }
 
             // Where it ran. A container keeps its own process table.
@@ -226,11 +231,15 @@ enum RuntimeReservationRelease {
             }
             if beforeBoot { answeredByRestart = true; return }
             guard proof.reaped, proof.processGroupEmpty else { hold(.lostRun); return }
-            // The transcript shows no tool ran, or the only tool was ASTRA's SSH
-            // helper, which starts nothing here that outlives the launch; its
-            // jobs are asked about below.
-            if proof.toolsStopped || proof.managedSSHOnly == true { return }
-            guard let earlier = proof.localSurvivors else { hold(.lostRun); return }
+            // The transcript shows no tool ran.
+            if proof.toolsStopped { return }
+            // The only tool was ASTRA's SSH helper, which starts nothing here
+            // that outlives the launch; its jobs are asked about below. Where
+            // the exit also asked the process table, that answer is still read.
+            guard let earlier = proof.localSurvivors else {
+                if proof.managedSSHOnly != true { hold(.lostRun) }
+                return
+            }
             // A recorded survivor that is still there answers the rule without a scan.
             let alive = earlier.survivors.filter { $0.process.presence != .absent }
             // In one order, so that the same processes read as the same answer.
@@ -282,6 +291,15 @@ enum RuntimeReservationRelease {
                 let open = jobs.filter { !$0.status.isTerminal && asked.contains($0.executionID) }.map(\.jobID)
                 if !open.isEmpty { hold(.sshJobs(open.sorted())) }
             } else { hold(.sshJobsUnreadable) }
+            // An earlier execution's set is checked as that execution saw it:
+            // a record of it that went missing is not an ended job, even when
+            // another of the lineage's jobs can still be found.
+            if !retainedJobSets.isEmpty {
+                let identities = try? RuntimeWorkspaceRemoteJobs.lineageIdentities(task: task, owner: saved, context: context)
+                for (execution, expected) in retainedJobSets where identities?[execution.executionID] != expected {
+                    hold(.sshJobsUnreadable)
+                }
+            }
         }
         guard blockers.isEmpty else { return .held(blockers) }
         return .release(answeredByRestart ? .hostRestart : askedProcessTable ? .processTable : .exitProof)
