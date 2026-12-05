@@ -226,11 +226,15 @@ enum RuntimeReservationRelease {
             }
             if beforeBoot { answeredByRestart = true; return }
             guard proof.reaped, proof.processGroupEmpty else { hold(.lostRun); return }
-            // The transcript shows no tool ran, or the only tool was ASTRA's SSH
-            // helper, which starts nothing here that outlives the launch; its
-            // jobs are asked about below.
-            if proof.toolsStopped || proof.managedSSHOnly == true { return }
-            guard let earlier = proof.localSurvivors else { hold(.lostRun); return }
+            // The transcript shows no tool ran.
+            if proof.toolsStopped { return }
+            // The only tool was ASTRA's SSH helper, which starts nothing here
+            // that outlives the launch; its jobs are asked about below. Where
+            // the exit also asked the process table, that answer is still read.
+            guard let earlier = proof.localSurvivors else {
+                if proof.managedSSHOnly != true { hold(.lostRun) }
+                return
+            }
             // A recorded survivor that is still there answers the rule without a scan.
             let alive = earlier.survivors.filter { $0.process.presence != .absent }
             // In one order, so that the same processes read as the same answer.

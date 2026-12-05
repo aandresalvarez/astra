@@ -190,7 +190,7 @@ struct RuntimeReservationReleaseTests {
     }
 
     @Test("A tool run where an SSH route was open is judged by this Mac alone",
-          arguments: ["beforeBoot", "cleanTable", "survivor", "helperOnly", "noObservation"])
+          arguments: ["beforeBoot", "cleanTable", "survivor", "helperOnly", "helperOnlySurvivor", "noObservation"])
     func sshRouteAloneDoesNotHold(shape: String) throws {
         let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
         let (task, run) = try holder(h)
@@ -206,6 +206,10 @@ struct RuntimeReservationReleaseTests {
         case "survivor": proof(&saved, remoteExcluded: false, survivors: observation(saved, survivors: [mine])); expected = .held([.survivors([mine])])
         // The only tool was ASTRA's SSH helper, which starts nothing here that outlives the launch.
         case "helperOnly": proof(&saved, remoteExcluded: false, managed: true); expected = .release(.exitProof)
+        // Where the exit also asked the process table, a recorded survivor still holds.
+        case "helperOnlySurvivor":
+            proof(&saved, remoteExcluded: false, managed: true, survivors: observation(saved, survivors: [mine]))
+            expected = .held([.survivors([mine])])
         // A receipt from before the exit recorded this has nothing to ask the table about.
         default: proof(&saved, remoteExcluded: false); expected = .held([.lostRun])
         }

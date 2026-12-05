@@ -323,6 +323,64 @@ struct RuntimeWorkspaceContinuationTests {
         } else { #expect(after == owner) }
     }
 
+    @Test("A run whose helper handed work to the broker records the process table and the job set it must find ended")
+    func helperBrokerRunRecordsLocalObservation() async throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let a = h.makeTask(runtime: .claudeCode, goal: "Finish first", model: "claude-opus-5")
+        let first = try #require(RuntimeExecutionOwner.acquire(task: a, context: h.context, maxRunSeconds: 60))
+        let run = TaskRun(task: a)
+        h.context.insert(run)
+        run.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(.host)
+        try first.bind(run: run)
+        try first.prepareLaunch()
+        let child = AgentExecutionScopedProcess(executablePath: "/bin/sleep", arguments: ["0.1"],
+            currentDirectory: h.workspaceURL.path, environment: ProcessInfo.processInfo.environment)
+        try child.run()
+        try first.launched(child)
+        let config = try RemoteWorkspaceJobRegistration.prepare(task: a, runID: run.id, owner: first, context: h.context, connections: [])
+        let jobs = RemoteWorkspaceJobStore(rootPath: config.recordRootPath)
+        let job = sshJob(task: a, owner: first.record)
+        try jobs.create(job)
+        for _ in 0..<200 where child.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        // Broker activity and other tool work: the transcript proves nothing,
+        // the process table answers for this Mac, and the SSH route stays open.
+        first.stopped(proof: child.stopProof(executionID: first.record.executionID,
+            toolsStopped: false, remoteWorkExcluded: false, observingLocalSurvivors: true),
+            turns: 1, tokens: 0, seconds: 1)
+        try first.beginSettlement()
+        a.status = .completed; run.status = .completed; run.typedStopReason = .completed; run.completedAt = Date()
+        try first.completeSettlement(localWorkStopped: true, toolsStopped: true)
+        first.finish()
+        try h.context.save()
+
+        let saved = try #require(try RuntimeExecutionOwner.existing(task: a, context: h.context))
+        let proof = try #require(saved.stopProof)
+        #expect(proof.localSurvivors?.clean == true && !proof.toolsStopped && !proof.remoteWorkExcluded)
+        #expect(saved.pendingSSHJobSetDigest != nil && saved.resourcesReleased == false && !saved.canReplace)
+
+        let store = RuntimeExecutionOwner.store(in: h.context)
+        let boot = Date().addingTimeInterval(-600)
+        func verdict() throws -> RuntimeReservationRelease.Verdict {
+            let lease = try store.acquire(taskID: saved.taskID, taskOwnerID: saved.taskOwnerID)
+            return RuntimeReservationRelease.verdict(saved, task: a, journal: lease.recordURL, store: store,
+                context: h.context, bootedAt: boot) { .init(launch: $0, observedAt: Date(), complete: true, survivors: []) }
+        }
+        #expect(try verdict() == .held([.sshJobs([job.jobID])]))
+        // A record that goes missing is not an ended job.
+        let file = try jobs.recordURL(jobID: job.jobID), kept = try Data(contentsOf: file)
+        try FileManager.default.removeItem(at: file)
+        #expect(try verdict() == .held([.sshJobsUnreadable]))
+        try kept.write(to: file)
+        try jobs.update(jobID: job.jobID) { $0.status = .succeeded }
+        #expect(try verdict() == .release(.processTable))
+        try RuntimeReservationRelease.reconcile(in: store, context: h.context, bootedAt: boot) {
+            .init(launch: $0, observedAt: Date(), complete: true, survivors: [])
+        }
+        let after = try #require(try RuntimeExecutionOwner.existing(task: a, context: h.context))
+        // The folder is free; Retry is not.
+        #expect(after.resourcesReleased == true && !after.canReplace)
+    }
+
     @Test("An SSH confirmation wakes and runs the queued instruction once with no manual start",
           arguments: ["automatic", "copilot", "reviewed", "legacyReviewed"])
     func verifiedSSHReleaseDispatches(mode: String) async throws {
