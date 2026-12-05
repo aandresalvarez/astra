@@ -1163,6 +1163,9 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
     /// How many connectors the request names; the launch gate asks for all of
     /// a launch's connectors at once, so one request can name several.
     let connectorCredentialConnectorCount: Int
+    /// Set when the request is for GitHub changes the agent asked ASTRA to
+    /// make: the card then says which, not that a shell command wants to run.
+    let gitHubChange: GitHubChangeApprovalText?
 
     init(payload: String) {
         let decoded = PermissionApprovalEventPayload.decoded(from: payload)
@@ -1179,6 +1182,11 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
             connectorCredentialDisplayName = nil
             connectorCredentialCount = 0
             connectorCredentialConnectorCount = 0
+        }
+        if case .shell(let command, _) = decoded?.request {
+            gitHubChange = GitHubChangeApprovalText(command: command)
+        } else {
+            gitHubChange = nil
         }
         if case .sandboxPath(_, let access, _) = decoded?.request {
             sandboxPathAccess = access.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1247,6 +1255,7 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
     }
 
     var decisionTitle: String {
+        if let gitHubChange { return gitHubChange.title }
         switch accessKind {
         case .shell:
             switch shellRoot {
@@ -1290,6 +1299,7 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
     }
 
     var decisionBody: String {
+        if let gitHubChange { return gitHubChange.body }
         let action = actionPreview
         switch accessKind {
         case .shell:
@@ -1475,6 +1485,7 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
     }
 
     private var decisionGuidance: String {
+        if let gitHubChange { return gitHubChange.check }
         let normalizedTool = normalizedToolName
         let root = Self.shellCommandRoot(actionDetail)?.lowercased()
         if normalizedTool == "bash" || normalizedTool == "shell" {

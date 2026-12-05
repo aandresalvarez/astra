@@ -26,6 +26,9 @@ public protocol TaskGeneratedFileQuerying: Sendable {
     /// `files(in:fileManager:isCancelled:)` with what the walk already knows
     /// about each file, so a caller need not ask the filesystem again.
     static func entries(in folder: String, fileManager: FileManager, isCancelled: () -> Bool) -> [TaskGeneratedFileEntry]?
+    /// `entries(in:fileManager:isCancelled:)` plus the links the walk met,
+    /// which may stand for a file that is not listed yet.
+    static func walk(in folder: String, fileManager: FileManager, isCancelled: () -> Bool) -> TaskGeneratedFileWalk?
 }
 
 extension TaskGeneratedFileQuerying {
@@ -37,6 +40,48 @@ extension TaskGeneratedFileQuerying {
         in folder: String, fileManager: FileManager, isCancelled: () -> Bool
     ) -> [TaskGeneratedFileEntry]? {
         files(in: folder, fileManager: fileManager, isCancelled: isCancelled)?.map(TaskGeneratedFileEntry.init(unverifiedPath:))
+    }
+
+    /// A walk that does not name the links it met has unknown links.
+    public static func walk(
+        in folder: String, fileManager: FileManager, isCancelled: () -> Bool
+    ) -> TaskGeneratedFileWalk? {
+        entries(in: folder, fileManager: fileManager, isCancelled: isCancelled)
+            .map { TaskGeneratedFileWalk(entries: $0, links: nil) }
+    }
+}
+
+/// One task-folder walk: its entries, and the path of every symlink (or
+/// entry it could not read as a plain one) it met, nil when unknown. A link
+/// changes what the walk lists when its target changes, even when it listed
+/// nothing for it, such as a link whose target does not exist yet.
+public struct TaskGeneratedFileWalk: Equatable, Sendable {
+    public let entries: [TaskGeneratedFileEntry]
+    public let links: [String]?
+    /// What each link resolved to when the walk passed it. A link can be
+    /// retargeted (through a hop outside the folder) between that moment and
+    /// any later sample, with no event under the folder.
+    public let linksSeen: [String: TaskGeneratedFileLinkSeen]
+
+    public init(entries: [TaskGeneratedFileEntry], links: [String]?, linksSeen: [String: TaskGeneratedFileLinkSeen] = [:]) {
+        self.entries = entries
+        self.links = links
+        self.linksSeen = linksSeen
+    }
+}
+
+public enum TaskGeneratedFileLinkSeen: Equatable, Sendable {
+    /// `realpath` of the link then.
+    case resolved(String)
+    /// It did not resolve then.
+    case unresolved
+    /// Left out of the walk because it resolved outside the folder.
+    case outsideRoot
+
+    public static func observe(_ path: String) -> TaskGeneratedFileLinkSeen {
+        guard let resolved = realpath(path, nil) else { return .unresolved }
+        defer { free(resolved) }
+        return .resolved(String(cString: resolved))
     }
 }
 

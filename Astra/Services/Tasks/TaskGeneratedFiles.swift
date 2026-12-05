@@ -73,15 +73,19 @@ enum TaskGeneratedFiles: Sendable {
         files(in: folder, fileManager: fileManager, isCancelled: { false }) ?? []
     }
 
+    /// Through the task-folder inventory, which keeps `entries` for a large
+    /// folder and answers from memory while it is unchanged.
     static func files(in folder: String, fileManager: FileManager, isCancelled: () -> Bool) -> [String]? {
-        entries(in: folder, fileManager: fileManager, isCancelled: isCancelled)?.map(\.path)
+        TaskFolderInventory.shared.entries(in: folder, fileManager: fileManager, isCancelled: isCancelled)?.map(\.path)
     }
 
     /// The listing's values the walk reads in bulk with each directory,
     /// instead of one stat per entry.
     private static let walkKeys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey]
 
-    /// The walk behind `files(in:)`, sorted by path.
+    /// The walk behind `files(in:)`, sorted by path. The inventory
+    /// (`TaskFolderInventory`, through `TaskGeneratedFileQuerySeam`) calls it,
+    /// and so does the fork manifest, whose file copies must not miss one.
     ///
     /// Each entry the enumerator lists that is not a symlink is already named
     /// by its resolved path: the root is resolved before the walk starts and
@@ -95,7 +99,15 @@ enum TaskGeneratedFiles: Sendable {
     static func entries(
         in folder: String, fileManager: FileManager, isCancelled: () -> Bool
     ) -> [TaskGeneratedFileEntry]? {
-        guard !folder.isEmpty else { return [] }
+        walk(in: folder, fileManager: fileManager, isCancelled: isCancelled)?.entries
+    }
+
+    /// `entries` and the path of every entry that took the one-at-a-time
+    /// path below (a symlink, or values that could not be read).
+    static func walk(
+        in folder: String, fileManager: FileManager, isCancelled: () -> Bool
+    ) -> TaskGeneratedFileWalk? {
+        guard !folder.isEmpty else { return TaskGeneratedFileWalk(entries: [], links: []) }
         let rootURL = URL(fileURLWithPath: folder)
             .resolvingSymlinksInPath()
             .standardizedFileURL
@@ -111,10 +123,12 @@ enum TaskGeneratedFiles: Sendable {
                 includingPropertiesForKeys: walkKeys,
                 intent: accessIntent
               ) else {
-            return []
+            return TaskGeneratedFileWalk(entries: [], links: [])
         }
 
         var entries: [TaskGeneratedFileEntry] = []
+        var links: [String] = []
+        var linksSeen: [String: TaskGeneratedFileLinkSeen] = [:]
         // The broker's enumerator has already left out, with their subtrees,
         // the entries `shouldSkip` refuses for this intent.
         while let url = enumerator.nextObject() as? URL {
@@ -137,6 +151,8 @@ enum TaskGeneratedFiles: Sendable {
                 entries.append(TaskGeneratedFileEntry(verifiedPath: itemPath, modifiedAt: values.contentModificationDate))
                 continue
             }
+            links.append(url.path)
+            linksSeen[url.path] = .observe(url.path)
             let itemURL = url
                 .resolvingSymlinksInPath()
                 .standardizedFileURL
@@ -151,7 +167,13 @@ enum TaskGeneratedFiles: Sendable {
                 entries.append(TaskGeneratedFileEntry(unverifiedPath: itemURL.path))
             }
         }
-        return entries.sorted { $0.path < $1.path }
+        // Links the broker left out (they resolve outside the root) can be
+        // pointed inside later with no event under the root.
+        for skipped in (enumerator as? HostDirectoryEnumeratorSkips)?.skippedPaths ?? [] {
+            links.append(skipped)
+            linksSeen[skipped] = .outsideRoot
+        }
+        return TaskGeneratedFileWalk(entries: entries.sorted { $0.path < $1.path }, links: links, linksSeen: linksSeen)
     }
 
     static func shouldDisplayTaskFolderFile(relativePath: String) -> Bool {

@@ -115,7 +115,7 @@ enum PermissionApprovalResolutionService {
             TaskRuntimePermissionOpenRequestStore.recordOpenRequest(payload: payload, task: task)
             return commitApproval(task: task, scope: scope, modelContext: modelContext, heldGrants: heldGrants, persist: persist)
         }
-        let message = PermissionBroker.resumeMessage(
+        let message = GitHubChangeApproval.resumeMessage(approvedPayload: payload) ?? PermissionBroker.resumeMessage(
             providerID: runtime,
             grants: taskScope ? PermissionBroker.taskScopedApprovalGrants(for: grants) : grants,
             fallback: TaskRuntimePermissionOpenRequestStore.latestRequestedToolName(for: task)

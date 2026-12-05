@@ -266,9 +266,17 @@ public struct HostFileAccessBroker {
     }
 }
 
-private final class FilteringDirectoryEnumerator: FileManager.DirectoryEnumerator {
+/// An enumerator that names the entries it left out, such as a symlink that
+/// resolves outside the root. A walk that keeps its answer must know them: a
+/// link left out today can point inside tomorrow with no event under the root.
+public protocol HostDirectoryEnumeratorSkips: AnyObject {
+    var skippedPaths: [String] { get }
+}
+
+private final class FilteringDirectoryEnumerator: FileManager.DirectoryEnumerator, HostDirectoryEnumeratorSkips {
     private let base: FileManager.DirectoryEnumerator
     private let shouldSkip: (URL) -> Bool
+    private(set) var skippedPaths: [String] = []
 
     public init(
         base: FileManager.DirectoryEnumerator,
@@ -297,6 +305,7 @@ private final class FilteringDirectoryEnumerator: FileManager.DirectoryEnumerato
                 return next
             }
             if shouldSkip(url) {
+                skippedPaths.append(url.path)
                 base.skipDescendants()
                 continue
             }

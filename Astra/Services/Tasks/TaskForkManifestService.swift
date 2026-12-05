@@ -412,7 +412,10 @@ enum TaskForkManifestService: Sendable {
         var paths = source.artifacts
             .filter { $0.createdAt <= cutoffDate }
             .map(\.path)
-        paths += TaskGeneratedFiles.files(in: sourceFolder, fileManager: fileManager).filter { path in
+        // A fresh walk, never the folder inventory's kept list: a fork's file
+        // copies are durable, and a missed change would leave one out.
+        let walked = TaskGeneratedFiles.entries(in: sourceFolder, fileManager: fileManager, isCancelled: { false })?.map(\.path) ?? []
+        paths += walked.filter { path in
             guard let modifiedAt = (try? fileManager.attributesOfItem(atPath: path)[.modificationDate]) as? Date else {
                 return false
             }

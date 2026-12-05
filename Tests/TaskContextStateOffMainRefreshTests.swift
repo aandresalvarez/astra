@@ -705,6 +705,82 @@ struct TaskContextStateOffMainRefreshTests {
         #expect(prepared.files.contains { $0.relativePath == "nested/deep/data.csv" })
     }
 
+    /// A Stop cancels the task that finalizes the run; its outputs are still
+    /// recorded durably, so they must come from a fresh walk all the same.
+    @Test("Finalizing after a Stop still walks the folder fresh")
+    func finalizingAfterAStopWalksFresh() async throws {
+        let fixture = try makeFixture("final-after-stop")
+        let folder: String = fixture.folder
+        defer {
+            TaskFolderInventory.shared.forget(folder)
+            fixture.cleanup()
+        }
+        try populateOutputs(fixture)
+        let bulk = URL(fileURLWithPath: folder).appendingPathComponent("bulk", isDirectory: true)
+        try FileManager.default.createDirectory(at: bulk, withIntermediateDirectories: true)
+        for index in 0..<TaskFolderInventory.shared.minimumWatchedFileCount {
+            try Data("b".utf8).write(to: bulk.appendingPathComponent("f\(index).md"))
+        }
+        try Data("u".utf8).write(to: bulk.appendingPathComponent("unrecorded.md"))
+        let run = try latestRun(of: fixture)
+        func inventoryRead() -> [TaskGeneratedFileEntry] {
+            TaskFolderInventory.shared.entries(in: folder, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = inventoryRead()
+        _ = inventoryRead()
+        #expect(TaskFolderInventory.shared.isWatchingForTesting(folder))
+        // Past the window in which recent writes are re-read on every read.
+        try await Task.sleep(for: .milliseconds(1_300))
+        let kept = inventoryRead()
+        // As an event FSEvents never delivered would leave it.
+        TaskFolderInventory.shared.overwriteKeptListForTesting(folder, kept.filter { !$0.path.hasSuffix("bulk/unrecorded.md") })
+        #expect(!inventoryRead().contains { $0.path.hasSuffix("bulk/unrecorded.md") }, "the kept list misses it")
+
+        let task = fixture.task
+        let prepared = await Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await AgentRuntimeRunPersistence.prepareOutputs(for: task, run: run)
+        }.value
+        #expect(prepared.files.contains { $0.relativePath == "bulk/unrecorded.md" })
+    }
+
+    /// The prompt lists the task folder. A file event FSEvents delivers late,
+    /// or never, leaves the kept list wrong; the prompt must not see that.
+    @Test("A missed file event cannot change the prompt")
+    func missedEventCannotChangeThePrompt() async throws {
+        let fixture = try makeFixture("prompt-missed-event")
+        let folder: String = fixture.folder
+        defer {
+            TaskFolderInventory.shared.forget(folder)
+            fixture.cleanup()
+        }
+        let bulk = URL(fileURLWithPath: folder).appendingPathComponent("bulk", isDirectory: true)
+        try FileManager.default.createDirectory(at: bulk, withIntermediateDirectories: true)
+        for index in 0..<TaskFolderInventory.shared.minimumWatchedFileCount {
+            try Data("b".utf8).write(to: bulk.appendingPathComponent("f\(index).md"))
+        }
+        func inventoryRead() -> [TaskGeneratedFileEntry] {
+            TaskFolderInventory.shared.entries(in: folder, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        let report = URL(fileURLWithPath: folder).appendingPathComponent("final_report.md")
+        try Data("r".utf8).write(to: report)
+        _ = inventoryRead()
+        _ = inventoryRead()
+        #expect(TaskFolderInventory.shared.isWatchingForTesting(folder))
+        // Past the window in which recent writes are re-read on every read.
+        try await Task.sleep(for: .milliseconds(1_300))
+        let kept = inventoryRead()
+        #expect(kept.contains { $0.path.hasSuffix("/final_report.md") })
+        // As an event FSEvents never delivered would leave it.
+        TaskFolderInventory.shared.overwriteKeptListForTesting(folder, kept.filter { !$0.path.hasSuffix("/final_report.md") })
+        #expect(!inventoryRead().contains { $0.path.hasSuffix("/final_report.md") }, "the kept list misses it")
+        // The walk the send path takes (`TaskInputManifest.persistOffMainActor`).
+        let walk = await TaskOutputDiscovery.freshWalk(of: folder)
+        let task = fixture.task
+        let prompt = TaskFolderInventory.whileReading(walk) { TaskContextStateManager.refreshedPromptContext(for: task) } ?? ""
+        #expect(prompt.contains("final_report.md"))
+    }
+
     /// The state file can remember a file that no run, artifact or scan still
     /// names, such as an output deleted since. The derive filters those too,
     /// so the observation has to cover them or each is a lookup on the actor.
@@ -730,6 +806,35 @@ struct TaskContextStateOffMainRefreshTests {
         #expect(TaskOutputPathResolver.liveLookupCountForTesting == 0, "a remembered path was checked on the actor")
         let state = try #require(TaskContextStateManager.load(taskFolder: fixture.folder))
         #expect(state.filesChanged.contains(deleted))
+    }
+
+    @Test("A task deleted while its folder is walked for finalization is read no further")
+    func preparationStopsForADeletedTask() async throws {
+        let fixture = try makeFixture("prepare-deleted")
+        defer { fixture.cleanup() }
+        try populateOutputs(fixture)
+        let run = try latestRun(of: fixture)
+        let context = try #require(fixture.task.modelContext)
+        context.delete(fixture.task)
+
+        let prepared = await AgentRuntimeRunPersistence.prepareOutputs(for: fixture.task, run: run)
+
+        #expect(prepared.files.isEmpty, "no files are handed back to record on a deleted task")
+        #expect(prepared.observation == nil)
+    }
+
+    @Test("A run deleted while its folder is walked for finalization is read no further")
+    func preparationStopsForADeletedRun() async throws {
+        let fixture = try makeFixture("prepare-deleted-run")
+        defer { fixture.cleanup() }
+        try populateOutputs(fixture)
+        let run = try latestRun(of: fixture)
+        let context = try #require(run.modelContext)
+        context.delete(run)
+
+        let prepared = await AgentRuntimeRunPersistence.prepareOutputs(for: fixture.task, run: run)
+
+        #expect(prepared.files.isEmpty, "no files are handed back to record on a deleted run")
     }
 
     /// Recording the turn moves a legacy `tasks/<id>` folder to its current
@@ -810,6 +915,92 @@ struct TaskContextStateOffMainRefreshTests {
         AgentRuntimeRunPersistence.afterOutputScanForTesting = nil
         let undisturbed = await AgentRuntimeRunPersistence.prepareOutputs(for: fixture.task, run: run)
         #expect(undisturbed.observation != nil)
+    }
+
+    /// With the observation dropped as stale, the turn record derives again.
+    /// That derive must read a real walk too (one taken after the newer
+    /// state), never the kept list a missed file event left wrong.
+    @Test("A dropped observation records from a real walk, not the kept list")
+    func droppedObservationRecordsFromTheWalk() async throws {
+        let fixture = try makeFixture("dropped-observation-missed-event")
+        let folder: String = fixture.folder
+        defer {
+            AgentRuntimeRunPersistence.afterOutputScanForTesting = nil
+            TaskFolderInventory.shared.forget(folder)
+            fixture.cleanup()
+        }
+        try populateOutputs(fixture)
+        let run = try latestRun(of: fixture)
+        let bulk = URL(fileURLWithPath: folder).appendingPathComponent("bulk", isDirectory: true)
+        try FileManager.default.createDirectory(at: bulk, withIntermediateDirectories: true)
+        for index in 0..<TaskFolderInventory.shared.minimumWatchedFileCount {
+            try Data("b".utf8).write(to: bulk.appendingPathComponent("f\(index).md"))
+        }
+        try Data("r".utf8).write(to: URL(fileURLWithPath: folder).appendingPathComponent("final_report.md"))
+        func inventoryRead() -> [TaskGeneratedFileEntry] {
+            TaskFolderInventory.shared.entries(in: folder, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = inventoryRead()
+        _ = inventoryRead()
+        #expect(TaskFolderInventory.shared.isWatchingForTesting(folder))
+        try await Task.sleep(for: .milliseconds(1_300))
+        AgentRuntimeRunPersistence.afterOutputScanForTesting = { scanned in
+            guard scanned == folder, let state = TaskContextStateManager.load(taskFolder: folder) else { return }
+            // Written after the scan, as the refresh that saved the state saw.
+            try? Data("l".utf8).write(to: URL(fileURLWithPath: folder).appendingPathComponent("late_output.md"))
+            _ = TaskContextStateManager.saveState(state, taskFolder: folder)
+        }
+
+        let prepared = await AgentRuntimeRunPersistence.prepareOutputs(for: fixture.task, run: run)
+        #expect(prepared.observation == nil)
+        // After the scan, before anything reads the fallback.
+        try Data("l".utf8).write(to: URL(fileURLWithPath: folder).appendingPathComponent("later_still.md"))
+        // The state file's own events come and go, and the paths they name
+        // settle (until then each read re-reads them); then the report's
+        // event is missed.
+        for _ in 0..<40 where TaskFolderInventory.shared.unsettledCountForTesting(folder) != 0 {
+            _ = inventoryRead()
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        TaskFolderInventory.shared.overwriteKeptListForTesting(
+            folder, inventoryRead().filter { !$0.path.hasSuffix("/final_report.md") })
+        #expect(!inventoryRead().contains { $0.path.hasSuffix("/final_report.md") }, "the kept list misses it")
+        func listsReport(_ files: [TaskOutputDiscoveredFile]) -> Bool { files.contains { $0.relativePath == "final_report.md" } }
+        #expect(!listsReport(TaskOutputDiscovery.files(in: folder)))
+        #expect(prepared.reading { listsReport(TaskOutputDiscovery.files(in: folder)) })
+        #expect(prepared.reading { TaskOutputDiscovery.files(in: folder).contains { $0.relativePath == "late_output.md" } },
+            "the fallback reads a walk older than the state it replaces")
+        #expect(prepared.reading { TaskOutputDiscovery.files(in: folder).contains { $0.relativePath == "later_still.md" } },
+            "the fallback walked before it was read")
+        let task = fixture.task
+        #expect(prepared.reading {
+            AgentRuntimeRunPersistence.recordSessionTurn(task: task, run: run, message: "Write the report",
+                outputObservation: prepared.observation)
+        })
+        let saved = try String(contentsOfFile: (folder as NSString).appendingPathComponent("current_state.json"), encoding: .utf8)
+        #expect(saved.contains("final_report.md"))
+    }
+
+    /// A state saved while the folder is walked can describe a newer folder
+    /// than the walk, so it counts as moved, as one saved during the scan does.
+    @Test("A state file saved during the folder walk drops the observation")
+    func stateSavedDuringTheWalkDropsTheObservation() async throws {
+        let fixture = try makeFixture("walk-superseded")
+        defer {
+            AgentRuntimeRunPersistence.afterFolderWalkForTesting = nil
+            fixture.cleanup()
+        }
+        try populateOutputs(fixture)
+        let run = try latestRun(of: fixture)
+        let folder: String = fixture.folder
+        AgentRuntimeRunPersistence.afterFolderWalkForTesting = { walked in
+            guard walked == folder, var state = TaskContextStateManager.load(taskFolder: folder) else { return }
+            state.filesChanged.append("saved-during-the-walk.md")
+            _ = TaskContextStateManager.saveState(state, taskFolder: folder)
+        }
+
+        let prepared = await AgentRuntimeRunPersistence.prepareOutputs(for: fixture.task, run: run)
+        #expect(prepared.observation == nil)
     }
 
     /// The handoff and the checkpoint each refresh the context while a run is

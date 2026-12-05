@@ -20,6 +20,8 @@ struct PermissionLevelActionMatrixTests {
         .githubReviewPublication,
         .githubThreadReply,
         .githubThreadResolution,
+        .githubComment,
+        .githubPullRequestEdit,
         .agentCommand
     ]
 

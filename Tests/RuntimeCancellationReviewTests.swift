@@ -160,6 +160,43 @@ struct RuntimeCancellationReviewTests {
         #expect(InFlightPermissionCenter.shared.pendingAsks(taskID: task.id).isEmpty)
     }
 
+    @Test("Settlement stops at a deleted task without writing to it or its run")
+    func settlementStopsAtADeletedTask() throws {
+        let h = try HeadlessChatHarness()
+        defer { h.cleanup() }
+        let task = h.makeTask(runtime: .claudeCode, goal: "Deleted while validated", model: "test")
+        let run = TaskRun(task: task)
+        h.context.insert(run)
+        run.status = .running
+        h.context.delete(task)
+        h.context.delete(run)
+
+        #expect(RuntimeSettlementCancellation.isGone(task: task, run: run))
+        #expect(RuntimeSettlementCancellation.applyIfNeeded(task: task, run: run, context: h.context))
+        #expect(run.status == .running, "a deleted run is not written to")
+    }
+
+    @Test("A Stop during an approved plan's folder walk leaves the task cancelled, not Running")
+    func approvedPlanStoppedBeforeLaunchIsCancelled() throws {
+        let h = try HeadlessChatHarness()
+        defer { h.cleanup() }
+        let task = h.makeTask(runtime: .claudeCode, goal: "Stopped before launch", model: "test")
+        guard case .success(let submitted) = ExecutionRequestSubmissionService.submitFollowUp(
+            message: "Run the plan", for: task, into: h.context) else {
+            Issue.record("Could not submit the request"); return
+        }
+        let request = try #require(try TaskTurnRequestRepository.request(id: submitted.requestID, in: h.context))
+        _ = TaskTurnRequestStateMachine.transition(request, to: .admitted)
+        task.status = .running
+
+        ApprovedPlanLaunchStop.settle(task: task, request: request, modelContext: h.context)
+
+        #expect(task.status == .cancelled)
+        #expect(request.state == .cancelled, "the request ends cancelled, not failed")
+        ApprovedPlanLaunchStop.settle(task: task, request: request, modelContext: h.context)
+        #expect(task.status == .cancelled, "settling twice changes nothing")
+    }
+
     @Test("Cancelling final plan validation preserves cancellation and emits no false failure or completion")
     func finalPlanCancellationHasNoLateVerdict() async throws {
         let h = try HeadlessChatHarness()

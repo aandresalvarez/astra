@@ -1,8 +1,9 @@
 import Foundation
 import SwiftData
 import Testing
+import ASTRACore
 import ASTRAModels
-import ASTRAPersistence
+@testable import ASTRAPersistence
 @testable import ASTRA
 
 private func makeDeliverableVerificationContainer() throws -> ModelContainer {
@@ -46,6 +47,54 @@ struct TaskDeliverableVerificationServiceTests {
         #expect(result.level == .syntaxVerified)
         #expect(TaskCompletionPolicy.decide(deliverableVerification: result).canComplete)
         #expect(result.checks.contains { $0.id.hasPrefix("javascript.syntax") && $0.status == .passed })
+    }
+
+    /// FSEvents can deliver a file's event late, or never; the list kept from
+    /// those events is then wrong. The verdict must come from the folder.
+    @Test("A missed file event cannot change the verification result")
+    func missedEventCannotChangeTheVerdict() async throws {
+        let fixture = try makeFixture(goal: "create a web page with html and javascript")
+        defer {
+            TaskFolderInventory.shared.forget(fixture.folder)
+            try? FileManager.default.removeItem(atPath: fixture.root)
+        }
+        // Sorts after the page: verification inspects the first files only.
+        let bulk = URL(fileURLWithPath: fixture.folder).appendingPathComponent("zbulk", isDirectory: true)
+        try FileManager.default.createDirectory(at: bulk, withIntermediateDirectories: true)
+        for index in 0..<TaskFolderInventory.shared.minimumWatchedFileCount {
+            try Data("b".utf8).write(to: bulk.appendingPathComponent("f\(index).txt"))
+        }
+        let folder = fixture.folder
+        func inventoryRead() -> [TaskGeneratedFileEntry] {
+            TaskFolderInventory.shared.entries(in: folder, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        try "<!doctype html><html><body><script>function broken( { }</script></body></html>".write(
+            toFile: (folder as NSString).appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        _ = inventoryRead()
+        _ = inventoryRead()
+        #expect(TaskFolderInventory.shared.isWatchingForTesting(folder))
+        // Past the window in which recent writes are re-read on every read.
+        try await Task.sleep(for: .milliseconds(1_300))
+        let kept = inventoryRead()
+        #expect(kept.contains { $0.path.hasSuffix("/index.html") })
+        // As an event FSEvents never delivered would leave it.
+        TaskFolderInventory.shared.overwriteKeptListForTesting(folder, kept.filter { !$0.path.hasSuffix("/index.html") })
+        #expect(!inventoryRead().contains { $0.path.hasSuffix("/index.html") }, "the kept list misses it")
+
+        // The run wrote the page: it closes after the setup above.
+        fixture.run.completedAt = Date()
+
+        let result = await TaskDeliverableVerificationService.evaluate(
+            task: fixture.task,
+            run: fixture.run,
+            environment: TaskDeliverableVerificationEnvironment(
+                checkJavaScriptSyntax: { _, _, _ in .failed("Unexpected token") }
+            )
+        )
+
+        #expect(result.status == "failed")
+        #expect(result.level == .failed)
+        #expect(result.checks.contains { $0.id.hasPrefix("javascript.syntax") && $0.status == .failed })
     }
 
     @Test("invalid JavaScript hard blocks completion")
@@ -106,6 +155,23 @@ struct TaskDeliverableVerificationServiceTests {
         #expect(result.requiresHumanReview)
         #expect(result.level == .needsHumanReview)
         #expect(result.checks.contains { $0.id.hasPrefix("javascript.syntax") && $0.status == .warning })
+    }
+
+    @Test("a run deleted while its folder is read is verified no further")
+    func deletedRunStopsVerification() async throws {
+        let fixture = try makeFixture(goal: "create a json file named config.json")
+        defer { try? FileManager.default.removeItem(atPath: fixture.root) }
+        let context = try #require(fixture.run.modelContext)
+        context.delete(fixture.run)
+
+        let result = await TaskDeliverableVerificationService.evaluate(
+            task: fixture.task,
+            run: fixture.run,
+            environment: TaskDeliverableVerificationEnvironment(checkJavaScriptSyntax: { _, _, _ in .passed })
+        )
+
+        #expect(result.status == "skipped")
+        #expect(!result.canComplete)
     }
 
     @Test("missing required artifact stays a hard blocker")

@@ -85,7 +85,7 @@ struct CapabilityToolDetector {
 
     private let checker: EnvironmentHealthChecker
 
-    init(checker: EnvironmentHealthChecker = EnvironmentHealthChecker()) {
+    init(checker: EnvironmentHealthChecker = .runEnvironment()) {
         self.checker = checker
     }
 

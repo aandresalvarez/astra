@@ -69,7 +69,7 @@ struct PluginTemplateIDsAndMirrorsTests {
     /// Two workspaces, each with a mirror folder: the plugin's own, and one
     /// whose other plugin binds the account the first one created.
     @Test("Every plugin-state save writes the mirrors it changed: setting, Add account, Make default, account edit")
-    func everyPluginStateSaveWritesItsMirrors() throws {
+    func everyPluginStateSaveWritesItsMirrors() async throws {
         let env = try Fixtures.Environment()
         defer { try? FileManager.default.removeItem(at: env.root) }
         func folder(_ name: String) throws -> String {
@@ -106,10 +106,16 @@ struct PluginTemplateIDsAndMirrorsTests {
         #expect(try plugin(in: env.workspace, package.id)?.accounts?.contains { $0.connectorID == second.id.uuidString } == true)
         try PluginOperations.makeDefault(second, componentID: componentID, package: package, in: env.workspace, modelContext: env.context)
         #expect(try plugin(in: env.workspace, package.id)?.accounts?.first { $0.connectorID == second.id.uuidString }?.isDefault == true)
-        // An edit of the account itself reaches the other workspace's mirror too.
+        // An edit of the account itself reaches the other workspace's mirror
+        // too, through the saved-state export rather than a rewrite on the
+        // main actor: neither mirror is written before the call returns.
         account.name = "Renamed Tracker"
         try env.context.save()
         #expect(PluginStateMirrors.exportAfterSave(workspace: env.workspace, accounts: [account], modelContext: env.context))
+        #expect(try !mirror(other).contains("Renamed Tracker"))
+        #expect(try !mirror(env.workspace).contains("Renamed Tracker"))
+        await WorkspacePersistenceCoordinator.waitForPendingExport(workspaceID: other.id)
+        await WorkspacePersistenceCoordinator.waitForPendingExport(workspaceID: env.workspace.id)
         #expect(try mirror(other).contains("Renamed Tracker"))
         #expect(try mirror(env.workspace).contains("Renamed Tracker"))
     }

@@ -41,14 +41,32 @@ struct TaskDeliverableVerificationEnvironment: Sendable {
 enum TaskDeliverableVerificationService {
     private static let maxInspectableBytes: UInt64 = 2 * 1024 * 1024
 
+    /// The verdict, with the task folder already walked; see `evaluate(task:)`.
     @MainActor
-    static func evaluate(
-        task: AgentTask,
+    private static func evaluate(
+        walkedTask task: AgentTask,
         run: TaskRun?,
-        modelContext: ModelContext? = nil,
-        workspacePath: String? = nil,
-        environment: TaskDeliverableVerificationEnvironment = .live
+        modelContext: ModelContext?,
+        workspacePath: String?,
+        environment: TaskDeliverableVerificationEnvironment
     ) async -> TaskDeliverableVerificationResult {
+        // The task may have been deleted or cancelled while the folder was
+        // read, and a deleted task's runs go with it; then nothing below may
+        // touch either, or their context.
+        let runIsLive = run.map { !$0.isDeleted && $0.modelContext != nil } ?? true
+        guard runIsLive, !task.isDeleted, task.modelContext != nil, !RuntimeSettlementCancellation.isCancelled(task) else {
+            return result(
+                profile: .notRequired,
+                level: .notApplicable,
+                status: "skipped",
+                canComplete: false,
+                requiresHumanReview: false,
+                summary: "Verification stopped: the task was cancelled or deleted.",
+                checks: [],
+                evidencePaths: [],
+                run: runIsLive ? run : nil
+            )
+        }
         let requiredFilenames = TaskDeliverableExpectation.requiredOutputFilenames(task)
         // A follow-up after the task's request was met does not owe the
         // original deliverable again; it is still checked if it touched files.
@@ -205,6 +223,27 @@ enum TaskDeliverableVerificationService {
             evidencePaths: files.map(\.path),
             run: run
         )
+    }
+
+    /// Every listing of the task folder in `evaluate(walkedTask:)` reads one real walk of it,
+    /// taken off the main actor first: never the list kept from file events,
+    /// which can be late or miss a change, so a verdict cannot rest on it.
+    @MainActor
+    static func evaluate(
+        task: AgentTask,
+        run: TaskRun?,
+        modelContext: ModelContext? = nil,
+        workspacePath: String? = nil,
+        environment: TaskDeliverableVerificationEnvironment = .live
+    ) async -> TaskDeliverableVerificationResult {
+        let settlement = RuntimeSettlementExecutionScope.current
+        let folderWalk = await TaskOutputDiscovery.freshWalk(of: TaskWorkspaceAccess(task: task).taskFolder) {
+            settlement?.isCancelled == true
+        }
+        return await TaskFolderInventory.whileReadingAsync(folderWalk) {
+            await evaluate(walkedTask: task, run: run, modelContext: modelContext,
+                workspacePath: workspacePath, environment: environment)
+        }
     }
 
     static func eventType(for result: TaskDeliverableVerificationResult) -> String? {

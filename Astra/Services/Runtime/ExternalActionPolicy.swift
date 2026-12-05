@@ -20,6 +20,10 @@ enum ExternalActionKind: String, Codable, CaseIterable, Sendable {
     case githubThreadReply
     /// Resolving a pull-request review thread.
     case githubThreadResolution
+    /// Commenting on a pull request or an issue.
+    case githubComment
+    /// Changing a pull request's title or description.
+    case githubPullRequestEdit
     /// A command with an external effect the agent ran with its own tools,
     /// such as `git push` or `gh pr create`. In Ask the run guard asks before
     /// it like any other command; in Auto ASTRA only observes and records it.
@@ -61,6 +65,12 @@ enum ExternalActionAuthorization: String, Codable, Sendable {
 /// the receipt is the agent's tool result (`BrokeredExternalActionHandler`,
 /// spec decision 15). Nothing waits for the run to end, so no state the run
 /// reaches afterwards decides whether to send.
+///
+/// A GitHub change the agent asks the GitHub tool for — a comment, a thread
+/// reply or resolution, a pull request's title or description — is made the
+/// same way in Auto. Where the level asks, the agent's call cannot wait for a
+/// person, so the user is asked when the run ends, with the standard permission
+/// card, and allowing it continues the turn (`GitHubChangeApproval`).
 enum ExternalActionPolicy {
     static func disposition(
         for kind: ExternalActionKind,
@@ -73,6 +83,8 @@ enum ExternalActionPolicy {
              .githubReviewPublication,
              .githubThreadReply,
              .githubThreadResolution,
+             .githubComment,
+             .githubPullRequestEdit,
              .agentCommand:
             return level.userFacingLevel == .autonomous ? .performAndRecord : .askUser
         }
