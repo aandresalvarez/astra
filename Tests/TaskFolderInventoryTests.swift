@@ -52,6 +52,54 @@ struct TaskFolderInventoryTests {
         ] {
             try write("seed \(name)", to: folder.appendingPathComponent(name))
         }
+        try quiesce(folder)
+    }
+
+    private final class MarkerWaiter: @unchecked Sendable {
+        let marker: String
+        let seen = DispatchSemaphore(value: 0)
+        init(_ marker: String) { self.marker = marker }
+    }
+
+    /// Waits until FSEvents has numbered and delivered the events of every
+    /// write made under `folder` so far. FSEvents numbers events in order, so
+    /// once a marker written now arrives, a stream an inventory starts later
+    /// (from the current event id) cannot replay the setup's own writes; a
+    /// late one would drop the kept list and make walk counts depend on
+    /// timing. The marker goes in the dependency folder, which is never
+    /// walked and whose events the inventory ignores.
+    private static func quiesce(_ folder: URL) throws {
+        let root = folder.path
+        let name = ".quiesce-\(UUID().uuidString)"
+        let marker = root + "/node_modules/" + name
+        let waiter = MarkerWaiter(name)
+        var context = FSEventStreamContext(
+            version: 0, info: Unmanaged.passUnretained(waiter).toOpaque(),
+            retain: nil, release: nil, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, _, paths, _, _ in
+            guard let info else { return }
+            let waiter = Unmanaged<MarkerWaiter>.fromOpaque(info).takeUnretainedValue()
+            let names = unsafeBitCast(paths, to: NSArray.self) as? [String] ?? []
+            // Matched by its unique name: FSEvents reports the real path
+            // (`/private/var`), not the alias the folder may be named by.
+            if names.contains(where: { $0.hasSuffix("/" + waiter.marker) }) { waiter.seen.signal() }
+        }
+        let flags = FSEventStreamCreateFlags(
+            kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagUseCFTypes)
+        let stream = try #require(FSEventStreamCreate(
+            nil, callback, &context, [root] as CFArray,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.01, flags))
+        FSEventStreamSetDispatchQueue(stream, DispatchQueue(label: "inventory-tests.quiesce"))
+        FSEventStreamStart(stream)
+        defer {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+        }
+        try write("q", to: URL(fileURLWithPath: marker))
+        let delivered = waiter.seen.wait(timeout: .now() + 10) == .success
+        try? FileManager.default.removeItem(atPath: marker)
+        #expect(delivered, "FSEvents delivered the quiesce marker")
     }
 
     @Test("A watched folder answers from memory with exactly what a fresh walk lists, through file changes")
@@ -495,6 +543,7 @@ struct TaskFolderInventoryTests {
             atPath: folder.appendingPathComponent("alias.md").path, withDestinationPath: "later.md")
         try FileManager.default.createSymbolicLink(
             atPath: folder.appendingPathComponent("data/pointer").path, withDestinationPath: "deep")
+        try Self.quiesce(folder)
         let inventory = Self.inventory(barrier)
         func read() -> [TaskGeneratedFileEntry] {
             inventory.entries(in: folder.path, fileManager: .default, isCancelled: { false }) ?? []
