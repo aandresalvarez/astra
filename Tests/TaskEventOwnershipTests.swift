@@ -428,6 +428,36 @@ struct TaskEventOwnershipTests {
         #expect(DetachedLaunchHistory.everything.events(of: copy) == nil)
     }
 
+    @Test("A fork stops, before building anything, when its source's history cannot be read")
+    func forkStopsOnUnreadableHistory() throws {
+        let context = try makeContext()
+        let source = AgentTask(title: "Source", goal: "Goal")
+        source.launchHistoryUnreadable = true
+        let run = TaskRun(task: source)
+        run.status = .completed
+        source.runs = [run]
+        let taskCount = try context.fetchCount(FetchDescriptor<AgentTask>())
+
+        #expect(throws: AgentTaskForkError.sourceHistoryUnreadable) {
+            try AgentTaskForkService.fork(from: source, upToRun: run, in: context)
+        }
+        #expect(try context.fetchCount(FetchDescriptor<AgentTask>()) == taskCount)
+    }
+
+    @Test("A launch copy of a task inserted but not saved keeps the events attached before the insert")
+    func launchCopyKeepsEventsAttachedBeforeInsert() throws {
+        let context = try makeContext()
+        let task = AgentTask(title: "New", goal: "Goal")
+        task.events = [
+            TaskEvent(task: task, type: TaskPolicyStore.selectedPolicyEventType, payload: "restricted"),
+            TaskEvent(task: task, type: "user.message", payload: "first request"),
+        ]
+        context.insert(task)
+
+        let copied = try #require(DetachedLaunchHistory.launchRules.events(of: task))
+        #expect(Set(copied.map(\.payload)) == ["restricted", "first request"])
+    }
+
     @Test("A legacy request is left without an owner while its task's history cannot be read")
     func legacyOwnerNeedsReadableHistory() throws {
         let task = AgentTask(title: "Legacy", goal: "Goal")

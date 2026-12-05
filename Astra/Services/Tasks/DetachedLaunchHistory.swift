@@ -44,6 +44,9 @@ enum DetachedLaunchHistory: Equatable {
             return source.events.filter { !$0.isDeleted && (self == .everything || !Self.isStreamRecord($0.type)) }
         }
         guard self == .launchRules else { return try? TaskEventOwnership.checkedHistory(of: source, in: context) }
+        // Events attached before the task was inserted are in no store yet;
+        // stage them so the fetch below sees them, as every history read does.
+        TaskEventOwnership.storeDetachedEvents(of: source, in: context)
         let owner = source.persistentModelID
         let taskID = source.id
         let toolUse = Self.toolUse

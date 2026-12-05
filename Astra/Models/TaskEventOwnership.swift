@@ -155,7 +155,7 @@ public enum TaskEventOwnership {
     /// The list itself is kept until a save of `context` commits them: if
     /// that save fails and the caller rolls back, SwiftData forgets the
     /// inserts, and the list is the only copy left to insert again.
-    static func storeDetachedEvents(of task: AgentTask, in context: ModelContext) {
+    public static func storeDetachedEvents(of task: AgentTask, in context: ModelContext) {
         guard !task.detachedEvents.isEmpty else { return }
         var staged = false
         for event in task.ownedDetachedEvents where event.modelContext == nil {
