@@ -73,9 +73,20 @@ struct TaskFolderInventoryTests {
         let name = ".quiesce-\(UUID().uuidString)"
         let marker = root + "/node_modules/" + name
         let waiter = MarkerWaiter(name)
+        // The stream retains the waiter itself, so a callback that arrives
+        // during teardown (the marker's removal) never meets a freed one.
         var context = FSEventStreamContext(
             version: 0, info: Unmanaged.passUnretained(waiter).toOpaque(),
-            retain: nil, release: nil, copyDescription: nil)
+            retain: { info in
+                guard let info else { return nil }
+                _ = Unmanaged<MarkerWaiter>.fromOpaque(info).retain()
+                return info
+            },
+            release: { info in
+                guard let info else { return }
+                Unmanaged<MarkerWaiter>.fromOpaque(info).release()
+            },
+            copyDescription: nil)
         let callback: FSEventStreamCallback = { _, info, _, paths, _, _ in
             guard let info else { return }
             let waiter = Unmanaged<MarkerWaiter>.fromOpaque(info).takeUnretainedValue()
