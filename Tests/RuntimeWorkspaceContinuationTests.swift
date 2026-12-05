@@ -348,6 +348,8 @@ struct RuntimeWorkspaceContinuationTests {
         first.stopped(proof: child.stopProof(executionID: first.record.executionID,
             toolsStopped: false, remoteWorkExcluded: false, observingLocalSurvivors: true),
             turns: 1, tokens: 0, seconds: 1)
+        // The job set is saved with the proof, so an exit that never reaches finish() still has it.
+        let pinned = try #require(first.record.pendingSSHJobSetDigest)
         try first.beginSettlement()
         // The outcome does not decide what the exit records.
         a.status = outcome == .completed ? .completed : .failed; run.status = outcome
@@ -359,7 +361,7 @@ struct RuntimeWorkspaceContinuationTests {
         let saved = try #require(try RuntimeExecutionOwner.existing(task: a, context: h.context))
         let proof = try #require(saved.stopProof)
         #expect(proof.localSurvivors?.clean == true && !proof.toolsStopped && !proof.remoteWorkExcluded)
-        #expect(saved.pendingSSHJobSetDigest != nil && saved.resourcesReleased == false && !saved.canReplace)
+        #expect(saved.pendingSSHJobSetDigest == pinned && saved.resourcesReleased == false && !saved.canReplace)
 
         let store = RuntimeExecutionOwner.store(in: h.context)
         let boot = Date().addingTimeInterval(-600)

@@ -304,6 +304,9 @@ struct RuntimeReservationReleaseTests {
         last.retainedExecutionHead = first.executionID
         let store = RuntimeExecutionOwner.store(in: h.context)
         try save(first, h); try store.retain(first); try save(last, h)
+        // One read of the lineage gives each execution the set it saved.
+        #expect(try RuntimeWorkspaceRemoteJobs.lineageIdentities(task: task, owner: last, context: h.context)
+            == [first.executionID: try #require(first.pendingSSHJobSetDigest), last.executionID: try #require(first.pendingSSHJobSetDigest)])
         let boot = Date().addingTimeInterval(-600)
         #expect(try verdict(last, task, h, boot: boot) == .held([.sshJobs([open.jobID])]))
         // The open job's record goes missing; the ended one is still found.

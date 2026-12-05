@@ -294,9 +294,11 @@ enum RuntimeReservationRelease {
             // An earlier execution's set is checked as that execution saw it:
             // a record of it that went missing is not an ended job, even when
             // another of the lineage's jobs can still be found.
-            for (execution, expected) in retainedJobSets
-            where (try? RuntimeWorkspaceRemoteJobs.releaseEvidence(task: task, owner: execution, context: context))?.identity != expected {
-                hold(.sshJobsUnreadable)
+            if !retainedJobSets.isEmpty {
+                let identities = try? RuntimeWorkspaceRemoteJobs.lineageIdentities(task: task, owner: saved, context: context)
+                for (execution, expected) in retainedJobSets where identities?[execution.executionID] != expected {
+                    hold(.sshJobsUnreadable)
+                }
             }
         }
         guard blockers.isEmpty else { return .held(blockers) }
