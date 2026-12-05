@@ -323,8 +323,9 @@ struct RuntimeWorkspaceContinuationTests {
         } else { #expect(after == owner) }
     }
 
-    @Test("A run whose helper handed work to the broker records the process table and the job set it must find ended")
-    func helperBrokerRunRecordsLocalObservation() async throws {
+    @Test("A run whose helper handed work to the broker records the process table and the job set it must find ended",
+          arguments: [RunStatus.completed, .failed])
+    func helperBrokerRunRecordsLocalObservation(outcome: RunStatus) async throws {
         let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
         let a = h.makeTask(runtime: .claudeCode, goal: "Finish first", model: "claude-opus-5")
         let first = try #require(RuntimeExecutionOwner.acquire(task: a, context: h.context, maxRunSeconds: 60))
@@ -348,7 +349,9 @@ struct RuntimeWorkspaceContinuationTests {
             toolsStopped: false, remoteWorkExcluded: false, observingLocalSurvivors: true),
             turns: 1, tokens: 0, seconds: 1)
         try first.beginSettlement()
-        a.status = .completed; run.status = .completed; run.typedStopReason = .completed; run.completedAt = Date()
+        // The outcome does not decide what the exit records.
+        a.status = outcome == .completed ? .completed : .failed; run.status = outcome
+        run.typedStopReason = outcome == .completed ? .completed : .providerRunWallClockExceeded; run.completedAt = Date()
         try first.completeSettlement(localWorkStopped: true, toolsStopped: true)
         first.finish()
         try h.context.save()

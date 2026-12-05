@@ -183,6 +183,8 @@ enum RuntimeReservationRelease {
 
         // Set when an execution's receipt recorded SSH jobs at its exit.
         var recordedSSHJobs = false
+        // Earlier executions that recorded their own job set at exit.
+        var retainedJobSets: [(RuntimeExecutionOwnerRecord, String)] = []
 
         func ask(_ execution: RuntimeExecutionOwnerRecord) {
             asked.insert(execution.executionID.uuidString)
@@ -198,7 +200,10 @@ enum RuntimeReservationRelease {
                 if beforeBoot { answeredByRestart = true }
                 else { hold(execution.settlementInProgress == true && !supervisorGone ? .settling : .settlementUnconfirmed) }
             }
-            if execution.pendingSSHJobSetDigest != nil { recordedSSHJobs = true }
+            if let digest = execution.pendingSSHJobSetDigest {
+                recordedSSHJobs = true
+                if execution.executionID != saved.executionID { retainedJobSets.append((execution, digest)) }
+            }
             guard !neverLaunched(execution) else { return }
 
             // Where it ran. A container keeps its own process table.
@@ -286,6 +291,13 @@ enum RuntimeReservationRelease {
                 let open = jobs.filter { !$0.status.isTerminal && asked.contains($0.executionID) }.map(\.jobID)
                 if !open.isEmpty { hold(.sshJobs(open.sorted())) }
             } else { hold(.sshJobsUnreadable) }
+            // An earlier execution's set is checked as that execution saw it:
+            // a record of it that went missing is not an ended job, even when
+            // another of the lineage's jobs can still be found.
+            for (execution, expected) in retainedJobSets
+            where (try? RuntimeWorkspaceRemoteJobs.releaseEvidence(task: task, owner: execution, context: context))?.identity != expected {
+                hold(.sshJobsUnreadable)
+            }
         }
         guard blockers.isEmpty else { return .held(blockers) }
         return .release(answeredByRestart ? .hostRestart : askedProcessTable ? .processTable : .exitProof)

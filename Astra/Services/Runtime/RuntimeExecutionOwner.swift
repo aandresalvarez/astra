@@ -474,22 +474,30 @@ final class RuntimeExecutionOwner {
         if record.state == .preparing { record.state = .notStarted }
         if task.isLive, task.status == .completed, let run, run.isLive, run.status == .completed,
            record.stopProof?.reaped == true, record.stopProof?.processGroupEmpty == true { record.state = .finished }
-        // The process table answered for this Mac while work could also reach
-        // another machine: the jobs found now are the ones a later release
-        // must find ended, so a record that goes missing is not an ended job.
-        let observedBesideRemote = record.stopProof?.localSurvivors != nil && record.stopProof?.remoteWorkExcluded == false
         if !writeFailed, task.isLive, record.state == .finished,
            record.canReplace || RuntimeHostNoToolReceiptReconciliation.reconciled(record, task: task) != nil
-                || record.stopProof?.managedSSHOnly == true || observedBesideRemote {
+                || record.stopProof?.managedSSHOnly == true {
             do {
                 let jobs = try RuntimeWorkspaceRemoteJobs.releaseEvidence(task: task, owner: record, context: context)
                 if record.stopProof?.managedSSHOnly == true { record.pendingSSHJobSetDigest = jobs.identity ?? "unreadable" }
-                else if !jobs.safe || (observedBesideRemote && jobs.identity != nil) { record.pendingSSHJobSetDigest = jobs.identity }
+                else if !jobs.safe { record.pendingSSHJobSetDigest = jobs.identity }
             } catch {
                 // Without the original identities, a later empty directory is
                 // not proof that the remote work was withdrawn.
                 record.pendingSSHJobSetDigest = "unreadable"
             }
+        }
+        // The process table answered for this Mac while work could also reach
+        // another machine. Whatever the outcome of the turn, the jobs found now
+        // are the ones a later release must find ended, so a record that goes
+        // missing is not an ended job.
+        if !writeFailed, task.isLive, record.pendingSSHJobSetDigest == nil, record.stopProof?.managedSSHOnly != true,
+           record.stopProof?.localSurvivors != nil, record.stopProof?.remoteWorkExcluded == false {
+            do {
+                if let identity = try RuntimeWorkspaceRemoteJobs.releaseEvidence(task: task, owner: record, context: context).identity {
+                    record.pendingSSHJobSetDigest = identity
+                }
+            } catch { record.pendingSSHJobSetDigest = "unreadable" }
         }
         if !writeFailed && record.canReplace {
             record.resourcesReleased = true

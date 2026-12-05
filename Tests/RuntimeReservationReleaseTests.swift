@@ -282,6 +282,35 @@ struct RuntimeReservationReleaseTests {
         #expect(after.stopProof == saved.stopProof && !after.canReplace)
     }
 
+    @Test("An earlier execution's recorded job set is checked as it saw it, not only the current receipt's")
+    func retainedRecordedSSHJobs() throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let (task, lastRun) = try holder(h)
+        let firstRun = run(task, h); firstRun.startedAt = Date().addingTimeInterval(-60); firstRun.completedAt = Date().addingTimeInterval(-50)
+        try h.context.save()
+        // The earlier turn used SSH jobs, and its exit asked the process table and pinned its jobs.
+        var first = record(task, run: firstRun)
+        proof(&first, remoteExcluded: false)
+        let clean = observation(first, survivors: [])
+        first.stopProof?.localSurvivors = clean
+        try save(first, h); try h.context.save()
+        let jobs = try sshJobs(h, task: task, owner: first)
+        let open = sshJob(task, first, status: .running), ended = sshJob(task, first, status: .succeeded)
+        try jobs.create(open); try jobs.create(ended)
+        first.pendingSSHJobSetDigest = try RuntimeWorkspaceRemoteJobs.releaseEvidence(task: task, owner: first, context: h.context).identity
+        // A tool-free follow-up retains it.
+        var last = record(task, run: lastRun, owner: first.ownerID)
+        proof(&last, toolsStopped: true)
+        last.retainedExecutionHead = first.executionID
+        let store = RuntimeExecutionOwner.store(in: h.context)
+        try save(first, h); try store.retain(first); try save(last, h)
+        let boot = Date().addingTimeInterval(-600)
+        #expect(try verdict(last, task, h, boot: boot) == .held([.sshJobs([open.jobID])]))
+        // The open job's record goes missing; the ended one is still found.
+        try FileManager.default.removeItem(at: try jobs.recordURL(jobID: open.jobID))
+        #expect(try verdict(last, task, h, boot: boot) == .held([.sshJobsUnreadable]))
+    }
+
     @Test("What a restart answers: a stale settlement barrier, an unrecorded exit, a registration with no job",
           arguments: ["settling", "settlementTools", "unreaped", "groupNotEmpty", "registrationOnly", "runEndedLater",
                       "noExitRecord", "noExitRecordWithRegistration"])
