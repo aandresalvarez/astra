@@ -50,6 +50,13 @@ enum RuntimeWorkspaceReview {
             && RuntimeWorkspaceContinuation.isManualSource(request, task: task)
     }
 
+    /// A new process-table read. Each step of a review takes its own, so the
+    /// last look before a release sees a process started after the first.
+    /// One read still serves every launch a step asks about.
+    private static func newTableRead() -> (RuntimeLocalSurvivorObservation.Launch) -> RuntimeLocalSurvivorObservation {
+        RuntimeProcessTableReading().observe
+    }
+
     /// Advisory: `start` asks every holder again under its lease. Holders the
     /// rule can answer are released here, with no decision. Returns nil when
     /// no saved reservation holds a folder the request names.
@@ -58,13 +65,12 @@ enum RuntimeWorkspaceReview {
     static func preview(task: AgentTask, request: TaskTurnRequest, context: ModelContext,
                         sandboxEnforcement: ExecutionSandboxEnforcement,
                         bootedAt: Date? = ProviderSharedStateReadObservation.hostBootTime(),
-                        observe: (RuntimeLocalSurvivorObservation.Launch) -> RuntimeLocalSurvivorObservation
-                            = RuntimeProcessTableReading().observe) throws -> Review? {
+                        observe: ((RuntimeLocalSurvivorObservation.Launch) -> RuntimeLocalSurvivorObservation)? = nil) throws -> Review? {
         guard qualifies(request, task: task, context: context) else { throw RuntimeExecutionOwnerStore.Failure.busy }
         let store = RuntimeExecutionOwner.store(in: context)
-        try RuntimeReservationRelease.reconcile(in: store, context: context, bootedAt: bootedAt, observe: observe)
+        try RuntimeReservationRelease.reconcile(in: store, context: context, bootedAt: bootedAt, observe: observe ?? newTableRead())
         return try inspect(task: task, request: request, context: context, store: store,
-            sandboxEnforcement: sandboxEnforcement, bootedAt: bootedAt, observe: observe)
+            sandboxEnforcement: sandboxEnforcement, bootedAt: bootedAt, observe: observe ?? newTableRead())
     }
 
     /// What holds the request's folders now. It releases nothing and takes
@@ -113,21 +119,20 @@ enum RuntimeWorkspaceReview {
     static func start(_ reviewed: Review, task: AgentTask, request: TaskTurnRequest, context: ModelContext,
                       sandboxEnforcement: ExecutionSandboxEnforcement,
                       bootedAt: Date? = ProviderSharedStateReadObservation.hostBootTime(),
-                      observe: (RuntimeLocalSurvivorObservation.Launch) -> RuntimeLocalSurvivorObservation
-                          = RuntimeProcessTableReading().observe) throws {
+                      observe: ((RuntimeLocalSurvivorObservation.Launch) -> RuntimeLocalSurvivorObservation)? = nil) throws {
         guard reviewed.requestID == request.id else { throw RuntimeExecutionOwnerStore.Failure.busy }
         let store = RuntimeExecutionOwner.store(in: context)
         // A holder the rule can answer by now is released first, with no decision.
-        try RuntimeReservationRelease.reconcile(in: store, context: context, bootedAt: bootedAt, observe: observe)
+        try RuntimeReservationRelease.reconcile(in: store, context: context, bootedAt: bootedAt, observe: observe ?? newTableRead())
         // Another ASTRA instance publishes a holder inside this fence, so the
         // last look at who holds the folders and the releases both happen in it.
         let admission = try store.acquireAdmission()
         defer { withExtendedLifetime(admission) {} }
         guard let fresh = try inspect(task: task, request: request, context: context, store: store,
-            sandboxEnforcement: sandboxEnforcement, bootedAt: bootedAt, observe: observe) else { return }
+            sandboxEnforcement: sandboxEnforcement, bootedAt: bootedAt, observe: observe ?? newTableRead()) else { return }
         guard fresh == reviewed, fresh.canStart else { throw RuntimeExecutionOwnerStore.Failure.busy }
         try RuntimeReservationRelease.release(fresh.holders.map { .init(receipt: $0.receipt, blockers: $0.blockers, jobs: $0.jobs) },
-            decidedFor: request.id, store: store, context: context, bootedAt: bootedAt, observe: observe)
+            decidedFor: request.id, store: store, context: context, bootedAt: bootedAt, observe: observe ?? newTableRead())
         for holder in fresh.holders {
             guard let owner = try RuntimeReservationRelease.owner(of: holder.receipt, context: context) else { continue }
             // Each history says what that task gave up, not what another holder did.

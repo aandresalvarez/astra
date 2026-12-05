@@ -12,15 +12,19 @@ extension TaskQueue {
     /// bound, and an admission pass leaves the read to the acquire it calls.
     /// Before that, sending a new task read three times before returning, a
     /// follow-up twice, and an admission pass twice.
+    ///
+    /// `processTable` is a read the caller made a moment earlier in the same
+    /// main-actor job, which this one answers from instead of walking the
+    /// table again. Without it the read is a fresh one.
     @MainActor
-    func refreshResourceOwnership(in context: ModelContext) {
+    func refreshResourceOwnership(in context: ModelContext, reusing processTable: RuntimeProcessTableReading? = nil) {
         #if DEBUG
         observedOwnershipReadCount += 1
         #endif
         let store = RuntimeExecutionOwner.store(in: context)
         resourceOwnershipStore = store
         waitingBanners = [:]
-        ownershipProcessTable = RuntimeProcessTableReading(read: readProcessTable)
+        ownershipProcessTable = processTable ?? RuntimeProcessTableReading(read: readProcessTable)
         // Taken before the read, so a journal written during it is read next time.
         ownershipJournalStamp = Self.journalStamp(store)
         do {
@@ -85,7 +89,9 @@ extension TaskQueue {
         // moved. The full read is too slow for every pass.
         let foreign = waitingOwnershipPasses % (Self.waitingOwnershipRefreshInterval * Self.foreignReleaseCheckInterval) == 0
             && Self.journalStamp(store) != ownershipJournalStamp
-        if ended > 0 || foreign { refreshResourceOwnership(in: context) }
+        // The full read follows in the same job, so it answers from this
+        // pass's process table rather than walking it a second time.
+        if ended > 0 || foreign { refreshResourceOwnership(in: context, reusing: ownershipProcessTable) }
     }
     static let waitingOwnershipRefreshInterval = 10
     static let foreignReleaseCheckInterval = 6
