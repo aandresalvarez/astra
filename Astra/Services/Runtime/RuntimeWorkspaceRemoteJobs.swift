@@ -112,12 +112,19 @@ enum RuntimeWorkspaceRemoteJobs {
     /// An execution whose lineage has no jobs is absent.
     static func lineageIdentities(task: AgentTask, owner: RuntimeExecutionOwnerRecord, context: ModelContext) throws -> [UUID: String] {
         let executions = [owner] + (try RuntimeExecutionOwner.store(in: context).retainedExecutions(of: owner))
-        let jobs = try records(RemoteWorkspaceJobRegistration.loadAll(task: task, owner: owner, context: context)).map(\.0)
+        let jobs = Dictionary(grouping: try records(RemoteWorkspaceJobRegistration.loadAll(task: task, owner: owner, context: context)).map(\.0),
+                              by: \.executionID)
+        // Oldest first: each execution's set is its predecessors' plus its own,
+        // and a turn that added no jobs keeps the identity before it.
         var result: [UUID: String] = [:]
-        for index in executions.indices {
-            let lineage = Set(executions[index...].map(\.executionID.uuidString))
-            let own = jobs.filter { lineage.contains($0.executionID) }
-            if !own.isEmpty { result[executions[index].executionID] = try identity(own) }
+        var lineage: [ReviewedWorkspaceSSHJob] = []
+        var current: String?
+        for execution in executions.reversed() {
+            if let own = jobs[execution.executionID.uuidString], !own.isEmpty {
+                lineage += own
+                current = try identity(lineage)
+            }
+            if let current { result[execution.executionID] = current }
         }
         return result
     }

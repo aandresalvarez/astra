@@ -349,7 +349,10 @@ struct RuntimeWorkspaceContinuationTests {
             toolsStopped: false, remoteWorkExcluded: false, observingLocalSurvivors: true),
             turns: 1, tokens: 0, seconds: 1)
         // The job set is saved with the proof, so an exit that never reaches finish() still has it.
-        let pinned = try #require(first.record.pendingSSHJobSetDigest)
+        let receipt = try #require(first.receiptURL)
+        let onDisk = try #require(try RuntimeExecutionOwnerStore.read(receipt))
+        let pinned = try #require(onDisk.pendingSSHJobSetDigest)
+        #expect(onDisk.stopProof?.localSurvivors?.clean == true)
         try first.beginSettlement()
         // The outcome does not decide what the exit records.
         a.status = outcome == .completed ? .completed : .failed; run.status = outcome
