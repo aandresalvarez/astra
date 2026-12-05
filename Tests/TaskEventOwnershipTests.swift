@@ -411,6 +411,38 @@ struct TaskEventOwnershipTests {
         #expect(task.events.isEmpty)
     }
 
+    @Test("A launch copy whose history could not be read launches at Review, not at a default")
+    func unreadableLaunchCopyLaunchesAtReview() throws {
+        let copy = AgentTask(title: "Launch copy", goal: "Goal")
+        copy.launchHistoryUnreadable = true
+
+        #expect(throws: TaskEventOwnership.EventsUnreadable.self) {
+            try TaskHistoryRead.checkedRecords(for: copy, ofTypes: [TaskPolicyStore.selectedPolicyEventType])
+        }
+        let resolution = TaskPolicyStore.resolve(
+            for: copy, globalDefaultLevel: .autonomous,
+            fallbackPermissionPolicy: .autonomous, executionPolicy: .default)
+        #expect(resolution.level == .review)
+        // A copy of that copy is unreadable too, not an empty history.
+        #expect(DetachedLaunchHistory.launchRules.events(of: copy) == nil)
+        #expect(DetachedLaunchHistory.everything.events(of: copy) == nil)
+    }
+
+    @Test("A legacy request is left without an owner while its task's history cannot be read")
+    func legacyOwnerNeedsReadableHistory() throws {
+        let task = AgentTask(title: "Legacy", goal: "Goal")
+        task.launchHistoryUnreadable = true
+        let request = TaskTurnRequest(task: task, messageEventID: UUID(), sequence: 1)
+        request.executionPolicySnapshotJSON = nil
+        var resolver = TaskTurnRequestOwnership.Resolver(candidates: [task])
+
+        #expect(resolver.resolve(request) == nil)
+        #expect(throws: TaskEventOwnership.EventsUnreadable.self) { try resolver.checkedResolve(request) }
+        // Not settled by the failed read: asked again once it can be read.
+        task.launchHistoryUnreadable = false
+        #expect(resolver.resolve(request) === task)
+    }
+
     @Test("Taking an event out of a task with no context clears its owner")
     func removingFromAnUnmanagedTaskClearsTheOwner() {
         let task = AgentTask(title: "Launch copy", goal: "Goal")

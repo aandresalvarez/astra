@@ -23,14 +23,33 @@ public enum TaskTurnRequestOwnership {
             resolve(taskID: request.taskID, policy: request.executionPolicySnapshotJSON)
         }
 
+        /// `resolve`, throwing when the history that decides a legacy owner
+        /// cannot be read, for a caller that would otherwise record the
+        /// request as having no owner.
+        public mutating func checkedResolve(_ request: TaskTurnRequest) throws -> AgentTask? {
+            try checkedResolve(taskID: request.taskID, policy: request.executionPolicySnapshotJSON)
+        }
+
+        /// A legacy request belongs to the one task with its ID only if that
+        /// task was not imported. When its history cannot be read, an empty
+        /// answer would look like "not imported"; the request is then left
+        /// without an owner, and asked again on the next call.
         private mutating func resolve(taskID: UUID, policy: String?) -> AgentTask? {
+            (try? checkedResolve(taskID: taskID, policy: policy)) ?? nil
+        }
+
+        private mutating func checkedResolve(taskID: UUID, policy: String?) throws -> AgentTask? {
             let tasks = candidates[taskID] ?? []
             switch TaskTurnOwnerBinding(json: policy) {
             case .owner(let owner): return tasks.first { $0.persistentModelID == owner }
             case .legacy:
-                if checkedLegacy.insert(taskID).inserted, tasks.count == 1, let task = tasks.first,
-                   TaskHistoryRead.events(for: task, ofTypes: [TaskEventTypes.Task.historyImported.rawValue]).isEmpty {
-                    legacyOwners[taskID] = task
+                if !checkedLegacy.contains(taskID) {
+                    if tasks.count == 1, let task = tasks.first, try TaskHistoryRead.checkedRecords(
+                        for: task, ofTypes: [TaskEventTypes.Task.historyImported.rawValue]
+                    ).isEmpty {
+                        legacyOwners[taskID] = task
+                    }
+                    checkedLegacy.insert(taskID)
                 }
                 return legacyOwners[taskID]
             case .invalid: return nil
@@ -117,7 +136,9 @@ public enum TaskTurnRequestOwnership {
         let requests = try context.fetch(FetchDescriptor<TaskTurnRequest>(predicate: #Predicate { $0.taskID == taskID }))
         var resolver = Resolver(candidates: tasks)
         for request in requests where TaskTurnOwnerBinding(json: request.executionPolicySnapshotJSON) == .legacy {
-            if let task = resolver.resolve(request), task.persistentModelID.storeIdentifier != nil {
+            // A history that cannot be read stops the import or deletion
+            // here, rather than denying an owner that may exist.
+            if let task = try resolver.checkedResolve(request), task.persistentModelID.storeIdentifier != nil {
                 request.executionPolicySnapshotJSON = TaskTurnOwnerBinding.rebinding(
                     request.executionPolicySnapshotJSON ?? "{}", to: task)
             } else {

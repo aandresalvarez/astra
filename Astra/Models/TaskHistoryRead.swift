@@ -132,6 +132,7 @@ public enum TaskHistoryRead {
         let taskID = task.id
         let portable = #Predicate<TaskEvent> { $0.task?.id == taskID && values.contains($0.type) }
         guard let context = task.modelContext else {
+            if task.launchHistoryUnreadable { throw TaskEventOwnership.EventsUnreadable() }
             return task.ownedDetachedEvents.filter { !$0.isDeleted && types.contains($0.type) }
                 .map(TaskEventRecord.init(event:)).sorted(by: TaskEventRecord.isChronologicallyOrdered)
         }

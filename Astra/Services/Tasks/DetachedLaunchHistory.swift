@@ -32,12 +32,18 @@ enum DetachedLaunchHistory: Equatable {
 
     /// Saved and pending events alike, as `TaskHistoryRead` returns them. A
     /// copy of a copy has no model context and filters its own list.
+    ///
+    /// Nil when the history cannot be read. The copy must not then carry an
+    /// empty list as if it were the task's: a launch reading its permission
+    /// level would find no choice and fall back to a default that may grant
+    /// more. The applicator marks such a copy instead.
     @MainActor
-    func events(of source: AgentTask) -> [TaskEvent] {
-        guard self == .launchRules else { return TaskHistoryRead.events(for: source) }
+    func events(of source: AgentTask) -> [TaskEvent]? {
         guard let context = source.modelContext else {
-            return source.events.filter { !$0.isDeleted && !Self.isStreamRecord($0.type) }
+            if source.launchHistoryUnreadable { return nil }
+            return source.events.filter { !$0.isDeleted && (self == .everything || !Self.isStreamRecord($0.type)) }
         }
+        guard self == .launchRules else { return try? TaskEventOwnership.checkedHistory(of: source, in: context) }
         let owner = source.persistentModelID
         let taskID = source.id
         let toolUse = Self.toolUse
@@ -56,7 +62,8 @@ enum DetachedLaunchHistory: Equatable {
         var descriptor = FetchDescriptor(predicate: predicate)
         descriptor.relationshipKeyPathsForPrefetching = [\TaskEvent.run]
         guard let rows = try? context.fetch(descriptor) else {
-            return source.events.filter { !$0.isDeleted && !Self.isStreamRecord($0.type) }
+            return (try? TaskEventOwnership.checkedHistory(of: source, in: context))?
+                .filter { !Self.isStreamRecord($0.type) }
         }
         return rows.filter {
             !$0.isDeleted && $0.task?.persistentModelID == owner && !Self.isStreamRecord($0.type)

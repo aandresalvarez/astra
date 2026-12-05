@@ -202,20 +202,35 @@ public enum TaskEventOwnership {
     /// they were made. The stored list never promised an order; sort where it
     /// matters.
     static func history(of task: AgentTask, in context: ModelContext) -> [TaskEvent] {
+        if let events = try? checkedHistory(of: task, in: context) { return events }
+        // The store cannot be read at all. The rows last read are a better
+        // answer than none: an empty history reads as "nothing happened
+        // yet" to every rule that checks for an event before acting.
+        log.error("task_events_read_failed task=\(task.id.uuidString, privacy: .public) fallback=kept_rows")
+        let kept = task.storedHistory?.events.filter { $0.modelContext != nil && !$0.isDeleted } ?? []
+        return withPendingChanges(kept, owner: task.persistentModelID, in: context)
+    }
+
+    /// `history(of:in:)`, throwing when the store cannot be read instead of
+    /// answering the rows last read, for a copy that must know its history
+    /// is complete (a launch copy).
+    public static func checkedHistory(of task: AgentTask, in context: ModelContext) throws -> [TaskEvent] {
         storeDetachedEvents(of: task, in: context)
         let owner = task.persistentModelID
-        var events: [TaskEvent]
         if let rows = storedRows(of: task, owner: owner, in: context) {
-            events = rows
-        } else if let rows = try? checkedStoredEvents(of: task, in: context) {
-            return rows.filter { !$0.isDeleted && $0.task?.persistentModelID == owner }
-        } else {
-            // The store cannot be read at all. The rows last read are a better
-            // answer than none: an empty history reads as "nothing happened
-            // yet" to every rule that checks for an event before acting.
-            log.error("task_events_read_failed task=\(task.id.uuidString, privacy: .public) fallback=kept_rows")
-            events = task.storedHistory?.events.filter { $0.modelContext != nil && !$0.isDeleted } ?? []
+            return withPendingChanges(rows, owner: owner, in: context)
         }
+        return try checkedStoredEvents(of: task, in: context)
+            .filter { !$0.isDeleted && $0.task?.persistentModelID == owner }
+    }
+
+    /// Stored rows changed by what `context` has not saved yet.
+    private static func withPendingChanges(
+        _ stored: [TaskEvent],
+        owner: PersistentIdentifier,
+        in context: ModelContext
+    ) -> [TaskEvent] {
+        var events = stored
         guard context.hasChanges else { return events }
 
         var gone = Set<ObjectIdentifier>()

@@ -126,6 +126,12 @@ public final class AgentTask {
     var ownedDetachedEvents: [TaskEvent] {
         detachedEvents.filter { $0.task === self }
     }
+
+    /// Set on a launch copy whose source history could not be read. The copy's
+    /// empty list is then not an answer: a checked read of it throws, so a
+    /// rule that must not act on a failed read (the launch's own permission
+    /// level, say) resolves restrictively instead of finding no choice.
+    @Transient public var launchHistoryUnreadable = false
     /// The stored rows behind `events` as last read. Owned by
     /// `TaskEventOwnership`, which checks it against the store on every read.
     @Transient var storedHistory: TaskStoredHistory? = nil
