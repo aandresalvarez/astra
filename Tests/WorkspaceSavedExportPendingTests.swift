@@ -56,6 +56,9 @@ struct WorkspaceSavedExportPendingTests {
             SwiftDataDeletionPreparation.prepare(workspace)
             context.delete(workspace)
             context.processPendingChanges()
+            // A task does not list its events; the save deletes them with
+            // it. Apply that now, so the scope sees what the save will write.
+            TaskEventOwnership.settle(context)
         } else {
             for event in events { event.payload = "Changed history" }
         }

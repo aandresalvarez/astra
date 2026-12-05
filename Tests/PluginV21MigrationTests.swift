@@ -46,7 +46,7 @@ struct PluginV21MigrationTests {
             container.mainContext.autosaveEnabled = false
             let context = container.mainContext
             if pass == 0 {
-                #expect(ASTRASchema.currentVersion == 21)
+                #expect(ASTRASchema.currentVersion >= 21)
                 let report = try PluginActivationMigration.migrate(modelContext: context, packages: [package])
                 #expect(report.activations == ids.workspaces.count)
             }

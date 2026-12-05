@@ -42,6 +42,7 @@ public enum AgentTaskForkError: LocalizedError, Equatable {
     case fileCopiesRequireWorkspace
     case manifestWriteFailed
     case sourceCheckoutReserved
+    case sourceHistoryUnreadable
 
     public var errorDescription: String? {
         switch self {
@@ -59,6 +60,8 @@ public enum AgentTaskForkError: LocalizedError, Equatable {
             "ASTRA could not prepare the conversation checkpoint. No fork was created."
         case .sourceCheckoutReserved:
             "This conversation's worktree is being cleaned up. Try again once that finishes. No fork was created."
+        case .sourceHistoryUnreadable:
+            "ASTRA could not read this conversation's history. No fork was created."
         }
     }
 }
@@ -102,6 +105,9 @@ public enum AgentTaskForkService {
         if options.mode == .conversationWithFileCopies, cutoffIndex != sortedRuns.indices.last {
             throw AgentTaskForkError.historicalFileCopyUnavailable
         }
+        // Before anything is built: a fork made from a history that could not
+        // be read would carry a partial or empty conversation as if whole.
+        let sourceEvents = try prefetchedEvents(for: source)
         let forked = AgentTask(
             title: "Fork of \(source.title)",
             goal: source.goal,
@@ -187,7 +193,7 @@ public enum AgentTaskForkService {
         let copiedRunIDs = runsToFork.map(\.id)
         let copiedRunIDSet = Set(copiedRunIDs)
         let cutoffDate = targetRun.completedAt ?? targetRun.startedAt
-        let selectedEvents = prefetchedEvents(for: source)
+        let selectedEvents = sourceEvents
             .filter { event in
                 if let runID = event.run?.id {
                     return copiedRunIDSet.contains(runID)
@@ -351,33 +357,32 @@ public enum AgentTaskForkService {
             ))
         }
 
-        // Register new models without links into the growing graph. Inserting
-        // linked children (or inserting the complete transient graph) makes
-        // SwiftData rebuild inverse relationships repeatedly on the main actor.
+        // Register the runs without links into the growing graph: inserting
+        // them linked makes SwiftData rebuild the task's `runs` inverse again
+        // and again on the main actor. Events keep their links. Nothing lists
+        // a task's or a run's events (schema V22), so inserting them once
+        // their task and runs are stored rebuilds nothing.
         // Keep the constructors above, including their redaction/session rules.
-        let copiedEventRuns = copiedEvents.map(\.run)
-        for event in copiedEvents {
-            event.task = nil
-            event.run = nil
-        }
         for run in copiedRuns { run.task = nil }
         context.insert(forked)
         copiedRuns.forEach(context.insert)
-        copiedEvents.forEach(context.insert)
         forked.runs = copiedRuns
-        for (event, run) in zip(copiedEvents, copiedEventRuns) { event.run = run }
-        forked.events = copiedEvents
+        copiedEvents.forEach(context.insert)
         return forked
     }
 
-    private static func prefetchedEvents(for task: AgentTask) -> [TaskEvent] {
-        guard let context = task.modelContext else { return task.events }
-        let taskID = task.id
-        let events = try? context.fetch(FetchDescriptor<TaskEvent>(predicate: #Predicate { $0.task?.id == taskID }))
-        // Hydrate scalar fields together instead of faulting each history row.
-        // Relationships still decide membership, including pending edits and
-        // imported tasks that happen to share a UUID.
-        return withExtendedLifetime(events) { task.events }
+    private static func prefetchedEvents(for task: AgentTask) throws -> [TaskEvent] {
+        // One fetch by owner: pending edits count, and an imported task that
+        // happens to share a UUID does not.
+        guard let context = task.modelContext else {
+            if task.launchHistoryUnreadable { throw AgentTaskForkError.sourceHistoryUnreadable }
+            return TaskHistoryRead.events(for: task)
+        }
+        do {
+            return try TaskEventOwnership.checkedHistory(of: task, in: context)
+        } catch {
+            throw AgentTaskForkError.sourceHistoryUnreadable
+        }
     }
 
     /// Points each copied attachment record at the fork's copy of its message

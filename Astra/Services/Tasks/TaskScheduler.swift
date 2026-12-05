@@ -170,7 +170,9 @@ final class TaskScheduler {
                 schedule.nextFireDate = previousNextFireDate
             }
         ) else {
-            modelContext.delete(task)
+            if !TaskEventOwnership.delete(task, in: modelContext) {
+                TaskStateMachine.failUnsubmittedTask(task, modelContext: modelContext)
+            }
             AppLogger.audit(.taskFailed, category: "Scheduler", taskID: task.id, fields: [
                 "operation": "scheduled_execution_submission",
                 "schedule_id": schedule.id.uuidString

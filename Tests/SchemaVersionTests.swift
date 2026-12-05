@@ -1,5 +1,6 @@
 import Foundation
 import CoreData
+import SQLite3
 import SwiftData
 import Testing
 import ASTRAModels
@@ -374,35 +375,51 @@ struct SchemaVersionTests {
     func v21VersionIdentifier() {
         #expect(ASTRASchemaV21.versionIdentifier == Schema.Version(21, 0, 0))
         #expect(ASTRASchemaV21.models.count == 22)
-        #expect(ASTRASchemaV21.models.contains { $0 == PluginActivation.self })
-        #expect(ASTRASchemaV21.models.contains { $0 == AccountBinding.self })
+        #expect(ASTRASchemaV21.models.contains { $0 == ASTRASchemaV21Models.PluginActivation.self })
+        #expect(ASTRASchemaV21.models.contains { $0 == ASTRASchemaV21Models.AccountBinding.self })
         #expect(ASTRASchemaV21.models.contains { $0 == PluginOperationReceipt.self })
+        #expect(ASTRASchemaV21.models.contains { $0 == ASTRASchemaV21Models.AgentTask.self })
+        #expect(!ASTRASchemaV21.models.contains { $0 == AgentTask.self })
+        #expect(!ASTRASchemaV21.models.contains { $0 == TaskEvent.self })
+    }
+
+    @Test("V22 lists the live models, without a task's events list")
+    func v22VersionIdentifier() {
+        #expect(ASTRASchemaV22.versionIdentifier == Schema.Version(22, 0, 0))
+        #expect(ASTRASchemaV22.models.count == 22)
+        #expect(ASTRASchemaV22.models.contains { $0 == AgentTask.self })
+        #expect(ASTRASchemaV22.models.contains { $0 == TaskEvent.self })
+        let task = Schema(versionedSchema: ASTRASchemaV22.self).entitiesByName["AgentTask"]
+        #expect(task?.relationshipsByName["events"] == nil)
+        #expect(task?.relationshipsByName["runs"] != nil)
+        let frozen = Schema(versionedSchema: ASTRASchemaV21.self).entitiesByName["AgentTask"]
+        #expect(frozen?.relationshipsByName["events"] != nil)
     }
 
     @Test("Advertised current schema matches the compiled current model")
     func advertisedCurrentSchemaMatchesCompiledModel() {
-        #expect(ASTRASchema.currentVersion == 21)
-        #expect(ASTRASchemaV21.versionIdentifier == Schema.Version(ASTRASchema.currentVersion, 0, 0))
+        #expect(ASTRASchema.currentVersion == 22)
+        #expect(ASTRASchemaV22.versionIdentifier == Schema.Version(ASTRASchema.currentVersion, 0, 0))
     }
 
-    @Test("Migration plan lists SchemaV1 through SchemaV21")
+    @Test("Migration plan lists SchemaV1 through SchemaV22")
     func migrationPlanHasVersions() {
-        #expect(ASTRAMigrationPlan.schemas.count == 21)
+        #expect(ASTRAMigrationPlan.schemas.count == 22)
     }
 
-    @Test("Migration plan has V1 to V21 lightweight stages")
+    @Test("Migration plan has V1 to V22 lightweight stages")
     func migrationPlanHasStage() {
-        #expect(ASTRAMigrationPlan.stages.count == 20)
+        #expect(ASTRAMigrationPlan.stages.count == 21)
     }
 
     @Test("Orphan recovery plan keeps the colliding V12 isolated")
     func orphanRecoveryPlanIsIsolated() {
         // The isolated V12 recovery plans migrate their colliding-V12 store
         // forward to current: V12x → V13 → … → V19 → V20.
-        #expect(ASTRAOrphanedV12MigrationPlan.schemas.count == 10)
-        #expect(ASTRAOrphanedV12MigrationPlan.stages.count == 9)
-        #expect(ASTRAFeedbackOnlyV12MigrationPlan.schemas.count == 10)
-        #expect(ASTRAFeedbackOnlyV12MigrationPlan.stages.count == 9)
+        #expect(ASTRAOrphanedV12MigrationPlan.schemas.count == 11)
+        #expect(ASTRAOrphanedV12MigrationPlan.stages.count == 10)
+        #expect(ASTRAFeedbackOnlyV12MigrationPlan.schemas.count == 11)
+        #expect(ASTRAFeedbackOnlyV12MigrationPlan.stages.count == 10)
     }
 
     @Test("Frozen V12 and V13 schemas match all observed on-disk fingerprints")
@@ -454,6 +471,130 @@ struct SchemaVersionTests {
         )
         let checksum = try modelChecksum(for: ASTRASchemaV19.self)
         #expect(checksum == "duKdx2u5oRtENSXcuKBC5TLK6WuuZ6XvGNTbXu/ICPI=", "Actual production V19 checksum: \(checksum)")
+    }
+
+    @Test("Production V21 schema fingerprint stays frozen")
+    func frozenV21FingerprintMatchesProductionStore() throws {
+        // Read from the production store's own metadata on 2026-12-01, while
+        // V21 still listed the live models. V22 freezes V21 into
+        // ASTRASchemaV21Models; if this moves, that copy drifted from what is
+        // on disk - fix the frozen class, never the pin.
+        let digest = try modelDigest(for: ASTRASchemaV21.self)
+        #expect(
+            digest == "x4HJ9vLbCE5CFVqLVXIuQ0OLazR1tqN9pHAdomJihKA86YkmWmW4xRnLcmg1bqYL+KnuO37gaEb1rCYiWvr7GQ==",
+            "Actual production V21 digest: \(digest)"
+        )
+        let checksum = try modelChecksum(for: ASTRASchemaV21.self)
+        #expect(checksum == "5PObKQVApyScK208aNmlwbEPA1bQbTczEg3JSz0JkT4=", "Actual production V21 checksum: \(checksum)")
+    }
+
+    @Test("A V21 store keeps its history when a task stops listing its events")
+    func v21StoreKeepsHistoryWithoutTheEventsList() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("astra-v21-events-list-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storeURL = root.appendingPathComponent("store.store")
+        let taskID: UUID
+        let otherTaskID: UUID
+        let runID: UUID
+
+        do {
+            // The shape production wrote: the task lists its events.
+            let container = try ModelContainer(
+                for: Schema(versionedSchema: ASTRASchemaV21.self),
+                configurations: [ModelConfiguration(url: storeURL)]
+            )
+            let context = ModelContext(container)
+            let workspace = ASTRASchemaV21Models.Workspace()
+            workspace.name = "Existing V21"
+            workspace.primaryPath = "/tmp/existing-v21"
+            context.insert(workspace)
+            let task = ASTRASchemaV21Models.AgentTask()
+            task.title = "Long chat"
+            task.workspace = workspace
+            context.insert(task)
+            let other = ASTRASchemaV21Models.AgentTask()
+            other.title = "Other chat"
+            other.workspace = workspace
+            context.insert(other)
+            let run = ASTRASchemaV21Models.TaskRun()
+            run.task = task
+            context.insert(run)
+            var listed: [ASTRASchemaV21Models.TaskEvent] = []
+            for index in 0..<40 {
+                let event = ASTRASchemaV21Models.TaskEvent()
+                event.type = index % 2 == 0 ? "user.message" : "agent.response"
+                event.payload = "message \(index)"
+                event.run = run
+                context.insert(event)
+                listed.append(event)
+            }
+            task.events = listed
+            let stray = ASTRASchemaV21Models.TaskEvent()
+            stray.type = "user.message"
+            stray.payload = "other task"
+            context.insert(stray)
+            other.events = [stray]
+            try context.save()
+            taskID = task.id
+            otherTaskID = other.id
+            runID = run.id
+        }
+        let indexesBefore = try Self.eventIndexes(at: storeURL)
+        #expect(indexesBefore.contains { $0.contains("ZTASK") })
+
+        do {
+            let container = try ModelContainer(
+                for: ASTRASchema.current, migrationPlan: ASTRAMigrationPlan.self,
+                configurations: [ModelConfiguration(url: storeURL)]
+            )
+            let context = ModelContext(container)
+            context.autosaveEnabled = false
+            let tasks = try context.fetch(FetchDescriptor<AgentTask>())
+            let task = try #require(tasks.first { $0.id == taskID })
+            let other = try #require(tasks.first { $0.id == otherTaskID })
+            #expect(task.events.count == 40)
+            #expect(Set(task.events.map(\.payload)) == Set((0..<40).map { "message \($0)" }))
+            #expect(task.events.allSatisfy { $0.run?.id == runID && $0.task?.id == taskID })
+            #expect(TaskHistoryRead.events(for: task, ofTypes: ["user.message"]).count == 20)
+            #expect(other.events.map(\.payload) == ["other task"])
+
+            // New history lands beside the old, and a deletion still takes
+            // all of it.
+            context.insert(TaskEvent(task: task, type: "user.message", payload: "after the migration"))
+            try context.save()
+            #expect(task.events.count == 41)
+            context.delete(task)
+            try context.save()
+            #expect(try context.fetch(FetchDescriptor<TaskEvent>()).map(\.payload) == ["other task"])
+        }
+        // Same column, same index: reads by owner stay indexed.
+        #expect(try Self.eventIndexes(at: storeURL) == indexesBefore)
+    }
+
+    private static func eventIndexes(at storeURL: URL) throws -> [String] {
+        var database: OpaquePointer?
+        // Read-write: a read-only connection cannot open a write-ahead-log
+        // store whose shared-memory file the container has just removed.
+        guard sqlite3_open_v2(storeURL.path, &database, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
+            sqlite3_close(database)
+            throw CocoaError(.fileReadUnknown)
+        }
+        defer { sqlite3_close(database) }
+        sqlite3_busy_timeout(database, 5_000)
+        var statement: OpaquePointer?
+        let sql = "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'ZTASKEVENT' ORDER BY name"
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else {
+            Issue.record("sqlite: \(String(cString: sqlite3_errmsg(database)))")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        defer { sqlite3_finalize(statement) }
+        var names: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let text = sqlite3_column_text(statement, 0) { names.append(String(cString: text)) }
+        }
+        return names
     }
 
     @Test("V20 matches the original account-fields Dev store, not another V20 shape")

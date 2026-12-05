@@ -9,7 +9,8 @@ public enum SwiftDataTaskRollbackPreparation {
     public static func prepare(_ task: AgentTask) {
         _ = (task.id, task.workspace?.id)
         for run in task.runs { _ = (run.id, run.task?.id) }
-        for event in task.events { _ = (event.id, event.task?.id, event.run?.id) }
+        // Events are not listed by the task (schema V22), so the task's
+        // snapshot holds no array of them to resolve.
         for artifact in task.artifacts { _ = (artifact.id, artifact.task?.id) }
         for skill in task.skills { _ = skill.id }
     }

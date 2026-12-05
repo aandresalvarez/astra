@@ -155,7 +155,11 @@ enum TaskExecutionLaunchSnapshotApplicator {
         let detachedRuns = source.runs.map { detachedRun($0, task: task) }
         let runByID = Dictionary(uniqueKeysWithValues: detachedRuns.map { ($0.id, $0) })
         task.runs = detachedRuns
-        task.events = history.events(of: source).map { detachedEvent($0, task: task, runs: runByID) }
+        if let events = history.events(of: source) {
+            task.events = events.map { detachedEvent($0, task: task, runs: runByID) }
+        } else {
+            task.launchHistoryUnreadable = true
+        }
         task.artifacts = source.artifacts.map { detachedArtifact($0, task: task) }
         if let accepted = snapshot.authoredSkills {
             task.skills = accepted.map { record in

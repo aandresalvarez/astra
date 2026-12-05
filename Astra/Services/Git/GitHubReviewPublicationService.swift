@@ -716,7 +716,11 @@ final class GitHubReviewPublicationService {
 
     static func hasDispatched(task: AgentTask, filePath: String) -> Bool {
         let root = TaskOutputArtifactPathPolicy.ResolvedRoot(TaskWorkspaceAccess(task: task).taskFolder)
-        return TaskHistoryRead.records(for: task, ofTypes: [GitHubReviewPublicationEventTypes.dispatched]).contains { event in
+        // A failed read must not let a review be posted twice: answer yes.
+        guard let records = try? TaskHistoryRead.checkedRecords(
+            for: task, ofTypes: [GitHubReviewPublicationEventTypes.dispatched]
+        ) else { return true }
+        return records.contains { event in
             guard let data = event.payload.data(using: .utf8),
                   let record = try? JSONDecoder().decode(GitHubReviewPublicationRecord.self, from: data) else {
                 return false
@@ -731,7 +735,11 @@ final class GitHubReviewPublicationService {
             || (try? FileManager.default.attributesOfItem(atPath: filePath + "." + retiredMarkerExtension)) != nil {
             return true
         }
-        return TaskHistoryRead.records(for: task, ofTypes: [GitHubReviewPublicationEventTypes.unusable]).contains { event in
+        // A failed read must not let a review be posted: answer yes.
+        guard let records = try? TaskHistoryRead.checkedRecords(
+            for: task, ofTypes: [GitHubReviewPublicationEventTypes.unusable]
+        ) else { return true }
+        return records.contains { event in
             guard let data = event.payload.data(using: .utf8),
                   let record = try? JSONDecoder().decode(GitHubReviewUnusableArtifactRecord.self, from: data) else {
                 return false
@@ -804,7 +812,6 @@ final class GitHubReviewPublicationService {
                 )
             }
         } catch {
-            task.events.removeAll { $0.id == event.id }
             modelContext.delete(event)
             throw error
         }
@@ -897,7 +904,6 @@ final class GitHubReviewPublicationService {
             }
         } catch {
             events.forEach { modelContext.delete($0) }
-            task.events.removeAll { event in events.contains { $0.id == event.id } }
             throw error
         }
     }
@@ -1085,7 +1091,6 @@ final class GitHubReviewPublicationService {
         // post. Resolve only this task's graph before the first reversible
         // edit, so SwiftData does not snapshot lazy relationship futures.
         SwiftDataTaskRollbackPreparation.prepare(task)
-        let persistedEventIDs = Set(task.events.map(\.id))
         let priorState = TaskStateMachine.ExternalOutcomeReceiptSnapshot(task: task, run: run)
         do {
             let completesRequestedReview = GitHubReviewPublicationRequirement.isPending(task: task)
@@ -1131,7 +1136,6 @@ final class GitHubReviewPublicationService {
             // receipt in its own event so a transient receipt transaction
             // failure does not strand an already-posted review.
             modelContext.rollback()
-            task.events.removeAll { !persistedEventIDs.contains($0.id) }
             TaskStateMachine.restoreFailedExternalOutcomeReceipt(
                 task: task, run: run, snapshot: priorState
             )
@@ -1165,7 +1169,6 @@ final class GitHubReviewPublicationService {
                 return receipt
             } catch {
                 modelContext.rollback()
-                task.events.removeAll { !persistedEventIDs.contains($0.id) }
                 TaskStateMachine.restoreFailedExternalOutcomeReceipt(
                     task: task, run: run, snapshot: priorState
                 )

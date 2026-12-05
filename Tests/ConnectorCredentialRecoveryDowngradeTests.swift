@@ -63,8 +63,12 @@ struct ConnectorCredentialRecoveryDowngradeTests {
             #expect(failure == nil)
             #expect(active.credentialNamespaceID != nil)
             #expect(ConnectorCredentialGenerationJournal.retainedRecoveryCandidates(modelContext: storeB.context) == [oldOwner])
+            // Since schema V22 (a task no longer stores its events) a schema-21
+            // build refuses this store when it opens it, before any collector
+            // runs. The older collector below is still what a schema-21 build
+            // runs on a store from before that migration.
             let supportedByBase = PersistentStoreCompatibilityService.assess(storeURL: storeB.disk.store, latestSupportedSchemaVersion: 21)
-            #expect(supportedByBase == .compatible(storeSchemaVersion: 21))
+            #expect(supportedByBase == .requiresNewerReader(requiredSchemaVersion: ASTRASchema.currentVersion))
 
             // New collector preserves the shared alias. Do not settle the
             // outbox yet: closing before deferred startup is a supported cut.
