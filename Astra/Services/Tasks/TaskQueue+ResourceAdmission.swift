@@ -20,10 +20,11 @@ extension TaskQueue {
         let store = RuntimeExecutionOwner.store(in: context)
         resourceOwnershipStore = store
         waitingBanners = [:]
+        ownershipProcessTable = RuntimeProcessTableReading(read: readProcessTable)
         // Taken before the read, so a journal written during it is read next time.
         ownershipJournalStamp = Self.journalStamp(store)
         do {
-            try RuntimeReservationRelease.reconcile(in: store, context: context)
+            try RuntimeReservationRelease.reconcile(in: store, context: context, observe: ownershipProcessTable.observe)
             persistedResourceLocks = try RuntimeResourceOwnership.claims(in: store, context: context, audits: .shared)
             resourceOwnershipReadFailed = false
         } catch {
@@ -60,14 +61,21 @@ extension TaskQueue {
     /// `TaskQueue+WaitingPass`).
     @MainActor
     func refreshOwnershipWhileWaiting(blocked: Bool, in context: ModelContext) {
-        guard blocked else { waitingOwnershipPasses = 0; waitingBanners = [:]; return }
+        guard blocked else {
+            waitingOwnershipPasses = 0; waitingBanners = [:]; ownershipProcessTable = RuntimeProcessTableReading(read: readProcessTable)
+            return
+        }
         waitingOwnershipPasses += 1
         guard waitingOwnershipPasses % Self.waitingOwnershipRefreshInterval == 0 else { return }
-        // What a banner says is asked again on the pass that asks the rule.
+        // What a banner says is asked again on the pass that asks the rule,
+        // from the one process-table read that pass makes for the whole
+        // lineage of every holder. A walk per retained execution, here and
+        // again for the banner, held the main actor for seconds.
         waitingBanners = [:]
+        ownershipProcessTable = RuntimeProcessTableReading(read: readProcessTable)
         admissionInputsGeneration &+= 1
         let store = RuntimeExecutionOwner.store(in: context)
-        let ended = (try? RuntimeReservationRelease.reconcile(in: store, context: context)) ?? 0
+        let ended = (try? RuntimeReservationRelease.reconcile(in: store, context: context, observe: ownershipProcessTable.observe)) ?? 0
         // A release this process did not make, by the rule or by a person's
         // decision in another ASTRA instance on the same store, leaves the
         // rule nothing to end here and the locks read earlier in place. It
@@ -251,7 +259,8 @@ extension TaskQueue {
     /// one thing in the way, as the release rule answers now
     /// (`RuntimeWorkspaceReviewWording.banner`). The loop that keeps a request
     /// waiting asks for it twice a second, and the answer can cost a lease, a
-    /// lineage read and a look at the process table. So it is kept per holder
+    /// lineage read and a look at the process table, which it shares with the
+    /// release rule's last pass (`ownershipProcessTable`). So it is kept per holder
     /// until ownership is next refreshed or the rule is next asked, which is
     /// also when it can change. `request` and `task` say who waits: a request
     /// nobody can decide for is not told that it waits for the person.
@@ -340,7 +349,8 @@ extension TaskQueue {
             told.insert(record.executionID)
             guard let owner = try? RuntimeReservationRelease.owner(of: record, context: modelContext) else { untold = true; continue }
             // An answer that cannot be read is something ASTRA cannot confirm.
-            let blockers = (try? RuntimeReservationRelease.standing(record, task: owner, store: store, context: modelContext)) ?? [.lineageUnreadable]
+            let blockers = (try? RuntimeReservationRelease.standing(record, task: owner, store: store, context: modelContext,
+                observe: ownershipProcessTable.observe)) ?? [.lineageUnreadable]
             if blockers.contains(where: \.holderIsActive) { chosen = (record, owner, blockers); break }
             chosen = chosen ?? (record, owner, blockers)
         }

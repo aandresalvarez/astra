@@ -477,6 +477,56 @@ struct RuntimeReservationReleaseTests {
         #expect(released.resourcesReleased == true && released.reservationRelease?.basis == .exitProof && !released.canReplace)
     }
 
+    @Test("A waiting pass reads the process table once for a holder's whole lineage, banner included")
+    func waitingPassReadsTheProcessTableOnce() throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let (task, _) = try holder(h, status: .failed, reason: .providerRunWallClockExceeded)
+        let store = RuntimeExecutionOwner.store(in: h.context)
+        // Fourteen executions, as in the holder that stalled, each answered only by the process table.
+        var scopes: [String] = []
+        var previous: RuntimeExecutionOwnerRecord?
+        for index in 0..<14 {
+            let turn = run(task, h)
+            turn.startedAt = Date().addingTimeInterval(-Double(400 - index * 20))
+            turn.completedAt = Date().addingTimeInterval(-Double(390 - index * 20))
+            try h.context.save()
+            var execution = record(task, run: turn, owner: previous?.ownerID ?? UUID())
+            let scope = UUID().uuidString
+            scopes.append(scope)
+            proof(&execution, survivors: .init(launch: .init(scope: scope, root: "/tmp", provider: Self.dead,
+                ended: execution.stopProof!.capturedAt), observedAt: execution.stopProof!.capturedAt, complete: true, survivors: []))
+            execution.retainedExecutionHead = previous?.executionID
+            try save(execution, h)
+            if index < 13 { try store.retain(execution) }
+            previous = execution
+        }
+        // A process the oldest launch left keeps the reservation, so every pass asks the whole lineage.
+        let lingering = RuntimeProcessIdentity(pid: 4_242, startedSeconds: 7, startedMicroseconds: 7)
+        let table = RuntimeProcessTable(observedAt: Date(),
+            entries: [.init(identity: lingering, parent: 1, name: "node", scopes: [scopes[0]])], directory: { _ in nil })
+        var reads = 0
+        let queue = TaskQueue(poolSize: 0)
+        queue.readProcessTable = { reads += 1; return table }
+        queue.refreshResourceOwnership(in: h.context)
+        #expect(reads == 1)
+        let next = h.makeTask(runtime: .codexCLI, goal: "A new instruction", model: "test")
+        next.workspace = task.workspace
+        let claims = queue.resourceLockClaims(for: nil, task: next, runMode: "task")
+        #expect(!queue.canAcquireResourceLocks(claims))
+        func banner() -> String { queue.resourceBlockerSummary(claims, modelContext: h.context, task: next) }
+        // The banner asks every retained execution again, from the read the release rule made.
+        #expect(banner().contains("node"))
+        #expect(reads == 1)
+        for pass in 1...(TaskQueue.waitingOwnershipRefreshInterval * 3) {
+            queue.refreshOwnershipWhileWaiting(blocked: true, in: h.context)
+            _ = banner()
+            #expect(reads == 1 + pass / TaskQueue.waitingOwnershipRefreshInterval, "pass \(pass)")
+        }
+        #expect(!queue.canAcquireResourceLocks(claims))
+        let current = try #require(try RuntimeExecutionOwner.existing(task: task, context: h.context))
+        #expect(current.resourcesReleased == false)
+    }
+
     @Test("A clean stop whose release a crash never saved is ended on its own exit record and stays replaceable")
     func cleanStopNeverSaved() throws {
         let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }

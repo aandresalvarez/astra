@@ -91,7 +91,10 @@ enum RuntimeWorkspaceRemoteJobs {
     /// later disappears. Only a protected permit proving dispatch was never authorized
     /// can supplement independently clean provider and settlement evidence.
     static func releaseEvidence(task: AgentTask, owner: RuntimeExecutionOwnerRecord, context: ModelContext) throws -> (identity: String?, safe: Bool) {
-        let jobs = try records(RemoteWorkspaceJobRegistration.loadAll(task: task, owner: owner, context: context))
+        try evidence(records(RemoteWorkspaceJobRegistration.loadAll(task: task, owner: owner, context: context)))
+    }
+
+    private static func evidence(_ jobs: [(ReviewedWorkspaceSSHJob, RemoteWorkspaceJobRecord)]) throws -> (identity: String?, safe: Bool) {
         guard !jobs.isEmpty else { return (nil, true) }
         let identities = jobs.map { identity, _ in [identity.executionID, identity.jobID, identity.nonce] }.sorted { $0.lexicographicallyPrecedes($1) }
         let digest = SHA256.hash(data: try JSONEncoder().encode(identities)).map { String(format: "%02x", $0) }.joined()
@@ -100,6 +103,15 @@ enum RuntimeWorkspaceRemoteJobs {
                 identity.status == .cancelled && record.cancellationRequestedAt != nil && record.launch == nil && identity.reachable
         }
         return (digest, safe)
+    }
+
+    /// `inventory` and `releaseEvidence` from one read of the job records, for
+    /// the release rule, which needs both on every pass that asks it.
+    static func releaseInventory(task: AgentTask, owner: RuntimeExecutionOwnerRecord,
+                                 context: ModelContext) throws -> (jobs: [ReviewedWorkspaceSSHJob], identity: String?) {
+        let found = try records(RemoteWorkspaceJobRegistration.loadAll(task: task, owner: owner, context: context))
+        let jobs = found.map(\.0).sorted { ($0.executionID, $0.jobID) < ($1.executionID, $1.jobID) }
+        return (jobs, try evidence(found).identity)
     }
 
     /// How the owner's jobs are named to a person, by job ID: the label the

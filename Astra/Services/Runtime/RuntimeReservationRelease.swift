@@ -159,7 +159,9 @@ enum RuntimeReservationRelease {
 
     /// The whole rule, for the receipt and every execution retained in its
     /// lineage. `journal` is the receipt's own file: its change time is the
-    /// kernel's statement of when the receipt was last written.
+    /// kernel's statement of when the receipt was last written. Every launch
+    /// it asks the process table about is answered from one read of the
+    /// table, unless the caller passes its own `observe`.
     ///
     /// `whole` is for a person's decision. The rule stops at the first
     /// execution that holds the reservation, because nothing earlier can end
@@ -170,7 +172,7 @@ enum RuntimeReservationRelease {
                         store: RuntimeExecutionOwnerStore, context: ModelContext, bootedAt: Date?,
                         whole: Bool = false,
                         observe: (RuntimeLocalSurvivorObservation.Launch) -> RuntimeLocalSurvivorObservation
-                            = { RuntimeExecutionLocalSurvivors.observe($0) }) -> Verdict {
+                            = RuntimeProcessTableReading().observe) -> Verdict {
         var blockers: [Blocker] = []
         func hold(_ blocker: Blocker) { if !blockers.contains(blocker) { blockers.append(blocker) } }
         if task.runs.contains(where: { $0.status == .running }) { hold(.taskWorking) }
@@ -273,10 +275,12 @@ enum RuntimeReservationRelease {
         // exit, the set found now must be that set: a missing or replaced
         // record is not an ended job.
         if recordedSSHJobs || !ProviderSharedStateReadObservation.noRemoteRegistrations(for: saved.taskID, store: store) {
-            let jobs = try? RuntimeWorkspaceRemoteJobs.inventory(task: task, owner: saved, context: context)
+            // One read of the job records answers both what is open and whether it is the recorded set.
+            let read = try? RuntimeWorkspaceRemoteJobs.releaseInventory(task: task, owner: saved, context: context)
+            let jobs = read?.jobs
             let found: Bool
             if let expected = saved.pendingSSHJobSetDigest {
-                found = (try? RuntimeWorkspaceRemoteJobs.releaseEvidence(task: task, owner: saved, context: context))?.identity == expected
+                found = read?.identity == expected
             } else { found = !recordedSSHJobs || jobs?.isEmpty == false }
             if let jobs, found {
                 let open = jobs.filter { !$0.status.isTerminal && asked.contains($0.executionID) }.map(\.jobID)
@@ -318,7 +322,7 @@ enum RuntimeReservationRelease {
     static func standing(_ record: RuntimeExecutionOwnerRecord, task: AgentTask, store: RuntimeExecutionOwnerStore,
                          context: ModelContext, bootedAt: Date? = ProviderSharedStateReadObservation.hostBootTime(),
                          observe: (RuntimeLocalSurvivorObservation.Launch) -> RuntimeLocalSurvivorObservation
-                             = { RuntimeExecutionLocalSurvivors.observe($0) }) throws -> [Blocker] {
+                             = RuntimeProcessTableReading().observe) throws -> [Blocker] {
         let lease: RuntimeExecutionOwnerStore.Lease
         do { lease = try self.lease(for: record, store: store) }
         catch RuntimeExecutionOwnerStore.Failure.busy { return [.taskWorking, .unasked] }
@@ -359,7 +363,7 @@ enum RuntimeReservationRelease {
     static func release(_ reviewed: [Reviewed], decidedFor requestID: UUID, store: RuntimeExecutionOwnerStore,
                         context: ModelContext, bootedAt: Date? = ProviderSharedStateReadObservation.hostBootTime(),
                         observe: (RuntimeLocalSurvivorObservation.Launch) -> RuntimeLocalSurvivorObservation
-                            = { RuntimeExecutionLocalSurvivors.observe($0) }) throws {
+                            = RuntimeProcessTableReading().observe) throws {
         var holders: [(saved: RuntimeExecutionOwnerRecord, task: AgentTask, lease: RuntimeExecutionOwnerStore.Lease, named: [String])] = []
         for item in reviewed {
             guard let task = try owner(of: item.receipt, context: context) else { throw RuntimeExecutionOwnerStore.Failure.unreadable }
@@ -399,7 +403,7 @@ enum RuntimeReservationRelease {
     static func reconcile(in store: RuntimeExecutionOwnerStore, context: ModelContext,
                           bootedAt: Date? = ProviderSharedStateReadObservation.hostBootTime(),
                           observe: (RuntimeLocalSurvivorObservation.Launch) -> RuntimeLocalSurvivorObservation
-                              = { RuntimeExecutionLocalSurvivors.observe($0) }) throws -> Int {
+                              = RuntimeProcessTableReading().observe) throws -> Int {
         let candidates = try store.records().filter {
             RuntimeResourceOwnership.retainsResources($0) && $0.resourceClaims != nil && !heldByReceiptAlone($0)
         }

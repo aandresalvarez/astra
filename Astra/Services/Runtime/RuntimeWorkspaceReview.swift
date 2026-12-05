@@ -59,7 +59,7 @@ enum RuntimeWorkspaceReview {
                         sandboxEnforcement: ExecutionSandboxEnforcement,
                         bootedAt: Date? = ProviderSharedStateReadObservation.hostBootTime(),
                         observe: (RuntimeLocalSurvivorObservation.Launch) -> RuntimeLocalSurvivorObservation
-                            = { RuntimeExecutionLocalSurvivors.observe($0) }) throws -> Review? {
+                            = RuntimeProcessTableReading().observe) throws -> Review? {
         guard qualifies(request, task: task, context: context) else { throw RuntimeExecutionOwnerStore.Failure.busy }
         let store = RuntimeExecutionOwner.store(in: context)
         try RuntimeReservationRelease.reconcile(in: store, context: context, bootedAt: bootedAt, observe: observe)
@@ -114,7 +114,7 @@ enum RuntimeWorkspaceReview {
                       sandboxEnforcement: ExecutionSandboxEnforcement,
                       bootedAt: Date? = ProviderSharedStateReadObservation.hostBootTime(),
                       observe: (RuntimeLocalSurvivorObservation.Launch) -> RuntimeLocalSurvivorObservation
-                          = { RuntimeExecutionLocalSurvivors.observe($0) }) throws {
+                          = RuntimeProcessTableReading().observe) throws {
         guard reviewed.requestID == request.id else { throw RuntimeExecutionOwnerStore.Failure.busy }
         let store = RuntimeExecutionOwner.store(in: context)
         // A holder the rule can answer by now is released first, with no decision.
