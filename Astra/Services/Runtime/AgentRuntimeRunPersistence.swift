@@ -65,27 +65,41 @@ enum AgentRuntimeRunPersistence {
         WorkspaceFileLayout.migrateLegacyTaskFolderIfNeeded(
             workspacePath: access.effectiveWorkspacePath, taskID: task.id)
         let folder = access.taskFolder
-        // The outputs recorded here are durable; a failed or cancelled run
-        // has no verification before it to walk the folder fresh. Detached:
-        // a Stop cancels this task, and its outputs are recorded all the same.
-        await Task.detached(priority: .utility) { await TaskFolderInventory.shared.prepare(folder) }.value
+        // The outputs recorded here are durable, so the scan below reads a
+        // real walk of the folder, never the list kept from file events (a
+        // failed or cancelled run has no verification before it). The scan
+        // derives its file list off the actor itself. Detached: a Stop
+        // cancels this task, and its outputs are recorded all the same.
+        // The state stamp is taken before the walk: a state saved while the
+        // folder is walked may describe a newer folder than the walk.
+        let stateStamp = TaskContextStateManager.StateFileStamp(taskFolder: folder)
+        let folderWalk = await Task.detached(priority: .utility) { await TaskFolderInventory.shared.freshWalk(of: folder) }.value
+        #if DEBUG
+        afterFolderWalkForTesting?(folder)
+        #endif
         // The task (and its runs with it) may have been deleted while its folder was walked: read
         // nothing more from it, and hand back no files to record.
         guard !task.isDeleted, task.modelContext != nil, !run.isDeleted, run.modelContext != nil else { return .empty() }
-        let stateStamp = TaskContextStateManager.StateFileStamp(taskFolder: folder)
-        var prepared = await TaskOutputDiscovery.prepareAsync(
-            in: folder,
-            workspacePath: access.effectiveWorkspacePath,
-            candidatePaths: TaskOutputObservation.candidatePaths(for: task)
-        )
+        let candidatePaths = TaskOutputObservation.candidatePaths(for: task)
+        var prepared = await TaskFolderInventory.whileReadingAsync(folderWalk) {
+            await TaskOutputDiscovery.prepareAsync(
+                in: folder, workspacePath: access.effectiveWorkspacePath, candidatePaths: candidatePaths)
+        }
         #if DEBUG
         afterOutputScanForTesting?(folder)
         #endif
-        // A state file saved while the scan was away may come from a newer
-        // view of the folder than this one. Deriving from the older view would
-        // put it back, so the context is derived live instead, as it was
-        // before there was an observation.
-        if !stateStamp.isCurrent { prepared.observation = nil }
+        // A state file saved while the folder was walked or scanned may come
+        // from a newer view of the folder than this one. Deriving from the
+        // older view would put it back, so the context is derived live
+        // instead, as it was before there was an observation: an empty walk
+        // walks the folder when it is read, so it is never older than the
+        // state it records over, and never the list kept from file events.
+        if stateStamp.isCurrent {
+            prepared.freshWalk = folderWalk
+        } else {
+            prepared.observation = nil
+            prepared.freshWalk = TaskFolderInventory.FreshWalk()
+        }
         let resumedAt = DispatchTime.now().uptimeNanoseconds
         for (phase, milliseconds) in prepared.phaseMilliseconds(resumedAt: resumedAt) {
             PerformanceTelemetry.log("run_finalize_phase", durationMilliseconds: milliseconds,
@@ -99,6 +113,8 @@ enum AgentRuntimeRunPersistence {
     /// returns and before its state stamp is checked. Handed the scanned
     /// folder, so a test can ignore other tests' settlements.
     static var afterOutputScanForTesting: ((String) -> Void)?
+    /// The same, right after the folder walk the scan reads.
+    static var afterFolderWalkForTesting: ((String) -> Void)?
     #endif
 
     @discardableResult
@@ -175,6 +191,8 @@ enum AgentRuntimeRunPersistence {
         // context. With the observation they answer from memory; without one
         // each scans the folder again under the actor.
         var outputObservation: TaskOutputObservation?
+        // Their refreshes read the folder as the scan did, never the kept list.
+        var scan: TaskOutputDiscovery.Preparation?
         if let handoffDiscoveredFiles {
             discoveredFiles = handoffDiscoveredFiles
         } else {
@@ -189,6 +207,7 @@ enum AgentRuntimeRunPersistence {
             }
             discoveredFiles = prepared.files
             outputObservation = prepared.observation
+            scan = prepared
         }
         // Bound the inline output blob now that the run is finalized. Session
         // history already captured the full output via recordSessionTurn before
@@ -211,18 +230,23 @@ enum AgentRuntimeRunPersistence {
         measureFinalizationPhase("policy_manifest", task: task, run: run, traceID: traceID) {
             AgentPolicyManifestService.recordPostRunSummary(task: task, run: run, modelContext: modelContext)
         }
+        func readingScan<T>(_ body: () -> T) -> T { scan?.reading(body) ?? body() }
         _ = measureFinalizationPhase("worker_handoff", task: task, run: run, traceID: traceID) {
-            TaskWorkerHandoffService.recordCreatedIfNeeded(
-                task: task,
-                run: run,
-                modelContext: modelContext,
-                discoveredFiles: discoveredFiles,
-                outputObservation: outputObservation
-            )
+            readingScan {
+                TaskWorkerHandoffService.recordCreatedIfNeeded(
+                    task: task,
+                    run: run,
+                    modelContext: modelContext,
+                    discoveredFiles: discoveredFiles,
+                    outputObservation: outputObservation
+                )
+            }
         }
         _ = measureFinalizationPhase("mission_checkpoint", task: task, run: run, traceID: traceID) {
-            MissionHardeningService.recordCheckpoint(task: task, run: run, modelContext: modelContext,
-                outputObservation: outputObservation)
+            readingScan {
+                MissionHardeningService.recordCheckpoint(task: task, run: run, modelContext: modelContext,
+                    outputObservation: outputObservation)
+            }
         }
 
         let finishedAt = Date()

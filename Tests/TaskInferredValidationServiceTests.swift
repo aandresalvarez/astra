@@ -1,8 +1,9 @@
 import Foundation
 import SwiftData
 import Testing
+import ASTRACore
 import ASTRAModels
-import ASTRAPersistence
+@testable import ASTRAPersistence
 @testable import ASTRA
 
 private func makeInferredValidationContainer() throws -> ModelContainer {
@@ -149,6 +150,63 @@ struct TaskInferredValidationServiceTests {
         #expect(result.canComplete)
         #expect(fixture.task.events.contains { $0.type == TaskValidationEventTypes.contractCreated })
         #expect(fixture.task.events.contains { $0.type == TaskValidationEventTypes.contractPassed })
+    }
+
+    @Test("A missed file event cannot make the automatic baseline require a missing file")
+    func automaticBaselineListsArtifactsFromARealWalk() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(atPath: fixture.root) }
+        let folder = fixture.folder
+        try "Masterball notes".write(
+            toFile: (folder as NSString).appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let bulk = URL(fileURLWithPath: folder).appendingPathComponent("zbulk", isDirectory: true)
+        try FileManager.default.createDirectory(at: bulk, withIntermediateDirectories: true)
+        for index in 0..<TaskFolderInventory.shared.minimumWatchedFileCount {
+            try Data("b".utf8).write(to: bulk.appendingPathComponent("f\(index).txt"))
+        }
+        func inventoryRead() -> [TaskGeneratedFileEntry] {
+            TaskFolderInventory.shared.entries(in: folder, fileManager: .default, isCancelled: { false }) ?? []
+        }
+        _ = inventoryRead()
+        _ = inventoryRead()
+        #expect(TaskFolderInventory.shared.isWatchingForTesting(folder))
+        // Past the window in which recent writes are re-read on every read.
+        try await Task.sleep(for: .milliseconds(1_300))
+        let kept = inventoryRead()
+        let notes = try #require(kept.first { $0.path.hasSuffix("/notes.txt") })
+        // As a delete FSEvents never delivered would leave it.
+        let ghost = TaskGeneratedFileEntry(
+            verifiedPath: (notes.path as NSString).deletingLastPathComponent + "/a_ghost.txt", modifiedAt: Date())
+        TaskFolderInventory.shared.overwriteKeptListForTesting(folder, [ghost] + kept)
+        #expect(inventoryRead().contains { $0.path.hasSuffix("/a_ghost.txt") }, "the kept list has it")
+
+        let result = await TaskInferredValidationService.runAutomaticBaselineIfNeeded(
+            task: fixture.task,
+            modelContext: fixture.context
+        )
+
+        #expect(result.didRun)
+        #expect(result.canComplete, "no required artifact names the file that is gone")
+    }
+
+    @Test("A stopped settlement does not list the task folder for the automatic baseline")
+    func automaticBaselineSkipsOnceSettlementIsStopped() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(atPath: fixture.root) }
+        try "Masterball notes".write(
+            toFile: (fixture.folder as NSString).appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let scope = RuntimeSettlementExecutionScope(mayLaunch: true)
+        scope.cancel()
+
+        let result = await RuntimeSettlementExecutionScope.$current.withValue(scope) {
+            await TaskInferredValidationService.runAutomaticBaselineIfNeeded(
+                task: fixture.task,
+                modelContext: fixture.context
+            )
+        }
+
+        #expect(!result.didRun, "stopped during the walk: no listing on the main actor after it")
+        #expect(!fixture.task.events.contains { $0.type == TaskValidationEventTypes.contractCreated })
     }
 
     @Test("automatic baseline skips when a validation contract already exists")
