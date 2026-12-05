@@ -55,7 +55,20 @@ private enum WorkspaceSetupItem: Hashable {
 
 struct WorkspaceRightRailView: View {
     let workspace: Workspace
-    var selectedTask: AgentTask?
+    /// The task the window selected, as it was handed in. Read `selectedTask`.
+    var heldTask: AgentTask?
+    /// `heldTask` while it can still be read, nil once it was deleted.
+    ///
+    /// The rail re-renders on its own observations, so after a task is
+    /// deleted and saved ("Start Over" on a draft) its body runs once more
+    /// with the old task before the window hands in the next one. Reading an
+    /// attribute that row never loaded (`status`, for the outputs key) is then
+    /// a SwiftData fatal error: "backing data was detached from a context".
+    private var selectedTask: AgentTask? { Self.liveTask(heldTask) }
+
+    static func liveTask(_ task: AgentTask?) -> AgentTask? {
+        task.flatMap { $0.isLive ? $0 : nil }
+    }
     let onConfigure: () -> Void
     let onEditWorkspace: () -> Void
     var onNewSchedule: (() -> Void)?
