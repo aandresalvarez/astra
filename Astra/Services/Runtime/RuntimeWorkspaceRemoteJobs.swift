@@ -96,8 +96,7 @@ enum RuntimeWorkspaceRemoteJobs {
 
     private static func evidence(_ jobs: [(ReviewedWorkspaceSSHJob, RemoteWorkspaceJobRecord)]) throws -> (identity: String?, safe: Bool) {
         guard !jobs.isEmpty else { return (nil, true) }
-        let identities = jobs.map { identity, _ in [identity.executionID, identity.jobID, identity.nonce] }.sorted { $0.lexicographicallyPrecedes($1) }
-        let digest = SHA256.hash(data: try JSONEncoder().encode(identities)).map { String(format: "%02x", $0) }.joined()
+        let digest = try identity(jobs.map(\.0))
         let safe = jobs.allSatisfy { identity, record in
             record.schemaVersion == RemoteWorkspaceJobRecord.currentSchemaVersion && record.launchPermit == .withdrawn && record.launchFence == .cancelledBeforeStart &&
                 identity.status == .cancelled && record.cancellationRequestedAt != nil && record.launch == nil && identity.reachable
@@ -112,6 +111,34 @@ enum RuntimeWorkspaceRemoteJobs {
         let found = try records(RemoteWorkspaceJobRegistration.loadAll(task: task, owner: owner, context: context))
         let jobs = found.map(\.0).sorted { ($0.executionID, $0.jobID) < ($1.executionID, $1.jobID) }
         return (jobs, try evidence(found).identity)
+    }
+
+    private static func identity(_ jobs: [ReviewedWorkspaceSSHJob]) throws -> String {
+        let identities = jobs.map { [$0.executionID, $0.jobID, $0.nonce] }.sorted { $0.lexicographicallyPrecedes($1) }
+        return SHA256.hash(data: try JSONEncoder().encode(identities)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// For every execution of the owner's lineage, the identity
+    /// `releaseEvidence(task:owner:)` gives with that execution as owner (its
+    /// own jobs and those of what it retained), from one read of the records.
+    /// An execution whose lineage has no jobs is absent.
+    static func lineageIdentities(task: AgentTask, owner: RuntimeExecutionOwnerRecord, context: ModelContext) throws -> [UUID: String] {
+        let executions = [owner] + (try RuntimeExecutionOwner.store(in: context).retainedExecutions(of: owner))
+        let jobs = Dictionary(grouping: try records(RemoteWorkspaceJobRegistration.loadAll(task: task, owner: owner, context: context)).map(\.0),
+                              by: \.executionID)
+        // Oldest first: each execution's set is its predecessors' plus its own,
+        // and a turn that added no jobs keeps the identity before it.
+        var result: [UUID: String] = [:]
+        var lineage: [ReviewedWorkspaceSSHJob] = []
+        var current: String?
+        for execution in executions.reversed() {
+            if let own = jobs[execution.executionID.uuidString], !own.isEmpty {
+                lineage += own
+                current = try identity(lineage)
+            }
+            if let current { result[execution.executionID] = current }
+        }
+        return result
     }
 
     /// How the owner's jobs are named to a person, by job ID: the label the

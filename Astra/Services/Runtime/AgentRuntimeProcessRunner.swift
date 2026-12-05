@@ -1250,8 +1250,8 @@ final class AgentRuntimeProcessRunner {
                 }
                 processResult.executionStopProof = proc.stopProof(executionID: executionID,
                     toolsStopped: processEvidence.toolsStopped,
-                    remoteWorkExcluded: remoteWorkExcluded ||
-                        (!plan.executionEnvironment.providerRunsInsideContainer && processEvidence.toolsStopped),
+                    remoteWorkExcluded: !processEvidence.managedBrokerActivity && (remoteWorkExcluded ||
+                        (!plan.executionEnvironment.providerRunsInsideContainer && processEvidence.toolsStopped)),
                     managedSSHOnly: processEvidence.managedSSHOnly,
                     observingLocalSurvivors: plan.executionEnvironment.isHost
                         && processEvidence.localObservationCanSettle)

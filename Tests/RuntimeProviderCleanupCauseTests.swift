@@ -74,6 +74,9 @@ struct RuntimeProviderCleanupCauseTests {
         for frame in clean { try RuntimeManagedSSHHelperEvidenceTests.observe(frame, runtime: .copilotCLI, in: helper) }
         helper.processExited(naturally: true, stdoutEOF: true)
         #expect(!helper.toolsStopped && helper.cleanupUncertainty == ["managed_helper_broker_activity"])
+        // The process table still answers for local work; the broker's jobs answer for theirs.
+        #expect(helper.localObservationCanSettle && helper.managedBrokerActivity)
+        #expect(!noResult.localObservationCanSettle && !noEOF.localObservationCanSettle && !noResult.managedBrokerActivity)
 
         let lines = RuntimeExecutionProcessEvidence(runtime: .copilotCLI)
         lines.observeFrame("not json", parsesJSONLines: true, events: [])
