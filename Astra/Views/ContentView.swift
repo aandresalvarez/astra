@@ -3149,7 +3149,7 @@ private struct ContentDetailAreaView: View {
     ) -> some View {
         WorkspaceRightRailView(
             workspace: workspace,
-            selectedTask: selectedTask,
+            heldTask: selectedTask,
             onConfigure: onConfigure,
             onEditWorkspace: onEditWorkspace,
             onNewSchedule: onNewSchedule,
