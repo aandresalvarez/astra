@@ -428,6 +428,20 @@ struct TaskEventOwnershipTests {
         #expect(DetachedLaunchHistory.everything.events(of: copy) == nil)
     }
 
+    @Test("Events the caller inserted itself leave the task's in-memory list once saved")
+    func callerInsertedDetachedEventsAreReleasedOnSave() throws {
+        let context = try makeContext()
+        let task = AgentTask(title: "New", goal: "Goal")
+        let events = (0..<3).map { TaskEvent(task: task, type: "user.message", payload: "\($0)") }
+        task.events = events
+        context.insert(task)
+        events.forEach(context.insert)
+        try context.save()
+
+        #expect(task.detachedEvents.isEmpty)
+        #expect(Set(task.events.map(\.payload)) == ["0", "1", "2"])
+    }
+
     @Test("A fork stops, before building anything, when its source's history cannot be read")
     func forkStopsOnUnreadableHistory() throws {
         let context = try makeContext()

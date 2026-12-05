@@ -157,12 +157,23 @@ public enum TaskEventOwnership {
     /// inserts, and the list is the only copy left to insert again.
     public static func storeDetachedEvents(of task: AgentTask, in context: ModelContext) {
         guard !task.detachedEvents.isEmpty else { return }
-        var staged = false
-        for event in task.ownedDetachedEvents where event.modelContext == nil {
-            context.insert(event)
-            staged = true
+        var pending = false
+        for event in task.ownedDetachedEvents {
+            if event.modelContext == nil {
+                context.insert(event)
+                pending = true
+            } else if event.modelContext === context {
+                // Inserted already, by this read or by the caller: the list
+                // is still cleared when this context saves them.
+                pending = true
+            }
         }
-        if staged { stagedDetached.withLock { $0.append((ObjectIdentifier(context), WeakTask(task: task))) } }
+        guard pending else { return }
+        let id = ObjectIdentifier(context)
+        stagedDetached.withLock { entries in
+            guard !entries.contains(where: { $0.context == id && $0.task.task === task }) else { return }
+            entries.append((id, WeakTask(task: task)))
+        }
     }
 
     /// Tasks whose detached events were inserted into a context that has not
