@@ -226,8 +226,12 @@ private final class SnapshotProjectionReferences {
         self.workspace = workspace
         activation = workspace.pluginActivations.first
         task = workspace.tasks.first
-        event = task?.events.first
-        #expect(activation != nil && task != nil && event != nil)
+        // A task does not hold its events (schema V22): read the event into a
+        // local so the check sees it, and let only the weak reference outlive
+        // this call.
+        let firstEvent = task?.events.first
+        event = firstEvent
+        #expect(activation != nil && task != nil && firstEvent != nil)
     }
 
     func expectReleased() {

@@ -104,7 +104,8 @@ public enum TaskStoreMaintenance {
         var removed = 0
         for task in tasks where TaskHygiene.isPrunableAbandonedDraft(task, olderThan: staleInterval, now: now) {
             guard (try? TaskTurnRequestOwnership.preserveLegacyBindings(taskID: task.id, in: modelContext)) != nil else { continue }
-            modelContext.delete(task)
+            // Kept, to be tried at a later launch, when its history cannot be read.
+            guard TaskEventOwnership.delete(task, in: modelContext) else { continue }
             removed += 1
         }
         return removed
@@ -147,8 +148,12 @@ public enum TaskStoreMaintenance {
                 // was submitted from each before a restart); never delete a
                 // task whose queued message would be lost with it.
                 guard !hasActiveTurnRequests(task, modelContext: modelContext) else { continue }
-                removeTurnRequests(for: task, modelContext: modelContext)
-                modelContext.delete(task)
+                // Resolve its requests while the task is live, then delete the
+                // task; when its history cannot be read it stays, and so do
+                // its requests.
+                let requests = ownedTurnRequests(for: task, modelContext: modelContext)
+                guard TaskEventOwnership.delete(task, in: modelContext) else { continue }
+                for request in requests { modelContext.delete(request) }
                 removed += 1
             }
         }
@@ -182,17 +187,19 @@ public enum TaskStoreMaintenance {
 
     /// Turn requests reference their task by scalar id, so task deletion never
     /// cascades to them; remove the (terminal) rows with their task or they
-    /// accumulate as permanent orphans.
+    /// accumulate as permanent orphans. Ownership is resolved while the task
+    /// is still live (the resolver leaves deleted tasks out); the caller
+    /// deletes the rows only once the task's own deletion is accepted.
     @MainActor
-    private static func removeTurnRequests(for task: AgentTask, modelContext: ModelContext) {
+    private static func ownedTurnRequests(for task: AgentTask, modelContext: ModelContext) -> [TaskTurnRequest] {
         let taskID = task.id
         let descriptor = FetchDescriptor<TaskTurnRequest>(
             predicate: #Predicate { $0.taskID == taskID }
         )
         guard let requests = try? modelContext.fetch(descriptor),
               let owned = try? TaskTurnRequestOwnership.owned(requests, by: task, in: modelContext),
-              (try? TaskTurnRequestOwnership.preserveLegacyBindings(taskID: taskID, in: modelContext)) != nil else { return }
-        for request in owned { modelContext.delete(request) }
+              (try? TaskTurnRequestOwnership.preserveLegacyBindings(taskID: taskID, in: modelContext)) != nil else { return [] }
+        return owned
     }
 
     /// A task created by `SessionScanner.importSessions`: a completed, archived

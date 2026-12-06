@@ -117,14 +117,13 @@ enum NewTaskWorktreeComposerFlow {
         }
     ) throws {
         guard draft.status == .draft else { return }
-        let previousEvents = Set(draft.events.map(\.id))
+        let previousEvents = TaskHistoryRead.Mark(draft)
         let previousUpdatedAt = draft.updatedAt
         guard recordChoice(selection, on: draft, modelContext: modelContext) else { return }
         do {
             try persist(draft.workspace, modelContext)
         } catch {
-            for event in draft.events where event.hasType(TaskEventTypes.Task.worktreeRequested)
-                && !previousEvents.contains(event.id) {
+            for event in previousEvents.added(to: draft) where event.hasType(TaskEventTypes.Task.worktreeRequested) {
                 modelContext.delete(event)
             }
             draft.updatedAt = previousUpdatedAt
@@ -239,7 +238,7 @@ enum NewTaskWorktreeComposerFlow {
         modelContext: ModelContext,
         resourceQueue: TaskQueue?,
         cleanupStore: TaskWorktreeCleanupStore = TaskWorktreeCleanupStore(),
-        delete: @MainActor () -> Void = {}
+        delete: @MainActor () throws -> Void = {}
     ) -> Bool {
         TaskWorktreeService.saveDeletionThenDiscard(
             worktrees, workspace: workspace, modelContext: modelContext, resourceQueue: resourceQueue,
@@ -257,7 +256,7 @@ enum NewTaskWorktreeComposerFlow {
         modelContext: ModelContext,
         resourceQueue: TaskQueue?,
         cleanupStore: TaskWorktreeCleanupStore = TaskWorktreeCleanupStore(),
-        delete: @MainActor (AgentTask) -> Void
+        delete: @MainActor (AgentTask) throws -> Void
     ) -> Bool {
         guard let draft else { return true }
         return discardWorktrees(
@@ -268,7 +267,7 @@ enum NewTaskWorktreeComposerFlow {
             cleanupStore: cleanupStore,
             delete: {
                 SwiftDataDeletionPreparation.prepare(draft)
-                delete(draft)
+                try delete(draft)
             }
         )
     }
@@ -299,7 +298,7 @@ enum NewTaskWorktreeComposerFlow {
             cleanupStore: cleanupStore,
             delete: {
                 SwiftDataDeletionPreparation.prepare(draft)
-                modelContext.delete(draft)
+                try TaskEventOwnership.deleteOrThrow(draft, in: modelContext)
             }
         )
     }

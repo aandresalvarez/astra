@@ -4389,8 +4389,8 @@ struct TaskMainView: View {
                     }
                     let event = TaskEvent(task: task, eventType: TaskEventTypes.System.recapResult, payload: trimmed)
                     modelContext.insert(event)
-                    // Force a save so the inverse relationship (task.events) fires
-                    // observation immediately — otherwise the bubble can lag behind
+                    // Stamp the task and save so views that read its history
+                    // refresh immediately — otherwise the bubble can lag behind
                     // the spinner by several seconds.
                     task.updatedAt = Date()
                     WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)

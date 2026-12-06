@@ -130,43 +130,37 @@ struct TaskForkBatchPersistenceTests {
         #expect(fork.events.allSatisfy { $0.task === fork })
     }
 
-    @Test("A complete fork costs less than half of repeated child graph insertions")
-    func largeForkInsertionCost() throws {
-        let control = try measure(legacyInsertion: true)
-        let candidate = try measure(legacyInsertion: false)
-        print("[fork-batch] events=4096 runs=64 legacy_cpu_ms=\(control) fork_cpu_ms=\(candidate)")
-        #expect(candidate < control * 0.5)
+    /// Until schema V22 a task listed its events, and inserting a linked
+    /// history rebuilt that list once per row: 2.9 s for these 4,096 events
+    /// against 0.3 s for the fork, which avoided it. Nothing lists them now,
+    /// so the bound that still means something is that a fork's cost follows
+    /// the size of the history, not its square.
+    @Test("A fork four times as long costs nowhere near sixteen times as much")
+    func forkCostFollowsHistorySize() throws {
+        _ = try measureFork(events: 256)
+        let small = try measureFork(events: 1_024)
+        let large = try measureFork(events: 4_096)
+        print("[fork-batch] runs=64 fork_cpu_ms events=1024: \(small) events=4096: \(large)")
+        #expect(large < small * 8)
     }
 
-    private func measure(legacyInsertion: Bool) throws -> Double {
+    private func measureFork(events count: Int) throws -> Double {
         try autoreleasepool {
             let container = try ModelContainer(for: ASTRASchema.current, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
             let context = ModelContext(container)
             context.autosaveEnabled = false
-            let task = makeHistory(events: 4_096, eventsPerRun: 64)
+            let task = makeHistory(events: count, eventsPerRun: count / 64)
             let runs = task.runs
-            let events = task.events
-            if !legacyInsertion {
-                context.insert(task)
-                try context.save()
-            }
+            context.insert(task)
+            try context.save()
             let target = try #require(runs.max(by: TaskRun.isChronologicallyOrdered))
             let started = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-            if legacyInsertion {
-                // Independent control for the old insertion pattern. It gets
-                // no copying, manifest, filtering, or payload-rewrite work;
-                // the complete production fork must still beat it.
-                context.insert(task)
-                runs.forEach(context.insert)
-                events.forEach(context.insert)
-            } else {
-                let fork = try AgentTask.fork(from: task, upToRun: target, in: context)
-                #expect(fork.events.count == 4_097)
-                #expect(fork.runs.count == 64)
-            }
+            let fork = try AgentTask.fork(from: task, upToRun: target, in: context)
             let elapsed = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started) / 1_000_000
+            #expect(fork.events.count == count + 1)
+            #expect(fork.runs.count == 64)
             try context.save()
-            #expect(try context.fetchCount(FetchDescriptor<TaskEvent>()) == (legacyInsertion ? 4_096 : 8_193))
+            #expect(try context.fetchCount(FetchDescriptor<TaskEvent>()) == 2 * count + 1)
             return elapsed
         }
     }

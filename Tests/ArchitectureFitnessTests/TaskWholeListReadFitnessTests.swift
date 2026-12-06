@@ -1,21 +1,22 @@
 import Foundation
 import Testing
 
-/// A task's `events` and `artifacts` are lists that hang off the task, and
-/// SwiftData loads such a list whole. On macOS 27 that is not only what a
-/// reader pays: after every save, the next event created for the task loads
-/// every event the task has, and so does asking the list for its count.
+/// A task's `artifacts` are a list that hangs off the task, and SwiftData
+/// loads such a list whole: after every save, the next row created for the
+/// task loads every row it has, and so does asking the list for its count.
+/// Its `events` were the same until schema V22, where the task stopped
+/// storing the list. Measured on 2026-11-30 with a 77,000-event task (release
+/// build, idle Mac): one event attached after a save, 0.8 to 0.9 s however it
+/// was attached; the list's count, 0.78 s; the same count asked of the
+/// store, 3 ms.
 ///
-/// Measured on 2026-11-30 with a 77,000-event task (release build, idle Mac):
-/// one event attached after a save, 0.8 to 0.9 s however it is attached; the
-/// list's count, 0.78 s; the same count asked of the store, 3 ms; a save with
-/// the list loaded, 0.17 to 0.2 s against under 4 ms without it. A turn saves
-/// twelve times or more, each followed by a new event.
-///
-/// The cost ends only when rules stop depending on the list. Until then the
-/// number of places that read it must not grow. A rule that needs history
-/// asks `TaskHistoryRead` (or a fetch through `TaskOwnerPredicate`) for the
-/// rows it uses: by type, by run, by id, or a count.
+/// `events` is now computed. A read of it still hands back every event the
+/// task ever had, which is half a second of fetching on that task the first
+/// time and memory for all of them after. Rules must stop depending on either
+/// list. Until then the number of places that read them must not grow. A
+/// rule that needs history asks `TaskHistoryRead` (or a fetch through
+/// `TaskOwnerPredicate`) for the rows it uses: by type, by run, by id, or a
+/// count.
 ///
 /// The tables hold each file's reads when the rule was written. A file may
 /// read less than its entry says; it may not read more, and a file with no
@@ -38,15 +39,11 @@ import Testing
 struct TaskWholeListReadFitnessTests {
     static let eventReads: [String: Int] = [
         "Astra/Models/AgentTask.swift": 1,
-        "Astra/Models/AgentTaskForkService.swift": 3,
-        "Astra/Models/TaskHistoryRead.swift": 2,
-        "Astra/Models/TaskHygiene.swift": 1,
         "Astra/Models/TaskRequestBudget.swift": 1,
         "Astra/Services/Capabilities/TaskTurnIntentResolver.swift": 1,
-        "Astra/Services/Git/GitHubReviewPublicationService.swift": 8,
-        "Astra/Services/Git/TaskGitPullRequestPublishCoordinator.swift": 3,
+        "Astra/Services/Git/GitHubReviewPublicationService.swift": 3,
+        "Astra/Services/Git/TaskGitPullRequestPublishCoordinator.swift": 2,
         "Astra/Services/Persistence/OriginalGoalDeliveryClassifier.swift": 5,
-        "Astra/Services/Persistence/SwiftDataTaskRollbackPreparation.swift": 1,
         "Astra/Services/Persistence/TaskEventTypeLookup.swift": 2,
         "Astra/Services/Persistence/TaskStoreMaintenance.swift": 1,
         "Astra/Services/Persistence/TaskWorkspaceAccess.swift": 2,
@@ -54,10 +51,7 @@ struct TaskWholeListReadFitnessTests {
         "Astra/Services/Persistence/WorkspaceConfigManager+TaskMirrorHistory.swift": 4,
         "Astra/Services/Persistence/WorkspaceConfigManager+TaskRecoveryMirror.swift": 2,
         "Astra/Services/Runtime/AgentPromptBuilder.swift": 1,
-        "Astra/Services/Runtime/AgentRuntimeLaunchPreflight.swift": 2,
         "Astra/Services/Runtime/AgentRuntimeRunPersistence.swift": 1,
-        "Astra/Services/Runtime/AutoConnectorOfferGrant.swift": 3,
-        "Astra/Services/Runtime/BrokeredCredentialWithholding.swift": 3,
         "Astra/Services/Runtime/ExternalActionPromptContext.swift": 1,
         "Astra/Services/Runtime/LivePermissionApprovalRecovery.swift": 1,
         "Astra/Services/Runtime/ObjectiveAssessmentService.swift": 1,
@@ -73,7 +67,6 @@ struct TaskWholeListReadFitnessTests {
         "Astra/Services/Runtime/TaskRuntimeOutcomeTransition.swift": 3,
         "Astra/Services/Tasks/CodexSessionUsageCorrectionAdmission.swift": 1,
         "Astra/Services/Tasks/CodexSessionUsageCorrectionService.swift": 1,
-        "Astra/Services/Tasks/ConnectorMutationCoordinator.swift": 1,
         "Astra/Services/Tasks/DetachedLaunchHistory.swift": 2,
         "Astra/Services/Tasks/DetachedLaunchProjection.swift": 2,
         "Astra/Services/Tasks/ExecutionRequestSubmissionService.swift": 4,
@@ -88,12 +81,11 @@ struct TaskWholeListReadFitnessTests {
         "Astra/Services/Tasks/TaskQueue.swift": 2,
         "Astra/Services/Tasks/TaskWedgedWorkerLeaseReclaimer.swift": 1,
         "Astra/Services/Tasks/TaskWorktreeCleanupService.swift": 3,
-        "Astra/Services/Tasks/TaskWorktreeService.swift": 4,
+        "Astra/Services/Tasks/TaskWorktreeService.swift": 3,
         "Astra/Services/Validation/MissionHardeningService.swift": 4,
         "Astra/Services/Validation/PlanStepCheckpointVerifier.swift": 1,
         "Astra/Services/Validation/ValidationService.swift": 3,
         "Astra/Views/ChatPanelView.swift": 2,
-        "Astra/Views/NewTaskWorktreeComposerFlow.swift": 2,
         "Astra/Views/RuntimeEligibilityPreviewModifier.swift": 1,
         "Astra/Views/TaskMainView.swift": 1,
         "Astra/Views/TaskThreadSnapshot.swift": 3
@@ -129,8 +121,8 @@ struct TaskWholeListReadFitnessTests {
                 .map { "\($0.key): \($0.value), allowed \(allowed[$0.key] ?? 0)" }
                 .sorted()
             #expect(grown.isEmpty, """
-                New reads of a task's whole `\(list)` list: \(grown). Loading the list costs time in \
-                proportion to the task's whole history, and keeps the next save and the next new row slow. \
+                New reads of a task's whole `\(list)` list: \(grown). Reading the list costs time and \
+                memory in proportion to the task's whole history. \
                 Fetch the rows the rule needs instead: `TaskHistoryRead`, or a query through `TaskOwnerPredicate`.
                 """)
             let finished = allowed.keys.filter { counted[$0] == nil }.sorted()

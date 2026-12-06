@@ -349,7 +349,7 @@ enum BrokeredCredentialApprovalDiscovery {
         persist: @MainActor (AgentTask, ModelContext) -> Bool
     ) -> Bool {
         let grantsBefore = task.runtimePermissionGrantsJSON
-        let eventsBefore = Set(task.events.map(\.id))
+        let eventsBefore = Set(TaskHistoryRead.unsavedEvents(for: task).map(\.id))
         let labels = approvals.flatMap(\.credentialLabels)
         let granted = TaskRuntimePermissionGrants.record(
             grants: labels.map { PermissionGrant.credential(label: $0) },
@@ -380,11 +380,11 @@ enum BrokeredCredentialApprovalDiscovery {
         ))
         guard persist(task, modelContext) else {
             task.runtimePermissionGrantsJSON = grantsBefore
-            // Out of the relationship before deleting: a run still going reads
-            // the task's events again.
-            let added = task.events.filter { !eventsBefore.contains($0.id) }
-            task.events.removeAll { !eventsBefore.contains($0.id) }
-            added.forEach(modelContext.delete)
+            // The save failed, so everything this call added is still unsaved.
+            // A run still going reads the task's events again and must not
+            // find them.
+            TaskHistoryRead.unsavedEvents(for: task).filter { !eventsBefore.contains($0.id) }
+                .forEach(modelContext.delete)
             AppLogger.audit(.connectorTested, category: "Worker", taskID: task.id, fields: [
                 "source": source,
                 "result": "auto_policy_grant_unpersisted"

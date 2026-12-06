@@ -15,6 +15,10 @@ public final class TaskEvent {
     public var agentId: String?      // e.g. "pro-agent@rest-api-debate"
     public var teamName: String?     // e.g. "rest-api-debate"
     public var category: String       // "lifecycle", "conversation", "tool", "system", "team"
+    /// Where this event falls among the events made in this process; zero for
+    /// one read from the store. `AgentTask.events` lists unsaved events in
+    /// this order. Never persisted.
+    @Transient public internal(set) var creationSequence: UInt64 = 0
 
     /// Designated initializer, and the single construction point for every
     /// event in the app — the convenience initializer and both
@@ -40,6 +44,8 @@ public final class TaskEvent {
         self.teamName = teamName
         self.category = Self.categoryFor(type: type)
         task.updatedAt = now
+        self.creationSequence = TaskEventOwnership.nextCreationSequence()
+        TaskEventOwnership.activate()
     }
 
     public convenience init(task: AgentTask, eventType: TaskEventType, payload: String = "", run: TaskRun? = nil,
