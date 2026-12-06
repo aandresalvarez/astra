@@ -16,6 +16,10 @@ assert_targets() {
   fi
 }
 
+assert_targets "GeneratedDependencyArtifactRetirementTests|TaskWholeListReadFitnessTests" \
+  "Astra/Services/Persistence/GeneratedDependencyArtifactRetirement.swift" \
+  "Tests/GeneratedDependencyArtifactRetirementTests.swift"
+
 assert_targets "AgentTaskForkServiceTests|TaskForkPolicyServiceTests|TaskForkBatchPersistenceTests|TaskForkResponsiveTests" \
   "Astra/Models/AgentTaskForkService.swift" \
   "Tests/TaskForkBatchPersistenceTests.swift"

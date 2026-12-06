@@ -38,6 +38,12 @@ metadata. The current reconciliation owner is
    artifact and changed-file references.
 6. UI shelves and validation read the reconciled model plus disk discovery
    rather than assuming one surface is always complete.
+7. At launch, off the main actor, ASTRA retires rows whose path, below the
+   task folder, the workspace or the task's run folder, names a generated
+   dependency folder
+   (`TaskOutputArtifactPathPolicy.generatedDependencyDirectoryNames`). Such rows
+   predate that filter, no reader shows them, and only the row is removed,
+   never the file (`GeneratedDependencyArtifactRetirement`).
 
 ## Invariants
 
@@ -57,6 +63,7 @@ metadata. The current reconciliation owner is
 ## Related Files
 
 - `Astra/Services/Persistence/TaskArtifactPersistenceService.swift`
+- `Astra/Services/Persistence/GeneratedDependencyArtifactRetirement.swift`
 - `Astra/Services/Runtime/AgentRuntimeRunPersistence.swift`
 - `Astra/Services/Persistence/TaskContextStateManager.swift`
 - `Astra/Services/Tasks/TaskGeneratedFiles.swift`
