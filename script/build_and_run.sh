@@ -183,7 +183,7 @@ verify_linked_sdk_version() {
   # compiled with, so a local build never silently looks unlike the release.
   local binary="$1"
   local recorded expected
-  recorded="$(/usr/bin/xcrun otool -l "$binary" | /usr/bin/awk '/LC_BUILD_VERSION/{f=1} f&&$1=="sdk"{print $2; exit}')"
+  recorded="$(/usr/bin/xcrun otool -l "$binary" | /usr/bin/awk '/LC_BUILD_VERSION/{f=1} f&&$1=="sdk"&&!done{print $2; done=1}')"
   expected="$LINKED_SDK_VERSION"
   if [[ -z "$recorded" || "${recorded%%.*}" -lt "${expected%%.*}" ]]; then
     echo "$binary records macOS SDK '${recorded:-none}', expected $expected: it would run in the older design's compatibility mode." >&2
