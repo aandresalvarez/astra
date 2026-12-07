@@ -134,7 +134,6 @@ final class TaskQueue {
                 FetchDescriptor<AgentTask>(predicate: #Predicate { taskIDs.contains($0.id) })
             )) ?? []), by: \.id)
 
-
         var resolver = TaskTurnRequestOwnership.Resolver(candidates: tasksByID.values.flatMap { $0 })
         var hasReplayableRequest = false
         for request in requests {
@@ -1471,8 +1470,8 @@ final class TaskQueue {
               request.state.isActive else {
             return
         }
-        guard let task = try? TaskTurnRequestOwnership.resolve(request, in: modelContext),
-              task.id == taskID else {
+        guard case .success(let owner) = Result(catching: { try TaskTurnRequestOwnership.checkedResolve(request, in: modelContext) }) else { return }
+        guard let task = owner, task.id == taskID else {
             failPersistedTurn(request, reason: "task_owner_unresolved", modelContext: modelContext)
             return
         }

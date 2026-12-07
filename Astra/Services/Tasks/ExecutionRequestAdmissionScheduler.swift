@@ -40,11 +40,10 @@ enum ExecutionRequestAdmissionScheduler {
         var missing: [TaskTurnRequest] = []
         var resolver = TaskTurnRequestOwnership.Resolver(candidates: tasks)
         for request in requests {
-            // An unreadable history is not a missing owner: the request waits
-            // for a later pass instead of being failed as an orphan.
-            let owner: AgentTask?
-            do { owner = try resolver.checkedResolve(request) } catch { continue }
-            guard let task = owner else {
+            // An unreadable history is not a missing owner. The read failure
+            // fails the whole projection, so no later request of the same task
+            // can be dispatched ahead of this one and nothing is failed.
+            guard let task = try resolver.checkedResolve(request) else {
                 missing.append(request)
                 continue
             }

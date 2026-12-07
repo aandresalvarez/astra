@@ -116,6 +116,13 @@ public enum TaskTurnRequestOwnership {
         resolve(request, among: try candidates(taskID: request.taskID, in: context))
     }
 
+    /// `resolve(_:in:)`, also throwing when the history that decides a legacy
+    /// owner cannot be read: nil then means the request has no owner.
+    public static func checkedResolve(_ request: TaskTurnRequest, in context: ModelContext) throws -> AgentTask? {
+        var resolver = Resolver(candidates: try candidates(taskID: request.taskID, in: context))
+        return try resolver.checkedResolve(request)
+    }
+
     public static func owned(_ requests: [TaskTurnRequest], by task: AgentTask, in context: ModelContext) throws -> [TaskTurnRequest] {
         var resolver = Resolver(candidates: try candidates(taskID: task.id, in: context))
         return owned(requests, by: task, resolver: &resolver)
