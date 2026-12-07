@@ -39,11 +39,11 @@ metadata. The current reconciliation owner is
 6. UI shelves and validation read the reconciled model plus disk discovery
    rather than assuming one surface is always complete.
 7. At launch, off the main actor, ASTRA retires rows whose path, below the
-   task folder, the workspace or the task's run folder, names a generated
-   dependency folder
+   task folder or the workspace, names a generated dependency folder
    (`TaskOutputArtifactPathPolicy.generatedDependencyDirectoryNames`). Such rows
-   predate that filter, no reader shows them, and only the row is removed,
-   never the file (`GeneratedDependencyArtifactRetirement`).
+   predate that filter and no reader shows them. Only the row is removed,
+   never the file; a row with saved text is kept, and each affected task gets
+   a `system.info` event (`GeneratedDependencyArtifactRetirement`).
 
 ## Invariants
 

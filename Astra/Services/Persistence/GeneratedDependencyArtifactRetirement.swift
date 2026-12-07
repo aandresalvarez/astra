@@ -17,10 +17,12 @@ import ASTRACore
 /// them as files to copy. One production store held 23,362 of them in five
 /// tasks, 13,272 in one.
 ///
-/// A row is retired only when its path *below its task folder, its workspace
-/// or the folder the task runs in* names a dependency folder, so a workspace
-/// that itself lives under a folder called `venv` keeps its rows, and a row of
-/// a task with no workspace is left alone.
+/// A row is retired only when its path *below its task folder or its
+/// workspace* names a dependency folder (the roots where the writer refuses
+/// and the capsule hides such a path), so a workspace that itself lives under
+/// a folder called `venv` keeps its rows, and a row of a task with no
+/// workspace is left alone. A row that carries saved text is kept. Each task
+/// that loses rows gets one `system.info` event saying so, in the same save.
 ///
 /// Rule-based rather than a one-time mark: a workspace import or a recovery
 /// from an older mirror can bring such rows back, and the next launch retires
@@ -102,6 +104,9 @@ public enum GeneratedDependencyArtifactRetirement {
                 rootsByTask[owner] = roots
             }
             guard isGeneratedDependencyPath(artifact.path, roots: roots) else { continue }
+            // A row that carries saved text (a workspace import keeps it) is
+            // the only copy of that text: keep it.
+            if let content = artifact.content, !content.isEmpty { continue }
             retirableByTask[owner, default: (task, [])].rows.append(artifact)
         }
         report.retirableRows = retirableByTask.values.reduce(0) { $0 + $1.rows.count }
@@ -143,6 +148,11 @@ public enum GeneratedDependencyArtifactRetirement {
         for row in rows {
             modelContext.delete(row)
         }
+        modelContext.insert(TaskEvent(
+            task: task,
+            eventType: TaskEventTypes.System.info,
+            payload: "ASTRA removed \(rows.count == 1 ? "a file record" : "\(rows.count) file records") for files inside generated dependency folders (such as .venv or node_modules) that no view listed. The files themselves were not touched."
+        ))
         try modelContext.save()
     }
 
@@ -166,18 +176,15 @@ public enum GeneratedDependencyArtifactRetirement {
         return false
     }
 
-    /// The task folder first, then the workspace that holds it, then the
-    /// folder the task runs in when that is elsewhere (a pinned repository):
-    /// the roots the files-by-turn ledger lists files under.
+    /// The task folder, then the workspace that holds it: the two roots under
+    /// which the artifact writer refuses and the capsule hides a dependency
+    /// path. A path elsewhere (a pinned repository outside the workspace) is
+    /// still recorded and shown, so its rows are not retired.
     private static func taskRoots(for task: AgentTask) -> [TaskOutputArtifactPathPolicy.ResolvedRoot] {
         let access = TaskWorkspaceAccess(task: task)
         let workspace = access.effectiveWorkspacePath
         guard !workspace.isEmpty else { return [] }
-        var roots: [TaskOutputArtifactPathPolicy.ResolvedRoot] = [.init(access.taskFolder), .init(workspace)]
-        if let execution = task.executionRootPath, !execution.isEmpty, execution != workspace {
-            roots.append(.init(execution))
-        }
-        return roots
+        return [.init(access.taskFolder), .init(workspace)]
     }
 
     /// Rows whose path names a dependency folder anywhere, each once. One

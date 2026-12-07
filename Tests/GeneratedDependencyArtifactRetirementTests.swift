@@ -45,15 +45,20 @@ struct GeneratedDependencyArtifactRetirementTests {
             taskFolder + "/app/node_modules/left-pad/index.js",
             taskFolder + "/Build/DerivedData/Info.plist",
             resolvedTaskFolder + "/.venv/bin/activate",
-            root.path + "/tools/site-packages/helper.py",
-            repository + "/src/__pycache__/main.cpython-312.pyc"
+            root.path + "/tools/site-packages/helper.py"
         ]
         let kept = [
             taskFolder + "/report.md",
             taskFolder + "/myvenv/notes.txt",
             taskFolder + "/.venvs-are-documented-here.md",
-            "/opt/shared/venv/lib/outside.py"
+            "/opt/shared/venv/lib/outside.py",
+            // A pinned repository outside the workspace: the writer still
+            // records and the capsule still shows these paths.
+            repository + "/src/__pycache__/main.cpython-312.pyc"
         ]
+        // A row with saved text is the only copy of that text.
+        let snapshot = taskFolder + "/.venv/lib/snapshot.py"
+
 
         let orphanTask = AgentTask(title: "No workspace", goal: "Scratch")
         context.insert(orphanTask)
@@ -63,10 +68,11 @@ struct GeneratedDependencyArtifactRetirementTests {
         for path in retired + kept {
             context.insert(Artifact(task: task, type: "file", path: path))
         }
+        context.insert(Artifact(task: task, type: "file", path: snapshot, content: "print(1)"))
         try context.save()
         return Fixture(
             container: container, context: context, root: root, task: task,
-            taskFolder: taskFolder, retired: retired, kept: kept
+            taskFolder: taskFolder, retired: retired, kept: kept + [snapshot]
         )
     }
 
@@ -82,6 +88,14 @@ struct GeneratedDependencyArtifactRetirementTests {
         return Set(rows.map(\.path))
     }
 
+    private func retirementEvents(of task: AgentTask, in context: ModelContext) throws -> [TaskEvent] {
+        let taskID = task.id
+        let info = TaskEventTypes.System.info.rawValue
+        return try context.fetch(FetchDescriptor<TaskEvent>()).filter {
+            $0.task?.id == taskID && $0.type == info && $0.payload.contains("generated dependency folders")
+        }
+    }
+
     @Test("A dry run counts the rows below the task's roots and deletes nothing")
     func dryRunCountsWithoutDeleting() throws {
         let fixture = try makeFixture()
@@ -90,10 +104,10 @@ struct GeneratedDependencyArtifactRetirementTests {
         let report = GeneratedDependencyArtifactRetirement.retire(modelContext: fixture.context, dryRun: true)
 
         #expect(report.failure == nil)
-        // The outside path and the task without a workspace match a name but
-        // are not below a root; the rows in a site-packages inside a .venv
-        // count once.
-        #expect(report.matchedRows == fixture.retired.count + 2)
+        // The outside path, the repository row, the row with saved text and
+        // the task without a workspace match a name but are kept; the rows in
+        // a site-packages inside a .venv count once.
+        #expect(report.matchedRows == fixture.retired.count + 4)
         #expect(report.retirableRows == fixture.retired.count)
         #expect(report.retiredRows == 0)
         #expect(report.taskCount == 1)
@@ -117,10 +131,13 @@ struct GeneratedDependencyArtifactRetirementTests {
         #expect(try paths(of: task, in: fresh) == Set(fixture.kept))
         // No row is left behind without its task.
         #expect(try fresh.fetchCount(FetchDescriptor<Artifact>(predicate: #Predicate { $0.task == nil })) == 0)
+        #expect(try retirementEvents(of: fixture.task, in: fresh).count == 1)
 
         let again = GeneratedDependencyArtifactRetirement.retire(modelContext: ModelContext(fixture.container))
         #expect(again.retirableRows == 0)
         #expect(again.retiredRows == 0)
+        // Nothing retired, nothing recorded.
+        #expect(try retirementEvents(of: fixture.task, in: ModelContext(fixture.container)).count == 1)
         // Rows are retired, files are not: the task folder is still there.
         #expect(FileManager.default.fileExists(atPath: fixture.taskFolder))
     }
