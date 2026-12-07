@@ -177,6 +177,20 @@ if [[ ! "$ASTRA_SCHEMA_VERSION" =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 
+verify_linked_sdk_version() {
+  # AppKit picks the app's design (current vs. compatibility) from the SDK
+  # version recorded in LC_BUILD_VERSION. Fail if it is older than the SDK we
+  # compiled with, so a local build never silently looks unlike the release.
+  local binary="$1"
+  local recorded expected
+  recorded="$(/usr/bin/xcrun otool -l "$binary" | /usr/bin/awk '/LC_BUILD_VERSION/{f=1} f&&$1=="sdk"{print $2; exit}')"
+  expected="$LINKED_SDK_VERSION"
+  if [[ -z "$recorded" || "${recorded%%.*}" -lt "${expected%%.*}" ]]; then
+    echo "$binary records macOS SDK '${recorded:-none}', expected $expected: it would run in the older design's compatibility mode." >&2
+    exit 2
+  fi
+}
+
 verify_arm64_binary() {
   local binary="$1"
   local description
@@ -384,6 +398,13 @@ SWIFT_BUILD_ARGS+=(-Xswiftc "-D$LINKED_CHANNEL_SWIFT_CONDITION")
 if [[ "$APP_INTENTS_ENABLED" == "1" ]]; then
   SWIFT_BUILD_ARGS+=(-Xswiftc -DASTRA_ENABLE_APP_INTENTS)
 fi
+# SwiftPM's default build system (swiftbuild, Swift 6.4+) records the
+# deployment target as the binary's SDK version. AppKit then runs the app in
+# macOS 14 compatibility mode, so local builds looked unlike the CI release.
+# Record the SDK we actually link against.
+MACOS_DEPLOYMENT_TARGET="14.0" # keep in step with Package.swift platforms
+LINKED_SDK_VERSION="$(/usr/bin/xcrun --sdk macosx --show-sdk-version)"
+SWIFT_BUILD_ARGS+=(-Xlinker -platform_version -Xlinker macos -Xlinker "$MACOS_DEPLOYMENT_TARGET" -Xlinker "$LINKED_SDK_VERSION")
 
 swift build "${SWIFT_BUILD_ARGS[@]}"
 swift build "${SWIFT_BUILD_ARGS[@]}" --product astra-plugin-fetch
@@ -392,6 +413,7 @@ for tool_product in "${TOOL_PRODUCTS[@]}"; do
 done
 BUILD_DIR="$(swift build "${SWIFT_BUILD_ARGS[@]}" --show-bin-path)"
 BUILD_BINARY="$BUILD_DIR/$PRODUCT_NAME"
+verify_linked_sdk_version "$BUILD_BINARY"
 
 if [[ "$REQUIRE_ARM64" == "1" ]]; then
   verify_arm64_binary "$BUILD_BINARY"
