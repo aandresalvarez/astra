@@ -108,6 +108,14 @@ struct AstraLeadingCommandBar: View {
         // when the title bar height changes. `nil` height = intrinsic, until the
         // coordinator supplies the measurement.
         .frame(width: commandBarWidth, height: titleBarHeight, alignment: .leading)
+        // On macOS 26 the titlebar's backdrop tints this band darker than the
+        // sidebar below it. Paint the sidebar's own color so the panel reads as
+        // one surface from the traffic lights down.
+        .background {
+            if !isSidebarHidden {
+                Stanford.sidebarBackground
+            }
+        }
         // The sidebar's trailing hairline across the titlebar band. `SidebarSurface`
         // draws it for the body, but SwiftUI content starts below the titlebar and a
         // line drawn beneath the titlebar's backdrop view is blurred away. This bar
