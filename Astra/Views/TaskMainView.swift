@@ -357,7 +357,7 @@ struct TaskMainView: View {
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 taskTitleToolbar(decisionDockVisible: decisionDockVisible)
-            }
+            }.astraWithoutSharedBackground()
         }
         .environment(\.openURL, OpenURLAction { url in
             let destination = TaskGeneratedFiles.shelfDestination(for: url.path)

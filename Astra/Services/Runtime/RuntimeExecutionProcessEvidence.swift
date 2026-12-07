@@ -132,9 +132,20 @@ final class RuntimeExecutionProcessEvidence: @unchecked Sendable {
     /// The provider reported its turn finished and stdout closed; all that is
     /// unproven is whether tools the stream showed, or frames ASTRA could not
     /// classify, left local work behind. Only that can be asked of the process
-    /// table. A killed or lost turn, ASTRA's own doubts and remote helper work cannot.
+    /// table. A killed or lost turn and ASTRA's own doubts cannot.
+    ///
+    /// Work ASTRA's SSH helper handed to the broker is not local work of this
+    /// launch: the broker runs it as an SSH job, and the job records answer
+    /// for it. The process table still answers for everything the launch
+    /// started here, so helper activity does not stop the observation. It
+    /// does stop the observation from proving the tools stopped
+    /// (`managedBrokerActivity`): that needs the jobs to have ended too.
     var localObservationCanSettle: Bool {
-        lock.withLock { terminalFrameSeen && !ownedUncertainty && managedHelper?.hasBrokerActivity != true }
+        lock.withLock { terminalFrameSeen && !ownedUncertainty }
+    }
+    /// ASTRA's SSH helper handed work to the broker during this launch.
+    var managedBrokerActivity: Bool {
+        lock.withLock { managedHelper?.hasBrokerActivity == true }
     }
     var managedSSHOnly: Bool {
         lock.withLock { terminalFrameSeen && toolsOrUnknownExecution && !unaccountedExecution && managedHelper?.fullyAccounted == true }

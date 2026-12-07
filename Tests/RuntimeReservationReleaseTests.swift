@@ -190,7 +190,7 @@ struct RuntimeReservationReleaseTests {
     }
 
     @Test("A tool run where an SSH route was open is judged by this Mac alone",
-          arguments: ["beforeBoot", "cleanTable", "survivor", "helperOnly", "noObservation"])
+          arguments: ["beforeBoot", "cleanTable", "survivor", "helperOnly", "helperOnlySurvivor", "noObservation"])
     func sshRouteAloneDoesNotHold(shape: String) throws {
         let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
         let (task, run) = try holder(h)
@@ -206,6 +206,10 @@ struct RuntimeReservationReleaseTests {
         case "survivor": proof(&saved, remoteExcluded: false, survivors: observation(saved, survivors: [mine])); expected = .held([.survivors([mine])])
         // The only tool was ASTRA's SSH helper, which starts nothing here that outlives the launch.
         case "helperOnly": proof(&saved, remoteExcluded: false, managed: true); expected = .release(.exitProof)
+        // Where the exit also asked the process table, a recorded survivor still holds.
+        case "helperOnlySurvivor":
+            proof(&saved, remoteExcluded: false, managed: true, survivors: observation(saved, survivors: [mine]))
+            expected = .held([.survivors([mine])])
         // A receipt from before the exit recorded this has nothing to ask the table about.
         default: proof(&saved, remoteExcluded: false); expected = .held([.lostRun])
         }
@@ -276,6 +280,38 @@ struct RuntimeReservationReleaseTests {
         // before they started, so the saved set is not settled and Retry stays refused.
         #expect(after.resourcesReleased == true && after.pendingSSHJobSetDigest == recorded)
         #expect(after.stopProof == saved.stopProof && !after.canReplace)
+    }
+
+    @Test("An earlier execution's recorded job set is checked as it saw it, not only the current receipt's")
+    func retainedRecordedSSHJobs() throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let (task, lastRun) = try holder(h)
+        let firstRun = run(task, h); firstRun.startedAt = Date().addingTimeInterval(-60); firstRun.completedAt = Date().addingTimeInterval(-50)
+        try h.context.save()
+        // The earlier turn used SSH jobs, and its exit asked the process table and pinned its jobs.
+        var first = record(task, run: firstRun)
+        proof(&first, remoteExcluded: false)
+        let clean = observation(first, survivors: [])
+        first.stopProof?.localSurvivors = clean
+        try save(first, h); try h.context.save()
+        let jobs = try sshJobs(h, task: task, owner: first)
+        let open = sshJob(task, first, status: .running), ended = sshJob(task, first, status: .succeeded)
+        try jobs.create(open); try jobs.create(ended)
+        first.pendingSSHJobSetDigest = try RuntimeWorkspaceRemoteJobs.releaseEvidence(task: task, owner: first, context: h.context).identity
+        // A tool-free follow-up retains it.
+        var last = record(task, run: lastRun, owner: first.ownerID)
+        proof(&last, toolsStopped: true)
+        last.retainedExecutionHead = first.executionID
+        let store = RuntimeExecutionOwner.store(in: h.context)
+        try save(first, h); try store.retain(first); try save(last, h)
+        // One read of the lineage gives each execution the set it saved.
+        #expect(try RuntimeWorkspaceRemoteJobs.lineageIdentities(task: task, owner: last, context: h.context)
+            == [first.executionID: try #require(first.pendingSSHJobSetDigest), last.executionID: try #require(first.pendingSSHJobSetDigest)])
+        let boot = Date().addingTimeInterval(-600)
+        #expect(try verdict(last, task, h, boot: boot) == .held([.sshJobs([open.jobID])]))
+        // The open job's record goes missing; the ended one is still found.
+        try FileManager.default.removeItem(at: try jobs.recordURL(jobID: open.jobID))
+        #expect(try verdict(last, task, h, boot: boot) == .held([.sshJobsUnreadable]))
     }
 
     @Test("What a restart answers: a stale settlement barrier, an unrecorded exit, a registration with no job",
@@ -475,6 +511,72 @@ struct RuntimeReservationReleaseTests {
         #expect(queue.canAcquireResourceLocks(claims))
         let released = try #require(try RuntimeExecutionOwner.existing(task: task, context: h.context))
         #expect(released.resourcesReleased == true && released.reservationRelease?.basis == .exitProof && !released.canReplace)
+    }
+
+    @Test("A waiting pass reads the process table once for a holder's whole lineage, banner and follow-up read included")
+    func waitingPassReadsTheProcessTableOnce() throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let (task, _) = try holder(h, status: .failed, reason: .providerRunWallClockExceeded)
+        let store = RuntimeExecutionOwner.store(in: h.context)
+        // Fourteen executions, as in the holder that stalled, each answered only by the process table.
+        var scopes: [String] = []
+        var previous: RuntimeExecutionOwnerRecord?
+        for index in 0..<14 {
+            let turn = run(task, h)
+            turn.startedAt = Date().addingTimeInterval(-Double(400 - index * 20))
+            turn.completedAt = Date().addingTimeInterval(-Double(390 - index * 20))
+            try h.context.save()
+            var execution = record(task, run: turn, owner: previous?.ownerID ?? UUID())
+            let scope = UUID().uuidString
+            scopes.append(scope)
+            proof(&execution, survivors: .init(launch: .init(scope: scope, root: "/tmp", provider: Self.dead,
+                ended: execution.stopProof!.capturedAt), observedAt: execution.stopProof!.capturedAt, complete: true, survivors: []))
+            execution.retainedExecutionHead = previous?.executionID
+            try save(execution, h)
+            if index < 13 { try store.retain(execution) }
+            previous = execution
+        }
+        // A second holder whose process exits before the first asking pass, so
+        // that pass ends a reservation and follows with the full ownership read.
+        let (other, otherTurn) = try holder(h, status: .failed, reason: .providerRunWallClockExceeded)
+        var otherExecution = record(other, run: otherTurn)
+        let otherScope = UUID().uuidString
+        proof(&otherExecution, survivors: .init(launch: .init(scope: otherScope, root: "/tmp", provider: Self.dead,
+            ended: otherExecution.stopProof!.capturedAt), observedAt: otherExecution.stopProof!.capturedAt, complete: true, survivors: []))
+        try save(otherExecution, h)
+        // A process the oldest launch left keeps the reservation, so every pass asks the whole lineage.
+        let lingering = RuntimeProcessIdentity(pid: 4_242, startedSeconds: 7, startedMicroseconds: 7)
+        let stays = RuntimeProcessTable.Entry(identity: lingering, parent: 1, name: "node", scopes: [scopes[0]])
+        let exits = RuntimeProcessTable.Entry(identity: .init(pid: 4_343, startedSeconds: 8, startedMicroseconds: 8),
+            parent: 1, name: "python", scopes: [otherScope])
+        var table = RuntimeProcessTable(observedAt: Date(), entries: [stays, exits], directory: { _ in nil })
+        var reads = 0
+        let queue = TaskQueue(poolSize: 0)
+        queue.readProcessTable = { reads += 1; return table }
+        queue.refreshResourceOwnership(in: h.context)
+        #expect(reads == 1)
+        let next = h.makeTask(runtime: .codexCLI, goal: "A new instruction", model: "test")
+        next.workspace = task.workspace
+        let claims = queue.resourceLockClaims(for: nil, task: next, runMode: "task")
+        #expect(!queue.canAcquireResourceLocks(claims))
+        func banner() -> String { queue.resourceBlockerSummary(claims, modelContext: h.context, task: next) }
+        // The banner asks every retained execution again, from the read the release rule made.
+        // Two holders share the folder, so it counts them rather than naming a process.
+        #expect(!banner().isEmpty)
+        #expect(reads == 1)
+        table = RuntimeProcessTable(observedAt: Date(), entries: [stays], directory: { _ in nil })
+        for pass in 1...(TaskQueue.waitingOwnershipRefreshInterval * 3) {
+            queue.refreshOwnershipWhileWaiting(blocked: true, in: h.context)
+            _ = banner()
+            #expect(reads == 1 + pass / TaskQueue.waitingOwnershipRefreshInterval, "pass \(pass)")
+        }
+        #expect(!queue.canAcquireResourceLocks(claims))
+        #expect(banner().contains("node"))
+        let current = try #require(try RuntimeExecutionOwner.existing(task: task, context: h.context))
+        #expect(current.resourcesReleased == false)
+        // The pass that ended it read the table once, its full read included.
+        let ended = try #require(try RuntimeExecutionOwner.existing(task: other, context: h.context))
+        #expect(ended.resourcesReleased == true)
     }
 
     @Test("A clean stop whose release a crash never saved is ended on its own exit record and stays replaceable")

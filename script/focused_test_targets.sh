@@ -26,6 +26,12 @@ target_for_path() {
   esac
 
   case "$path" in
+    Astra/Services/Persistence/GeneratedDependencyArtifactRetirement.swift|Tests/GeneratedDependencyArtifactRetirementTests.swift)
+      add_target "GeneratedDependencyArtifactRetirementTests|TaskWholeListReadFitnessTests"
+      ;;
+  esac
+
+  case "$path" in
     Astra/Models/AgentTaskForkService.swift|Astra/Services/Tasks/TaskForkPolicyService.swift|Astra/Services/Tasks/TaskForkCreationCoordinator.swift|Tests/AgentTaskForkServiceTests.swift|Tests/TaskForkPolicyServiceTests.swift|Tests/TaskForkBatchPersistenceTests.swift|Tests/TaskForkResponsiveTests.swift|Astra/Services/Persistence/TaskForkSavedStore.swift|ASTRACore/TaskForkLifecycleSeams.swift|Astra/Views/TaskMainView+Forking.swift)
       add_target "AgentTaskForkServiceTests|TaskForkPolicyServiceTests|TaskForkBatchPersistenceTests|TaskForkResponsiveTests"
       ;;

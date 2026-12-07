@@ -128,6 +128,29 @@ struct WindowChromeConfigurator: NSViewRepresentable {
 
         // Collapse title bar + toolbar into a single row so there's no empty strip above the toolbar items.
         window.toolbarStyle = .unified
+        paintSidebarGlassBase(in: window)
+    }
+
+    /// macOS 26 wraps the sidebar column in a glass view, which shows through
+    /// where the sidebar's SwiftUI background does not reach (behind the window
+    /// controls), leaving a darker block at the top of the panel. Give the
+    /// glass an opaque base in the sidebar color so the panel is one color.
+    private static func paintSidebarGlassBase(in window: NSWindow) {
+        guard #available(macOS 26.0, *), let root = window.contentView else { return }
+        var pending: [NSView] = [root]
+        while let view = pending.popLast() {
+            if let glass = view as? NSGlassEffectView,
+               String(describing: type(of: view.superview ?? view)).contains("SplitViewItem") {
+                if let holder = glass.contentView,
+                   !holder.subviews.contains(where: { $0 is SidebarGlassBaseView }) {
+                    let base = SidebarGlassBaseView(frame: holder.bounds)
+                    base.autoresizingMask = [.width, .height]
+                    holder.addSubview(base, positioned: .below, relativeTo: nil)
+                }
+                continue
+            }
+            pending.append(contentsOf: view.subviews)
+        }
     }
 
     /// Owns the leading titlebar accessory and keeps its hosted command bar sized
@@ -365,4 +388,23 @@ extension View {
     func astraHiddenToolbarBackground() -> some View {
         toolbarBackground(.hidden, for: .windowToolbar)
     }
+}
+
+/// Opaque base under the sidebar's glass. A layer color is resolved once, so
+/// this re-resolves the dynamic sidebar color whenever the appearance changes.
+private final class SidebarGlassBaseView: NSView {
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = Stanford.sidebarNSColor.cgColor
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

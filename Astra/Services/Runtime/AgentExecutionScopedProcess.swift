@@ -76,9 +76,10 @@ final class AgentExecutionScopedProcess: @unchecked Sendable, AgentRuntimeProces
 
     /// `observingLocalSurvivors` lets the process table answer what the
     /// transcript could not: whether anything a tool started is still alive.
-    /// The caller passes it on the host once stdout closed with no helper
-    /// activity. With an SSH route the answer covers this Mac only, so it is
-    /// recorded for the reservation and does not say the tools stopped.
+    /// The caller passes it on the host once the provider ended its turn and
+    /// stdout closed. With an SSH route, or work ASTRA's SSH helper handed to
+    /// the broker, the answer covers this Mac only, so it is recorded for the
+    /// reservation and does not say the tools stopped.
     func stopProof(executionID: UUID, toolsStopped: Bool, remoteWorkExcluded: Bool, managedSSHOnly: Bool = false,
                    observingLocalSurvivors: Bool = false) -> RuntimeExecutionStopProof? {
         let proof: RuntimeExecutionStopProof? = lock.withLock {

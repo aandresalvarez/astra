@@ -35,6 +35,10 @@ final class TaskQueue {
     var waitingOwnershipPasses = 0
     var ownershipJournalStamp: Date? // The journal folder's change time at the last full ownership read.
     var waitingBanners: [WaitingBannerKey: (text: String, active: Bool, holders: Set<UUID>, unreadable: Bool)] = [:] // Kept between passes; see `resourceBlockerSummary`.
+    /// The process table the release rule and the waiting banners answer from
+    /// until ownership is next refreshed, read once on first use; see `refreshResourceOwnership`.
+    @ObservationIgnored var ownershipProcessTable = RuntimeProcessTableReading()
+    @ObservationIgnored var readProcessTable: () -> RuntimeProcessTable? = { RuntimeProcessTable.read() }
     @ObservationIgnored var admissionInputsGeneration: UInt64 = 0 // Moves with what a refused waiting pass rests on; see `TaskQueue+WaitingPass`.
     @ObservationIgnored var refusedWaitingPass: RefusedWaitingPass?
     @ObservationIgnored var waitingPassFallback: Duration = .milliseconds(500) // How long a pass that started nothing parks without a signal.

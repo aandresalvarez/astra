@@ -35,6 +35,7 @@ struct SidebarSurface<Content: View>: View {
         switch style {
         case .docked:
             content
+                .astraHidingTopScrollEdgeEffect()
                 .background(Stanford.sidebarBackground, ignoresSafeAreaEdges: .all)
                 .overlay(alignment: .trailing) {
                     Rectangle()
@@ -44,6 +45,7 @@ struct SidebarSurface<Content: View>: View {
                 }
         case .floating:
             content
+                .astraHidingTopScrollEdgeEffect()
                 .frame(width: width)
                 .frame(maxHeight: .infinity, alignment: .top)
                 .background(Stanford.sidebarBackground, ignoresSafeAreaEdges: .all)
@@ -55,6 +57,20 @@ struct SidebarSurface<Content: View>: View {
                         .frame(width: 1)
                 }
                 .shadow(color: .black.opacity(0.18), radius: 14, x: 5, y: 0)
+        }
+    }
+}
+
+private extension View {
+    /// macOS 26 darkens a scroll view's top edge where it meets the titlebar.
+    /// Over the sidebar that reads as a second, darker band behind the window
+    /// controls; the sidebar should be one color from top to bottom.
+    @ViewBuilder
+    func astraHidingTopScrollEdgeEffect() -> some View {
+        if #available(macOS 26.0, *) {
+            scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            self
         }
     }
 }
