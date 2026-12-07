@@ -925,7 +925,7 @@ struct ContentView: View {
                         onToggleAppPreview: toggleAppPreviewCanvas,
                         onToggleControlPanel: toggleRightRail
                     )
-                }
+                }.astraWithoutSharedBackground()
             }
         }
         .modifier(sidebarLayoutObserver)
@@ -2937,7 +2937,7 @@ private struct CollapsedSidebarUpdateToolbar: ToolbarContent {
                 }
                 .help(appUpdateController.statusMessage ?? "Install the available ASTRA update")
                 .accessibilityIdentifier("AppUpdateButton")
-            }
+            }.astraWithoutSharedBackground()
         }
     }
 }
