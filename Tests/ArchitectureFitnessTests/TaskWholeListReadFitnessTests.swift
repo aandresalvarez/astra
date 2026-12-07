@@ -101,6 +101,9 @@ struct TaskWholeListReadFitnessTests {
 
     static let artifactReads: [String: Int] = [
         "Astra/Models/AgentTaskForkService.swift": 1,
+        // Assigns the list once, in a context of its own off the main actor,
+        // so the rows it deletes are detached first (see the file).
+        "Astra/Services/Persistence/GeneratedDependencyArtifactRetirement.swift": 1,
         "Astra/Services/Persistence/SwiftDataTaskRollbackPreparation.swift": 1,
         "Astra/Services/Persistence/TaskArtifactPersistenceService.swift": 8,
         "Astra/Services/Persistence/TaskContextStateReferences.swift": 1,

@@ -82,12 +82,14 @@ final class AppRuntimeController {
     }
 
     /// One-time-per-launch task-store housekeeping: prune abandoned low-signal
-    /// drafts and remove duplicate session imports. Skipped during seeded UI
-    /// test launches so fixtures stay deterministic.
+    /// drafts and remove duplicate session imports, then, off the main actor,
+    /// retire artifact rows of files inside generated dependency folders.
+    /// Skipped during seeded UI test launches so fixtures stay deterministic.
     func runStoreMaintenanceIfNeeded(modelContext: ModelContext, isUITestingSeededLaunch: Bool) {
         guard !hasRunStoreMaintenance, !isUITestingSeededLaunch else { return }
         hasRunStoreMaintenance = true
         TaskStoreMaintenance.runStartupMaintenance(modelContext: modelContext)
+        GeneratedDependencyArtifactRetirement.retireInBackground(container: modelContext.container)
     }
 
     func backfillThreadTitlesIfNeeded(
