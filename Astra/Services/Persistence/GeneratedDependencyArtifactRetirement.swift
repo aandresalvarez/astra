@@ -199,7 +199,9 @@ public enum GeneratedDependencyArtifactRetirement {
             var descriptor = FetchDescriptor<Artifact>(
                 predicate: #Predicate<Artifact> { $0.path.localizedStandardContains(needle) }
             )
-            descriptor.propertiesToFetch = [\.path]
+            // `content` too: the pass keeps a row with saved text, and an
+            // unfetched property would fault once per row.
+            descriptor.propertiesToFetch = [\.path, \.content]
             descriptor.relationshipKeyPathsForPrefetching = [\.task]
             for artifact in try modelContext.fetch(descriptor)
             where seen.insert(artifact.persistentModelID).inserted {
