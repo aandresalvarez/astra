@@ -161,6 +161,23 @@ public enum TaskHistoryRead {
         event(id: eventID, in: task).map(TaskEventRecord.init(event:))
     }
 
+    /// `record(id:in:)`, throwing when the store cannot be read, for a rule
+    /// that fails work when the event is absent: nil then means "not there".
+    public static func checkedRecord(id eventID: UUID, in task: AgentTask) throws -> TaskEventRecord? {
+        let taskID = task.id
+        let indexed = TaskOwnerPredicate.events(ownedBy: task.persistentModelID, id: eventID)
+        let portable = #Predicate<TaskEvent> { $0.task?.id == taskID && $0.id == eventID }
+        guard let context = task.modelContext else {
+            if task.launchHistoryUnreadable { throw TaskEventOwnership.EventsUnreadable() }
+            return task.ownedDetachedEvents.first { !$0.isDeleted && $0.id == eventID }.map(TaskEventRecord.init(event:))
+        }
+        TaskEventOwnership.storeDetachedEvents(of: task, in: context)
+        let owner = task.persistentModelID
+        return try TaskEventOwnership.checkedStoredEvents(of: task, in: context, indexed: indexed, portable: portable)
+            .first { !$0.isDeleted && $0.task?.persistentModelID == owner && $0.id == eventID }
+            .map(TaskEventRecord.init(event:))
+    }
+
     public static func contains(eventID: UUID, in task: AgentTask) -> Bool {
         event(id: eventID, in: task) != nil
     }

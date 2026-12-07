@@ -472,6 +472,19 @@ struct TaskEventOwnershipTests {
         #expect(Set(copied.map(\.payload)) == ["restricted", "first request"])
     }
 
+    @Test("a source-event lookup tells an unreadable history from a missing event")
+    func checkedRecordThrowsOnUnreadableHistory() throws {
+        let task = AgentTask(title: "Task", goal: "Goal")
+        let event = TaskEvent(task: task, type: TaskEventTypes.Conversation.userMessage.rawValue, payload: "hi")
+        task.events = [event]
+        #expect(try TaskHistoryRead.checkedRecord(id: event.id, in: task)?.id == event.id)
+        #expect(try TaskHistoryRead.checkedRecord(id: UUID(), in: task) == nil)
+        task.launchHistoryUnreadable = true
+        #expect(throws: TaskEventOwnership.EventsUnreadable.self) {
+            try TaskHistoryRead.checkedRecord(id: event.id, in: task)
+        }
+    }
+
     @Test("A legacy request is left without an owner while its task's history cannot be read")
     func legacyOwnerNeedsReadableHistory() throws {
         let task = AgentTask(title: "Legacy", goal: "Goal")

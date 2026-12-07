@@ -55,7 +55,11 @@ enum TaskTurnRequestRecoveryService {
         var resolver = TaskTurnRequestOwnership.Resolver(candidates: tasksByID.values.flatMap { $0 })
         for request in requests {
             guard ownership.claim(request.taskID) else { continue }
-            guard let task = resolver.resolve(request) else {
+            // An unreadable history is not a missing owner: leave the request
+            // for the next recovery instead of failing it for good.
+            let owner: AgentTask?
+            do { owner = try resolver.checkedResolve(request) } catch { continue }
+            guard let task = owner else {
                 _ = TaskTurnRequestStateMachine.transition(
                     request,
                     to: .failed,
