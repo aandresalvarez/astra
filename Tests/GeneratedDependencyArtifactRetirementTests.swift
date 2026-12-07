@@ -58,6 +58,16 @@ struct GeneratedDependencyArtifactRetirementTests {
         ]
         // A row with saved text is the only copy of that text.
         let snapshot = taskFolder + "/.venv/lib/snapshot.py"
+        // A `node_modules` that links out of the workspace: the writer and the
+        // capsule resolve it to the outside folder and show its files.
+        let linkedOut = root.deletingLastPathComponent()
+            .appendingPathComponent("\(root.lastPathComponent)-linked").path
+        try FileManager.default.createDirectory(atPath: linkedOut, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: root.path + "/node_modules", withDestinationPath: linkedOut)
+        let throughLink = root.path + "/node_modules/report.md"
+        // Resolving needs the file to exist, as it does for the writer.
+        FileManager.default.createFile(atPath: linkedOut + "/report.md", contents: Data("# Report".utf8))
 
 
         let orphanTask = AgentTask(title: "No workspace", goal: "Scratch")
@@ -65,14 +75,14 @@ struct GeneratedDependencyArtifactRetirementTests {
         let orphanRow = Artifact(task: orphanTask, type: "py", path: "/scratch/.venv/lib/orphan.py")
         context.insert(orphanRow)
 
-        for path in retired + kept {
+        for path in retired + kept + [throughLink] {
             context.insert(Artifact(task: task, type: "file", path: path))
         }
         context.insert(Artifact(task: task, type: "file", path: snapshot, content: "print(1)"))
         try context.save()
         return Fixture(
             container: container, context: context, root: root, task: task,
-            taskFolder: taskFolder, retired: retired, kept: kept + [snapshot]
+            taskFolder: taskFolder, retired: retired, kept: kept + [snapshot, throughLink]
         )
     }
 
@@ -88,6 +98,11 @@ struct GeneratedDependencyArtifactRetirementTests {
         return Set(rows.map(\.path))
     }
 
+    private func removeFolders(of fixture: Fixture) {
+        try? FileManager.default.removeItem(at: fixture.root)
+        try? FileManager.default.removeItem(atPath: fixture.root.path + "-linked")
+    }
+
     private func retirementEvents(of task: AgentTask, in context: ModelContext) throws -> [TaskEvent] {
         let taskID = task.id
         let info = TaskEventTypes.System.info.rawValue
@@ -99,15 +114,16 @@ struct GeneratedDependencyArtifactRetirementTests {
     @Test("A dry run counts the rows below the task's roots and deletes nothing")
     func dryRunCountsWithoutDeleting() throws {
         let fixture = try makeFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        defer { removeFolders(of: fixture) }
 
         let report = GeneratedDependencyArtifactRetirement.retire(modelContext: fixture.context, dryRun: true)
 
         #expect(report.failure == nil)
-        // The outside path, the repository row, the row with saved text and
-        // the task without a workspace match a name but are kept; the rows in
-        // a site-packages inside a .venv count once.
-        #expect(report.matchedRows == fixture.retired.count + 4)
+        // The outside path, the repository row, the row with saved text, the
+        // row through a link out of the workspace and the task without a
+        // workspace match a name but are kept; the rows in a site-packages
+        // inside a .venv count once.
+        #expect(report.matchedRows == fixture.retired.count + 5)
         #expect(report.retirableRows == fixture.retired.count)
         #expect(report.retiredRows == 0)
         #expect(report.taskCount == 1)
@@ -118,7 +134,7 @@ struct GeneratedDependencyArtifactRetirementTests {
     @Test("Retiring deletes only dependency rows, keeps the rest attached, and is idempotent")
     func retiresOnlyDependencyRows() throws {
         let fixture = try makeFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        defer { removeFolders(of: fixture) }
 
         let first = GeneratedDependencyArtifactRetirement.retire(modelContext: fixture.context)
         #expect(first.failure == nil)
@@ -145,7 +161,7 @@ struct GeneratedDependencyArtifactRetirementTests {
     @Test("The startup pass runs in its own context and its deletions reach the store")
     func backgroundPassReachesTheStore() async throws {
         let fixture = try makeFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        defer { removeFolders(of: fixture) }
 
         let report = await GeneratedDependencyArtifactRetirement.retireInBackground(container: fixture.container).value
 

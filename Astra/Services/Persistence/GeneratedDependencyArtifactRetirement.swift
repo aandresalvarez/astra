@@ -103,7 +103,13 @@ public enum GeneratedDependencyArtifactRetirement {
                 roots = taskRoots(for: task)
                 rootsByTask[owner] = roots
             }
-            guard isGeneratedDependencyPath(artifact.path, roots: roots) else { continue }
+            // Judge the path the writer and the capsule judge: symlinks
+            // resolved. An imported row keeps its path verbatim, and a
+            // `node_modules` that links out of the workspace is outside it.
+            let normalized = TaskArtifactPathNormalizer.normalizedPath(
+                artifact.path, workspacePath: "", taskFolder: ""
+            )
+            guard isGeneratedDependencyPath(normalized, roots: roots) else { continue }
             // A row that carries saved text (a workspace import keeps it) is
             // the only copy of that text: keep it.
             if let content = artifact.content, !content.isEmpty { continue }
@@ -157,8 +163,8 @@ public enum GeneratedDependencyArtifactRetirement {
     }
 
     /// Whether `path` names a dependency folder below one of `roots`. Text
-    /// only: a stored path was standardized and symlink-resolved when its row
-    /// was written, and each root is offered in both spellings.
+    /// only: the caller resolves symlinks first, and each root is offered in
+    /// both spellings.
     public static func isGeneratedDependencyPath(
         _ path: String,
         roots: [TaskOutputArtifactPathPolicy.ResolvedRoot]
