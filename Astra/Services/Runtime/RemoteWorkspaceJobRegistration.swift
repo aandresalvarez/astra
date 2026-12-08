@@ -77,9 +77,53 @@ enum RemoteWorkspaceJobRegistration {
         }
     }
 
+    /// What a registration check needs from the task, taken on the main actor
+    /// so the files can be read from a worker.
+    struct TaskFacts: Sendable {
+        let taskID: UUID
+        let taskOwnerID: PersistentIdentifier
+        let ownersRoot: URL
+        /// The task's workspace folder; nil when the task has no workspace.
+        let workspacePath: String?
+        let observationOptions: [String]
+    }
+
+    static func facts(task: AgentTask, context: ModelContext) -> TaskFacts {
+        TaskFacts(taskID: task.id, taskOwnerID: task.persistentModelID,
+                  ownersRoot: RuntimeExecutionOwner.store(in: context).root,
+                  workspacePath: task.workspace?.primaryPath,
+                  observationOptions: observationOptions(task: task))
+    }
+
+    /// `loadAll(task:context:)` as file reads only, for a caller off the main
+    /// actor. Nil when the task's receipt is an unbound one: attributing it
+    /// needs the store (`RuntimeTaskOwnerJournal.legacyOwner`), so the caller
+    /// reads on the main actor instead. Completion reconciliation is left out:
+    /// it changes only the receipt's state, which no registration check reads.
+    nonisolated static func loadAllFromFiles(_ facts: TaskFacts) throws -> [RemoteWorkspaceJobConfiguration]? {
+        let store = RuntimeExecutionOwnerStore(root: facts.ownersRoot)
+        guard try store.read(taskID: facts.taskID) == nil else { return nil }
+        guard let owner = try store.read(taskID: facts.taskID, taskOwnerID: facts.taskOwnerID) else { return [] }
+        let executions = [owner] + (try store.retainedExecutions(of: owner))
+        var connections: [SSHConnection]?
+        return try executions.compactMap {
+            try load(facts: facts, owner: $0) {
+                if let connections { return connections }
+                let current = facts.workspacePath.map { SSHConnectionManager.loadForExport(workspacePath: $0) } ?? []
+                connections = current
+                return current
+            }
+        }
+    }
+
     private static func load(task: AgentTask, owner: RuntimeExecutionOwnerRecord, context: ModelContext,
                              savedConnections: () -> [SSHConnection]) throws -> RemoteWorkspaceJobConfiguration? {
-        let root = directory(taskID: task.id, executionID: owner.executionID, context: context)
+        try load(facts: facts(task: task, context: context), owner: owner, savedConnections: savedConnections)
+    }
+
+    nonisolated private static func load(facts: TaskFacts, owner: RuntimeExecutionOwnerRecord,
+                                         savedConnections: () -> [SSHConnection]) throws -> RemoteWorkspaceJobConfiguration? {
+        let root = directory(taskID: facts.taskID, executionID: owner.executionID, ownersRoot: facts.ownersRoot)
         let url = root.appendingPathComponent("configuration.json")
         // An execution with no registration has no directory. A missing
         // configuration inside an existing directory can hide live job records.
@@ -96,15 +140,15 @@ enum RemoteWorkspaceJobRegistration {
             throw RemoteWorkspaceJobError.invalidArgument("The remote job registration could not be verified.")
         }
         let configuration = try JSONDecoder().decode(RemoteWorkspaceJobConfiguration.self, from: Data(contentsOf: url))
-        guard configuration.taskID == task.id.uuidString, configuration.runID == owner.runID?.uuidString,
+        guard configuration.taskID == facts.taskID.uuidString, configuration.runID == owner.runID?.uuidString,
               configuration.ownerBinding?.ownerID == owner.ownerID.uuidString,
               configuration.ownerBinding?.executionID == owner.executionID.uuidString,
               configuration.recordRootPath == root.appendingPathComponent("jobs").path,
               configuration.sshExecutable == "/usr/bin/ssh",
-              configuration.observationSSHOptions == observationOptions(task: task) else {
+              configuration.observationSSHOptions == facts.observationOptions else {
             throw RemoteWorkspaceJobError.invalidArgument("Remote jobs belong to a different execution. The reservation is preserved.")
         }
-        guard matchesSavedConnections(configuration.connections, task: task, current: savedConnections) else {
+        guard matchesSavedConnections(configuration.connections, hasWorkspace: facts.workspacePath != nil, current: savedConnections) else {
             throw RemoteWorkspaceJobError.invalidArgument("The SSH connection changed. Restore the original connection to inspect its jobs safely.")
         }
         return configuration
@@ -112,10 +156,10 @@ enum RemoteWorkspaceJobRegistration {
     /// Older registrations always quoted shell words, including plain aliases.
     /// Compare the destination argv and stable identity before accepting either
     /// rendering; never rewrite the saved registration or migrate SSH settings.
-    private static func matchesSavedConnections(
-        _ saved: [RemoteWorkspaceJobConnection], task: AgentTask, current: () -> [SSHConnection]
+    nonisolated private static func matchesSavedConnections(
+        _ saved: [RemoteWorkspaceJobConnection], hasWorkspace: Bool, current: () -> [SSHConnection]
     ) -> Bool {
-        guard task.workspace != nil else { return saved.isEmpty }
+        guard hasWorkspace else { return saved.isEmpty }
         let current = current()
         var seen = Set<String>()
         return saved.allSatisfy { item in
