@@ -42,6 +42,15 @@ struct RuntimeForkExecutionReceiptTests {
         return (source, run)
     }
 
+    private func ownRun(_ fork: AgentTask, _ h: HeadlessChatHarness, stopReason: TaskRunStopReason) {
+        let own = TaskRun(task: fork)
+        own.startedAt = Date().addingTimeInterval(1)
+        own.status = .completed
+        own.typedStopReason = stopReason
+        own.completedAt = Date().addingTimeInterval(2)
+        h.context.insert(own)
+    }
+
     @Test("A fork of a journal-tracked task admits its first follow-up")
     func forkOfTrackedTaskAdmitsFirstFollowUp() throws {
         let h = try HeadlessChatHarness(persistentStore: true)
@@ -94,7 +103,7 @@ struct RuntimeForkExecutionReceiptTests {
     }
 
     @Test("A fork with a run past its fork point still needs a receipt",
-          arguments: ["ownRun", "providerSession", "unattributedAudit"])
+          arguments: ["ownRun", "providerSession", "unattributedAudit", "legacyRunCount", "legacyNoCheckpoint"])
     func forkWithItsOwnHistoryStaysBlocked(fault: String) throws {
         let h = try HeadlessChatHarness(persistentStore: true)
         defer { h.cleanup() }
@@ -102,11 +111,17 @@ struct RuntimeForkExecutionReceiptTests {
         let fork = try AgentTaskForkService.fork(from: source, upToRun: run, in: h.context)
         switch fault {
         case "ownRun":
-            let own = TaskRun(task: fork)
-            own.status = .completed
-            own.typedStopReason = .completed
-            own.completedAt = Date()
-            h.context.insert(own)
+            ownRun(fork, h, stopReason: .completed)
+        case "legacyRunCount":
+            // Older forks stored the copied-run count, which admits one more run.
+            fork.forkedAtRunIndex = fork.runs.count
+            ownRun(fork, h, stopReason: .runtimeConnectionLost)
+        case "legacyNoCheckpoint":
+            fork.forkedAtRunIndex = fork.runs.count
+            for event in fork.events where event.type == TaskEventTypes.Task.checkpoint.rawValue {
+                h.context.delete(event)
+            }
+            ownRun(fork, h, stopReason: .runtimeConnectionLost)
         case "providerSession":
             fork.sessionId = "fork-session"
         case "unattributedAudit":

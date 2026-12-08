@@ -83,10 +83,21 @@ final class RuntimeExecutionOwner {
     /// starts with no provider session. Until the fork runs work of its own,
     /// which writes its first receipt and an audit naming it, there is nothing
     /// a missing receipt could fail to prove stopped.
+    ///
+    /// The boundary is the fork's checkpoint event, as for its prompt history:
+    /// forks from before checkpoint events stored a run count in
+    /// `forkedAtRunIndex`, so it alone cannot tell copied runs from the fork's
+    /// own. Without a checkpoint the fork stays under legacy reconciliation.
     static func startsFromInheritedHistory(_ task: AgentTask) -> Bool {
-        task.forkedFromID != nil && !task.hasProviderSession
-            && task.runs.count <= task.forkedAtRunIndex + 1
-            && !hasOwnOwnershipAudit(task)
+        guard task.forkedFromID != nil, !task.hasProviderSession,
+              task.runs.count <= task.forkedAtRunIndex + 1,
+              let checkpoint = TaskHistoryRead.events(for: task, ofTypes: [TaskEventTypes.Task.checkpoint.rawValue])
+                  .filter({ $0.type == TaskEventTypes.Task.checkpoint.rawValue && $0.run != nil })
+                  .max(by: { $0.timestamp < $1.timestamp }),
+              let checkpointRun = checkpoint.run else { return false }
+        // Copied runs started before the fork was made; one started since is the fork's own.
+        guard !task.runs.contains(where: { $0.id != checkpointRun.id && $0.startedAt >= checkpoint.timestamp }) else { return false }
+        return !hasOwnOwnershipAudit(task)
     }
 
     private struct OwnershipAuditSubject: Decodable { let taskID: UUID }
