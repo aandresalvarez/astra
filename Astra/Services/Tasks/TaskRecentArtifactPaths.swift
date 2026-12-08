@@ -15,8 +15,10 @@ import ASTRAPersistence
 /// The rows are not read whole. A long task holds tens of thousands of them,
 /// each with the file it wrote, and reading them all on the main actor took up
 /// to half a second when a run closed. They are fetched newest first, a page
-/// at a time, until they name `limit` different paths. A row older than those
-/// cannot be newer than any of them, so it cannot make the list.
+/// at a time, until they name `limit` different paths newer than the last row
+/// read. A row older than those cannot be newer than any of them, so it cannot
+/// make the list. Rows that share the last date read are all read first: the
+/// store orders them by version, the list by path.
 enum TaskRecentArtifactPaths {
     static let handoffLimit = 30
 
@@ -90,13 +92,15 @@ enum TaskRecentArtifactPaths {
             let saved = page
                 .filter { !superseded.contains($0.persistentModelID) }
                 .map { DatedPath(path: $0.path, date: $0.createdAt) }
-            // A full page may leave older saved rows unread. Only what is at
-            // least as new as its last row is known to come in order.
+            // A full page may leave unread both older rows and rows dated the
+            // same as its last one, which the store orders by version rather
+            // than path. Only what is newer than its last row is known to come
+            // in order.
             let isLastPage = page.count < pageSize
             let horizon = isLastPage ? nil : page.last?.createdAt
             rows.newest = newest(unsaved + saved, limit: limit).filter { row in
                 guard let horizon, let date = row.date else { return true }
-                return date >= horizon
+                return date > horizon
             }
             if rows.newest.count == limit || isLastPage { return rows }
             pageSize *= 8

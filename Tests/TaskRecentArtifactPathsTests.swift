@@ -164,6 +164,25 @@ struct TaskRecentArtifactPathsTests {
         #expect(read.fetchedCount == 32 + 240)
     }
 
+    @Test("Rows dated the same as a page's last row are all read before the list is cut")
+    func equalDatesAcrossAPageBoundary() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(atPath: fixture.root) }
+        // The store puts the 64 version-2 rows first; by path, a.md comes
+        // before every one of them. Imported rows carry whole-second dates,
+        // so a tie this size is possible.
+        fixture.task.artifacts = (0..<64).map { fixture.row(String(format: "z-%02d.md", $0), second: 500, version: 2) }
+            + [fixture.row("a.md", second: 500, version: 1)]
+            + (0..<10).map { fixture.row("old-\($0).md", second: Double($0)) }
+        try fixture.context.save()
+
+        let read = try fixture.newestRows(firstPage: 64)
+        #expect(read.newest.map(\.path)
+            == [fixture.path("a.md")] + (0..<29).map { fixture.path(String(format: "z-%02d.md", $0)) })
+        // 64 rows that all share the last date, then a page of 512 that holds all 75.
+        #expect(read.fetchedCount == 64 + 75)
+    }
+
     @Test("A task with no rows lists its newest files")
     func noRowsListsFiles() throws {
         let fixture = try makeFixture()
