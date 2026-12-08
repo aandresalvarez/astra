@@ -82,6 +82,31 @@ struct FolderSweepArtifactRetirementTests {
         #expect(selection.late == 0)
     }
 
+    @Test("A file changed since its first row keeps its rows, and still counts toward its run's sweep")
+    func aChangedFileKeepsItsRows() {
+        let limit = TaskArtifactRegistration.perRunLimit
+        let runs = [Rule.Run(startedAt: Self.date(100), completedAt: Self.date(200))]
+        // Late rows for a file unchanged since, one changed after its row,
+        // and one whose date does not read.
+        var rows = [
+            Self.row("/f/late-unchanged.md", at: 300),
+            Self.row("/f/late-changed.md", at: 300),
+            Self.row("/f/late-undated.md", at: 300)
+        ]
+        // A sweep one past the limit, one of whose files changed after it.
+        rows += (0...limit).map { Self.row("/f/swept-\($0).md", at: 199) }
+        let changedAfter = Rule.File(createdAt: Self.date(1), modifiedAt: Self.date(500))
+        let selection = Rule.select(rows: rows, runs: runs, keptKeys: [], file: { key in
+            switch key {
+            case "/f/late-changed.md", "/f/swept-0.md": return changedAfter
+            case "/f/late-undated.md": return Rule.File(createdAt: Self.date(1), modifiedAt: nil)
+            default: return Self.oldFile
+            }
+        })
+        #expect(selection.retired == [0] + Array(4...(limit + 3)))
+        #expect(selection.late == 1)
+    }
+
     @Test("Files are read only for rows every other check left in")
     func filesAreReadOnlyForCandidates() {
         let runs = [Rule.Run(startedAt: Self.date(100), completedAt: Self.date(200))]
@@ -191,13 +216,18 @@ struct FolderSweepArtifactRetirementTests {
         row(outside, at: 2_100)
         let snapshot = try file("snapshot.md")
         row(snapshot, at: 2_100, content: "# Saved")
+        // Changed after its row: a fork from a checkpoint in between lists
+        // it only by the row.
+        let changed = try file("changed.md", modifiedAt: 2_500)
+        row(changed, at: 2_100)
         let versioned = try file("versioned.md")
         row(versioned, at: 2_100)
         row(versioned, at: 2_200, version: 2)
         try context.save()
+        // `versioned` stays last: the tests count its two rows by it.
         return Fixture(
             container: container, context: context, root: root, task: task, taskFolder: taskFolder,
-            retired: [late, early], kept: [shown, recorded, gone, outside, snapshot, versioned]
+            retired: [late, early], kept: [shown, recorded, gone, outside, snapshot, changed, versioned]
         )
     }
 
@@ -260,6 +290,30 @@ struct FolderSweepArtifactRetirementTests {
         for path in fixture.retired {
             #expect(FileManager.default.fileExists(atPath: path))
         }
+    }
+
+    @Test("A task with a run record that does not read keeps every row")
+    func unreadableRunRecordKeepsTheTask() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let later = TaskRun(task: fixture.task)
+        later.startedAt = Self.date(3_000)
+        later.completedAt = Self.date(3_100)
+        later.status = .completed
+        later.fileChangesJSON = "[{\"path\": "
+        fixture.context.insert(later)
+        try fixture.context.save()
+        let before = try paths(of: fixture.task, in: fixture.context)
+
+        let report = FolderSweepArtifactRetirement.retire(modelContext: fixture.context)
+
+        #expect(report.failure == nil)
+        #expect(report.unreadableTaskCount == 1)
+        #expect(report.retirableRows == 0)
+        #expect(report.retiredRows == 0)
+        let fresh = ModelContext(fixture.container)
+        #expect(try paths(of: fixture.task, in: fresh) == before)
+        #expect(try retirementEvents(of: fixture.task, in: fresh).isEmpty)
     }
 
     @Test("The startup pass waits for the dependency pass and its deletions reach the store")

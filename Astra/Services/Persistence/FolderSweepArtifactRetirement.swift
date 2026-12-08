@@ -49,6 +49,9 @@ public enum FolderSweepArtifactRetirement {
         public var retiredRows = 0
         /// Tasks whose rows were deleted and saved.
         public var retiredTaskCount = 0
+        /// Tasks left whole because a run's record of the files it changed
+        /// does not read.
+        public var unreadableTaskCount = 0
         /// Why the pass stopped early, if it did.
         public var failure: String?
 
@@ -80,6 +83,7 @@ public enum FolderSweepArtifactRetirement {
                 "retired_rows": String(report.retiredRows),
                 "task_count": String(report.taskCount),
                 "retired_task_count": String(report.retiredTaskCount),
+                "unreadable_tasks": String(report.unreadableTaskCount),
                 "elapsed_ms": String(elapsed),
                 "result": report.failure.map { "failed:\($0)" } ?? "ok"
             ], level: report.failure == nil && report.retiredRows == 0 ? .debug : .info)
@@ -98,7 +102,10 @@ public enum FolderSweepArtifactRetirement {
         var retirable: [(owner: PersistentIdentifier, task: AgentTask, rows: [Artifact])] = []
         do {
             for (owner, entry) in try rowsByTask(modelContext: modelContext) {
-                let chosen = try retirableRows(of: entry, owner: owner, modelContext: modelContext)
+                guard let chosen = try retirableRows(of: entry, owner: owner, modelContext: modelContext) else {
+                    report.unreadableTaskCount += 1
+                    continue
+                }
                 guard !chosen.rows.isEmpty else { continue }
                 report.lateRows += chosen.late
                 report.sweptRows += chosen.rows.count - chosen.late
@@ -154,12 +161,12 @@ public enum FolderSweepArtifactRetirement {
     }
 
     /// One task's retirable rows, and how many of them are late rather than
-    /// swept.
+    /// swept; nil when a run's record of the files it changed does not read.
     private static func retirableRows(
         of entry: TaskRows,
         owner: PersistentIdentifier,
         modelContext: ModelContext
-    ) throws -> (rows: [Artifact], late: Int) {
+    ) throws -> (rows: [Artifact], late: Int)? {
         let access = TaskWorkspaceAccess(task: entry.task)
         let folder = Folder(taskFolder: access.taskFolder)
         guard !folder.path.isEmpty, !access.effectiveWorkspacePath.isEmpty else { return ([], 0) }
@@ -174,7 +181,10 @@ public enum FolderSweepArtifactRetirement {
             portable: #Predicate<TaskRun> { $0.task?.persistentModelID == owner })))
         var recorded = Set<String>()
         for run in runs {
-            for change in run.allFileChanges {
+            // A run whose record does not read may have recorded any file:
+            // with no proof of which, the task keeps every row.
+            guard case let .success(changes) = run.fileChangesDecodeResult else { return nil }
+            for change in changes {
                 if let key = folder.key(change.path) { recorded.insert(key) }
                 let normalized = TaskArtifactPathNormalizer.normalizedPath(
                     change.path, workspacePath: access.effectiveWorkspacePath, taskFolder: folder.path)
@@ -221,6 +231,13 @@ public enum FolderSweepArtifactRetirement {
     /// task, inside its folder) are retired, by index, and how many of those
     /// are late. `file` answers nil for a file the walk does not list; it is
     /// asked only about files every other check left in.
+    ///
+    /// A file changed since its first row keeps its rows. A fork from a
+    /// checkpoint lists a file by a row made by then, or else by the walk
+    /// when the file is unchanged since the checkpoint
+    /// (`TaskForkManifestService`). Unchanged since its first row, the file
+    /// is listed by the walk from every checkpoint its rows covered, so no
+    /// fork loses it.
     static func select(
         rows: [Row],
         runs: [Run],
@@ -264,7 +281,7 @@ public enum FolderSweepArtifactRetirement {
         }
         let limit = TaskArtifactRegistration.perRunLimit
         var swept: [Int: Int] = [:]
-        var candidates: [String] = []
+        var candidates: [(key: String, modifiedAt: Date?)] = []
         for (key, members) in groups {
             let during = members.compactMap { if case let .during(run) = $0.timing { return run } else { return nil } }
             guard during.allSatisfy({ bound[$0, default: 0] > limit }), let facts = file(key) else { continue }
@@ -278,14 +295,18 @@ public enum FolderSweepArtifactRetirement {
                 }
             }
             guard !written else { continue }
+            // Counted whether or not the file has changed since: the sweep
+            // is the run's, the change the file's.
             for run in during { swept[run, default: 0] += 1 }
-            candidates.append(key)
+            candidates.append((key, facts.modifiedAt))
         }
         let sweptRuns = Set(swept.filter { $0.value > limit }.keys)
         var retired: [Int] = []
         var late = 0
-        for key in candidates {
-            let members = groups[key] ?? []
+        for candidate in candidates {
+            let members = groups[candidate.key] ?? []
+            let firstRow = members.map { rows[$0.index].createdAt }.min()
+            guard let modifiedAt = candidate.modifiedAt, let firstRow, modifiedAt <= firstRow else { continue }
             let allRetirable = members.allSatisfy {
                 switch $0.timing {
                 case .late: return true
