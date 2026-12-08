@@ -135,6 +135,23 @@ public enum WorkspaceFileIndexService {
     ]
 
     public static func roots(workspace: Workspace?, task: AgentTask?, additionalInputPaths: [String] = [], fileManager: FileManager = .default) -> [WorkspaceFileRoot] {
+        let legacyOutputFolders = task.map {
+            TaskRelatedOutputFolders.legacyOutputFolders(for: $0, workspace: $0.workspace ?? workspace, fileManager: fileManager)
+        } ?? []
+        return roots(workspace: workspace, task: task, additionalInputPaths: additionalInputPaths,
+            legacyOutputFolders: legacyOutputFolders, fileManager: fileManager)
+    }
+
+    /// `roots(workspace:task:)` with the task's legacy output folders already
+    /// read. Their scan reads every artifact path and run file change, so the
+    /// Files shelf reads them off the main actor and hands them in here.
+    public static func roots(
+        workspace: Workspace?,
+        task: AgentTask?,
+        additionalInputPaths: [String] = [],
+        legacyOutputFolders: [String],
+        fileManager: FileManager = .default
+    ) -> [WorkspaceFileRoot] {
         var roots: [WorkspaceFileRoot] = []
         var seen: Set<String> = []
 
@@ -197,7 +214,7 @@ public enum WorkspaceFileIndexService {
                     roleLabel: "Checkpoint"
                 )
             }
-            for path in TaskRelatedOutputFolders.legacyOutputFolders(for: task, workspace: task.workspace ?? workspace, fileManager: fileManager) {
+            for path in legacyOutputFolders {
                 let name = URL(fileURLWithPath: path).lastPathComponent
                 append(kind: .taskFolder, title: "Task Output \(name)", rawPath: path)
             }

@@ -82,7 +82,10 @@ final class RemoteWorkspaceJobMonitor {
     private func observe(task: AgentTask, context: ModelContext, key: Key, force: Bool, awaited: Bool) async {
         let taskID = task.id
         do {
-            let configurations = try RemoteWorkspaceJobRegistration.loadAll(task: task, context: context)
+            guard let configurations = try await Self.configurations(task: task, context: context) else {
+                publish(nil, key)
+                return
+            }
             guard !configurations.isEmpty else {
                 publish(nil, key)
                 return
@@ -91,7 +94,16 @@ final class RemoteWorkspaceJobMonitor {
             var observed: [RemoteWorkspaceJobRecord] = []
             for config in configurations {
                 let store = RemoteWorkspaceJobStore(rootPath: config.recordRootPath)
-                var current = try store.records().sorted { $0.createdAt < $1.createdAt }
+                // Each record is read under its job's lock, which a helper holds
+                // while it writes and syncs the file: a worker waits, not the app.
+                let read = await BlockingWork.run(qos: .utility) {
+                    Result { try RemoteWorkspaceJobStore(rootPath: config.recordRootPath).records() }
+                }
+                guard task.isLive, task.modelContext === context, !Task.isCancelled else {
+                    publish(nil, key)
+                    return
+                }
+                var current = try read.get().sorted { $0.createdAt < $1.createdAt }
                 for job in current { try RemoteWorkspaceJobEventReconciler.reconcile(job, task: task, context: context, store: store) }
                 let uncancelled = current.filter { !$0.status.isTerminal && $0.cancellationRequestedAt == nil }
                 // The owner's cancellation only matters to a job still to be
@@ -135,6 +147,22 @@ final class RemoteWorkspaceJobMonitor {
             AppLogger.audit(.workerBlocked, category: "RemoteJobs", taskID: taskID,
                 fields: ["reason": "observation_failed", "error": error.localizedDescription], level: .warning)
         }
+    }
+
+    /// The task's registrations, read from a worker so a busy disk cannot hold
+    /// the main actor. An unbound receipt, or a read that failed, is read again
+    /// here as before: a writer on the main actor (registration, retirement) can
+    /// change the files between the worker's reads, and none can interleave
+    /// with this one, so its answer or error is the registration's own.
+    /// Nil when the task went away while the worker read.
+    private static func configurations(task: AgentTask, context: ModelContext) async throws -> [RemoteWorkspaceJobConfiguration]? {
+        let facts = RemoteWorkspaceJobRegistration.facts(task: task, context: context)
+        let read = await BlockingWork.run(qos: .utility) {
+            Result { try RemoteWorkspaceJobRegistration.loadAllFromFiles(facts) }
+        }
+        guard task.isLive, task.modelContext === context, !Task.isCancelled else { return nil }
+        if case .success(let configurations?) = read { return configurations }
+        return try RemoteWorkspaceJobRegistration.loadAll(task: task, context: context)
     }
 
     /// A job with a saved cancellation is checked as the outbox sends it, with

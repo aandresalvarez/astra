@@ -61,8 +61,13 @@ final class ShelfFileIndexController: ObservableObject {
         self.filtering = filtering
     }
 
+    /// `allRoots` is shown at once. When `completingRoots` is given, the scan
+    /// waits for it and uses its roots instead: the shelf passes the roots
+    /// whose task history it reads off the main actor there. Nil from it
+    /// keeps `allRoots`.
     func refresh(
         allRoots: [WorkspaceFileRoot],
+        completingRoots: (@MainActor () async -> [WorkspaceFileRoot]?)? = nil,
         additionalInputPaths: [String] = [],
         scope: ShelfFileNavigatorScope,
         includeHidden: Bool,
@@ -84,6 +89,15 @@ final class ShelfFileIndexController: ObservableObject {
         scanTask = Task { [weak self] in
             guard let self else { return }
             FilesShelfResponsivenessTelemetry.phase(scope: responsivenessScope, phase: "dispatch", startedAt: requestedAt)
+            var allRoots = allRoots
+            if let completingRoots {
+                let taskRootsStartedAt = DispatchTime.now().uptimeNanoseconds
+                let completed = await completingRoots()
+                guard !Task.isCancelled else { return }
+                allRoots = completed ?? allRoots
+                FilesShelfResponsivenessTelemetry.phase(
+                    scope: responsivenessScope, phase: "task_root_resolution", startedAt: taskRootsStartedAt)
+            }
             let rootsStartedAt = DispatchTime.now().uptimeNanoseconds
             let historyRoots = await ShelfAttachmentRootResolver.resolve(paths: additionalInputPaths)
             guard !Task.isCancelled else { return }
