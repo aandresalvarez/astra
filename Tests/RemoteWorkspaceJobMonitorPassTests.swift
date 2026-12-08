@@ -243,12 +243,16 @@ struct RemoteWorkspaceJobMonitorPassTests {
         #expect(try RemoteWorkspaceJobRegistration.loadAll(task: registered.task, context: h.context) == [registered.configuration])
         #expect(try RemoteWorkspaceJobRegistration.loadAll(task: plain, context: h.context).isEmpty)
 
-        // A registration that no longer matches is refused the same way on both.
+        // Both resolve the same SSH options for a task.
+        let registeredFacts = RemoteWorkspaceJobRegistration.facts(task: registered.task, context: h.context)
+        #expect(registeredFacts.observationOptions() == RemoteWorkspaceJobRegistration.observationOptions(task: registered.task))
+        // A registration that no longer matches is refused the same way on both:
+        // another workspace puts the task folder, and so known_hosts, elsewhere.
         let otherOptions = RemoteWorkspaceJobRegistration.TaskFacts(
             taskID: registered.task.id, taskOwnerID: registered.task.persistentModelID,
             ownersRoot: RuntimeExecutionOwner.store(in: h.context).root,
-            workspacePath: registered.task.workspace?.primaryPath,
-            observationOptions: RemoteWorkspaceJobRegistration.observationOptions(knownHostsPath: "/elsewhere/known_hosts"))
+            workspacePath: "/elsewhere")
+        #expect(otherOptions.observationOptions() != registeredFacts.observationOptions())
         await #expect(throws: (any Error).self) {
             try await Task.detached { try RemoteWorkspaceJobRegistration.loadAllFromFiles(otherOptions) }.value
         }
