@@ -217,10 +217,16 @@ struct WorkspaceAppImportReviewView: View {
                     at: packageURL,
                     validatedBy: report,
                     into: workspace,
-                    modelContext: modelContext
+                    modelContext: modelContext,
+                    revalidatesLateFileFailure: false
                 )
                 stopAccessing()
                 onInstalled(result.app)
+            } catch is WorkspaceAppPackageChangedAfterValidation {
+                // A package file changed after validation. Explain it with a fresh off-main report,
+                // the same message the service's own re-validation produced.
+                let fresh = await WorkspaceAppPackageImportReviewer.validateOffMain(packageURL: packageURL)
+                statusMessage = "Install failed: \(WorkspaceAppPackageError.invalidPackage(fresh).localizedDescription)"
             } catch {
                 statusMessage = "Install failed: \(error.localizedDescription)"
             }

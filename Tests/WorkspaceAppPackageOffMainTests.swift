@@ -1,6 +1,8 @@
 import Foundation
+import SwiftData
 import Testing
 import ASTRAModels
+import ASTRAPersistence
 @testable import ASTRA
 
 /// The import review and package library sheets froze the window because package validation
@@ -152,6 +154,43 @@ struct WorkspaceAppPackageOffMainTests {
         #expect(library.contains("if loadedPath != path {"))
     }
 
+    @Test("install can hand a late package-file failure back instead of re-validating on main")
+    @MainActor
+    func installHandsLateFileFailureBackForOffMainRevalidation() async throws {
+        let root = try WorkspaceAppPackageTests.temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let packageURL = try Self.seedPackage(named: "grocery-seed", in: root)
+        let report = await WorkspaceAppPackageImportReviewer.validateOffMain(packageURL: packageURL)
+        #expect(report.canInstall)
+        try FileManager.default.removeItem(at: packageURL.appendingPathComponent("storage/data/seed/items.jsonl"))
+
+        let container = try ModelContainer(
+            for: ASTRASchema.current,
+            migrationPlan: ASTRAMigrationPlan.self,
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        let workspaceURL = root.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspaceURL, withIntermediateDirectories: true)
+        let workspace = Workspace(name: "Package Import", primaryPath: workspaceURL.path)
+        container.mainContext.insert(workspace)
+
+        #expect(throws: WorkspaceAppPackageChangedAfterValidation()) {
+            _ = try WorkspaceAppPackageService().importPackage(
+                at: packageURL,
+                validatedBy: report,
+                into: workspace,
+                modelContext: container.mainContext,
+                revalidatesLateFileFailure: false
+            )
+        }
+        let fresh = await WorkspaceAppPackageImportReviewer.validateOffMain(packageURL: packageURL)
+        #expect(!fresh.canInstall)
+        #expect(fresh.blockers.contains { issue in
+            issue.path == "/storage/data/exports.json"
+                && issue.message == "Data export references a missing file."
+        })
+    }
+
     @Test("package sheets never validate a package synchronously")
     func packageSheetsNeverValidateSynchronously() throws {
         let views = URL(filePath: #filePath)
@@ -175,6 +214,8 @@ struct WorkspaceAppPackageOffMainTests {
         #expect(review.contains("WorkspaceAppPackageImportReviewer.reviewOffMain("))
         #expect(review.contains("WorkspaceAppPackageImportReviewer.validateOffMain("))
         #expect(review.contains("validatedBy: report"))
+        #expect(review.contains("revalidatesLateFileFailure: false"))
+        #expect(review.contains("catch is WorkspaceAppPackageChangedAfterValidation"))
         #expect(library.contains("WorkspaceAppPackageLibraryService.discoverPackagesOffMain("))
         #expect(!library.contains(".onAppear { refresh() }"))
     }
