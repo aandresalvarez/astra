@@ -202,15 +202,19 @@ public enum TaskArtifactPersistenceService {
 
         // A candidate was matched to its row by normalized path above. Every
         // other listed file comes from the folder walk, which spells a path
-        // the way a row does, so its row is looked up as listed and the
-        // walk's files are not resolved a second time.
-        var unanswered = Set<String>()
+        // the way a normalized row does, so it is not resolved a second time;
+        // its row is looked up under that spelling and the others a row of
+        // the file can store, as a candidate's is.
+        var unanswered: [String: Set<String>] = [:]
         for file in files where !registeredListedPaths.contains(file.path) && !seenPaths.contains(file.path) {
-            unanswered.insert(file.path)
+            unanswered[file.path] = TaskArtifactRowLookup.storedSpellings(of: file.path, relativeTo: relativeRoots)
         }
-        let listedWithRows = TaskArtifactRowLookup.storedPaths(of: task, among: unanswered)
+        let storedUnanswered = TaskArtifactRowLookup.storedPaths(
+            of: task,
+            among: unanswered.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        )
         let unregisteredFileCount = files.reduce(into: 0) { count, file in
-            if unanswered.contains(file.path), !listedWithRows.contains(file.path) { count += 1 }
+            if let spellings = unanswered[file.path], spellings.isDisjoint(with: storedUnanswered) { count += 1 }
         }
 
         // Update the growing to-many relationship once, after the new rows

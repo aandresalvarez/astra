@@ -9,7 +9,9 @@ import ASTRAModels
 /// a path came from filtering the whole list, and every run close resolved
 /// and stat'd each row, twice per settlement. On a task with 30,323 rows one
 /// close pass held the main actor for about 9 s. These reads ask the store
-/// only for the rows that answer the question.
+/// only for the rows that answer the question, and SQLite finds them through
+/// indexes of their own (`PersistentStoreSearchIndexes`) under either
+/// spelling of the owner predicate.
 ///
 /// Rows are matched by the path they store. Both writers store the
 /// normalized path (`TaskArtifactPathNormalizer`); older and imported rows

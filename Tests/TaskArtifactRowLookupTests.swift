@@ -61,6 +61,30 @@ struct TaskArtifactRowLookupTests {
         #expect(fixture.storedRowCount() == Self.historySize + 1)
     }
 
+    @Test("A listed file whose row stores another spelling of its path is not counted as unregistered")
+    func listedFileMatchesOtherSpellings() throws {
+        let fixture = try RowLookupFixture()
+        defer { fixture.removeFiles() }
+        let dayAgo = Date().addingTimeInterval(-86_400)
+        let relative = try fixture.write("inbox/relative.csv", modifiedAt: dayAgo)
+        let toggled = try fixture.write("inbox/toggled.csv", modifiedAt: dayAgo)
+        let rowless = try fixture.write("inbox/rowless.csv", modifiedAt: dayAgo)
+        // Rows written before paths were normalized: one relative to the
+        // workspace, one with macOS's `/private` prefix the other way round.
+        let workspace = URL(fileURLWithPath: fixture.root).resolvingSymlinksInPath().standardizedFileURL.path
+        try #require(relative.hasPrefix(workspace + "/"))
+        let relativeSpelling = String(relative.dropFirst(workspace.count + 1))
+        let toggledSpelling = toggled.hasPrefix("/private/") ? String(toggled.dropFirst("/private".count)) : "/private" + toggled
+        try fixture.seedHistory(listedPaths: [relativeSpelling, toggledSpelling], createdAt: dayAgo)
+        let run = fixture.makeRun(startedAt: Date().addingTimeInterval(-60))
+        let files = [relative, toggled, rowless].map { fixture.listing($0, modifiedAt: dayAgo) }
+
+        let verification = fixture.reconcile(files, run: run)
+        #expect(verification.summary.createdArtifacts.isEmpty)
+        #expect(verification.summary.auditFields["unregistered_file_count"] == "1")
+        #expect(verification.rowsRead == 2)
+    }
+
     @Test("A recorded write reads one row of its path for the next version")
     func recordedWriteReadsOneRow() throws {
         let fixture = try RowLookupFixture()

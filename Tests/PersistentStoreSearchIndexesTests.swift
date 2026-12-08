@@ -8,15 +8,22 @@ import ASTRAModels
 @testable import ASTRAPersistence
 @testable import ASTRA
 
-/// The event-type index lives in the store file, not in the SwiftData model,
-/// because SwiftData cannot declare one below macOS 15. These pin that it is
-/// created once, that SQLite uses it for the fetch the app makes, and that it
-/// changes nothing SwiftData or an older build checks: the model digest, the
-/// rows, a later migration, and a store that is busy when the app opens.
-@Suite("The event-type index is created in the store file", .serialized)
+/// The search indexes live in the store file, not in the SwiftData model,
+/// because SwiftData cannot declare one below macOS 15. These pin that they
+/// are created once, that SQLite uses them for the fetches the app makes, and
+/// that they change nothing SwiftData or an older build checks: the model
+/// digest, the rows, a later migration, and a store that is busy when the app
+/// opens.
+@Suite("The search indexes are created in the store file", .serialized)
 @MainActor
 struct PersistentStoreSearchIndexesTests {
     private static let index = PersistentStoreSearchIndexes.taskEventType
+    private static let names = Set(PersistentStoreSearchIndexes.all.map(\.name))
+
+    /// The same outcome for every index the store gets.
+    private static func every(_ outcome: PersistentStoreSearchIndexes.Outcome) -> [String: PersistentStoreSearchIndexes.Outcome] {
+        Dictionary(uniqueKeysWithValues: PersistentStoreSearchIndexes.all.map { ($0.name, outcome) })
+    }
 
     private func folder() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("astra-search-index-\(UUID().uuidString)", isDirectory: true)
@@ -53,7 +60,7 @@ struct PersistentStoreSearchIndexesTests {
     }
 
     private func indexes(_ url: URL) throws -> Set<String> {
-        try withDatabase(url) { Set(rows($0, "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'ZTASKEVENT'")) }
+        try withDatabase(url) { Set(rows($0, "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('ZTASKEVENT', 'ZARTIFACT')")) }
     }
 
     private func digest(_ url: URL) throws -> String {
@@ -78,14 +85,14 @@ struct PersistentStoreSearchIndexesTests {
         }
         try context.save()
         let before = try digest(url)
-        #expect(!(try indexes(url)).contains(Self.index.name))
+        #expect((try indexes(url)).isDisjoint(with: Self.names))
 
-        #expect(PersistentStoreSearchIndexes.ensure(at: url) == [Self.index.name: .created])
+        #expect(PersistentStoreSearchIndexes.ensure(at: url) == Self.every(.created))
         // The open container still reads and writes through it.
         context.insert(TaskEvent(task: task, type: "runtime.execution_ownership", payload: "6"))
         try context.save()
-        #expect(PersistentStoreSearchIndexes.ensure(at: url) == [Self.index.name: .present])
-        #expect(try indexes(url).contains(Self.index.name))
+        #expect(PersistentStoreSearchIndexes.ensure(at: url) == Self.every(.present))
+        #expect(try indexes(url).isSuperset(of: Self.names))
         // The shape SwiftData sends for `$0.type == type`.
         let plan = try withDatabase(url) { rows($0, "EXPLAIN QUERY PLAN SELECT 0, t0.Z_PK FROM ZTASKEVENT t0 WHERE t0.ZTYPE = ?") }
         #expect(plan.contains { $0.contains(Self.index.name) })
@@ -98,7 +105,39 @@ struct PersistentStoreSearchIndexesTests {
         #expect(events.map { $0.payload }.sorted() == ["0", "2", "4", "6"])
         #expect(WorkspaceRecoveryService.sqliteIntegrityIsValid(at: url))
         // Opening the store again leaves the index in place: the next launch has nothing to build.
-        #expect(PersistentStoreSearchIndexes.ensure(at: url) == [Self.index.name: .present])
+        #expect(PersistentStoreSearchIndexes.ensure(at: url) == Self.every(.present))
+    }
+
+    @Test("SQLite finds a task's artifact rows by path or by time through an index, in either owner spelling")
+    func artifactReadsUseIndexes() throws {
+        let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("default.store")
+        do { _ = try open(url) }
+        #expect(PersistentStoreSearchIndexes.ensure(at: url) == Self.every(.created))
+        // The shapes SwiftData sends for `TaskArtifactRowLookup`'s reads: the
+        // owner as `task!.persistentModelID == owner` (macOS 27) and as
+        // `task?.persistentModelID == owner` (below).
+        let select = "SELECT 0, t0.Z_PK, t0.Z_OPT, t0.ZCONTENT, t0.ZCREATEDAT, t0.ZID, t0.ZPATH, t0.ZTYPE, t0.ZVERSION, "
+            + "t0.ZTASK FROM ZARTIFACT t0 WHERE "
+        let spellings: [(owner: String, windowIndex: String)] = [
+            ("( t0.ZTASK IS NOT NULL AND ( t0.ZTASK IS NOT NULL AND  t0.ZTASK = ?))",
+             PersistentStoreSearchIndexes.artifactTaskCreatedAt.name),
+            ("(CASE ( t0.ZTASK IS NOT NULL) when 1 then ( t0.ZTASK) else (?) end) = ?",
+             PersistentStoreSearchIndexes.artifactCreatedAt.name),
+        ]
+        for spelling in spellings {
+            let byPath = select + "(\(spelling.owner) AND  t0.ZPATH IN  (?,?) )"
+            let reads = [
+                (byPath + " ORDER BY t0.ZVERSION DESC LIMIT 1", PersistentStoreSearchIndexes.artifactPathTask.name),
+                (byPath, PersistentStoreSearchIndexes.artifactPathTask.name),
+                (select + "((\(spelling.owner) AND  t0.ZCREATEDAT >= ?) AND  t0.ZCREATEDAT < ?)", spelling.windowIndex),
+            ]
+            for (sql, index) in reads {
+                let plan = try withDatabase(url) { rows($0, "EXPLAIN QUERY PLAN " + sql) }
+                #expect(plan.contains { $0.contains("INDEX \(index) ") }, "\(sql)\n\(plan)")
+                #expect(!plan.contains { $0.contains("SCAN t0") }, "\(sql)\n\(plan)")
+            }
+        }
     }
 
     @Test("A busy store is left as it is, and the next open creates the index")
@@ -109,11 +148,11 @@ struct PersistentStoreSearchIndexesTests {
         try withDatabase(url) { holder in
             _ = sqlite3_busy_timeout(holder, 5_000)
             #expect(sqlite3_exec(holder, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK)
-            #expect(PersistentStoreSearchIndexes.ensure(at: url, busyTimeoutMilliseconds: 0) == [Self.index.name: .busy])
+            #expect(PersistentStoreSearchIndexes.ensure(at: url, busyTimeoutMilliseconds: 0) == Self.every(.busy))
             #expect(sqlite3_exec(holder, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
         }
-        #expect(!(try indexes(url)).contains(Self.index.name))
-        #expect(PersistentStoreSearchIndexes.ensure(at: url) == [Self.index.name: .created])
+        #expect((try indexes(url)).isDisjoint(with: Self.names))
+        #expect(PersistentStoreSearchIndexes.ensure(at: url) == Self.every(.created))
     }
 
     /// A store in a folder nobody may write, as on a read-only volume. Call the result to undo it.
@@ -156,7 +195,7 @@ struct PersistentStoreSearchIndexesTests {
         let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("default.store")
         do { _ = try open(url) }
-        #expect(PersistentStoreSearchIndexes.ensure(at: url) == [Self.index.name: .created])
+        #expect(PersistentStoreSearchIndexes.ensure(at: url) == Self.every(.created))
         let configuration = ModelConfiguration(url: url)
         var tries = 0
         let held: Error? = try withDatabase(url) { holder in
@@ -174,7 +213,7 @@ struct PersistentStoreSearchIndexesTests {
         #expect(PersistentStoreOpenFailurePolicy.decision(for: error) == .transientContention)
         // The first try and every contention retry, each stopped by its drop.
         #expect(tries == 1 + PersistentStoreRetryPolicy.contentionDelays.count)
-        #expect(try indexes(url).contains(Self.index.name))
+        #expect(try indexes(url).isSuperset(of: Self.names))
 
         // A store that is not a database is not opened past its drop either.
         let junk = root.appendingPathComponent("junk.store")
@@ -211,7 +250,7 @@ struct PersistentStoreSearchIndexesTests {
             try PersistentStoreSearchIndexes.drop(at: url)
         }
         #expect(tries == 1)
-        #expect(!(try indexes(url)).contains(Self.index.name))
+        #expect((try indexes(url)).isDisjoint(with: Self.names))
     }
 
     @Test("A failed store is not asked again by the same build, but another store and the next build are")
@@ -227,7 +266,7 @@ struct PersistentStoreSearchIndexesTests {
         let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }
         let healthy = root.appendingPathComponent("default.store")
         do { _ = try open(healthy) }
-        #expect(PersistentStoreSearchIndexes.ensureAtLaunch(at: healthy, build: "1", defaults: defaults) == [Self.index.name: .created])
+        #expect(PersistentStoreSearchIndexes.ensureAtLaunch(at: healthy, build: "1", defaults: defaults) == Self.every(.created))
 
         // The next build asks the failed store again.
         let next = try #require(PersistentStoreSearchIndexes.ensureAtLaunch(at: failing.url, build: "2", defaults: defaults))
@@ -239,14 +278,14 @@ struct PersistentStoreSearchIndexesTests {
         let root = try folder(); defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("default.store")
         do { _ = try open(url) }
-        #expect(PersistentStoreSearchIndexes.ensure(at: url) == [Self.index.name: .created])
+        #expect(PersistentStoreSearchIndexes.ensure(at: url) == Self.every(.created))
         try PersistentStoreSearchIndexes.drop(at: url)
-        #expect(!(try indexes(url)).contains(Self.index.name))
+        #expect((try indexes(url)).isDisjoint(with: Self.names))
         // Dropping twice, or on a store that is not there, is not a failure.
         try PersistentStoreSearchIndexes.drop(at: url)
         try PersistentStoreSearchIndexes.drop(at: root.appendingPathComponent("missing.store"))
         do { _ = try open(url) }
-        #expect(PersistentStoreSearchIndexes.ensure(at: url) == [Self.index.name: .created])
+        #expect(PersistentStoreSearchIndexes.ensure(at: url) == Self.every(.created))
     }
 
     @Test("Nothing is created where there is no store or no event table")
@@ -258,7 +297,7 @@ struct PersistentStoreSearchIndexesTests {
 
         let other = root.appendingPathComponent("other.sqlite")
         try withDatabase(other, creating: true) { _ = sqlite3_exec($0, "CREATE TABLE T (A TEXT)", nil, nil, nil) }
-        #expect(PersistentStoreSearchIndexes.ensure(at: other) == [Self.index.name: .notApplicable])
+        #expect(PersistentStoreSearchIndexes.ensure(at: other) == Self.every(.notApplicable))
     }
 
     @Test("A store carrying the index still migrates, and keeps or regains it")
@@ -282,7 +321,7 @@ struct PersistentStoreSearchIndexesTests {
             try context.save()
             eventID = event.id
         }
-        #expect(PersistentStoreSearchIndexes.ensure(at: url) == [Self.index.name: .created])
+        #expect(PersistentStoreSearchIndexes.ensure(at: url) == Self.every(.created))
 
         let migrated = try open(url)
         let type = "runtime.execution_ownership"
@@ -290,8 +329,9 @@ struct PersistentStoreSearchIndexesTests {
         #expect(events.map { $0.id } == [eventID])
         // Whether the migration kept the index or rebuilt the table without
         // it, the next open leaves the store with it.
-        let outcome = PersistentStoreSearchIndexes.ensure(at: url)[Self.index.name]
-        #expect(outcome == .present || outcome == .created)
-        #expect(try indexes(url).contains(Self.index.name))
+        for (name, outcome) in PersistentStoreSearchIndexes.ensure(at: url) {
+            #expect(outcome == .present || outcome == .created, "\(name)")
+        }
+        #expect(try indexes(url).isSuperset(of: Self.names))
     }
 }
