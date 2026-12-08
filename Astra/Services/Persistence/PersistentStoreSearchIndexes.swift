@@ -52,10 +52,17 @@ public enum PersistentStoreSearchIndexes {
     // index can serve, so there only an index that starts with the other
     // column helps.
 
-    /// `Artifact.path`, then `Artifact.task`: a file's rows, read for its next
-    /// version each time the agent writes it. Path first serves both spellings.
-    public static let artifactPathTask = Index(
-        name: "ASTRA_ARTIFACT_PATH_TASK_INDEX", table: "ZARTIFACT", columns: ["ZPATH", "ZTASK"]
+    /// `Artifact.path`, `Artifact.task`, then `Artifact.version`: a file's rows
+    /// in both spellings, and from macOS 27 its highest version, read each
+    /// time the agent writes it, without reading the file's other versions.
+    public static let artifactPathTaskVersion = Index(
+        name: "ASTRA_ARTIFACT_PATH_TASK_VERSION_INDEX", table: "ZARTIFACT", columns: ["ZPATH", "ZTASK", "ZVERSION"]
+    )
+    /// `Artifact.path`, then `Artifact.version`: the same highest version below
+    /// macOS 27, where the task cannot narrow the first index. Alone, it would
+    /// lose the macOS 27 reads to Core Data's index on `ZTASK`.
+    public static let artifactPathVersion = Index(
+        name: "ASTRA_ARTIFACT_PATH_VERSION_INDEX", table: "ZARTIFACT", columns: ["ZPATH", "ZVERSION"]
     )
     /// `Artifact.task`, then `Artifact.createdAt`: the rows a run added inside
     /// its row budget's window, counted when the run closes, from macOS 27.
@@ -68,7 +75,9 @@ public enum PersistentStoreSearchIndexes {
     public static let artifactCreatedAt = Index(
         name: "ASTRA_ARTIFACT_CREATEDAT_INDEX", table: "ZARTIFACT", columns: ["ZCREATEDAT"]
     )
-    public static let all = [taskEventType, artifactPathTask, artifactTaskCreatedAt, artifactCreatedAt]
+    public static let all = [
+        taskEventType, artifactPathTaskVersion, artifactPathVersion, artifactTaskCreatedAt, artifactCreatedAt,
+    ]
 
     public enum Outcome: Equatable, Sendable {
         case present

@@ -59,6 +59,25 @@ struct PersistentStoreSearchIndexesTests {
         return found
     }
 
+    /// SQLite's work for one query, in virtual-machine steps, with its rows read to the end.
+    private func steps(_ db: OpaquePointer, _ sql: String, _ bindings: [Any]) throws -> Int32 {
+        var statement: OpaquePointer?
+        try #require(sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK)
+        let prepared = try #require(statement)
+        defer { sqlite3_finalize(prepared) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (offset, value) in bindings.enumerated() {
+            let position = Int32(offset + 1)
+            if let number = value as? Int {
+                try #require(sqlite3_bind_int64(prepared, position, Int64(number)) == SQLITE_OK)
+            } else {
+                try #require(sqlite3_bind_text(prepared, position, try #require(value as? String), -1, transient) == SQLITE_OK)
+            }
+        }
+        while sqlite3_step(prepared) == SQLITE_ROW {}
+        return sqlite3_stmt_status(prepared, SQLITE_STMTSTATUS_VM_STEP, 0)
+    }
+
     private func indexes(_ url: URL) throws -> Set<String> {
         try withDatabase(url) { Set(rows($0, "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('ZTASKEVENT', 'ZARTIFACT')")) }
     }
@@ -114,29 +133,49 @@ struct PersistentStoreSearchIndexesTests {
         let url = root.appendingPathComponent("default.store")
         do { _ = try open(url) }
         #expect(PersistentStoreSearchIndexes.ensure(at: url) == Self.every(.created))
+        // One file with 100 versions and one with 10,000, written straight to
+        // the table: the store is not opened by SwiftData again.
+        try withDatabase(url) { db in
+            let seed = """
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+                INSERT INTO ZARTIFACT (Z_ENT, Z_OPT, ZVERSION, ZTASK, ZPATH, ZTYPE)
+                SELECT 1, 1, i, 1, '/w/short.md', 'md' FROM n WHERE i <= 100
+                UNION ALL SELECT 1, 1, i, 1, '/w/long.md', 'md' FROM n
+                """
+            #expect(sqlite3_exec(db, seed, nil, nil, nil) == SQLITE_OK)
+        }
         // The shapes SwiftData sends for `TaskArtifactRowLookup`'s reads: the
         // owner as `task!.persistentModelID == owner` (macOS 27) and as
         // `task?.persistentModelID == owner` (below).
         let select = "SELECT 0, t0.Z_PK, t0.Z_OPT, t0.ZCONTENT, t0.ZCREATEDAT, t0.ZID, t0.ZPATH, t0.ZTYPE, t0.ZVERSION, "
             + "t0.ZTASK FROM ZARTIFACT t0 WHERE "
-        let spellings: [(owner: String, windowIndex: String)] = [
-            ("( t0.ZTASK IS NOT NULL AND ( t0.ZTASK IS NOT NULL AND  t0.ZTASK = ?))",
-             PersistentStoreSearchIndexes.artifactTaskCreatedAt.name),
-            ("(CASE ( t0.ZTASK IS NOT NULL) when 1 then ( t0.ZTASK) else (?) end) = ?",
+        let pathTaskVersion = PersistentStoreSearchIndexes.artifactPathTaskVersion.name
+        let spellings: [(owner: String, bindings: [Any], pathIndexes: [String], windowIndex: String)] = [
+            ("( t0.ZTASK IS NOT NULL AND ( t0.ZTASK IS NOT NULL AND  t0.ZTASK = ?))", [1],
+             [pathTaskVersion], PersistentStoreSearchIndexes.artifactTaskCreatedAt.name),
+            ("(CASE ( t0.ZTASK IS NOT NULL) when 1 then ( t0.ZTASK) else (?) end) = ?", [0, 1],
+             [pathTaskVersion, PersistentStoreSearchIndexes.artifactPathVersion.name],
              PersistentStoreSearchIndexes.artifactCreatedAt.name),
         ]
         for spelling in spellings {
             let byPath = select + "(\(spelling.owner) AND  t0.ZPATH IN  (?,?) )"
+            // The highest version is asked for one spelling of the path at a time.
+            let highest = select + "(\(spelling.owner) AND  t0.ZPATH IN  (?) ) ORDER BY t0.ZVERSION DESC LIMIT 1"
             let reads = [
-                (byPath + " ORDER BY t0.ZVERSION DESC LIMIT 1", PersistentStoreSearchIndexes.artifactPathTask.name),
-                (byPath, PersistentStoreSearchIndexes.artifactPathTask.name),
-                (select + "((\(spelling.owner) AND  t0.ZCREATEDAT >= ?) AND  t0.ZCREATEDAT < ?)", spelling.windowIndex),
+                (highest, spelling.pathIndexes),
+                (byPath, spelling.pathIndexes),
+                (select + "((\(spelling.owner) AND  t0.ZCREATEDAT >= ?) AND  t0.ZCREATEDAT < ?)", [spelling.windowIndex]),
             ]
-            for (sql, index) in reads {
+            for (sql, indexes) in reads {
                 let plan = try withDatabase(url) { rows($0, "EXPLAIN QUERY PLAN " + sql) }
-                #expect(plan.contains { $0.contains("INDEX \(index) ") }, "\(sql)\n\(plan)")
+                #expect(plan.contains { line in indexes.contains { line.contains("INDEX \($0) ") } }, "\(sql)\n\(plan)")
                 #expect(!plan.contains { $0.contains("SCAN t0") }, "\(sql)\n\(plan)")
             }
+            // A file's highest version costs no more for 10,000 versions than for 100.
+            let short = try withDatabase(url) { try steps($0, highest, spelling.bindings + ["/w/short.md"]) }
+            let long = try withDatabase(url) { try steps($0, highest, spelling.bindings + ["/w/long.md"]) }
+            #expect(short > 0)
+            #expect(long <= short * 2, "\(short) steps for 100 versions, \(long) for 10,000: \(highest)")
         }
     }
 

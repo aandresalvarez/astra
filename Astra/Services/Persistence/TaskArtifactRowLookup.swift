@@ -61,7 +61,10 @@ enum TaskArtifactRowLookup {
     }
 
     /// The highest version among the task's rows stored at any of `paths`,
-    /// 0 when it has none: one saved row, the highest, and the unsaved ones.
+    /// 0 when it has none: per path, one saved row, the highest, and the
+    /// unsaved ones. A query names one path: SQLite then reads the highest row
+    /// straight from an index ordered by version, where for several paths at
+    /// once it reads and sorts every version of the file.
     static func highestVersion(storedAt paths: Set<String>, in task: AgentTask) -> Int {
         guard !paths.isEmpty else { return 0 }
         let matches: (Artifact) -> Bool = { paths.contains($0.path) }
@@ -70,28 +73,42 @@ enum TaskArtifactRowLookup {
         }
         let owner = task.persistentModelID
         let pending = PendingRows(ownedBy: owner, in: context, matching: matches)
-        guard owner.storeIdentifier != nil else { return pending.rows.map(\.version).max() ?? 0 }
+        var highest = pending.rows.map(\.version).max() ?? 0
+        guard owner.storeIdentifier != nil else { return highest }
         let store = ModelContext(context.container)
+        for path in paths.sorted() {
+            guard let saved = highestSavedVersion(storedAt: path, owner: owner, pending: pending, in: store) else {
+                return listedRows(of: task, matching: matches).map(\.version).max() ?? 0
+            }
+            highest = max(highest, saved)
+        }
+        return withExtendedLifetime(store) { highest }
+    }
+
+    /// The highest version among the saved rows stored at `path` that the
+    /// task's context has not changed or deleted; nil when the store cannot
+    /// answer.
+    private static func highestSavedVersion(
+        storedAt path: String,
+        owner: PersistentIdentifier,
+        pending: PendingRows,
+        in store: ModelContext
+    ) -> Int? {
         var descriptor = FetchDescriptor<Artifact>(
-            predicate: pathPredicate(owner: owner, paths: Array(paths), in: store),
+            predicate: pathPredicate(owner: owner, paths: [path], in: store),
             sortBy: [SortDescriptor(\Artifact.version, order: .reverse)]
         )
         descriptor.fetchLimit = 1
-        guard var saved = fetch(descriptor, in: store) else {
-            return listedRows(of: task, matching: matches).map(\.version).max() ?? 0
-        }
+        guard var saved = fetch(descriptor, in: store) else { return nil }
         // The highest saved row has unsaved changes in the task's context,
         // so its saved values no longer speak for it, and the next one down
         // was not read.
         if let top = saved.first, pending.supersedes(top.persistentModelID) {
             descriptor.fetchLimit = nil
-            guard let all = fetch(descriptor, in: store) else {
-                return listedRows(of: task, matching: matches).map(\.version).max() ?? 0
-            }
+            guard let all = fetch(descriptor, in: store) else { return nil }
             saved = all
         }
-        let savedVersions = saved.filter { !pending.supersedes($0.persistentModelID) }.map(\.version)
-        return withExtendedLifetime(store) { (savedVersions + pending.rows.map(\.version)).max() ?? 0 }
+        return saved.first { !pending.supersedes($0.persistentModelID) }?.version ?? 0
     }
 
     /// How many of the task's rows were created inside `window`.
