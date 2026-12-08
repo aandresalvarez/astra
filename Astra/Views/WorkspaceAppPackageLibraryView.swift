@@ -21,10 +21,22 @@ struct WorkspaceAppPackageLibraryView: View {
     @State private var pickerPresented = false
     @State private var selection: LibrarySelection?
     @State private var statusMessage = ""
+    /// Bumped to re-read the folder without a path change (after an install, or re-picking the
+    /// same folder). With `libraryPath` it keys the one discovery task that owns `entries`.
+    @State private var refreshGeneration = 0
+    @State private var isLoading = false
+    /// The folder `entries` came from. A load for another folder clears them first, so packages of
+    /// the old folder are never shown (or installable) under the new one.
+    @State private var loadedPath: String?
 
     private struct LibrarySelection: Identifiable {
         let url: URL
         var id: String { url.path }
+    }
+
+    private struct LibraryLoadKey: Equatable {
+        let path: String
+        let generation: Int
     }
 
     var body: some View {
@@ -34,7 +46,11 @@ struct WorkspaceAppPackageLibraryView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     folderRow
                     if entries.isEmpty {
-                        emptyState
+                        if isLoading {
+                            loadingState
+                        } else {
+                            emptyState
+                        }
                     } else {
                         ForEach(entries, id: \.packageURL) { entry in
                             entryCard(entry)
@@ -57,7 +73,9 @@ struct WorkspaceAppPackageLibraryView: View {
                 onCancel: { self.selection = nil }
             )
         }
-        .onAppear { refresh() }
+        .task(id: LibraryLoadKey(path: libraryPath, generation: refreshGeneration)) {
+            await loadEntries(path: libraryPath)
+        }
     }
 
     private var header: some View {
@@ -92,6 +110,16 @@ struct WorkspaceAppPackageLibraryView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
         }
+    }
+
+    private var loadingState: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Reading packages…").font(Stanford.caption(12)).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 8)
+        .accessibilityIdentifier("WorkspaceAppPackageLibraryView-loading")
     }
 
     @ViewBuilder
@@ -167,12 +195,32 @@ struct WorkspaceAppPackageLibraryView: View {
         }
     }
 
+    /// Asks the discovery task to re-read the folder.
     private func refresh() {
-        guard !libraryPath.isEmpty else { entries = []; return }
-        let url = URL(fileURLWithPath: libraryPath, isDirectory: true)
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        entries = WorkspaceAppPackageLibraryService().discoverPackages(in: url)
+        refreshGeneration += 1
+    }
+
+    /// Discovery validates every package (file reads, checksums, JSONL scans), so it runs off the
+    /// main actor; a newer key cancels this task and its result is dropped.
+    private func loadEntries(path: String) async {
+        guard !path.isEmpty else {
+            entries = []
+            loadedPath = nil
+            isLoading = false
+            return
+        }
+        if loadedPath != path {
+            entries = []
+            loadedPath = nil
+            statusMessage = ""
+        }
+        isLoading = true
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        let discovered = await WorkspaceAppPackageLibraryService.discoverPackagesOffMain(in: url)
+        guard !Task.isCancelled else { return }
+        entries = discovered
+        loadedPath = path
+        isLoading = false
         statusMessage = entries.isEmpty ? "" : "\(entries.count) package\(entries.count == 1 ? "" : "s")"
     }
 }
