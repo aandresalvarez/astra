@@ -34,8 +34,10 @@ enum TaskRelatedOutputFoldersReader {
     /// `task.artifacts` on the main context, so the scan there still reads it.
     /// Its paths are kept here for the same answer.
     struct PendingRuns: Sendable {
-        /// File-change paths of the task's inserted, changed and deleted runs,
-        /// and the paths of its deleted artifacts.
+        /// The stored file changes of the task's inserted, changed and deleted
+        /// runs, copied raw: decoding them is the detached reader's work.
+        var fileChangesJSON: [String] = []
+        /// The paths of the task's deleted artifacts.
         var changePaths: [String] = []
         /// Saved runs whose stored changes are replaced by `changePaths`.
         var superseded: Set<PersistentIdentifier> = []
@@ -50,7 +52,7 @@ enum TaskRelatedOutputFoldersReader {
             guard let run = model as? TaskRun else { continue }
             runs.superseded.insert(run.persistentModelID)
             if run.task?.persistentModelID == owner {
-                runs.changePaths.append(contentsOf: run.fileChanges.map(\.path))
+                runs.fileChangesJSON.append(run.fileChangesJSON)
             }
         }
         for model in context.deletedModelsArray {
@@ -94,12 +96,21 @@ enum TaskRelatedOutputFoldersReader {
         guard let workspacePath = request.workspacePath else { return [] }
         var texts = request.fieldTexts
         let owner = request.owner
-        var runs = FetchDescriptor<TaskRun>(predicate: #Predicate<TaskRun> { $0.task?.persistentModelID == owner })
+        var runs = FetchDescriptor<TaskRun>(predicate: TaskOwnerPredicate.pick(
+            for: owner,
+            in: modelContext,
+            indexed: TaskOwnerPredicate.runs(ownedBy: owner),
+            portable: #Predicate<TaskRun> { $0.task?.persistentModelID == owner }
+        ))
         runs.propertiesToFetch = [\.fileChangesJSON]
         try modelContext.enumerate(runs, batchSize: 64) { run in
             try Task.checkCancellation()
             guard !request.pendingRuns.superseded.contains(run.persistentModelID) else { return }
-            texts.append(contentsOf: run.fileChanges.map(\.path))
+            texts += changePaths(fromJSON: run.fileChangesJSON)
+        }
+        for json in request.pendingRuns.fileChangesJSON {
+            try Task.checkCancellation()
+            texts += changePaths(fromJSON: json)
         }
         texts += request.pendingRuns.changePaths
         texts += try TaskStoredArtifactPathsReader.paths(
@@ -115,6 +126,14 @@ enum TaskRelatedOutputFoldersReader {
             isCancelled: { Task.isCancelled }
         ) else { throw CancellationError() }
         return folders
+    }
+
+    /// The paths of `TaskRun.fileChanges` for a copy of a run's JSON: the
+    /// changes its tools reported, without the observed folder differences.
+    static func changePaths(fromJSON json: String) -> [String] {
+        ((try? TaskRun.decodedFileChanges(from: json).get()) ?? [])
+            .filter { !$0.kind.isObserved }
+            .map(\.path)
     }
 
     /// The Files shelf's roots, with the history scan done off the main actor.

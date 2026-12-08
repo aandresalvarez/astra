@@ -122,6 +122,22 @@ struct TaskRelatedOutputFoldersReaderTests {
         #expect(roots.filter { $0.title.hasPrefix("Task Output ") }.map(\.path) == savedOnMain.filter { $0 != ownLegacy })
     }
 
+    @Test("A run's raw changes decode off the main actor to the paths of its tool changes")
+    func rawChangesDecodeToToolChangePaths() throws {
+        let container = try makeContainer()
+        defer { withExtendedLifetime(container) {} }
+        let context = container.mainContext
+        let task = AgentTask(title: "Task", goal: "Goal")
+        let run = TaskRun(task: task)
+        context.insert(task); context.insert(run)
+        run.appendFileChange(StoredFileChange(path: "/w/tool.txt", changeType: "Write"))
+        run.appendHostFileChanges([StoredFileChange(path: "/w/seen.txt", changeType: "discovered")])
+        #expect(run.allFileChanges.count == 2)
+        #expect(TaskRelatedOutputFoldersReader.changePaths(fromJSON: run.fileChangesJSON) == run.fileChanges.map(\.path))
+        #expect(TaskRelatedOutputFoldersReader.changePaths(fromJSON: run.fileChangesJSON) == ["/w/tool.txt"])
+        #expect(TaskRelatedOutputFoldersReader.changePaths(fromJSON: "not json").isEmpty)
+    }
+
     @Test("A task with no workspace has no folders, and reads nothing")
     func noWorkspaceNoFolders() async throws {
         let root = try temporaryWorkspace()
