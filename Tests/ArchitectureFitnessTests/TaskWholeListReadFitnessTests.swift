@@ -97,7 +97,11 @@ struct TaskWholeListReadFitnessTests {
         // so the rows it deletes are detached first (see the file).
         "Astra/Services/Persistence/GeneratedDependencyArtifactRetirement.swift": 1,
         "Astra/Services/Persistence/SwiftDataTaskRollbackPreparation.swift": 1,
-        "Astra/Services/Persistence/TaskArtifactPersistenceService.swift": 8,
+        // Appends the rows it adds; reads rows by path through
+        // `TaskArtifactRowLookup`.
+        "Astra/Services/Persistence/TaskArtifactPersistenceService.swift": 2,
+        // Only for a task with no context, or when the store cannot answer.
+        "Astra/Services/Persistence/TaskArtifactRowLookup.swift": 1,
         "Astra/Services/Persistence/TaskContextStateReferences.swift": 1,
         "Astra/Services/Persistence/TaskOutputObservation.swift": 1,
         "Astra/Services/Persistence/TaskRelatedOutputFolders.swift": 1,
