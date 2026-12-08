@@ -221,6 +221,86 @@ struct RemoteWorkspaceJobMonitorPassTests {
         #expect(try RemoteWorkspaceJobCancellationDelivery.pending(executions: [], context: h.context).isEmpty)
     }
 
+    @Test("A refresh reads a task's registrations on a worker thread, and they are the ones the main actor loads")
+    func registrationsReadTheSameOffTheMainActor() async throws {
+        let h = try HeadlessChatHarness(persistentStore: true)
+        defer { h.cleanup() }
+        let registered = try registeredTask(h, goal: "Registered")
+        let unfinished = try registeredTask(h, goal: "Still running", finished: false)
+        // A task with a receipt and no registration, and one with no receipt.
+        let plain = h.makeTask(runtime: .claudeCode, goal: "No remote jobs", model: "test")
+        try #require(RuntimeExecutionOwner.acquire(task: plain, context: h.context, maxRunSeconds: 60, resourceClaims: [])).finish()
+        let fresh = h.makeTask(runtime: .claudeCode, goal: "Never ran", model: "test")
+        try h.context.save()
+
+        for task in [registered.task, unfinished.task, plain, fresh] {
+            let onMain = try RemoteWorkspaceJobRegistration.loadAll(task: task, context: h.context)
+            let facts = RemoteWorkspaceJobRegistration.facts(task: task, context: h.context)
+            // A detached task runs off the main actor: the read needs no isolation.
+            let offMain = try await Task.detached { try RemoteWorkspaceJobRegistration.loadAllFromFiles(facts) }.value
+            #expect(offMain == onMain)
+        }
+        #expect(try RemoteWorkspaceJobRegistration.loadAll(task: registered.task, context: h.context) == [registered.configuration])
+        #expect(try RemoteWorkspaceJobRegistration.loadAll(task: plain, context: h.context).isEmpty)
+
+        // Both resolve the same SSH options for a task.
+        let registeredFacts = RemoteWorkspaceJobRegistration.facts(task: registered.task, context: h.context)
+        #expect(registeredFacts.observationOptions() == RemoteWorkspaceJobRegistration.observationOptions(task: registered.task))
+        // A registration that no longer matches is refused the same way on both:
+        // another workspace puts the task folder, and so known_hosts, elsewhere.
+        let otherOptions = RemoteWorkspaceJobRegistration.TaskFacts(
+            taskID: registered.task.id, taskOwnerID: registered.task.persistentModelID,
+            ownersRoot: RuntimeExecutionOwner.store(in: h.context).root,
+            workspacePath: "/elsewhere")
+        #expect(otherOptions.observationOptions() != registeredFacts.observationOptions())
+        await #expect(throws: (any Error).self) {
+            try await Task.detached { try RemoteWorkspaceJobRegistration.loadAllFromFiles(otherOptions) }.value
+        }
+    }
+
+    @Test("An unbound receipt is left to the main actor, which still finds its registration")
+    func unboundReceiptIsReadOnTheMainActor() async throws {
+        let h = try HeadlessChatHarness(persistentStore: true)
+        defer { h.cleanup() }
+        let registered = try registeredTask(h, goal: "Receipt from an older build")
+        let task = registered.task
+        let authority = RuntimeExecutionOwner.store(in: h.context)
+        var record = try #require(try authority.read(taskID: task.id, taskOwnerID: task.persistentModelID))
+        let audit = try #require(String(data: try JSONEncoder().encode(record), encoding: .utf8))
+        h.context.insert(TaskEvent(task: task, eventType: TaskEventTypes.System.runtimeExecutionOwnership, payload: audit))
+        try h.context.save()
+        record.taskOwnerID = nil
+        do {
+            let lease = try authority.acquire(taskID: task.id)
+            try lease.save(record)
+        }
+        for name in try FileManager.default.contentsOfDirectory(atPath: authority.root.path)
+            where name.hasPrefix(task.id.uuidString + "-") && name.hasSuffix(".json") {
+            try FileManager.default.removeItem(at: authority.root.appendingPathComponent(name))
+        }
+
+        // Attributing it needs the store, so the worker hands it back.
+        let facts = RemoteWorkspaceJobRegistration.facts(task: task, context: h.context)
+        let offMain = try await Task.detached { try RemoteWorkspaceJobRegistration.loadAllFromFiles(facts) }.value
+        #expect(offMain == nil)
+        #expect(try RemoteWorkspaceJobRegistration.loadAll(task: task, context: h.context) == [registered.configuration])
+    }
+
+    @Test("A refresh reads registrations and job records through the worker, with the main actor as the fallback")
+    func refreshReadsFilesOffTheMainActor() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("Astra/Services/Runtime/RemoteWorkspaceJobMonitor.swift"), encoding: .utf8)
+        let observeStart = try #require(source.range(of: "private func observe(task: AgentTask"))
+        let observeEnd = try #require(source.range(of: "/// The task's registrations, read from a worker", range: observeStart.upperBound..<source.endIndex))
+        let observe = String(source[observeStart.lowerBound..<observeEnd.lowerBound])
+        #expect(observe.contains("try await Self.configurations(task: task, context: context)"))
+        #expect(!observe.contains("RemoteWorkspaceJobRegistration.loadAll("))
+        #expect(observe.contains("Result { try RemoteWorkspaceJobStore(rootPath: config.recordRootPath).records() }"))
+        #expect(!observe.contains("var current = try store.records()"))
+        #expect(source.contains("Result { try RemoteWorkspaceJobRegistration.loadAllFromFiles(facts) }"))
+    }
+
     @Test("The pass reads the journal on a worker thread and never walks the task table once per owner")
     func passStaysOffThePerOwnerWalk() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
