@@ -390,9 +390,12 @@ enum RuntimeTurnSettlementService {
         guard let run = task.runs.max(by: { $0.startedAt < $1.startedAt }) else { return true }
         guard !hasUnsettledResult(task: task, run: run) else { return false }
         guard let verdict = verdict(for: run, task: task) else { return true }
+        // A failed read must not route the same result twice: answer "already
+        // routed".
         guard verdict.scheduleID == scheduleID,
-              !task.events.contains(where: { $0.run?.id == run.id
-                  && $0.type == TaskEventTypes.System.runtimeScheduleResultRouted.rawValue }) else { return false }
+              let routed = try? TaskHistoryRead.checkedRecords(
+                  for: task, ofTypes: [TaskEventTypes.System.runtimeScheduleResultRouted.rawValue]),
+              !routed.contains(where: { $0.runID == run.id }) else { return false }
         modelContext.insert(TaskEvent(task: task, eventType: TaskEventTypes.System.runtimeScheduleResultRouted,
             payload: scheduleID.uuidString, run: run))
         return true

@@ -420,7 +420,7 @@ enum AgentRuntimeLaunchPreflight {
         persist: @MainActor (AgentTask, ModelContext) -> Bool
     ) -> AutoCredentialGrant {
         let grantsBefore = task.runtimePermissionGrantsJSON
-        let eventsBefore = Set(task.events.map(\.id))
+        let eventsBefore = TaskHistoryRead.Mark(task)
         let request = PermissionRequest.connectorCredentials(
             connectorID: credentialRequest.connectorID,
             displayName: credentialRequest.displayName,
@@ -453,7 +453,7 @@ enum AgentRuntimeLaunchPreflight {
         ))
         guard persist(task, modelContext) else {
             task.runtimePermissionGrantsJSON = grantsBefore
-            for event in task.events where !eventsBefore.contains(event.id) {
+            for event in eventsBefore.added(to: task) {
                 modelContext.delete(event)
             }
             AppLogger.audit(.connectorTested, category: "Worker", taskID: task.id, fields: [

@@ -38,8 +38,12 @@ enum ExecutionRequestAdmissionScheduler {
         // sequence overtake an earlier turn after import/clock adjustment.
         var headsByTaskID: [PersistentIdentifier: Candidate] = [:]
         var missing: [TaskTurnRequest] = []
+        var resolver = TaskTurnRequestOwnership.Resolver(candidates: tasks)
         for request in requests {
-            guard let task = TaskTurnRequestOwnership.resolve(request, among: tasksByID[request.taskID] ?? []) else {
+            // An unreadable history is not a missing owner. The read failure
+            // fails the whole projection, so no later request of the same task
+            // can be dispatched ahead of this one and nothing is failed.
+            guard let task = try resolver.checkedResolve(request) else {
                 missing.append(request)
                 continue
             }

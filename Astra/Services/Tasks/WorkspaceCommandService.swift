@@ -253,7 +253,9 @@ enum WorkspaceCommandService {
         modelContext.insert(mainTask)
         inheritCheckout(mainTask)
         guard !checkoutRefused else {
-            for task in [beforeTask, mainTask].compactMap({ $0 }) { modelContext.delete(task) }
+            for task in [beforeTask, mainTask].compactMap({ $0 }) where !TaskEventOwnership.delete(task, in: modelContext) {
+                TaskStateMachine.failUnsubmittedTask(task, modelContext: modelContext)
+            }
             AppLogger.audit(.taskFailed, category: "UI", taskID: mainTask.id, fields: [
                 "operation": "template_task_creation", "reason": "checkout_reserved"
             ], level: .error)

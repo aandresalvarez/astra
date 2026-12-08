@@ -262,7 +262,6 @@ final class TaskGitPullRequestPublishCoordinator {
                 ["operation": operation]
             )
         } catch {
-            task.events.removeAll { $0.id == event.id }
             modelContext.delete(event)
             task.updatedAt = previousUpdatedAt
             throw error

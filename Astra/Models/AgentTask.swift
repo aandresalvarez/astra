@@ -115,8 +115,26 @@ public final class AgentTask {
     @Relationship(deleteRule: .cascade, inverse: \TaskRun.task)
     public var runs: [TaskRun] = []
 
-    @Relationship(deleteRule: .cascade, inverse: \TaskEvent.task)
-    public var events: [TaskEvent] = []
+    /// Events attached while the task has no model context: a launch copy, a
+    /// preview, a task that is not inserted yet. Never persisted. `events`
+    /// reads and writes these for such a task; `TaskEventOwnership` stores
+    /// them once the task is.
+    @Transient public internal(set) var detachedEvents: [TaskEvent] = []
+
+    /// The detached events that still point at this task. One moved to
+    /// another task since it was listed here belongs to that task now.
+    var ownedDetachedEvents: [TaskEvent] {
+        detachedEvents.filter { $0.task === self }
+    }
+
+    /// Set on a launch copy whose source history could not be read. The copy's
+    /// empty list is then not an answer: a checked read of it throws, so a
+    /// rule that must not act on a failed read (the launch's own permission
+    /// level, say) resolves restrictively instead of finding no choice.
+    @Transient public var launchHistoryUnreadable = false
+    /// The stored rows behind `events` as last read. Owned by
+    /// `TaskEventOwnership`, which checks it against the store on every read.
+    @Transient var storedHistory: TaskStoredHistory? = nil
 
     @Relationship(deleteRule: .cascade, inverse: \Artifact.task)
     public var artifacts: [Artifact] = []
@@ -177,6 +195,7 @@ public final class AgentTask {
         self.rememberedWorkspaceCanvasItemRawValue = nil
         self.createdAt = Date()
         self.updatedAt = Date()
+        TaskEventOwnership.activate()
     }
 
     public var resolvedRuntimeID: AgentRuntimeID {
@@ -244,6 +263,46 @@ public final class AgentTask {
         // Legacy imported summaries may have no retained run history.
         guard tokenBudget > 0 else { return 0 }
         return min(1.0, max(0, Double(tokensUsed) / Double(tokenBudget)))
+    }
+
+    /// The task's whole history. Prefer `TaskHistoryRead` for the rows a rule
+    /// needs: this hands back every event the task ever had.
+    ///
+    /// The task does not store this list (schema V22). With a model context
+    /// it is read from the store; see `TaskEventOwnership.history`. A task
+    /// with none (a launch copy, a preview, a task not inserted yet) keeps
+    /// its events in memory.
+    public var events: [TaskEvent] {
+        get {
+            // An event's initializer stamps `updatedAt`, so a view that reads
+            // the history is told when it grows, as it was by the list.
+            _ = updatedAt
+            return TaskHistoryRead.events(for: self)
+        }
+        set {
+            guard let context = modelContext else {
+                // As the stored list did: a row taken out loses its owner.
+                let kept = Set(newValue.map(ObjectIdentifier.init))
+                for event in detachedEvents where !kept.contains(ObjectIdentifier(event)) && event.task === self {
+                    event.task = nil
+                }
+                for event in newValue where event.task !== self { event.task = self }
+                detachedEvents = newValue
+                return
+            }
+            let current = TaskHistoryRead.events(for: self)
+            let kept = Set(newValue.map(ObjectIdentifier.init))
+            let known = Set(current.map(ObjectIdentifier.init))
+            for event in newValue where !known.contains(ObjectIdentifier(event)) {
+                if event.task !== self { event.task = self }
+                if event.modelContext == nil { context.insert(event) }
+            }
+            // The stored list cleared the owner of a row taken out of it and
+            // left the row in the store; deleting it stays the caller's step.
+            for event in current where !kept.contains(ObjectIdentifier(event)) {
+                event.task = nil
+            }
+        }
     }
 
     public var threadMessageCount: Int {
