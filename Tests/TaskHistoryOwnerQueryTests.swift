@@ -288,6 +288,7 @@ struct TaskHistoryOwnerQueryTests {
         context.insert(task)
         context.insert(TaskEvent(task: task, type: "user.message", payload: "kept"))
         context.insert(Artifact(task: task, type: "markdown", path: "/tmp/kept.md"))
+        context.insert(TaskRun(task: task))
         try context.save()
         let owner = task.persistentModelID
 
@@ -319,6 +320,8 @@ struct TaskHistoryOwnerQueryTests {
         }
         let artifacts = try context.fetch(FetchDescriptor<Artifact>(predicate: TaskOwnerPredicate.artifacts(ownedBy: owner)))
         #expect(artifacts.count == 1)
+        let runs = try context.fetch(FetchDescriptor<TaskRun>(predicate: TaskOwnerPredicate.runs(ownedBy: owner)))
+        #expect(runs.count == 1)
     }
 
     @Test("Forced unwraps in store queries are checked, and live only in TaskOwnerPredicate")

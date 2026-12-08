@@ -1046,10 +1046,15 @@ struct ShelfMarkdownPanelView: View {
     }
 
     private func refreshFileIndex(force: Bool = false, reason: String = "menu_refresh") {
-        let roots = orderedFileRoots(WorkspaceFileIndexService.roots(workspace: workspace, task: task))
+        // The task's history scan runs off the main actor; its roots replace these.
+        let roots = orderedFileRoots(WorkspaceFileIndexService.roots(workspace: workspace, task: task, legacyOutputFolders: []))
+        let completingRoots: (@MainActor () async -> [WorkspaceFileRoot]?)? = task.map { [workspace] task in {
+            await TaskRelatedOutputFoldersReader.shelfRoots(workspace: workspace, task: task).map(orderedFileRoots)
+        } }
         expandedRootIDs = []
         fileIndex.refresh(
             allRoots: roots,
+            completingRoots: completingRoots,
             additionalInputPaths: currentHistoryAttachmentPaths,
             scope: effectiveFileNavigatorScope,
             includeHidden: showHiddenWorkspacePaths,

@@ -12,9 +12,30 @@ public enum TaskRelatedOutputFolders {
         fileManager: FileManager = .default
     ) -> [String] {
         guard let workspace else { return [] }
+        return legacyOutputFolders(
+            workspacePath: workspace.primaryPath,
+            taskID: task.id,
+            texts: candidateTexts(for: task),
+            fileManager: fileManager
+        ) ?? []
+    }
+
+    /// The same answer from the texts `legacyOutputFolders(for:workspace:)`
+    /// scans: the task's own fields (`fieldTexts(for:)`), then every run's
+    /// file-change paths and every artifact path. Taking values lets the scan,
+    /// which grows with the task's history, run off the main actor. The answer
+    /// is de-duplicated and sorted, so the order of `texts` does not change
+    /// it. Nil when `isCancelled` stops the scan.
+    public static func legacyOutputFolders(
+        workspacePath rawWorkspacePath: String,
+        taskID: UUID,
+        texts: [String],
+        fileManager: FileManager = .default,
+        isCancelled: () -> Bool = { false }
+    ) -> [String]? {
         var paths: [String] = []
         var seen: Set<String> = []
-        let workspacePath = standardizedPath(workspace.primaryPath)
+        let workspacePath = standardizedPath(rawWorkspacePath)
         guard !workspacePath.isEmpty else { return [] }
         let resolvedWorkspacePath = resolvedSymlinkPath(workspacePath)
 
@@ -33,9 +54,10 @@ public enum TaskRelatedOutputFolders {
             paths.append(path)
         }
 
-        append(WorkspaceFileLayout.legacyTaskFolder(workspacePath: workspace.primaryPath, taskID: task.id))
+        append(WorkspaceFileLayout.legacyTaskFolder(workspacePath: rawWorkspacePath, taskID: taskID))
 
-        for text in candidateTexts(for: task) {
+        for text in texts {
+            if isCancelled() { return nil }
             for path in taskFolderPaths(in: text) {
                 append(path)
             }
@@ -46,13 +68,18 @@ public enum TaskRelatedOutputFolders {
         }
     }
 
-    private static func candidateTexts(for task: AgentTask) -> [String] {
-        var texts = [
+    /// The texts the scan reads from the task itself, not its history.
+    public static func fieldTexts(for task: AgentTask) -> [String] {
+        [
             task.title,
             task.goal,
             task.inputs.joined(separator: " "),
             task.acceptanceCriteria.joined(separator: " ")
         ]
+    }
+
+    private static func candidateTexts(for task: AgentTask) -> [String] {
+        var texts = fieldTexts(for: task)
 
         for run in task.runs {
             for change in run.fileChanges {
