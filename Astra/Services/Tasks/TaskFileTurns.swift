@@ -109,7 +109,7 @@ struct TaskFileTurnsInput: Sendable {
 enum TaskFileTurns {
     /// Finalization indexes a run's new outputs just after it sets
     /// `completedAt`; in production every such row lands within 5 seconds.
-    static let indexingGrace: TimeInterval = 10
+    static let indexingGrace = TaskArtifactRegistration.indexingGrace
 
     /// Turns that changed at least one file, plus a running one, newest first.
     static func build(

@@ -1,0 +1,362 @@
+import Foundation
+import SwiftData
+import ASTRAModels
+import ASTRACore
+
+/// Retires `Artifact` rows that a reconcile added from the task folder's
+/// listing late or in bulk. Only the row goes; the file on disk is never
+/// touched.
+///
+/// Before the per-run bound (`TaskArtifactRegistration`), a reconcile
+/// registered every listed file it had not seen yet. One production store
+/// held about 17,000 rows that landed more than the indexing grace after
+/// their run ended (mostly that run's real output, registered late), and one
+/// burst of 14,383 in a single second, all given to a run that neither
+/// created nor modified those files. No reader needs them: the files-by-turn
+/// ledger shows the late ones under no turn and the burst under the wrong
+/// one, the folder walk lists every one of their files for the Files card and
+/// the capsule, and none holds saved text. Every send still copies them into
+/// the launch copy, and every reconcile compares the folder against them.
+///
+/// A row is retired only when every row of its file in its task is
+/// retirable, so the ledger, which shows a file at its first row, never moves
+/// a file to another turn. A row is retirable when
+/// - it holds no saved text and is the file's first version;
+/// - no run of the task recorded a change to the file;
+/// - the task folder's walk lists the file: it exists, is displayable, and
+///   is reached without a link below the folder;
+/// - and it is late or swept. Late: no run had started when it landed, or
+///   it landed more than `TaskArtifactRegistration.indexingGrace` after the
+///   run it follows ended, so the ledger shows it under no turn. Swept: it is one of
+///   more than `TaskArtifactRegistration.perRunLimit` rows a completed run
+///   got for files that run neither created nor modified, more than any run
+///   may register today.
+///
+/// Rule-based rather than a one-time mark, like
+/// `GeneratedDependencyArtifactRetirement`: a workspace import or a recovery
+/// from an older mirror can bring such rows back, and the next launch retires
+/// them again.
+public enum FolderSweepArtifactRetirement {
+    public struct Report: Equatable, Sendable {
+        /// Retirable rows that landed with no run or after their run's grace.
+        public var lateRows = 0
+        /// Retirable rows from a completed run's sweep of files it did not
+        /// write.
+        public var sweptRows = 0
+        /// Tasks owning at least one retirable row.
+        public var taskCount = 0
+        /// Rows deleted and saved (0 in a dry run).
+        public var retiredRows = 0
+        /// Tasks whose rows were deleted and saved.
+        public var retiredTaskCount = 0
+        /// Why the pass stopped early, if it did.
+        public var failure: String?
+
+        public var retirableRows: Int { lateRows + sweptRows }
+
+        public init() {}
+    }
+
+    /// Startup's entry point: the pass in a context of its own, off the main
+    /// actor, after `previous` (the dependency-row retirement, which detaches
+    /// rows from the same tasks) has finished, followed by one audit line
+    /// with counts only.
+    @discardableResult
+    public static func retireInBackground(
+        container: ModelContainer,
+        after previous: Task<GeneratedDependencyArtifactRetirement.Report, Never>? = nil
+    ) -> Task<Report, Never> {
+        Task.detached(priority: .utility) {
+            _ = await previous?.value
+            let start = DispatchTime.now().uptimeNanoseconds
+            let context = ModelContext(container)
+            context.autosaveEnabled = false
+            let report = retire(modelContext: context)
+            let elapsed = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            AuditLoggingSeam.required.audit(.taskStats, category: "App", fields: [
+                "operation": "folder_sweep_artifact_retirement",
+                "late_rows": String(report.lateRows),
+                "swept_rows": String(report.sweptRows),
+                "retired_rows": String(report.retiredRows),
+                "task_count": String(report.taskCount),
+                "retired_task_count": String(report.retiredTaskCount),
+                "elapsed_ms": String(elapsed),
+                "result": report.failure.map { "failed:\($0)" } ?? "ok"
+            ], level: report.failure == nil && report.retiredRows == 0 ? .debug : .info)
+            return report
+        }
+    }
+
+    /// Finds the rows and, unless `dryRun`, retires them one task at a time,
+    /// saving after each task.
+    ///
+    /// Give it a context of its own. A failed save stops the pass and leaves
+    /// that task's edits unsaved in the context, which is then discarded; the
+    /// pass never rolls back, and tasks saved before the failure stay retired.
+    public static func retire(modelContext: ModelContext, dryRun: Bool = false) -> Report {
+        var report = Report()
+        var retirable: [(owner: PersistentIdentifier, task: AgentTask, rows: [Artifact])] = []
+        do {
+            for (owner, entry) in try rowsByTask(modelContext: modelContext) {
+                let chosen = try retirableRows(of: entry, owner: owner, modelContext: modelContext)
+                guard !chosen.rows.isEmpty else { continue }
+                report.lateRows += chosen.late
+                report.sweptRows += chosen.rows.count - chosen.late
+                retirable.append((owner, entry.task, chosen.rows))
+            }
+        } catch {
+            report.failure = String(describing: type(of: error))
+            return report
+        }
+        report.taskCount = retirable.count
+        guard !dryRun else { return report }
+
+        for entry in retirable {
+            do {
+                try retire(entry.rows, of: entry.task, owner: entry.owner, modelContext: modelContext)
+            } catch {
+                report.failure = String(describing: type(of: error))
+                return report
+            }
+            report.retiredRows += entry.rows.count
+            report.retiredTaskCount += 1
+        }
+        return report
+    }
+
+    /// One task's rows: `plain` are a file's first version without saved
+    /// text, the only rows the pass retires; `marked` are the others, whose
+    /// files keep every row.
+    private struct TaskRows {
+        let task: AgentTask
+        var plain: [Artifact] = []
+        var marked: [Artifact] = []
+    }
+
+    /// Every row of the store, by task, in one fetch.
+    private static func rowsByTask(modelContext: ModelContext) throws -> [PersistentIdentifier: TaskRows] {
+        var descriptor = FetchDescriptor<Artifact>()
+        // Every property the rule reads: an unfetched one would fault once
+        // per row.
+        descriptor.propertiesToFetch = [\.path, \.content, \.createdAt, \.version]
+        descriptor.relationshipKeyPathsForPrefetching = [\.task]
+        var byTask: [PersistentIdentifier: TaskRows] = [:]
+        for row in try modelContext.fetch(descriptor) {
+            guard let task = row.task else { continue }
+            let isPlain = row.version == 1 && (row.content ?? "").isEmpty
+            if isPlain {
+                byTask[task.persistentModelID, default: TaskRows(task: task)].plain.append(row)
+            } else {
+                byTask[task.persistentModelID, default: TaskRows(task: task)].marked.append(row)
+            }
+        }
+        return byTask
+    }
+
+    /// One task's retirable rows, and how many of them are late rather than
+    /// swept.
+    private static func retirableRows(
+        of entry: TaskRows,
+        owner: PersistentIdentifier,
+        modelContext: ModelContext
+    ) throws -> (rows: [Artifact], late: Int) {
+        let access = TaskWorkspaceAccess(task: entry.task)
+        let folder = Folder(taskFolder: access.taskFolder)
+        guard !folder.path.isEmpty, !access.effectiveWorkspacePath.isEmpty else { return ([], 0) }
+        // String work only, before any fetch or file system call: most rows
+        // of most tasks stop here.
+        let inFolder = entry.plain.compactMap { row in folder.key(row.path).map { (row: row, key: $0) } }
+        guard !inFolder.isEmpty else { return ([], 0) }
+
+        let runs = try modelContext.fetch(FetchDescriptor<TaskRun>(predicate: TaskOwnerPredicate.pick(
+            for: owner, in: modelContext,
+            indexed: TaskOwnerPredicate.runs(ownedBy: owner),
+            portable: #Predicate<TaskRun> { $0.task?.persistentModelID == owner })))
+        var recorded = Set<String>()
+        for run in runs {
+            for change in run.allFileChanges {
+                if let key = folder.key(change.path) { recorded.insert(key) }
+                let normalized = TaskArtifactPathNormalizer.normalizedPath(
+                    change.path, workspacePath: access.effectiveWorkspacePath, taskFolder: folder.path)
+                if let key = folder.key(normalized) { recorded.insert(key) }
+            }
+        }
+        // A file whose later version or saved text sits in another row keeps
+        // every row.
+        let keptKeys = Set(entry.marked.compactMap { folder.key($0.path) }).union(recorded)
+
+        let selection = select(
+            rows: inFolder.map { Row(key: $0.key, createdAt: $0.row.createdAt) },
+            runs: runs.map { Run(startedAt: $0.startedAt, completedAt: $0.completedAt) },
+            keptKeys: keptKeys,
+            file: { key in
+                guard let listed = TaskOutputDiscovery.listedFile(
+                    atPath: key, taskFolder: folder.path, resolvedTaskFolder: folder.resolvedPath
+                ) else { return nil }
+                let created = (try? FileManager.default.attributesOfItem(atPath: key))?[.creationDate] as? Date
+                return File(createdAt: created, modifiedAt: listed.modifiedAt)
+            }
+        )
+        return (selection.retired.map { inFolder[$0].row }, selection.late)
+    }
+
+    struct Row: Equatable {
+        /// The file, as `Folder.key` spells it.
+        let key: String
+        let createdAt: Date
+    }
+
+    struct Run: Equatable {
+        let startedAt: Date
+        let completedAt: Date?
+    }
+
+    /// What the walk knows of a file it lists.
+    struct File: Equatable {
+        let createdAt: Date?
+        let modifiedAt: Date?
+    }
+
+    /// The rule over plain values: which of `rows` (each a plain row of the
+    /// task, inside its folder) are retired, by index, and how many of those
+    /// are late. `file` answers nil for a file the walk does not list; it is
+    /// asked only about files every other check left in.
+    static func select(
+        rows: [Row],
+        runs: [Run],
+        keptKeys: Set<String>,
+        file: (String) -> File?
+    ) -> (retired: [Int], late: Int) {
+        let runs = runs.sorted { $0.startedAt < $1.startedAt }
+        let starts = runs.map(\.startedAt)
+        /// Where the ledger puts a row: under no turn (late), under a
+        /// completed run, or under a run that has not finished.
+        enum Timing { case late, during(Int), open }
+        func timing(_ landed: Date) -> Timing {
+            // The last run started at or before `landed`.
+            var low = 0, high = starts.count
+            while low < high {
+                let mid = (low + high) / 2
+                if starts[mid] <= landed { low = mid + 1 } else { high = mid }
+            }
+            guard low > 0 else { return .late }
+            let index = low - 1
+            guard let end = runs[index].completedAt else { return .open }
+            return landed > end.addingTimeInterval(TaskArtifactRegistration.indexingGrace) ? .late : .during(index)
+        }
+
+        var groups: [String: [(index: Int, timing: Timing)]] = [:]
+        for (index, row) in rows.enumerated() where !keptKeys.contains(row.key) {
+            groups[row.key, default: []].append((index, timing(row.createdAt)))
+        }
+        // A file with a row the ledger shows under an unfinished run keeps it.
+        groups = groups.filter { _, members in
+            !members.contains { member in
+                if case .open = member.timing { return true }
+                return false
+            }
+        }
+
+        // Upper bound of each run's sweep, before any file is read.
+        var bound: [Int: Int] = [:]
+        for members in groups.values {
+            for case let (_, .during(run)) in members { bound[run, default: 0] += 1 }
+        }
+        let limit = TaskArtifactRegistration.perRunLimit
+        var swept: [Int: Int] = [:]
+        var candidates: [String] = []
+        for (key, members) in groups {
+            let during = members.compactMap { if case let .during(run) = $0.timing { return run } else { return nil } }
+            guard during.allSatisfy({ bound[$0, default: 0] > limit }), let facts = file(key) else { continue }
+            // A swept row's file was neither created nor modified within the
+            // window discovery gives the run.
+            let written = during.contains { run in
+                let lower = runs[run].startedAt.addingTimeInterval(-2)
+                let upper = (runs[run].completedAt ?? .distantFuture).addingTimeInterval(2)
+                return [facts.createdAt, facts.modifiedAt].contains { date in
+                    date.map { $0 >= lower && $0 <= upper } ?? false
+                }
+            }
+            guard !written else { continue }
+            for run in during { swept[run, default: 0] += 1 }
+            candidates.append(key)
+        }
+        let sweptRuns = Set(swept.filter { $0.value > limit }.keys)
+        var retired: [Int] = []
+        var late = 0
+        for key in candidates {
+            let members = groups[key] ?? []
+            let allRetirable = members.allSatisfy {
+                switch $0.timing {
+                case .late: return true
+                case let .during(run): return sweptRuns.contains(run)
+                case .open: return false
+                }
+            }
+            guard allRetirable else { continue }
+            for member in members {
+                retired.append(member.index)
+                if case .late = member.timing { late += 1 }
+            }
+        }
+        return (retired.sorted(), late)
+    }
+
+    /// The task folder in the walk's two spellings, and the key a row's path
+    /// is grouped by: the path standardized, its folder prefix written the
+    /// standardized way. Nil for a path outside the folder. Text only; the
+    /// walk check settles links below the folder.
+    struct Folder {
+        let path: String
+        let resolvedPath: String
+
+        init(taskFolder: String) {
+            guard !taskFolder.isEmpty else {
+                path = ""
+                resolvedPath = ""
+                return
+            }
+            let url = URL(fileURLWithPath: taskFolder)
+            path = url.standardizedFileURL.path
+            resolvedPath = url.resolvingSymlinksInPath().standardizedFileURL.path
+        }
+
+        func key(_ raw: String) -> String? {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("/"), !path.isEmpty else { return nil }
+            let standardized = FilePathForm.isStandardizedAbsolute(trimmed)
+                ? trimmed
+                : URL(fileURLWithPath: trimmed).standardizedFileURL.path
+            if standardized.hasPrefix(path + "/") { return standardized }
+            if resolvedPath != path, standardized.hasPrefix(resolvedPath + "/") {
+                return path + standardized.dropFirst(resolvedPath.count)
+            }
+            return nil
+        }
+    }
+
+    /// Detaches the rows from their task in one assignment, then deletes
+    /// them; see `GeneratedDependencyArtifactRetirement` for why.
+    private static func retire(
+        _ rows: [Artifact],
+        of task: AgentTask,
+        owner: PersistentIdentifier,
+        modelContext: ModelContext
+    ) throws {
+        let retired = Set(rows.map(\.persistentModelID))
+        let owned = try modelContext.fetch(FetchDescriptor<Artifact>(predicate: TaskOwnerPredicate.pick(
+            for: owner, in: modelContext,
+            indexed: TaskOwnerPredicate.artifacts(ownedBy: owner),
+            portable: #Predicate<Artifact> { $0.task?.persistentModelID == owner })))
+        task.artifacts = owned.filter { !retired.contains($0.persistentModelID) }
+        for row in rows {
+            modelContext.delete(row)
+        }
+        modelContext.insert(TaskEvent(
+            task: task,
+            eventType: TaskEventTypes.System.info,
+            payload: "ASTRA removed \(rows.count == 1 ? "a file record" : "\(rows.count) file records") that a folder scan added late or in bulk. The task folder still lists those files, and the files themselves were not touched."
+        ))
+        try modelContext.save()
+    }
+}
