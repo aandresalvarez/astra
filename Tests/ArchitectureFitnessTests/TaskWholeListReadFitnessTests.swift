@@ -98,7 +98,6 @@ struct TaskWholeListReadFitnessTests {
         "Astra/Services/Persistence/GeneratedDependencyArtifactRetirement.swift": 1,
         "Astra/Services/Persistence/SwiftDataTaskRollbackPreparation.swift": 1,
         "Astra/Services/Persistence/TaskArtifactPersistenceService.swift": 8,
-        "Astra/Services/Persistence/TaskContextStateReferences.swift": 1,
         "Astra/Services/Persistence/TaskOutputObservation.swift": 1,
         "Astra/Services/Persistence/TaskRelatedOutputFolders.swift": 1,
         "Astra/Services/Persistence/WorkspaceConfigManager.swift": 1,

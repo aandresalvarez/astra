@@ -922,7 +922,7 @@ public enum TaskContextStateManager {
         )
         state.artifacts = artifactReferences(
             for: task, recordedChanges: recordedChanges, discoveredFiles: discoveredTaskOutputFiles, outputs: outputs
-        )
+        ) ?? state.artifacts
         state.verification = verificationState(task: task, events: events, latestRun: latestRun, artifacts: state.artifacts)
         state.validationContract = validationContractState(events: events, planState: planState)
         state.latestHandoff = latestHandoffState(events: events)
