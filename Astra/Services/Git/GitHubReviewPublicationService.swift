@@ -714,9 +714,17 @@ final class GitHubReviewPublicationService {
         self.originURL = originURL
     }
 
+    /// A failed read must not let a review be posted twice: answer yes.
     static func hasDispatched(task: AgentTask, filePath: String) -> Bool {
+        (try? checkedHasDispatched(task: task, filePath: filePath)) ?? true
+    }
+
+    static func checkedHasDispatched(task: AgentTask, filePath: String) throws -> Bool {
         let root = TaskOutputArtifactPathPolicy.ResolvedRoot(TaskWorkspaceAccess(task: task).taskFolder)
-        return TaskHistoryRead.records(for: task, ofTypes: [GitHubReviewPublicationEventTypes.dispatched]).contains { event in
+        let records = try TaskHistoryRead.checkedRecords(
+            for: task, ofTypes: [GitHubReviewPublicationEventTypes.dispatched]
+        )
+        return records.contains { event in
             guard let data = event.payload.data(using: .utf8),
                   let record = try? JSONDecoder().decode(GitHubReviewPublicationRecord.self, from: data) else {
                 return false
@@ -725,13 +733,23 @@ final class GitHubReviewPublicationService {
         }
     }
 
+    /// A failed read must not let a review be posted: answer yes.
     static func hasDismissed(task: AgentTask, filePath: String) -> Bool {
+        (try? checkedHasDismissed(task: task, filePath: filePath)) ?? true
+    }
+
+    /// Throws when the history cannot be read, so a caller that records a
+    /// dismissal can tell "dismissed" from "unknown".
+    static func checkedHasDismissed(task: AgentTask, filePath: String) throws -> Bool {
         let root = TaskOutputArtifactPathPolicy.ResolvedRoot(TaskWorkspaceAccess(task: task).taskFolder)
         if retiredWithoutRecord[task.id]?.contains(where: { GitHubReviewArtifactPolicy.sameFile($0, filePath, root: root) }) == true
             || (try? FileManager.default.attributesOfItem(atPath: filePath + "." + retiredMarkerExtension)) != nil {
             return true
         }
-        return TaskHistoryRead.records(for: task, ofTypes: [GitHubReviewPublicationEventTypes.unusable]).contains { event in
+        let records = try TaskHistoryRead.checkedRecords(
+            for: task, ofTypes: [GitHubReviewPublicationEventTypes.unusable]
+        )
+        return records.contains { event in
             guard let data = event.payload.data(using: .utf8),
                   let record = try? JSONDecoder().decode(GitHubReviewUnusableArtifactRecord.self, from: data) else {
                 return false
@@ -804,7 +822,6 @@ final class GitHubReviewPublicationService {
                 )
             }
         } catch {
-            task.events.removeAll { $0.id == event.id }
             modelContext.delete(event)
             throw error
         }
@@ -897,7 +914,6 @@ final class GitHubReviewPublicationService {
             }
         } catch {
             events.forEach { modelContext.delete($0) }
-            task.events.removeAll { event in events.contains { $0.id == event.id } }
             throw error
         }
     }
@@ -906,10 +922,20 @@ final class GitHubReviewPublicationService {
     /// must not land on a run that started while the post was in flight — and
     /// nil for the sheet, which belongs to the latest run.
     func prepare(task: AgentTask, filePath: String, run boundRun: TaskRun? = nil) async throws -> GitHubReviewProposal {
-        guard !Self.hasDispatched(task: task, filePath: filePath) else {
+        // An unreadable history is neither a post nor a dismissal: report it
+        // as a failure to retry, which `prepareFirstAvailable` does not record.
+        let dispatched: Bool
+        let dismissed: Bool
+        do {
+            dispatched = try Self.checkedHasDispatched(task: task, filePath: filePath)
+            dismissed = try Self.checkedHasDismissed(task: task, filePath: filePath)
+        } catch {
+            throw GitHubReviewPublicationError.invalid("ASTRA could not read this task's history. Try again.")
+        }
+        guard !dispatched else {
             throw GitHubReviewPublicationError.alreadyDispatched
         }
-        guard !Self.hasDismissed(task: task, filePath: filePath) else {
+        guard !dismissed else {
             throw GitHubReviewPublicationError.unusableArtifact("This review proposal was dismissed after validation failed. Save a corrected review under a new versioned filename.")
         }
         let data: Data
@@ -1085,7 +1111,6 @@ final class GitHubReviewPublicationService {
         // post. Resolve only this task's graph before the first reversible
         // edit, so SwiftData does not snapshot lazy relationship futures.
         SwiftDataTaskRollbackPreparation.prepare(task)
-        let persistedEventIDs = Set(task.events.map(\.id))
         let priorState = TaskStateMachine.ExternalOutcomeReceiptSnapshot(task: task, run: run)
         do {
             let completesRequestedReview = GitHubReviewPublicationRequirement.isPending(task: task)
@@ -1131,7 +1156,6 @@ final class GitHubReviewPublicationService {
             // receipt in its own event so a transient receipt transaction
             // failure does not strand an already-posted review.
             modelContext.rollback()
-            task.events.removeAll { !persistedEventIDs.contains($0.id) }
             TaskStateMachine.restoreFailedExternalOutcomeReceipt(
                 task: task, run: run, snapshot: priorState
             )
@@ -1165,7 +1189,6 @@ final class GitHubReviewPublicationService {
                 return receipt
             } catch {
                 modelContext.rollback()
-                task.events.removeAll { !persistedEventIDs.contains($0.id) }
                 TaskStateMachine.restoreFailedExternalOutcomeReceipt(
                     task: task, run: run, snapshot: priorState
                 )

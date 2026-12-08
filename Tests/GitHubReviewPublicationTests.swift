@@ -497,6 +497,27 @@ struct GitHubReviewPublicationTests {
         #expect(GitHubReviewPublicationService.hasDismissed(task: persistedTask, filePath: bad.path))
     }
 
+    @Test("an unreadable history fails the check without dismissing the review")
+    func unreadableHistoryIsNotADismissal() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let detached = AgentTask(title: "Review", goal: fixture.task.goal, workspace: fixture.task.workspace)
+        detached.id = fixture.task.id
+        detached.launchHistoryUnreadable = true
+        let service = GitHubReviewPublicationService(modelContext: fixture.context, cli: FakeCLI())
+        do {
+            _ = try await service.prepare(task: detached, filePath: fixture.file.path)
+            Issue.record("prepare should fail on an unreadable history")
+        } catch GitHubReviewPublicationError.invalid {
+        } catch {
+            Issue.record("unexpected error: \(error)")
+        }
+        #expect(throws: TaskEventOwnership.EventsUnreadable.self) {
+            try GitHubReviewPublicationService.checkedHasDismissed(task: detached, filePath: fixture.file.path)
+        }
+        #expect(!GitHubReviewPublicationService.hasDismissed(task: fixture.task, filePath: fixture.file.path))
+    }
+
     @Test("a closed pull request proposal is removed from the ready cache")
     func dismissesClosedPullRequest() async throws {
         let fixture = try makeFixture()

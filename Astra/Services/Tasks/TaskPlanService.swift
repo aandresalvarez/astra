@@ -70,9 +70,9 @@ enum TaskPlanService: Sendable {
 
     /// Reads only the plan rows when the task is in a store. Context-state
     /// derivation, turn intent and the handoff each reconstruct the plan every
-    /// turn, and after a save `task.events` comes back as faults: on a long
-    /// task each reconstruction then fetched every conversation event one row
-    /// at a time to find the handful that can change the plan.
+    /// turn, and `task.events` hands back the whole history: on a long task
+    /// each reconstruction read every conversation event to find the handful
+    /// that can change the plan.
     ///
     /// A duplicated workspace import can share `task.id` between two live
     /// tasks. Given the owner, the reader returns only this task's rows; the

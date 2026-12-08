@@ -450,6 +450,16 @@ enum TaskStateMachine {
         )
     }
 
+    /// A task created for a submission that failed, which ASTRA then could
+    /// not delete (its history could not be read). Fails it with a note, so it
+    /// leaves the queue and shows the user what happened, instead of staying
+    /// queued with no request behind it.
+    static func failUnsubmittedTask(_ task: AgentTask, modelContext: ModelContext) {
+        failFromRuntime(task, modelContext: modelContext)
+        modelContext.insert(TaskEvent(task: task, eventType: TaskEventTypes.System.error,
+            payload: "This task could not be started, and ASTRA could not remove it. You can delete it."))
+    }
+
     @discardableResult
     static func failFromValidation(
         _ task: AgentTask,

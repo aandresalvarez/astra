@@ -134,11 +134,12 @@ final class TaskQueue {
                 FetchDescriptor<AgentTask>(predicate: #Predicate { taskIDs.contains($0.id) })
             )) ?? []), by: \.id)
 
-
         var resolver = TaskTurnRequestOwnership.Resolver(candidates: tasksByID.values.flatMap { $0 })
         var hasReplayableRequest = false
         for request in requests {
-            guard let task = resolver.resolve(request) else {
+            // A failed read leaves the request pending; only a read that finds nothing fails it.
+            guard case .success(let owner) = Result(catching: { try resolver.checkedResolve(request) }) else { continue }
+            guard let task = owner else {
                 _ = TaskTurnRequestStateMachine.transition(
                     request,
                     to: .failed,
@@ -159,7 +160,8 @@ final class TaskQueue {
                 }
                 continue
             }
-            guard task.events.contains(where: { $0.id == request.messageEventID }) else {
+            guard case .success(let message) = Result(catching: { try TaskHistoryRead.checkedRecord(id: request.messageEventID, in: task) }) else { continue }
+            guard message != nil else {
                 failPersistedTurn(request, reason: "source_event_missing", modelContext: modelContext)
                 continue
             }
@@ -275,7 +277,8 @@ final class TaskQueue {
               request.state.isActive else {
             return Task {}
         }
-        guard TaskHistoryRead.contains(eventID: request.sourceEventID, in: task) else {
+        guard case .success(let source) = Result(catching: { try TaskHistoryRead.checkedRecord(id: request.sourceEventID, in: task) }) else { return Task {} }
+        guard source != nil else {
             failPersistedTurn(request, reason: "source_event_missing", modelContext: modelContext)
             return Task {}
         }
@@ -1467,8 +1470,8 @@ final class TaskQueue {
               request.state.isActive else {
             return
         }
-        guard let task = try? TaskTurnRequestOwnership.resolve(request, in: modelContext),
-              task.id == taskID else {
+        guard case .success(let owner) = Result(catching: { try TaskTurnRequestOwnership.checkedResolve(request, in: modelContext) }) else { return }
+        guard let task = owner, task.id == taskID else {
             failPersistedTurn(request, reason: "task_owner_unresolved", modelContext: modelContext)
             return
         }
@@ -1478,7 +1481,8 @@ final class TaskQueue {
             return
         }
         let resourceAccess = resourceAccess(for: request, task: task)
-        guard let sourceEvent = TaskHistoryRead.record(id: request.sourceEventID, in: task) else {
+        guard case .success(let lookedUp) = Result(catching: { try TaskHistoryRead.checkedRecord(id: request.sourceEventID, in: task) }) else { return }
+        guard let sourceEvent = lookedUp else {
             failPersistedTurn(request, reason: "source_event_missing", modelContext: modelContext)
             return
         }

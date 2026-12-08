@@ -209,13 +209,24 @@ struct TaskMainActorScalingGateTests {
         let context = ModelContext(fixture.container)
         context.autosaveEnabled = false
         let task = try #require(try fixture.task(in: context))
+        let owner = task.persistentModelID
+        let userMessage = TaskEventTypes.Conversation.userMessage.rawValue
         var userMessageCount = 0
         let cost = cpuMilliseconds {
-            // Keep this independent of TaskHistoryRead: it represents the
-            // removed read path and must not inherit its optimization.
-            userMessageCount = task.events.filter {
-                $0.type == TaskEventTypes.Conversation.userMessage.rawValue
-            }.count
+            // Keep this independent of TaskHistoryRead and of `task.events`:
+            // it represents the removed read path and must not inherit their
+            // optimizations. Until schema V22 the task stored its events as a
+            // relationship, which SwiftData loaded with one query from macOS
+            // 27 and by faulting each row on its own before. Do the same.
+            if #available(macOS 27, *) {
+                let rows = (try? context.fetch(FetchDescriptor(predicate: TaskOwnerPredicate.events(ownedBy: owner)))) ?? []
+                userMessageCount = rows.filter { $0.type == userMessage }.count
+            } else {
+                let ids = (try? context.fetchIdentifiers(FetchDescriptor<TaskEvent>(
+                    predicate: #Predicate { $0.task?.persistentModelID == owner }))) ?? []
+                userMessageCount = ids.compactMap { context.model(for: $0) as? TaskEvent }
+                    .filter { $0.type == userMessage }.count
+            }
         }
         #expect(userMessageCount >= eventCount / Fixture.eventsPerRun)
         return cost

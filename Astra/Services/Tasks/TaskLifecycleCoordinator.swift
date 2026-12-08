@@ -482,7 +482,7 @@ final class TaskLifecycleCoordinator {
     /// The repair the task's latest run stopped for, if it stopped for one.
     /// A stop whose fix is outside ASTRA (a rejected `GH_TOKEN`) records no
     /// repair to offer, but its check is still the one Resume and Retry run.
-    /// `task.events` is a stored relationship with no order, so the run's
+    /// `task.events` promises no order, so the run's
     /// events are read newest first by timestamp, and the stop is the newest
     /// error that is a sign-in stop message: another error in the same run
     /// must not hide it.
@@ -903,7 +903,7 @@ final class TaskLifecycleCoordinator {
                 SwiftDataDeletionPreparation.prepare(task)
                 // Removed inside the deletion, so a failed save rolls it back.
                 for request in requests { modelContext.delete(request) }
-                modelContext.delete(task)
+                try TaskEventOwnership.deleteOrThrow(task, in: modelContext)
             }
         ).persisted
         if !persisted { settleAfterUnsavedDeletion([task]) }
@@ -1046,7 +1046,7 @@ final class TaskLifecycleCoordinator {
             cleanupStore: worktreeCleanupStore,
             delete: {
                 for request in requests { modelContext.delete(request) }
-                modelContext.delete(ws)
+                try TaskEventOwnership.deleteOrThrow(ws, in: modelContext)
             },
             persist: persistWorkspaceChange
         )
@@ -1142,7 +1142,7 @@ final class TaskLifecycleCoordinator {
                 // cancellation's included, must not land after the
                 // replacement's own export.
                 WorkspaceAutoExportGate.shared.retire(workspaceID: existingID)
-                modelContext.delete(existing)
+                try TaskEventOwnership.deleteOrThrow(existing, in: modelContext)
                 replacement = create()
             },
             persist: { _, context in
@@ -1570,7 +1570,7 @@ struct ExecutionMutationSnapshot {
     let costUSD: Double
     let runtimePermissionOpenRequestsJSON: String?
     let runtimePermissionGrantsJSON: String?
-    let eventIDs: Set<UUID>
+    let events: TaskHistoryRead.Mark
 
     init(_ task: AgentTask) {
         state = TaskStateMachine.snapshot(task)
@@ -1580,7 +1580,7 @@ struct ExecutionMutationSnapshot {
         costUSD = task.costUSD
         runtimePermissionOpenRequestsJSON = task.runtimePermissionOpenRequestsJSON
         runtimePermissionGrantsJSON = task.runtimePermissionGrantsJSON
-        eventIDs = Set(task.events.map(\.id))
+        events = TaskHistoryRead.Mark(task)
     }
 
     func restore(_ task: AgentTask, in modelContext: ModelContext) {
@@ -1596,7 +1596,7 @@ struct ExecutionMutationSnapshot {
         task.costUSD = costUSD
         task.runtimePermissionOpenRequestsJSON = runtimePermissionOpenRequestsJSON
         task.runtimePermissionGrantsJSON = runtimePermissionGrantsJSON
-        for event in task.events where !eventIDs.contains(event.id) {
+        for event in events.added(to: task) {
             modelContext.delete(event)
         }
     }

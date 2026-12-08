@@ -744,7 +744,6 @@ enum TaskWorktreeService {
                 copiedBinding = copy
             }
             SwiftDataDeletionPreparation.prepare(task)
-            modelContext.delete(task)
             recovered = adoptingDraft
             let restorePreviousDraft = {
                 guard let draft = adoptingDraft else { return }
@@ -760,7 +759,6 @@ enum TaskWorktreeService {
             }
             undoAdoption = {
                 if let draft = adoptingDraft, let copiedBinding {
-                    draft.events.removeAll { $0 === copiedBinding }
                     modelContext.delete(copiedBinding)
                 }
                 // A reserved prior checkout must be cleared only after
@@ -774,6 +772,12 @@ enum TaskWorktreeService {
                 }
                 modelContext.rollback()
                 restorePreviousDraft()
+            }
+            guard TaskEventOwnership.delete(task, in: modelContext) else {
+                undoAdoption?()
+                throw TaskWorktreeCreationError.recoveryPersistenceFailed(
+                    TaskEventOwnership.EventsUnreadable().localizedDescription
+                )
             }
         }
         do {
@@ -1198,7 +1202,7 @@ enum TaskWorktreeService {
         modelContext: ModelContext,
         resourceQueue: TaskQueue?,
         cleanupStore: TaskWorktreeCleanupStore = TaskWorktreeCleanupStore(),
-        delete: @MainActor () -> Void = {},
+        delete: @MainActor () throws -> Void = {},
         persist: @MainActor (Workspace?, ModelContext) -> Bool = { workspace, modelContext in
             WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: workspace, modelContext: modelContext)
         }
@@ -1238,8 +1242,20 @@ enum TaskWorktreeService {
                 return TaskWorktreeDeletionResult(persisted: false, cleanup: nil)
             }
         }
-        delete()
-        let saved = persist(workspace, modelContext)
+        // A deletion step that refused (a task whose history could not be
+        // read) ends the workflow like a failed save: nothing is saved and
+        // no worktree is discarded.
+        let saved: Bool
+        do {
+            try delete()
+            saved = persist(workspace, modelContext)
+        } catch {
+            AppLogger.audit(.taskFailed, category: "Persistence", taskID: discards.first?.taskID, fields: [
+                "reason": "deletion_refused",
+                "error": error.localizedDescription
+            ], level: .error)
+            saved = false
+        }
         guard saved else {
             modelContext.rollback()
             for record in added { try? cleanupStore.remove(record) }
