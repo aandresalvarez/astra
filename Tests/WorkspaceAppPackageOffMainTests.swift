@@ -91,6 +91,67 @@ struct WorkspaceAppPackageOffMainTests {
         ])
     }
 
+    @Test("cancelling the caller cancels the off-main worker")
+    func cancellingTheCallerCancelsTheWorker() async throws {
+        let probe = CancellationProbe()
+        let caller = Task {
+            await WorkspaceAppPackageOffMainWork.run { () -> Bool in
+                probe.markStarted()
+                // Bounded by polls, not wall-clock: about 10 s at most if cancellation never arrives.
+                for _ in 0..<10_000 {
+                    if Task.isCancelled { return true }
+                    usleep(1_000)
+                }
+                return false
+            }
+        }
+        for _ in 0..<5_000 where !probe.started {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(probe.started)
+        caller.cancel()
+        let workerSawCancellation = await caller.value
+        #expect(workerSawCancellation)
+    }
+
+    @Test("library discovery stops between packages once its task is cancelled")
+    func libraryDiscoveryStopsWhenCancelled() async throws {
+        let root = try WorkspaceAppPackageTests.temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try Self.seedPackage(named: "grocery-seed", in: root)
+
+        let cancelled = await Task.detached { () -> [WorkspaceAppPackageLibraryEntry] in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return WorkspaceAppPackageLibraryService().discoverPackages(in: root)
+        }.value
+        let notCancelled = await Task.detached {
+            WorkspaceAppPackageLibraryService().discoverPackages(in: root)
+        }.value
+
+        #expect(cancelled.isEmpty)
+        #expect(notCancelled.count == 1)
+    }
+
+    @Test("a dismissed import sheet cancels its install and the library never mixes folders")
+    func importSheetCancelsInstallAndLibraryResetsOnFolderChange() throws {
+        let views = URL(filePath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appending(path: "Astra/Views")
+        let review = try String(contentsOf: views.appending(path: "WorkspaceAppImportReviewView.swift"), encoding: .utf8)
+        let library = try String(contentsOf: views.appending(path: "WorkspaceAppPackageLibraryView.swift"), encoding: .utf8)
+
+        #expect(review.contains(".interactiveDismissDisabled(isInstalling)"))
+        let disappear = try #require(review.range(of: ".onDisappear {"))
+        let cancel = try #require(review.range(of: "installTask?.cancel()"))
+        #expect(disappear.lowerBound < cancel.lowerBound)
+        let guardCancelled = try #require(review.range(of: "guard !Task.isCancelled else { return }\n            do {"))
+        let insert = try #require(review.range(of: "WorkspaceAppPackageService().importPackage("))
+        #expect(guardCancelled.lowerBound < insert.lowerBound)
+
+        #expect(library.contains("if loadedPath != path {"))
+    }
+
     @Test("package sheets never validate a package synchronously")
     func packageSheetsNeverValidateSynchronously() throws {
         let views = URL(filePath: #filePath)
@@ -152,6 +213,23 @@ private final class MainThreadProbe: @unchecked Sendable {
         let onMainThread = pthread_main_np() != 0
         lock.lock()
         recorded.append(Call(label: label, onMainThread: onMainThread))
+        lock.unlock()
+    }
+}
+
+private final class CancellationProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var didStart = false
+
+    var started: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return didStart
+    }
+
+    func markStarted() {
+        lock.lock()
+        didStart = true
         lock.unlock()
     }
 }

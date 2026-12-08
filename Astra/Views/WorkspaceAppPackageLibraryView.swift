@@ -25,6 +25,9 @@ struct WorkspaceAppPackageLibraryView: View {
     /// same folder). With `libraryPath` it keys the one discovery task that owns `entries`.
     @State private var refreshGeneration = 0
     @State private var isLoading = false
+    /// The folder `entries` came from. A load for another folder clears them first, so packages of
+    /// the old folder are never shown (or installable) under the new one.
+    @State private var loadedPath: String?
 
     private struct LibrarySelection: Identifiable {
         let url: URL
@@ -202,14 +205,21 @@ struct WorkspaceAppPackageLibraryView: View {
     private func loadEntries(path: String) async {
         guard !path.isEmpty else {
             entries = []
+            loadedPath = nil
             isLoading = false
             return
+        }
+        if loadedPath != path {
+            entries = []
+            loadedPath = nil
+            statusMessage = ""
         }
         isLoading = true
         let url = URL(fileURLWithPath: path, isDirectory: true)
         let discovered = await WorkspaceAppPackageLibraryService.discoverPackagesOffMain(in: url)
         guard !Task.isCancelled else { return }
         entries = discovered
+        loadedPath = path
         isLoading = false
         statusMessage = entries.isEmpty ? "" : "\(entries.count) package\(entries.count == 1 ? "" : "s")"
     }

@@ -25,10 +25,14 @@ struct WorkspaceAppPackageLibraryService {
             return []
         }
 
-        return children
-            .filter(isPackageCandidate)
-            .map(entry)
-            .sorted(by: sortEntries)
+        // Each entry validates a whole package. When this runs in a cancelled task (the library
+        // sheet closed or moved to another folder), stop between packages; the caller drops the result.
+        var entries: [WorkspaceAppPackageLibraryEntry] = []
+        for child in children where isPackageCandidate(child) {
+            if Task.isCancelled { break }
+            entries.append(entry(for: child))
+        }
+        return entries.sorted(by: sortEntries)
     }
 
     /// Discovers and validates every package in the folder away from the main actor. Each entry

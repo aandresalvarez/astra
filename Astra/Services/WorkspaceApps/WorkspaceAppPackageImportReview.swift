@@ -190,10 +190,18 @@ enum WorkspaceAppPackageImportReviewer {
 
 /// Runs package file work (validation, checksums, JSONL scans, library discovery) on a detached
 /// background task. Package screens must never run that work on the main actor or inside `body`.
+/// Cancelling the caller cancels the worker, so work that checks `Task.isCancelled` (library
+/// discovery, between packages) stops early. A single package's validation always runs to the end:
+/// a partial report must never reach install.
 enum WorkspaceAppPackageOffMainWork {
     static func run<Result: Sendable>(
         _ work: @escaping @Sendable () -> Result
     ) async -> Result {
-        await Task.detached(priority: .userInitiated, operation: work).value
+        let worker = Task.detached(priority: .userInitiated, operation: work)
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
     }
 }

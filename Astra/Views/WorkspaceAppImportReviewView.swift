@@ -25,6 +25,8 @@ struct WorkspaceAppImportReviewView: View {
     /// in-flight load: a newer request replaces it, and a result for an older one is dropped.
     @State private var reviewRequest: ReviewRequest?
     @State private var isInstalling = false
+    /// The running install, cancelled if the sheet goes away before it inserts anything.
+    @State private var installTask: Task<Void, Never>?
 
     private struct ReviewRequest: Equatable {
         let id = UUID()
@@ -57,7 +59,13 @@ struct WorkspaceAppImportReviewView: View {
             didLoadInitial = true
             loadReview(packageURL: initialPackageURL)
         }
-        .onDisappear { stopAccessing() }
+        .interactiveDismissDisabled(isInstalling)
+        .onDisappear {
+            // The sheet can still go away mid-install (window closed). Cancel so the task stops
+            // after validation instead of inserting an app nobody is looking at.
+            installTask?.cancel()
+            stopAccessing()
+        }
         .task(id: reviewRequest) { await buildRequestedReview() }
     }
 
@@ -196,9 +204,14 @@ struct WorkspaceAppImportReviewView: View {
         isInstalling = true
         statusMessage = "Installing…"
         let packageURL = review.packageURL
-        Task { @MainActor in
+        installTask = Task { @MainActor in
             let report = await WorkspaceAppPackageImportReviewer.validateOffMain(packageURL: packageURL)
-            defer { isInstalling = false }
+            defer {
+                isInstalling = false
+                installTask = nil
+            }
+            // Nothing has been inserted yet; a dismissed sheet must not install.
+            guard !Task.isCancelled else { return }
             do {
                 let result = try WorkspaceAppPackageService().importPackage(
                     at: packageURL,
