@@ -71,10 +71,45 @@ final class RuntimeExecutionOwner {
     static func requiresExistingReceipt(_ task: AgentTask) -> Bool {
         // An audit event can require verification, but can never grant a lease.
         // A restored database must not treat a missing sidecar as a fresh task.
-        if !TaskHistoryRead.events(for: task, ofTypes: [TaskEventTypes.System.runtimeExecutionOwnership.rawValue]).isEmpty { return true }
+        if hasOwnOwnershipAudit(task) { return true }
         guard !task.runs.isEmpty || task.hasProviderSession else { return false }
+        if startsFromInheritedHistory(task) { return false }
         // History from before the journal is admitted only on an older app's own settlement.
         return RuntimeRecoveryLegacyReconciliation.settledRun(of: task) == nil
+    }
+
+    /// A fork copies its source's runs and ownership audits, but none of that
+    /// execution was ever this task's: its source's receipt settled it, and a fork
+    /// starts with no provider session. Until the fork runs work of its own,
+    /// which writes its first receipt and an audit naming it, there is nothing
+    /// a missing receipt could fail to prove stopped.
+    ///
+    /// The boundary is the fork's checkpoint event, as for its prompt history:
+    /// forks from before checkpoint events stored a run count in
+    /// `forkedAtRunIndex`, so it alone cannot tell copied runs from the fork's
+    /// own. Without a checkpoint the fork stays under legacy reconciliation.
+    static func startsFromInheritedHistory(_ task: AgentTask) -> Bool {
+        guard task.forkedFromID != nil, !task.hasProviderSession,
+              task.runs.count <= task.forkedAtRunIndex + 1,
+              let checkpoint = TaskHistoryRead.events(for: task, ofTypes: [TaskEventTypes.Task.checkpoint.rawValue])
+                  .filter({ $0.type == TaskEventTypes.Task.checkpoint.rawValue && $0.run != nil })
+                  .max(by: { $0.timestamp < $1.timestamp }),
+              let checkpointRun = checkpoint.run else { return false }
+        // Copied runs started before the fork was made; one started since is the fork's own.
+        guard !task.runs.contains(where: { $0.id != checkpointRun.id && $0.startedAt >= checkpoint.timestamp }) else { return false }
+        return !hasOwnOwnershipAudit(task)
+    }
+
+    private struct OwnershipAuditSubject: Decodable { let taskID: UUID }
+
+    /// Copied audits name the task that wrote them. An audit this app cannot
+    /// attribute counts as the task's own, so it still requires a receipt.
+    private static func hasOwnOwnershipAudit(_ task: AgentTask) -> Bool {
+        TaskHistoryRead.events(for: task, ofTypes: [TaskEventTypes.System.runtimeExecutionOwnership.rawValue]).contains { event in
+            guard event.type == TaskEventTypes.System.runtimeExecutionOwnership.rawValue else { return false }
+            guard let subject = try? JSONDecoder().decode(OwnershipAuditSubject.self, from: Data(event.payload.utf8)) else { return true }
+            return subject.taskID == task.id
+        }
     }
 
     static func inspection(task: AgentTask, context: ModelContext) throws -> RuntimeSessionInspection? {
@@ -154,7 +189,9 @@ final class RuntimeExecutionOwner {
                 report("The saved execution receipt is missing. ASTRA preserved this task and blocked replacement work.", task: task, context: context, pause: true)
                 return nil
             }
-            let legacyRun = previous == nil ? RuntimeRecoveryLegacyReconciliation.settledRun(of: task) : nil
+            // A fork's copied runs were settled by its source, not by an older app.
+            let legacyRun = previous == nil && !startsFromInheritedHistory(task)
+                ? RuntimeRecoveryLegacyReconciliation.settledRun(of: task) : nil
             let resumesWorkspace = workspaceAdmission != nil && previous.map { RuntimeWorkspaceContinuation.resumesPreparation($0, task: task, request: userRequest, context: context) } == true
             let continuesOwner = resumesWorkspace || (previous.map {
                 RuntimeCompletedUserTurnContinuation.permits($0, task: task, request: userRequest, context: context)

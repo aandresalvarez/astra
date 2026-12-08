@@ -164,4 +164,10 @@ public enum TaskOwnerPredicate {
     public static func artifacts(ownedBy owner: PersistentIdentifier) -> Predicate<Artifact> {
         #Predicate<Artifact> { $0.task != nil && $0.task!.persistentModelID == owner }
     }
+
+    // MARK: - Runs
+
+    public static func runs(ownedBy owner: PersistentIdentifier) -> Predicate<TaskRun> {
+        #Predicate<TaskRun> { $0.task != nil && $0.task!.persistentModelID == owner }
+    }
 }
