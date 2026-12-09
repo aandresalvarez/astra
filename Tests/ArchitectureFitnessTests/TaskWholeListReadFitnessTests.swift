@@ -102,7 +102,8 @@ struct TaskWholeListReadFitnessTests {
         "Astra/Services/Persistence/TaskArtifactPersistenceService.swift": 2,
         // Only for a task with no context, or when the store cannot answer.
         "Astra/Services/Persistence/TaskArtifactRowLookup.swift": 1,
-        "Astra/Services/Persistence/TaskContextStateReferences.swift": 1,
+        // Only for a task with no context: a launch's copy.
+        "Astra/Services/Persistence/TaskContextArtifactRows.swift": 1,
         "Astra/Services/Persistence/TaskOutputObservation.swift": 1,
         "Astra/Services/Persistence/TaskRelatedOutputFolders.swift": 1,
         "Astra/Services/Persistence/WorkspaceConfigManager.swift": 1,

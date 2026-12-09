@@ -179,6 +179,11 @@ public enum TaskOwnerPredicate {
         }
     }
 
+    /// Rows whose stored path is relative.
+    public static func artifactsStoredRelative(ownedBy owner: PersistentIdentifier) -> Predicate<Artifact> {
+        #Predicate<Artifact> { $0.task != nil && $0.task!.persistentModelID == owner && !$0.path.starts(with: "/") }
+    }
+
     // MARK: - Runs
 
     public static func runs(ownedBy owner: PersistentIdentifier) -> Predicate<TaskRun> {
