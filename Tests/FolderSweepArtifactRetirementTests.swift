@@ -400,6 +400,34 @@ struct FolderSweepArtifactRetirementTests {
         }
     }
 
+    @Test("A row reached through a link below the folder keeps the rows of the file it names")
+    func linkedRowsKeepTheirTargets() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let later = try lateFile("real/later.md", in: fixture)
+        let shown = try lateFile("real/shown.md", in: fixture)
+        // `alias` links to `real`, inside the task folder. Under it: a later
+        // version, and a first version the ledger shows under the run.
+        try FileManager.default.createSymbolicLink(
+            atPath: fixture.taskFolder + "/alias", withDestinationPath: fixture.taskFolder + "/real")
+        let version = Artifact(task: fixture.task, type: "markdown", path: fixture.taskFolder + "/alias/later.md")
+        version.version = 2
+        version.createdAt = Self.date(2_200)
+        fixture.context.insert(version)
+        let linkedShown = Artifact(task: fixture.task, type: "markdown", path: fixture.taskFolder + "/alias/shown.md")
+        linkedShown.createdAt = Self.date(1_500)
+        fixture.context.insert(linkedShown)
+        try fixture.context.save()
+
+        let report = FolderSweepArtifactRetirement.retire(modelContext: fixture.context)
+
+        #expect(report.failure == nil)
+        #expect(report.retiredRows == 2)
+        let left = try paths(of: fixture.task, in: ModelContext(fixture.container))
+        #expect(left.contains(later))
+        #expect(left.contains(shown))
+    }
+
     @Test("A task whose folder is reached through a link keeps every row")
     func linkedTaskFolderKeepsItsRows() throws {
         let container = try ModelContainer(

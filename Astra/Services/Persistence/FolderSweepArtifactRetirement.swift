@@ -210,18 +210,39 @@ public enum FolderSweepArtifactRetirement {
             }
         }
 
-        let selection = select(
-            rows: inFolder.map { Row(key: $0.key, createdAt: $0.row.createdAt) },
-            runs: runs.map { Run(startedAt: $0.startedAt, completedAt: $0.completedAt) },
-            keptKeys: keptKeys,
-            file: { key in
-                guard let listed = TaskOutputDiscovery.listedFile(
-                    atPath: key, taskFolder: folder.path, resolvedTaskFolder: folder.resolvedPath
-                ) else { return nil }
-                let created = (try? FileManager.default.attributesOfItem(atPath: key))?[.creationDate] as? Date
-                return File(createdAt: created, modifiedAt: listed.modifiedAt)
+        let rows = inFolder.map { Row(key: $0.key, createdAt: $0.row.createdAt) }
+        let timings = runs.map { Run(startedAt: $0.startedAt, completedAt: $0.completedAt) }
+        let file: (String) -> File? = { key in
+            guard let listed = TaskOutputDiscovery.listedFile(
+                atPath: key, taskFolder: folder.path, resolvedTaskFolder: folder.resolvedPath
+            ) else { return nil }
+            let created = (try? FileManager.default.attributesOfItem(atPath: key))?[.creationDate] as? Date
+            return File(createdAt: created, modifiedAt: listed.modifiedAt)
+        }
+        var selection = select(rows: rows, runs: timings, keptKeys: keptKeys, file: file)
+        // A row that stays and reaches a retired file through a link names
+        // that file too, so the file keeps every row. Resolving costs a
+        // lookup per row, paid only when something would go. A retired row
+        // is reached without a link, so its key is already its target.
+        if !selection.retired.isEmpty {
+            let going = Set(selection.retired.map { ObjectIdentifier(inFolder[$0].row) })
+            let goingKeys = Set(selection.retired.map { inFolder[$0].key })
+            var linked = Set<String>()
+            for row in entry.plain + entry.marked where !going.contains(ObjectIdentifier(row)) {
+                let path = row.path.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard path.hasPrefix("/") else { continue }
+                let target = URL(fileURLWithPath: path, isDirectory: false)
+                    .resolvingSymlinksInPath().standardizedFileURL.path
+                if let key = folder.key(target), goingKeys.contains(key), key != folder.key(path) {
+                    linked.insert(key)
+                }
             }
-        )
+            if !linked.isEmpty {
+                // Fewer rows can only shrink a sweep, so this selection is
+                // within the first and needs no second look.
+                selection = select(rows: rows, runs: timings, keptKeys: keptKeys.union(linked), file: file)
+            }
+        }
         return (selection.retired.map { inFolder[$0].row }, selection.late)
     }
 
