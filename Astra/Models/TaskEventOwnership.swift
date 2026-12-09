@@ -285,16 +285,18 @@ public enum TaskEventOwnership {
         in context: ModelContext
     ) -> [TaskEvent]? {
         let usesIndex = TaskOwnerPredicate.usesRelationshipIndex(for: owner, in: context)
-        var descriptor = FetchDescriptor<TaskEvent>(predicate: usesIndex
+        let predicate = usesIndex
             ? TaskOwnerPredicate.events(ownedBy: owner)
-            : #Predicate<TaskEvent> { $0.task?.persistentModelID == owner })
+            : #Predicate<TaskEvent> { $0.task?.persistentModelID == owner }
+        // For identifiers only: `rows(_:matching:in:)` says why.
+        var descriptor = FetchDescriptor<TaskEvent>(predicate: predicate)
         descriptor.includePendingChanges = false
         // Rows are kept for the main thread's tasks only, and for the few
         // read most recently: a kept list holds every event of its task in
         // memory. Any other read fetches and keeps nothing.
         guard Thread.isMainThread else {
-            descriptor.relationshipKeyPathsForPrefetching = [\TaskEvent.run]
-            return try? context.fetch(descriptor)
+            guard let ids = try? context.fetchIdentifiers(descriptor) else { return nil }
+            return rows(ids, matching: predicate, in: context)
         }
         let kept: TaskStoredHistory
         if let existing = task.storedHistory {
@@ -336,12 +338,49 @@ public enum TaskEventOwnership {
                 return events
             }
         }
-        descriptor.relationshipKeyPathsForPrefetching = [\TaskEvent.run]
-        guard let rows = try? context.fetch(descriptor) else { return nil }
+        guard let rows = rows(ids, matching: predicate, in: context) else { return nil }
         kept.events = rows
         kept.ids = rows.map(\.persistentModelID)
         kept.saveCount = saved.count
         return rows
+    }
+
+    /// The stored rows `ids` names, in that order, as `context` holds them,
+    /// or nil when the store could not be read.
+    ///
+    /// Never by a fetch that leaves out pending changes. On a context holding
+    /// unsaved edits, that fetch writes the stored values back over every row
+    /// it returns and over the runs it prefetches for them, and leaves them
+    /// marked changed, so the next save stores the old values: a redaction, a
+    /// run link or a run's end would be undone by whichever history read came
+    /// between the edit and its save. Asking for identifiers that way is
+    /// safe; it makes no objects.
+    ///
+    /// A plain fetch keeps the edits but also answers what this context has
+    /// not saved, so its rows are matched to `ids` here. An unsaved row is
+    /// left for `withPendingChanges`; a stored row this context deleted or
+    /// moved away is taken from the context, as the store still lists it.
+    private static func rows(
+        _ ids: [PersistentIdentifier],
+        matching predicate: Predicate<TaskEvent>,
+        in context: ModelContext
+    ) -> [TaskEvent]? {
+        var descriptor = FetchDescriptor<TaskEvent>(predicate: predicate)
+        descriptor.relationshipKeyPathsForPrefetching = [\TaskEvent.run]
+        guard let fetched = try? context.fetch(descriptor) else { return nil }
+        // With nothing unsaved, the same rows in the same order. With
+        // anything unsaved, SwiftData returns the rows in an order of its own.
+        if fetched.count == ids.count, zip(fetched, ids).allSatisfy({ $0.persistentModelID == $1 }) {
+            return fetched
+        }
+        var byID: [PersistentIdentifier: TaskEvent] = [:]
+        byID.reserveCapacity(fetched.count)
+        for model in context.deletedModelsArray + context.changedModelsArray {
+            if let event = model as? TaskEvent { byID[event.persistentModelID] = event }
+        }
+        for event in fetched { byID[event.persistentModelID] = event }
+        // A row another context deleted after `ids` was read is left out.
+        return ids.compactMap { byID[$0] }
     }
 
     /// Tasks whose stored rows are kept, least recently read first. Main
