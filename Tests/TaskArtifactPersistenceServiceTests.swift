@@ -52,7 +52,7 @@ struct TaskArtifactPersistenceServiceTests {
         #expect(task.artifacts.filter { $0.path == indexPath }.count == 1)
     }
 
-    @Test("reconciliation normalizes artifact kind storage while preserving unknown kinds")
+    @Test("reconciliation normalizes the kind storage of the rows it reads while preserving unknown kinds")
     func reconciliationNormalizesArtifactKindStorageWhilePreservingUnknownKinds() throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
@@ -75,8 +75,16 @@ struct TaskArtifactPersistenceServiceTests {
         context.insert(blank)
         task.artifacts.append(contentsOf: [html, unknown, blank])
 
-        let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts([], for: task, registering: .listed(limit: 1_000), modelContext: context)
+        // A reconcile reads the rows of the files it is given, not the task's
+        // whole list, so the files are listed.
+        let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
+            [listedFile(htmlPath), listedFile(customPath)],
+            for: task,
+            registering: .listed(limit: 1_000),
+            modelContext: context
+        )
 
+        #expect(summary.createdArtifacts.isEmpty)
         #expect(summary.normalizedArtifactKinds.map(\.id).contains(html.id))
         #expect(summary.normalizedArtifactKinds.map(\.id).contains(unknown.id))
         #expect(summary.normalizedArtifactKinds.map(\.id).contains(blank.id))
@@ -86,7 +94,7 @@ struct TaskArtifactPersistenceServiceTests {
         #expect(blank.kind == .file)
     }
 
-    @Test("reconciliation reports stale and duplicate artifact rows")
+    @Test("reconciliation reports stale and duplicate rows of the files it reads, and no others")
     func reconciliationReportsStaleAndDuplicateArtifactRows() throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
@@ -100,12 +108,23 @@ struct TaskArtifactPersistenceServiceTests {
         let first = Artifact(task: task, type: "markdown", path: currentPath, version: 1)
         let duplicate = Artifact(task: task, type: "markdown", path: currentPath, version: 2)
         let stale = Artifact(task: task, type: "markdown", path: stalePath, version: 1)
+        // A row of a file the reconcile is not given is not read: not stat'd,
+        // and reported neither as current nor as stale.
+        let unread = Artifact(task: task, type: "markdown", path: (root as NSString).appendingPathComponent("elsewhere.md"))
         context.insert(first)
         context.insert(duplicate)
         context.insert(stale)
-        task.artifacts.append(contentsOf: [first, duplicate, stale])
+        context.insert(unread)
+        task.artifacts.append(contentsOf: [first, duplicate, stale, unread])
 
-        let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts([], for: task, registering: .listed(limit: 1_000), modelContext: context)
+        let summary = TaskArtifactPersistenceService.reconcileTaskOutputArtifacts(
+            [listedFile(currentPath), listedFile(stalePath)],
+            for: task,
+            registering: .listed(limit: 1_000),
+            modelContext: context
+        )
+        #expect(!summary.currentArtifacts.contains { $0.id == unread.id })
+        #expect(!summary.staleArtifacts.contains { $0.id == unread.id })
         #expect(summary.status == .duplicateArtifacts)
         #expect(summary.auditFields["duplicate_artifact_count"] == "1")
         #expect(summary.auditFields["stale_artifact_count"] == "1")
@@ -321,6 +340,14 @@ struct TaskArtifactPersistenceServiceTests {
         context.insert(workspace)
         context.insert(task)
         return task
+    }
+
+    private func listedFile(_ path: String) -> TaskOutputDiscoveredFile {
+        TaskOutputDiscoveredFile(
+            path: path,
+            relativePath: (path as NSString).lastPathComponent,
+            type: URL(fileURLWithPath: path).pathExtension
+        )
     }
 
     private func temporaryRoot() throws -> String {

@@ -9,7 +9,10 @@ import ASTRAModels
 /// 14, so the model declares none. Without one, a fetch by event type reads
 /// every row of the event table: about 190,000 rows and 200 MB in a store
 /// with a year of history. Who holds which workspace is read that way at
-/// every send, launch and turn end, on the main actor.
+/// every send, launch and turn end, on the main actor. Likewise a file's
+/// artifact rows, read for every file the agent writes: Core Data's own index
+/// finds the task's rows, about 30,000 in the largest task, and SQLite reads
+/// each of them; below macOS 27 it reads every row of every task.
 ///
 /// An index changes no row and no answer, only how SQLite finds the rows, so
 /// it is not a schema change: the store's model version and digest stay the
@@ -18,7 +21,7 @@ import ASTRAModels
 /// write.
 ///
 /// Core Data does not know the index, so it is dropped before a store opens
-/// for a migration (`drop(at:)`): a migration that alters the event table
+/// for a migration (`drop(at:)`): a migration that alters an indexed table
 /// must not meet an index it did not create. If the drop cannot run, the
 /// open does not either. The launch after creates it again.
 ///
@@ -30,17 +33,51 @@ public enum PersistentStoreSearchIndexes {
     public struct Index: Equatable, Sendable {
         public let name: String
         public let table: String
-        public let column: String
+        /// In index order: SQLite uses a leading run of them.
+        public let columns: [String]
 
         /// Never `Z…`: that prefix is Core Data's, which names its own
         /// indexes `Z<ENTITY>_Z<ATTRIBUTE>_INDEX`.
-        var createSQL: String { "CREATE INDEX IF NOT EXISTS \(name) ON \(table) (\(column))" }
+        var createSQL: String {
+            "CREATE INDEX IF NOT EXISTS \(name) ON \(table) (\(columns.joined(separator: ", ")))"
+        }
         var dropSQL: String { "DROP INDEX IF EXISTS \(name)" }
     }
 
     /// `TaskEvent.type`. SwiftData stores the `type` attribute as `ZTYPE` in `ZTASKEVENT`.
-    public static let taskEventType = Index(name: "ASTRA_TASKEVENT_TYPE_INDEX", table: "ZTASKEVENT", column: "ZTYPE")
-    public static let all = [taskEventType]
+    public static let taskEventType = Index(name: "ASTRA_TASKEVENT_TYPE_INDEX", table: "ZTASKEVENT", columns: ["ZTYPE"])
+    // A task's artifact rows are asked for by owner (`ZTASK`, the task's key)
+    // in one of two spellings (`TaskOwnerPredicate.pick`). From macOS 27 it is
+    // `ZTASK = ?`; below, the owner sits inside a CASE expression that no
+    // index can serve, so there only an index that starts with the other
+    // column helps.
+
+    /// `Artifact.path`, `Artifact.task`, then `Artifact.version`: a file's rows
+    /// in both spellings, and from macOS 27 its highest version, read each
+    /// time the agent writes it, without reading the file's other versions.
+    public static let artifactPathTaskVersion = Index(
+        name: "ASTRA_ARTIFACT_PATH_TASK_VERSION_INDEX", table: "ZARTIFACT", columns: ["ZPATH", "ZTASK", "ZVERSION"]
+    )
+    /// `Artifact.path`, then `Artifact.version`: the same highest version below
+    /// macOS 27, where the task cannot narrow the first index. Alone, it would
+    /// lose the macOS 27 reads to Core Data's index on `ZTASK`.
+    public static let artifactPathVersion = Index(
+        name: "ASTRA_ARTIFACT_PATH_VERSION_INDEX", table: "ZARTIFACT", columns: ["ZPATH", "ZVERSION"]
+    )
+    /// `Artifact.task`, then `Artifact.createdAt`: the rows a run added inside
+    /// its row budget's window, counted when the run closes, from macOS 27.
+    /// Started with the time instead, SQLite prefers Core Data's index on
+    /// `ZTASK` and reads all the task's rows.
+    public static let artifactTaskCreatedAt = Index(
+        name: "ASTRA_ARTIFACT_TASK_CREATEDAT_INDEX", table: "ZARTIFACT", columns: ["ZTASK", "ZCREATEDAT"]
+    )
+    /// `Artifact.createdAt`: the same count below macOS 27.
+    public static let artifactCreatedAt = Index(
+        name: "ASTRA_ARTIFACT_CREATEDAT_INDEX", table: "ZARTIFACT", columns: ["ZCREATEDAT"]
+    )
+    public static let all = [
+        taskEventType, artifactPathTaskVersion, artifactPathVersion, artifactTaskCreatedAt, artifactCreatedAt,
+    ]
 
     public enum Outcome: Equatable, Sendable {
         case present
@@ -77,7 +114,7 @@ public enum PersistentStoreSearchIndexes {
 
     /// What the app asks at each launch. A store this build already failed to
     /// index is not asked again until the build changes, since each try reads
-    /// the whole event table first; a busy store is asked again next launch.
+    /// whole tables first; a busy store is asked again next launch.
     /// The memo names the store as well as the build, so a fresh recovery
     /// store or another selected store is still indexed after one failed.
     /// Returns nil when the store was not asked.
@@ -157,10 +194,12 @@ public enum PersistentStoreSearchIndexes {
         case .success(true): return .present
         case .success(false): break
         }
-        switch hasRow(database, "SELECT 1 FROM pragma_table_info(?) WHERE name = ?", [index.table, index.column]) {
-        case .failure(let failed): return failed.outcome
-        case .success(false): return .notApplicable
-        case .success(true): break
+        for column in index.columns {
+            switch hasRow(database, "SELECT 1 FROM pragma_table_info(?) WHERE name = ?", [index.table, column]) {
+            case .failure(let failed): return failed.outcome
+            case .success(false): return .notApplicable
+            case .success(true): continue
+            }
         }
         let result = sqlite3_exec(database, index.createSQL, nil, nil, nil)
         return result == SQLITE_OK ? .created : OpenFailure(result, database).outcome

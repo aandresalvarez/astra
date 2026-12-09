@@ -90,6 +90,13 @@ public enum TaskArtifactPersistenceService {
     /// Brings the task's rows in line with `files`. `files` is the whole
     /// listing and is reported whole; only what `registration` selects from it
     /// gets a new row.
+    ///
+    /// Reads only the rows it needs, whatever the task's history: the rows of
+    /// the files `registration` selects, which it also normalizes and stats,
+    /// the rows dated in the registration's budget window, and whether a
+    /// listed file has a row at all. Rows of files that are neither selected
+    /// nor listed are not read, so the summary's current, stale, duplicate and
+    /// normalized rows are those of the selected files and the rows it adds.
     @discardableResult
     public static func reconcileTaskOutputArtifacts(
         _ files: [TaskOutputDiscoveredFile],
@@ -98,30 +105,39 @@ public enum TaskArtifactPersistenceService {
         modelContext: ModelContext? = nil,
         fileManager: FileManager = .default
     ) -> TaskArtifactReconciliationSummary {
+        // Only the registration's own files are normalized: that resolves
+        // symlinks, one lookup per file, and the listing is the whole folder.
+        var candidates: [(file: TaskOutputDiscoveredFile, path: String)] = []
+        var candidateSpellings = Set<String>()
+        let relativeRoots = TaskArtifactRowLookup.relativeRoots(of: task)
+        for file in registration.candidates(from: files, task: task) {
+            let path = normalizedPath(file.path, task: task)
+            guard !path.isEmpty else { continue }
+            candidates.append((file, path))
+            candidateSpellings.formUnion(
+                TaskArtifactRowLookup.storedSpellings(of: path, listedAs: file.path, relativeTo: relativeRoots)
+            )
+        }
+
         var normalizedArtifacts: [Artifact] = []
         var normalizedArtifactKinds: [Artifact] = []
         var seenPaths = Set<String>()
-        // Gather existing paths and versions once. New rows are accumulated
-        // separately so neither lookup nor relationship updates repeat a full
-        // traversal for each discovered file.
         var highestVersionByPath: [String: Int] = [:]
-        let existingArtifacts = prefetchedArtifacts(for: task)
         var artifactsByNormalizedPath: [String: [Artifact]] = [:]
         // What earlier reconciles of the same run already added: the rows
         // dated inside its budget window, and below, the rows dated after it
         // that are for the run's own files.
         let budgetWindow = registration.budgetWindow(task: task)
-        var spentRowCount = 0
+        var spentRowCount = budgetWindow.map { TaskArtifactRowLookup.rowCount(of: task, createdIn: $0) } ?? 0
         var pathsWithLaterRows = Set<String>()
 
-        for artifact in existingArtifacts {
+        // The rows of the candidates' files, under any spelling a row of
+        // theirs can carry; each is normalized below, as it always was.
+        let candidateRows = TaskArtifactRowLookup.rows(of: task, storedAt: candidateSpellings)
+        for artifact in candidateRows {
             let path = normalizedPath(artifact.path, task: task)
-            if let budgetWindow {
-                if budgetWindow.contains(artifact.createdAt) {
-                    spentRowCount += 1
-                } else if artifact.createdAt >= budgetWindow.upperBound, !path.isEmpty {
-                    pathsWithLaterRows.insert(path)
-                }
+            if let budgetWindow, artifact.createdAt >= budgetWindow.upperBound, !path.isEmpty {
+                pathsWithLaterRows.insert(path)
             }
             if artifact.path != path {
                 artifact.path = path
@@ -143,16 +159,12 @@ public enum TaskArtifactPersistenceService {
         // already references this task traverses its entire existing graph.
         let insertionContext = modelContext ?? task.modelContext
         var created: [Artifact] = []
-        // Only the registration's own files are normalized: that resolves
-        // symlinks, one lookup per file, and the listing is the whole folder.
         // A candidate that has a row is remembered by the spelling the
         // listing gave it.
         var registeredListedPaths = Set<String>()
         var rowless: [(file: TaskOutputDiscoveredFile, path: String)] = []
         var rowlessPaths = Set<String>()
-        for file in registration.candidates(from: files, task: task) {
-            let path = normalizedPath(file.path, task: task)
-            guard !path.isEmpty else { continue }
+        for (file, path) in candidates {
             guard !seenPaths.contains(path) else {
                 registeredListedPaths.insert(file.path)
                 // Dated after the window, for one of the run's files: a row
@@ -190,28 +202,36 @@ public enum TaskArtifactPersistenceService {
 
         // A candidate was matched to its row by normalized path above. Every
         // other listed file comes from the folder walk, which spells a path
-        // the way a row does, so it is looked up as listed and the walk's
-        // files are not resolved a second time.
+        // the way a normalized row does, so it is not resolved a second time;
+        // its row is looked up under that spelling and the others a row of
+        // the file can store, as a candidate's is.
+        var unanswered: [String: Set<String>] = [:]
+        for file in files where !registeredListedPaths.contains(file.path) && !seenPaths.contains(file.path) {
+            unanswered[file.path] = TaskArtifactRowLookup.storedSpellings(of: file.path, relativeTo: relativeRoots)
+        }
+        let storedUnanswered = TaskArtifactRowLookup.storedPaths(
+            of: task,
+            among: unanswered.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        )
         let unregisteredFileCount = files.reduce(into: 0) { count, file in
-            if !registeredListedPaths.contains(file.path), !seenPaths.contains(file.path) { count += 1 }
+            if let spellings = unanswered[file.path], spellings.isDisjoint(with: storedUnanswered) { count += 1 }
         }
 
         // Update the growing to-many relationship once, after the new rows
         // have identities in the context. SwiftData establishes their inverse
         // links here; no child insertion needs to traverse the task graph.
         if !created.isEmpty {
-            task.artifacts = existingArtifacts + created
+            task.artifacts.append(contentsOf: created)
             if let insertionContext, task.modelContext != insertionContext {
                 insertionContext.insert(task)
             }
         }
 
-        // One `fileExists` per artifact, not two. The two filters were
-        // complements of each other, so the second one re-stat'd every row the
-        // first had just stat'd.
+        // One `fileExists` per row read above or added, and none for the
+        // task's other rows.
         var current: [Artifact] = []
         var stale: [Artifact] = []
-        for artifact in task.artifacts {
+        for artifact in candidateRows + created {
             if artifactExists(artifact, fileManager: fileManager) {
                 current.append(artifact)
             } else {
@@ -253,31 +273,28 @@ public enum TaskArtifactPersistenceService {
         let path = normalizedPath(change.path, task: task)
         guard !path.isEmpty,
               shouldPersistFileChangeArtifact(path, for: task) else { return nil }
+        // The next version of this one path, from its rows alone.
+        let spellings = TaskArtifactRowLookup.storedSpellings(
+            of: path,
+            relativeTo: TaskArtifactRowLookup.relativeRoots(of: task)
+        )
         let artifact = Artifact(
-            task: task,
+            task: nil,
             type: artifactKind(for: change).rawValue,
             path: path,
             content: change.content,
-            version: nextVersion(for: path, task: task)
+            version: TaskArtifactRowLookup.highestVersion(storedAt: spellings, in: task) + 1
         )
         insertArtifact(artifact, into: task, modelContext: modelContext)
         TaskArtifactChangeNotifier.post(taskID: task.id)
         return artifact
     }
 
-    private static func prefetchedArtifacts(for task: AgentTask) -> [Artifact] {
-        guard let context = task.modelContext else { return task.artifacts }
-        let taskID = task.id
-        let owner = task.persistentModelID
-        let descriptor = FetchDescriptor<Artifact>(predicate: TaskOwnerPredicate.pick(
-            for: owner, in: context,
-            indexed: TaskOwnerPredicate.artifacts(ownedBy: owner),
-            portable: #Predicate<Artifact> { $0.task?.id == taskID }))
-        guard let rows = try? context.fetch(descriptor) else { return task.artifacts }
-        // Hydrate scalar fields in one fetch instead of faulting every row.
-        // Imported tasks can share a UUID: the relationship, not the query,
-        // still decides membership and preserves pending relationship changes.
-        return withExtendedLifetime(rows) { task.artifacts }
+    /// A new row is not in the list yet, so it is appended without looking
+    /// for it there first.
+    private static func insertArtifact(_ artifact: Artifact, into task: AgentTask, modelContext: ModelContext?) {
+        (modelContext ?? task.modelContext)?.insert(artifact)
+        task.artifacts.append(artifact)
     }
 
     private static func normalizedPath(_ path: String, task: AgentTask) -> String {
@@ -299,21 +316,6 @@ public enum TaskArtifactPersistenceService {
             ) != nil
         }
         return true
-    }
-
-    private static func nextVersion(for normalizedPath: String, task: AgentTask) -> Int {
-        (task.artifacts
-            .filter { Self.normalizedPath($0.path, task: task) == normalizedPath }
-            .map(\.version)
-            .max() ?? 0) + 1
-    }
-
-    private static func insertArtifact(_ artifact: Artifact, into task: AgentTask, modelContext: ModelContext?) {
-        let alreadyHeld = task.artifacts.contains { $0.id == artifact.id }
-        modelContext?.insert(artifact)
-        if !alreadyHeld {
-            task.artifacts.append(artifact)
-        }
     }
 
     private static func duplicateArtifacts(

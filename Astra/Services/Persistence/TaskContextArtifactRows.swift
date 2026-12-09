@@ -119,7 +119,7 @@ final class TaskContextArtifactRows {
             let descriptor = FetchDescriptor<Artifact>(predicate: TaskOwnerPredicate.pick(
                 for: owner,
                 in: store,
-                indexed: TaskOwnerPredicate.artifacts(ownedBy: owner, storedAt: paths),
+                indexed: TaskOwnerPredicate.artifacts(ownedBy: owner, paths: paths),
                 portable: #Predicate<Artifact> { $0.task?.persistentModelID == owner && paths.contains($0.path) }
             ))
             let fetched = try store.fetch(descriptor)
