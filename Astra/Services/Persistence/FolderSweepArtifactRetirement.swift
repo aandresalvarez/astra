@@ -189,12 +189,16 @@ public enum FolderSweepArtifactRetirement {
         // workspace, the run's working directory, or the task folder. Every
         // file of the task folder it can name keeps its rows.
         var relativeTails = Set((entry.plain + entry.marked).compactMap { Self.relativeTail($0.path) })
+        var recordedRelative: [String] = []
         for run in runs {
             // A run whose record does not read may have recorded any file:
             // with no proof of which, the task keeps every row.
             guard case let .success(changes) = run.fileChangesDecodeResult else { return nil }
             for change in changes {
-                if let tail = Self.relativeTail(change.path) { relativeTails.insert(tail) }
+                if let tail = Self.relativeTail(change.path) {
+                    relativeTails.insert(tail)
+                    recordedRelative.append(change.path)
+                }
                 if let key = folder.key(change.path) { recorded.insert(key) }
                 let normalized = TaskArtifactPathNormalizer.normalizedPath(
                     change.path, workspacePath: access.effectiveWorkspacePath, taskFolder: folder.path)
@@ -220,21 +224,45 @@ public enum FolderSweepArtifactRetirement {
             return File(createdAt: created, modifiedAt: listed.modifiedAt)
         }
         var selection = select(rows: rows, runs: timings, keptKeys: keptKeys, file: file)
-        // A row that stays and reaches a retired file through a link names
-        // that file too, so the file keeps every row. Resolving costs a
-        // lookup per row, paid only when something would go. A retired row
-        // is reached without a link, so its key is already its target.
+        // A row that stays, or a relative path a run recorded, that reaches a
+        // retired file through a link names that file too, so the file keeps
+        // every row. A relative path is read under every folder it may be
+        // under. Resolving costs a lookup per path, paid only when something
+        // would go. A retired row is reached without a link, so its key is
+        // already its target.
         if !selection.retired.isEmpty {
             let going = Set(selection.retired.map { ObjectIdentifier(inFolder[$0].row) })
             let goingKeys = Set(selection.retired.map { inFolder[$0].key })
+            // Every folder a run may work in (`codeWorkingDirectory` picks
+            // one of them, at the cost of reading the task's events).
+            let workspace = entry.task.workspace
+            let roots = [access.effectiveWorkspacePath, entry.task.executionRootPath ?? "",
+                         workspace?.resolvedWorkingPath ?? ""]
+                + (workspace?.additionalPaths ?? []).map { ($0 as NSString).expandingTildeInPath }
+                + [folder.path]
+            var bases: [String] = []
+            for base in roots where !base.isEmpty && !bases.contains(base) {
+                bases.append(base)
+            }
+            let staying = (entry.plain + entry.marked).filter { !going.contains(ObjectIdentifier($0)) }
             var linked = Set<String>()
-            for row in entry.plain + entry.marked where !going.contains(ObjectIdentifier(row)) {
-                let path = row.path.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard path.hasPrefix("/") else { continue }
-                let target = URL(fileURLWithPath: path, isDirectory: false)
-                    .resolvingSymlinksInPath().standardizedFileURL.path
-                if let key = folder.key(target), goingKeys.contains(key), key != folder.key(path) {
-                    linked.insert(key)
+            for raw in Set(staying.map(\.path) + recordedRelative) {
+                let path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                var candidates: Set<String> = []
+                if path.hasPrefix("/") {
+                    candidates.insert(path)
+                } else if let tail = Self.relativeTail(path) {
+                    for base in bases {
+                        candidates.insert(base + "/" + path)
+                        candidates.insert(base + "/" + tail)
+                    }
+                }
+                for candidate in candidates {
+                    let target = URL(fileURLWithPath: candidate, isDirectory: false)
+                        .resolvingSymlinksInPath().standardizedFileURL.path
+                    if let key = folder.key(target), goingKeys.contains(key) {
+                        linked.insert(key)
+                    }
                 }
             }
             if !linked.isEmpty {

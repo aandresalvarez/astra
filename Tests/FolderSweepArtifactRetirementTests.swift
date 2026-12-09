@@ -428,6 +428,44 @@ struct FolderSweepArtifactRetirementTests {
         #expect(left.contains(shown))
     }
 
+    @Test("A relative path that reaches a file through a link keeps the rows of that file")
+    func relativeLinkedPathsKeepTheirTargets() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let later = try lateFile("real/later.md", in: fixture)
+        let shown = try lateFile("real/shown.md", in: fixture)
+        let observed = try lateFile("real/observed.md", in: fixture)
+        // `alias`, in the workspace, and `inner`, in the task folder, both
+        // link to `real`.
+        try FileManager.default.createSymbolicLink(
+            atPath: fixture.root.path + "/alias", withDestinationPath: fixture.taskFolder + "/real")
+        try FileManager.default.createSymbolicLink(
+            atPath: fixture.taskFolder + "/inner", withDestinationPath: fixture.taskFolder + "/real")
+        // Stored relative to the workspace: a later version, and a first
+        // version.
+        let version = Artifact(task: fixture.task, type: "markdown", path: "alias/later.md")
+        version.version = 2
+        version.createdAt = Self.date(2_200)
+        fixture.context.insert(version)
+        let relativeShown = Artifact(task: fixture.task, type: "markdown", path: "alias/shown.md")
+        relativeShown.createdAt = Self.date(2_100)
+        fixture.context.insert(relativeShown)
+        // Recorded relative to the task folder.
+        let run = try #require(try fixture.context.fetch(FetchDescriptor<TaskRun>()).first)
+        run.appendFileChange(StoredFileChange(
+            path: "inner/observed.md", changeType: "discovered", timestamp: run.startedAt))
+        try fixture.context.save()
+
+        let report = FolderSweepArtifactRetirement.retire(modelContext: fixture.context)
+
+        #expect(report.failure == nil)
+        #expect(report.retiredRows == 2)
+        let left = try paths(of: fixture.task, in: ModelContext(fixture.container))
+        for path in [later, shown, observed] {
+            #expect(left.contains(path))
+        }
+    }
+
     @Test("A task whose folder is reached through a link keeps every row")
     func linkedTaskFolderKeepsItsRows() throws {
         let container = try ModelContainer(
