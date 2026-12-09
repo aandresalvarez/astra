@@ -170,6 +170,11 @@ public enum FolderSweepArtifactRetirement {
         let access = TaskWorkspaceAccess(task: entry.task)
         let folder = Folder(taskFolder: access.taskFolder)
         guard !folder.path.isEmpty, !access.effectiveWorkspacePath.isEmpty else { return ([], 0) }
+        // The Files listing drops every entry of a folder reached through a
+        // link: the walk spells its entries resolved, and
+        // `TaskOutputDiscovery.walkedFile` wants them under both spellings.
+        // No row there has a listing to fall back on.
+        guard folder.path == folder.resolvedPath else { return ([], 0) }
         // String work only, before any fetch or file system call: most rows
         // of most tasks stop here.
         let inFolder = entry.plain.compactMap { row in folder.key(row.path).map { (row: row, key: $0) } }
@@ -180,11 +185,16 @@ public enum FolderSweepArtifactRetirement {
             indexed: TaskOwnerPredicate.runs(ownedBy: owner),
             portable: #Predicate<TaskRun> { $0.task?.persistentModelID == owner })))
         var recorded = Set<String>()
+        // A relative path does not say which folder it is under: the
+        // workspace, the run's working directory, or the task folder. Every
+        // file of the task folder it can name keeps its rows.
+        var relativeTails = Set((entry.plain + entry.marked).compactMap { Self.relativeTail($0.path) })
         for run in runs {
             // A run whose record does not read may have recorded any file:
             // with no proof of which, the task keeps every row.
             guard case let .success(changes) = run.fileChangesDecodeResult else { return nil }
             for change in changes {
+                if let tail = Self.relativeTail(change.path) { relativeTails.insert(tail) }
                 if let key = folder.key(change.path) { recorded.insert(key) }
                 let normalized = TaskArtifactPathNormalizer.normalizedPath(
                     change.path, workspacePath: access.effectiveWorkspacePath, taskFolder: folder.path)
@@ -193,7 +203,12 @@ public enum FolderSweepArtifactRetirement {
         }
         // A file whose later version or saved text sits in another row keeps
         // every row.
-        let keptKeys = Set(entry.marked.compactMap { folder.key($0.path) }).union(recorded)
+        var keptKeys = Set(entry.marked.compactMap { folder.key($0.path) }).union(recorded)
+        if !relativeTails.isEmpty {
+            for (_, key) in inFolder where Self.tails(of: key).contains(where: relativeTails.contains) {
+                keptKeys.insert(key)
+            }
+        }
 
         let selection = select(
             rows: inFolder.map { Row(key: $0.key, createdAt: $0.row.createdAt) },
@@ -286,12 +301,13 @@ public enum FolderSweepArtifactRetirement {
             let during = members.compactMap { if case let .during(run) = $0.timing { return run } else { return nil } }
             guard during.allSatisfy({ bound[$0, default: 0] > limit }), let facts = file(key) else { continue }
             // A swept row's file was neither created nor modified within the
-            // window discovery gives the run.
+            // window discovery gives the run. A date that does not read may
+            // be in it.
             let written = during.contains { run in
                 let lower = runs[run].startedAt.addingTimeInterval(-2)
                 let upper = (runs[run].completedAt ?? .distantFuture).addingTimeInterval(2)
                 return [facts.createdAt, facts.modifiedAt].contains { date in
-                    date.map { $0 >= lower && $0 <= upper } ?? false
+                    date.map { $0 >= lower && $0 <= upper } ?? true
                 }
             }
             guard !written else { continue }
@@ -321,6 +337,30 @@ public enum FolderSweepArtifactRetirement {
             }
         }
         return (retired.sorted(), late)
+    }
+
+    /// A relative path, standardized, without a leading `./`; nil for an
+    /// absolute or empty one. String work only.
+    static func relativeTail(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\", with: "/")
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("/") else { return nil }
+        let standardized = URL(fileURLWithPath: "/" + trimmed, isDirectory: false).standardizedFileURL.path
+        let tail = String(standardized.dropFirst())
+        return tail.isEmpty ? nil : tail
+    }
+
+    /// Every relative path that names `key` from a folder above it:
+    /// `c.md`, `b/c.md` and `a/b/c.md` for `/a/b/c.md`.
+    static func tails(of key: String) -> [String] {
+        var tails: [String] = []
+        var end = key.endIndex
+        while let slash = key[..<end].lastIndex(of: "/") {
+            let tail = key[key.index(after: slash)...]
+            if !tail.isEmpty { tails.append(String(tail)) }
+            end = slash
+        }
+        return tails
     }
 
     /// The task folder in the walk's two spellings, and the key a row's path

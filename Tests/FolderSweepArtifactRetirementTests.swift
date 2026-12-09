@@ -107,6 +107,39 @@ struct FolderSweepArtifactRetirementTests {
         #expect(selection.late == 1)
     }
 
+    @Test("A file whose dates do not read may be the run's own: it neither counts toward a sweep nor goes with one")
+    func undatedFilesAreNotSwept() {
+        let limit = TaskArtifactRegistration.perRunLimit
+        let runs = [
+            Rule.Run(startedAt: Self.date(100), completedAt: Self.date(200)),
+            Rule.Run(startedAt: Self.date(300), completedAt: Self.date(400))
+        ]
+        // Run 0: a sweep past the limit even without its file of unknown
+        // birth. Run 1: past the limit only if its two undated files count.
+        var rows = (0...(limit + 1)).map { Self.row("/f/a-\($0).md", at: 199) }
+        rows += (0...limit).map { Self.row("/f/b-\($0).md", at: 399) }
+        let unborn = Rule.File(createdAt: nil, modifiedAt: Self.date(2))
+        let unmodified = Rule.File(createdAt: Self.date(1), modifiedAt: nil)
+        let selection = Rule.select(rows: rows, runs: runs, keptKeys: [], file: { key in
+            switch key {
+            case "/f/a-0.md", "/f/b-0.md": return unborn
+            case "/f/b-1.md": return unmodified
+            default: return Self.oldFile
+            }
+        })
+        #expect(selection.retired == Array(1...(limit + 1)))
+        #expect(selection.late == 0)
+    }
+
+    @Test("A relative path names a file from any folder above it")
+    func relativeTails() {
+        #expect(Rule.relativeTail("./a/../b/c.md") == "b/c.md")
+        #expect(Rule.relativeTail(" a\\b.md ") == "a/b.md")
+        #expect(Rule.relativeTail("/a/b.md") == nil)
+        #expect(Rule.relativeTail("./") == nil)
+        #expect(Rule.tails(of: "/a/b/c.md") == ["c.md", "b/c.md", "a/b/c.md"])
+    }
+
     @Test("Files are read only for rows every other check left in")
     func filesAreReadOnlyForCandidates() {
         let runs = [Rule.Run(startedAt: Self.date(100), completedAt: Self.date(200))]
@@ -314,6 +347,102 @@ struct FolderSweepArtifactRetirementTests {
         let fresh = ModelContext(fixture.container)
         #expect(try paths(of: fixture.task, in: fresh) == before)
         #expect(try retirementEvents(of: fixture.task, in: fresh).isEmpty)
+    }
+
+    /// A file in the task folder, dated long before the fixture's run, with
+    /// a late plain row that alone would be retired.
+    private func lateFile(_ relative: String, in fixture: Fixture) throws -> String {
+        let path = fixture.taskFolder + "/" + relative
+        try FileManager.default.createDirectory(
+            atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try "# \(relative)".write(toFile: path, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.creationDate: Self.date(10), .modificationDate: Self.date(10)], ofItemAtPath: path)
+        let row = Artifact(task: fixture.task, type: "markdown", path: path)
+        row.createdAt = Self.date(2_100)
+        fixture.context.insert(row)
+        return path
+    }
+
+    @Test("A relative path, in a row or in a run's record, keeps the rows of every file it can name")
+    func relativePathsKeepTheirFiles() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let workspace = fixture.root.path + "/"
+        func underWorkspace(_ path: String) throws -> String {
+            try #require(path.hasPrefix(workspace) ? String(path.dropFirst(workspace.count)) : nil)
+        }
+        // A later version and a first version stored relative to the
+        // workspace, as old rows were.
+        let laterVersion = try lateFile("named/later.md", in: fixture)
+        let stored = Artifact(task: fixture.task, type: "markdown", path: try underWorkspace(laterVersion))
+        stored.version = 2
+        stored.createdAt = Self.date(2_200)
+        fixture.context.insert(stored)
+        let firstVersion = try lateFile("named/first.md", in: fixture)
+        let storedFirst = Artifact(task: fixture.task, type: "markdown", path: try underWorkspace(firstVersion))
+        storedFirst.createdAt = Self.date(2_100)
+        fixture.context.insert(storedFirst)
+        // An observed change, relative to the task folder.
+        let observed = try lateFile("named/observed.md", in: fixture)
+        let run = try #require(try fixture.context.fetch(FetchDescriptor<TaskRun>()).first)
+        run.appendFileChange(StoredFileChange(
+            path: "named/observed.md", changeType: "discovered", timestamp: run.startedAt))
+        try fixture.context.save()
+
+        let report = FolderSweepArtifactRetirement.retire(modelContext: fixture.context)
+
+        #expect(report.failure == nil)
+        #expect(report.retiredRows == 2)
+        let left = try paths(of: fixture.task, in: ModelContext(fixture.container))
+        for path in [laterVersion, firstVersion, observed] {
+            #expect(left.contains(path))
+        }
+    }
+
+    @Test("A task whose folder is reached through a link keeps every row")
+    func linkedTaskFolderKeepsItsRows() throws {
+        let container = try ModelContainer(
+            for: ASTRASchema.current,
+            migrationPlan: ASTRAMigrationPlan.self,
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        Self.retainedContainers.append(container)
+        let context = ModelContext(container)
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("astra-sweep-link-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("real"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: root.appendingPathComponent("link").path,
+            withDestinationPath: root.appendingPathComponent("real").path)
+        let workspace = Workspace(name: "Linked", primaryPath: root.appendingPathComponent("link").path)
+        let task = AgentTask(title: "Analysis", goal: "Write the report", workspace: workspace)
+        context.insert(workspace)
+        context.insert(task)
+        let taskFolder = try TaskWorkspaceAccess(task: task).ensureTaskFolder()
+        let run = TaskRun(task: task)
+        run.startedAt = Self.date(1_000)
+        run.completedAt = Self.date(2_000)
+        run.status = .completed
+        context.insert(run)
+        // A late row for a file the folder holds: retired, were the folder
+        // reached without the link.
+        let path = taskFolder + "/late.md"
+        try "# Late".write(toFile: path, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.creationDate: Self.date(10), .modificationDate: Self.date(10)], ofItemAtPath: path)
+        let row = Artifact(task: task, type: "markdown", path: path)
+        row.createdAt = Self.date(2_100)
+        context.insert(row)
+        try context.save()
+
+        let report = FolderSweepArtifactRetirement.retire(modelContext: context)
+
+        #expect(report.failure == nil)
+        #expect(report.retirableRows == 0)
+        #expect(try paths(of: task, in: ModelContext(container)) == [path])
     }
 
     @Test("The startup pass waits for the dependency pass and its deletions reach the store")
