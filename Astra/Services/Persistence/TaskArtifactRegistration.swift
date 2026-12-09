@@ -15,6 +15,12 @@ public enum TaskArtifactRegistration {
     /// for a run; neither number is derived from the other.
     public static let perRunLimit = 250
 
+    /// How long after a run's `completedAt` a new row still counts as that
+    /// run's. Finalization indexes a run's outputs just after it sets
+    /// `completedAt`. The files-by-turn ledger shows a row that lands later
+    /// under no turn, and `FolderSweepArtifactRetirement` retires such rows.
+    public static let indexingGrace: TimeInterval = 10
+
     /// What `run` wrote: in the task folder, the changes it recorded and the
     /// files modified inside its window; outside it, every listed file,
     /// because discovery lists a file there only when the run recorded or

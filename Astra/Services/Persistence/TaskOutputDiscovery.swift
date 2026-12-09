@@ -361,6 +361,29 @@ public enum TaskOutputDiscovery {
         )
     }
 
+    /// The entry the walk of a task folder lists for `path`, checked for
+    /// that path alone with the walk's own classification and checks; nil
+    /// when the walk would not list it. Only for a path reached without a
+    /// link below the folder, since the walk may list a linked file under
+    /// another name. The folder is spelled as the walk spells it:
+    /// standardized, and resolved then standardized.
+    static func listedFile(
+        atPath path: String,
+        taskFolder: String,
+        resolvedTaskFolder: String,
+        fileManager: FileManager = .default
+    ) -> TaskOutputDiscoveredFile? {
+        guard let file = discoveredFile(
+            path: path,
+            taskFolderPath: taskFolder,
+            resolvedTaskFolderPath: resolvedTaskFolder,
+            fileManager: fileManager
+        ) else { return nil }
+        let resolved = URL(fileURLWithPath: file.path).resolvingSymlinksInPath().standardizedFileURL.path
+        guard resolved == resolvedTaskFolder + file.path.dropFirst(taskFolder.count) else { return nil }
+        return file
+    }
+
     private static func discoveredFile(
         path: String,
         taskFolderPath: String,
