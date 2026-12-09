@@ -64,7 +64,9 @@ enum TaskArtifactRowLookup {
     /// 0 when it has none: per path, one saved row, the highest, and the
     /// unsaved ones. A query names one path: SQLite then reads the highest row
     /// straight from an index ordered by version, where for several paths at
-    /// once it reads and sorts every version of the file.
+    /// once it reads and sorts every version of the file. When the context
+    /// changed or deleted the highest saved rows, it reads a few more, never
+    /// the file's history.
     static func highestVersion(storedAt paths: Set<String>, in task: AgentTask) -> Int {
         guard !paths.isEmpty else { return 0 }
         let matches: (Artifact) -> Bool = { paths.contains($0.path) }
@@ -88,6 +90,12 @@ enum TaskArtifactRowLookup {
     /// The highest version among the saved rows stored at `path` that the
     /// task's context has not changed or deleted; nil when the store cannot
     /// answer.
+    ///
+    /// It reads the highest row first. A row the context changed or deleted
+    /// no longer speaks for itself, so it reads again from the top, twice as
+    /// many rows each time, until a row the context left alone turns up. Every
+    /// row above that one sorts first, so it is the highest even where versions
+    /// tie, and the rows read stay within four times the changed ones on top.
     private static func highestSavedVersion(
         storedAt path: String,
         owner: PersistentIdentifier,
@@ -98,17 +106,16 @@ enum TaskArtifactRowLookup {
             predicate: pathPredicate(owner: owner, paths: [path], in: store),
             sortBy: [SortDescriptor(\Artifact.version, order: .reverse)]
         )
-        descriptor.fetchLimit = 1
-        guard var saved = fetch(descriptor, in: store) else { return nil }
-        // The highest saved row has unsaved changes in the task's context,
-        // so its saved values no longer speak for it, and the next one down
-        // was not read.
-        if let top = saved.first, pending.supersedes(top.persistentModelID) {
-            descriptor.fetchLimit = nil
-            guard let all = fetch(descriptor, in: store) else { return nil }
-            saved = all
+        var limit = 1
+        while true {
+            descriptor.fetchLimit = limit
+            guard let saved = fetch(descriptor, in: store) else { return nil }
+            if let row = saved.first(where: { !pending.supersedes($0.persistentModelID) }) {
+                return row.version
+            }
+            guard saved.count == limit else { return 0 }
+            limit *= 2
         }
-        return saved.first { !pending.supersedes($0.persistentModelID) }?.version ?? 0
     }
 
     /// How many of the task's rows were created inside `window`.

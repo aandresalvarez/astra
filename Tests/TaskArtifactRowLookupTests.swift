@@ -132,6 +132,40 @@ struct TaskArtifactRowLookupTests {
         #expect(TaskArtifactRowLookup.highestVersion(storedAt: [moved], in: fixture.task) == 0)
     }
 
+    @Test("Unsaved changes to a file's highest saved rows read a few more rows, not its history")
+    func unsavedChangesOnTopReadFewRows() throws {
+        let fixture = try RowLookupFixture()
+        defer { fixture.removeFiles() }
+        let path = try fixture.write("notes/plan.md", modifiedAt: Date())
+        let moved = try fixture.write("notes/moved.md", modifiedAt: Date())
+        try fixture.seedHistory(
+            listedPaths: [],
+            createdAt: Date().addingTimeInterval(-86_400),
+            versionsOf: path,
+            versions: 4_000
+        )
+        let rows = Dictionary(
+            fixture.task.artifacts.filter { $0.path == path }.map { ($0.version, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        try #require(rows.count == 4_000)
+        let top = try #require(rows[4_000])
+        let second = try #require(rows[3_999])
+        let third = try #require(rows[3_998])
+        top.path = moved
+        fixture.context.delete(second)
+        third.path = moved
+
+        let reads = TaskArtifactRowLookup.ReadCount()
+        let highest = TaskArtifactRowLookup.$readCount.withValue(reads) {
+            TaskArtifactRowLookup.highestVersion(storedAt: [path], in: fixture.task)
+        }
+        #expect(highest == 3_997)
+        // The top 1, then 2, then 4 saved rows; the three on top are changed.
+        #expect(reads.rows == 7)
+        #expect(TaskArtifactRowLookup.highestVersion(storedAt: [moved], in: fixture.task) == 4_000)
+    }
+
     @Test("A task that shares another task's UUID versions its own rows only")
     func sharedUUIDVersionsOwnRowsOnly() throws {
         let fixture = try RowLookupFixture()
@@ -177,14 +211,20 @@ private struct RowLookupFixture {
     }
 
     /// Saves `TaskArtifactRowLookupTests.historySize` rows: one per listed
-    /// path, three versions of `versionsOf`, and rows of files that are gone.
-    func seedHistory(listedPaths: [String], createdAt: Date, versionsOf versioned: String? = nil) throws {
+    /// path, `versions` versions of `versionsOf`, and rows of files that are
+    /// gone.
+    func seedHistory(
+        listedPaths: [String],
+        createdAt: Date,
+        versionsOf versioned: String? = nil,
+        versions: Int = 3
+    ) throws {
         var rows: [Artifact] = []
         for path in listedPaths {
             rows.append(Artifact(task: nil, type: "json", path: path))
         }
         if let versioned {
-            for version in 1...3 {
+            for version in 1...versions {
                 rows.append(Artifact(task: nil, type: "markdown", path: versioned, version: version))
             }
         }
