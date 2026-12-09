@@ -746,3 +746,157 @@ struct TaskWholeHistoryReferenceTests {
         }
     }
 }
+
+/// A fetch that leaves out pending changes, run on the context that holds
+/// them, writes the stored values back over the rows it returns and over the
+/// runs it prefetches, and the next save then stores the old values. Reading
+/// a task's history must leave its context's unsaved edits as they are,
+/// whichever way the read goes to the store.
+@Suite("Reading a task's history keeps its context's unsaved edits")
+@MainActor
+struct TaskHistoryUnsavedEditsTests {
+    private struct Stored {
+        let context: ModelContext
+        let task: AgentTask
+        let events: [TaskEvent]
+        let first: TaskRun
+        let second: TaskRun
+    }
+
+    private static let redacted = "token [REDACTED]"
+    private static let moved = Date(timeIntervalSince1970: 1_000)
+
+    /// A saved task with three saved events of the first of its two saved
+    /// runs, and `filler` more. Nothing has read its history yet. Above 64
+    /// rows a first read fetches them all instead of one by one.
+    private func stored(filler: Int = 0) throws -> Stored {
+        let container = try ModelContainer(
+            for: ASTRASchema.current, migrationPlan: ASTRAMigrationPlan.self,
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        retained.append(container)
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        let task = AgentTask(title: "Task", goal: "Goal")
+        context.insert(task)
+        let first = TaskRun(task: task)
+        let second = TaskRun(task: task)
+        context.insert(first)
+        context.insert(second)
+        let events = (0..<3).map { TaskEvent(task: task, type: "agent.response", payload: "token sk-\($0)", run: first) }
+        for event in events { context.insert(event) }
+        for index in 0..<filler { context.insert(TaskEvent(task: task, type: "system.info", payload: "filler \(index)")) }
+        try context.save()
+        return Stored(context: context, task: task, events: events, first: first, second: second)
+    }
+
+    /// What services do to saved rows: redact a payload, link an event to
+    /// another run, move a timestamp, finish a run.
+    private nonisolated static func edit(_ events: [TaskEvent], first: TaskRun, second: TaskRun) {
+        events[0].payload = redacted
+        events[1].run = second
+        events[2].timestamp = moved
+        first.status = .completed
+    }
+
+    /// The edits `edit` made that the objects no longer show.
+    private nonisolated static func lost(_ events: [TaskEvent], first: TaskRun, second: TaskRun) -> [String] {
+        var lost: [String] = []
+        if events[0].payload != redacted { lost.append("payload") }
+        if events[1].run !== second { lost.append("run link") }
+        if events[2].timestamp != moved { lost.append("timestamp") }
+        if first.status != .completed { lost.append("run status") }
+        return lost
+    }
+
+    /// The edits a fresh context does not read back from the store.
+    private func lostInStore(_ stored: Stored) throws -> [String] {
+        let fresh = ModelContext(stored.context.container)
+        let ids = stored.events.map(\.id)
+        let rows = try fresh.fetch(FetchDescriptor<TaskEvent>(predicate: #Predicate { ids.contains($0.id) }))
+        let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        let runID = stored.first.id
+        let run = try fresh.fetch(FetchDescriptor<TaskRun>(predicate: #Predicate { $0.id == runID })).first
+        var lost: [String] = []
+        if byID[ids[0]]?.payload != Self.redacted { lost.append("payload") }
+        if byID[ids[1]]?.run?.id != stored.second.id { lost.append("run link") }
+        if byID[ids[2]]?.timestamp != Self.moved { lost.append("timestamp") }
+        if run?.status != .completed { lost.append("run status") }
+        return lost
+    }
+
+    @Test("The first read of a long task's history keeps edits made to its saved rows")
+    func firstRead() throws {
+        let stored = try stored(filler: 80)
+        Self.edit(stored.events, first: stored.first, second: stored.second)
+
+        #expect(stored.task.events.count == 83)
+        #expect(Self.lost(stored.events, first: stored.first, second: stored.second).isEmpty)
+        try stored.context.save()
+        #expect(try lostInStore(stored).isEmpty)
+    }
+
+    @Test("A read that catches up with many rows saved by another context keeps the edits")
+    func catchUpRead() throws {
+        let stored = try stored()
+        #expect(stored.task.events.count == 3)
+        let other = ModelContext(stored.context.container)
+        let twin = try #require(other.model(for: stored.task.persistentModelID) as? AgentTask)
+        for index in 0..<80 { other.insert(TaskEvent(task: twin, type: "system.info", payload: "other \(index)")) }
+        try other.save()
+        Self.edit(stored.events, first: stored.first, second: stored.second)
+
+        #expect(stored.task.events.count == 83)
+        #expect(Self.lost(stored.events, first: stored.first, second: stored.second).isEmpty)
+        try stored.context.save()
+        #expect(try lostInStore(stored).isEmpty)
+    }
+
+    @Test("A read off the main thread keeps the edits of its own context")
+    func readOffTheMainThread() async throws {
+        let stored = try stored()
+        let container = stored.context.container
+        let owner = stored.task.persistentModelID
+        let eventIDs = stored.events.map(\.persistentModelID)
+        let runIDs = (stored.first.persistentModelID, stored.second.persistentModelID)
+
+        let lost = try await Task.detached { () throws -> [String] in
+            // A detached task does not carry the test, so it reports
+            // instead of expecting.
+            guard !Thread.isMainThread else { return ["main thread"] }
+            let context = ModelContext(container)
+            context.autosaveEnabled = false
+            guard let task = context.model(for: owner) as? AgentTask,
+                  let first = context.model(for: runIDs.0) as? TaskRun,
+                  let second = context.model(for: runIDs.1) as? TaskRun else { return ["models"] }
+            let events = eventIDs.compactMap { context.model(for: $0) as? TaskEvent }
+            guard events.count == 3 else { return ["events"] }
+            Self.edit(events, first: first, second: second)
+            guard task.events.count == 3 else { return ["history"] }
+            let lost = Self.lost(events, first: first, second: second)
+            try context.save()
+            return lost
+        }.value
+
+        #expect(lost.isEmpty)
+        #expect(try lostInStore(stored).isEmpty)
+    }
+
+    @Test("A long first read is the store's rows in its order, with the unsaved changes applied once")
+    func pendingChangesAppliedOnce() throws {
+        let stored = try stored(filler: 80)
+        let owner = stored.task.persistentModelID
+        let storeOrder = try ModelContext(stored.context.container).fetchIdentifiers(
+            FetchDescriptor<TaskEvent>(predicate: #Predicate { $0.task?.persistentModelID == owner }))
+        let added = TaskEvent(task: stored.task, type: "system.info", payload: "unsaved")
+        stored.context.insert(added)
+        let deleted = stored.events[2]
+        stored.context.delete(deleted)
+        Self.edit(Array(stored.events.prefix(2)) + [added], first: stored.first, second: stored.second)
+
+        let read = stored.task.events
+        #expect(read.dropLast().map(\.persistentModelID) == storeOrder.filter { $0 != deleted.persistentModelID })
+        #expect(read.last === added)
+        #expect(Self.lost(Array(stored.events.prefix(2)) + [added], first: stored.first, second: stored.second).isEmpty)
+    }
+}
