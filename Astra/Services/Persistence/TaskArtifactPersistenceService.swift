@@ -109,14 +109,12 @@ public enum TaskArtifactPersistenceService {
         // symlinks, one lookup per file, and the listing is the whole folder.
         var candidates: [(file: TaskOutputDiscoveredFile, path: String)] = []
         var candidateSpellings = Set<String>()
-        let relativeRoots = TaskArtifactRowLookup.relativeRoots(of: task)
+        let rowSpellings = TaskArtifactRowLookup.StoredSpellings(task: task)
         for file in registration.candidates(from: files, task: task) {
             let path = normalizedPath(file.path, task: task)
             guard !path.isEmpty else { continue }
             candidates.append((file, path))
-            candidateSpellings.formUnion(
-                TaskArtifactRowLookup.storedSpellings(of: path, listedAs: file.path, relativeTo: relativeRoots)
-            )
+            candidateSpellings.formUnion(rowSpellings.of(path, listedAs: file.path))
         }
 
         var normalizedArtifacts: [Artifact] = []
@@ -207,7 +205,7 @@ public enum TaskArtifactPersistenceService {
         // the file can store, as a candidate's is.
         var unanswered: [String: Set<String>] = [:]
         for file in files where !registeredListedPaths.contains(file.path) && !seenPaths.contains(file.path) {
-            unanswered[file.path] = TaskArtifactRowLookup.storedSpellings(of: file.path, relativeTo: relativeRoots)
+            unanswered[file.path] = rowSpellings.of(file.path)
         }
         let storedUnanswered = TaskArtifactRowLookup.storedPaths(
             of: task,
@@ -274,10 +272,7 @@ public enum TaskArtifactPersistenceService {
         guard !path.isEmpty,
               shouldPersistFileChangeArtifact(path, for: task) else { return nil }
         // The next version of this one path, from its rows alone.
-        let spellings = TaskArtifactRowLookup.storedSpellings(
-            of: path,
-            relativeTo: TaskArtifactRowLookup.relativeRoots(of: task)
-        )
+        let spellings = TaskArtifactRowLookup.StoredSpellings(task: task).of(path)
         let artifact = Artifact(
             task: nil,
             type: artifactKind(for: change).rawValue,

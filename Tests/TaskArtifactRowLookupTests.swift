@@ -181,6 +181,42 @@ struct TaskArtifactRowLookupTests {
         #expect(TaskArtifactRowLookup.rows(of: copy, storedAt: [path]).isEmpty)
         #expect(TaskArtifactRowLookup.highestVersion(storedAt: [path], in: fixture.task) == 3)
     }
+
+    @Test("One list of a file's stored spellings covers the recorder's and the capsule's cases")
+    func storedSpellingsCoverBothReaders() throws {
+        // A workspace opened through a symlink, with the task folder inside it.
+        let base = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("astra-stored-spellings-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: base) }
+        let real = (base as NSString).appendingPathComponent("workspace")
+        let link = (base as NSString).appendingPathComponent("workspace-link")
+        try FileManager.default.createDirectory(atPath: real + "/tasks/T1", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: real)
+        let taskFolder = link + "/tasks/T1"
+        let scope = TaskOutputVisibilityScope(taskFolder: taskFolder, workspacePath: link)
+        let resolvedFolder = scope.taskFolder.resolved
+        try #require(resolvedFolder != taskFolder)
+        let path = resolvedFolder + "/out/report.md"
+        let toggled = path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : "/private" + path
+
+        let spellings = TaskArtifactRowLookup.StoredSpellings(taskFolder: taskFolder, workspacePath: link, scope: scope)
+        // The capsule's: the roots as the task names them, relative to the
+        // workspace, and the `/private` form.
+        #expect(spellings.of(path).isSuperset(of: [path, taskFolder + "/out/report.md", "tasks/T1/out/report.md", toggled]))
+        // The recorder's: the listing's spelling, and the `/private` form
+        // either way for a file outside both roots.
+        #expect(spellings.of(path, listedAs: "/listed/report.md").contains("/listed/report.md"))
+        #expect(spellings.of("/private/tmp/outside.md").contains("/tmp/outside.md"))
+        #expect(spellings.of("/tmp/outside.md").contains("/private/tmp/outside.md"))
+        // Without a workspace, relative paths resolve against the task
+        // folder's parent.
+        let folderOnly = TaskArtifactRowLookup.StoredSpellings(
+            taskFolder: taskFolder,
+            workspacePath: "",
+            scope: TaskOutputVisibilityScope(taskFolder: taskFolder, workspacePath: "")
+        )
+        #expect(folderOnly.of(path).isSuperset(of: [taskFolder + "/out/report.md", "T1/out/report.md"]))
+    }
 }
 
 @MainActor

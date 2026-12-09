@@ -160,9 +160,9 @@ extension TaskContextStateManager {
     ///   than the last one read cannot outrank anything newer than it.
     ///
     /// A file's rows are found by the paths they may store: the spellings
-    /// the normalizer maps onto its key (`storedSpellings`), the path a run
-    /// reported, the folder's, and any a page read. A row the app writes
-    /// stores its path normalized, and relative ones are read whole
+    /// the normalizer maps onto its key (`TaskArtifactRowLookup.StoredSpellings`),
+    /// the path a run reported, the folder's, and any a page read. A row the
+    /// app writes stores its path normalized, and relative ones are read whole
     /// (`TaskContextArtifactRows.held`), so all but a row behind a symlink of
     /// its own, or an absolute path with a `.`, `..` or empty part, are found.
     @MainActor
@@ -193,7 +193,7 @@ extension TaskContextStateManager {
         var unlistedPaths = Set<String>()
         for (record, entry) in zip(recordedChanges, records)
         where !entry.key.isEmpty && fileDate[entry.key] == nil && outputs.isUserFacingNormalized(entry.path) {
-            unlistedPaths.formUnion(outputs.storedSpellings(ofNormalized: entry.key))
+            unlistedPaths.formUnion(outputs.storedSpellings.of(entry.key))
             unlistedPaths.insert(record.change.path)
         }
         var savedRows = try rows.savedRows(storedAt: unlistedPaths)
@@ -226,7 +226,7 @@ extension TaskContextStateManager {
         // Every row of a kept file, by each path its rows may store.
         var keptPaths = Set<String>()
         for key in kept {
-            keptPaths.formUnion(outputs.storedSpellings(ofNormalized: key))
+            keptPaths.formUnion(outputs.storedSpellings.of(key))
             keptPaths.formUnion(pagedPaths[key] ?? [])
         }
         for case let (file, key?) in zip(discoveredFiles, fileKeys) where keptSet.contains(key) {
