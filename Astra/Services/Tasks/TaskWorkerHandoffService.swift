@@ -19,7 +19,9 @@ enum TaskWorkerHandoffService {
             return nil
         }
 
-        let payload = makePayload(task: task, run: run, runEvents: runEvents, discoveredFiles: discoveredFiles)
+        let artifactRows = newestArtifactRows(task: task, modelContext: modelContext)
+        let payload = makePayload(
+            task: task, run: run, runEvents: runEvents, artifactRows: artifactRows.newest, discoveredFiles: discoveredFiles)
         let event = TaskEvent(task: task, type: TaskHandoffEventTypes.created, payload: encode(payload), run: run)
         modelContext.insert(event)
         AppLogger.audit(.handoffCreated, category: "Worker", taskID: task.id, fields: [
@@ -30,6 +32,8 @@ enum TaskWorkerHandoffService {
             "unfinished_count": String(payload.unfinishedWork.count),
             "command_count": String(payload.commands.count),
             "file_count": String(payload.filesChanged.count),
+            "artifact_count": String(payload.artifactsCreated.count),
+            "artifact_rows_read": String(artifactRows.fetchedCount),
             "blocker_count": String(payload.blockers.count)
         ])
         TaskContextStateManager.refresh(task: task, outputObservation: outputObservation)
@@ -40,10 +44,24 @@ enum TaskWorkerHandoffService {
         TaskWorkerHandoffCodec.decode(payload)
     }
 
+    /// The task's newest artifact rows, read a page at a time rather than
+    /// through its whole list (see `TaskRecentArtifactPaths`).
+    private static func newestArtifactRows(task: AgentTask, modelContext: ModelContext) -> TaskRecentArtifactPaths.Rows {
+        do {
+            return try TaskRecentArtifactPaths.newestRows(
+                ownedBy: task.persistentModelID, in: task.modelContext ?? modelContext)
+        } catch {
+            AppLogger.error("Handoff could not read the task's newest artifact rows: \(error.localizedDescription)",
+                category: "Worker")
+            return TaskRecentArtifactPaths.Rows()
+        }
+    }
+
     private static func makePayload(
         task: AgentTask,
         run: TaskRun,
         runEvents: [TaskEvent],
+        artifactRows: [TaskRecentArtifactPaths.DatedPath],
         discoveredFiles: [TaskOutputDiscoveredFile]?
     ) -> TaskWorkerHandoffPayload {
         let completedWork = completedWorkFacts(task: task, run: run, runEvents: runEvents)
@@ -55,7 +73,7 @@ enum TaskWorkerHandoffService {
         let discoveredFiles = discoveredFiles ?? TaskOutputDiscovery.files(for: task)
         let discoveredRunFiles = TaskOutputDiscovery.filesChanged(during: run, from: discoveredFiles).map(\.path)
         let filesChanged = dedupe(run.fileChanges.map(\.path) + discoveredRunFiles, limit: 50)
-        let artifactsCreated = dedupe(task.artifacts.map(\.path) + discoveredFiles.map(\.path), limit: 30)
+        let artifactsCreated = TaskRecentArtifactPaths.newestFirst(rows: artifactRows, files: discoveredFiles)
         let commands = runEvents
             .filter { $0.type == "tool.use" }
             .prefix(12)

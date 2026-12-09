@@ -62,7 +62,9 @@ struct TaskArtifactBatchPersistenceTests {
             )
             #expect(summary.createdArtifacts.count == files.count)
             #expect(summary.currentArtifacts.count == files.count)
-            #expect(summary.staleArtifacts.map(\.id) == [existing.id])
+            // The existing row's file is not listed, so this pass does not
+            // read that row, and reports it neither current nor stale.
+            #expect(summary.staleArtifacts.isEmpty)
             #expect(summary.duplicateArtifacts.isEmpty)
             #expect(existing.version == 7)
             #expect(task.artifacts.count == files.count + 1)
