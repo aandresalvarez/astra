@@ -165,33 +165,13 @@ final class TaskOutputPathResolver {
         return userFacing
     }
 
-    /// The paths a row may store for `path`, a normalized path: the forms
-    /// the normalizer turns into it through the task's roots. A row stores
-    /// its path normalized when it is written, so this is mostly `path`
-    /// itself; the rest are a root spelled as the task names it rather than
-    /// as it resolves, a path relative to the workspace, and macOS's
-    /// `/private` folders with the prefix, which resolving strips. Lexical
-    /// only: a path below or outside the roots that a symlink of its own
-    /// leads to is not here.
-    func storedSpellings(ofNormalized path: String) -> Set<String> {
-        var spellings: Set<String> = [path]
-        func suffix(under root: String) -> String? {
-            guard !root.isEmpty else { return nil }
-            if path == root { return "" }
-            return path.hasPrefix(root + "/") ? String(path.dropFirst(root.count)) : nil
-        }
-        for (named, root) in [(taskFolder, scope.taskFolder), (workspacePath, scope.workspace)] {
-            guard let rest = suffix(under: root.resolved) else { continue }
-            spellings.formUnion([named + rest, root.standardized + rest])
-        }
-        if let rest = suffix(under: scope.workspace.resolved), rest.count > 1 {
-            spellings.insert(String(rest.dropFirst()))
-        }
-        for folder in ["/var/", "/tmp/", "/etc/"] where path.hasPrefix(folder) {
-            spellings.insert("/private" + path)
-        }
-        return spellings
-    }
+    /// The paths a row may store for a normalized path, through this pass's
+    /// roots, already resolved.
+    private(set) lazy var storedSpellings = TaskArtifactRowLookup.StoredSpellings(
+        taskFolder: taskFolder,
+        workspacePath: workspacePath,
+        scope: scope
+    )
 
     func fileExists(normalizedPath path: String) -> Bool {
         if let known = existingPaths[path] ?? observation?.existingPaths[path] { return known }
