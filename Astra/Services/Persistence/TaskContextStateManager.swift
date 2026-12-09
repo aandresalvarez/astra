@@ -892,10 +892,9 @@ public enum TaskContextStateManager {
         let eventBlockerMessages = eventBlockers.map { boundedInline($0.payload, maxCharacters: 220) }
         state.blockers = dedupeKeepingOrder(planBlockers + eventBlockerMessages, limit: maxListItems)
 
-        let changedFiles = task.runs
-            .sorted { $0.startedAt < $1.startedAt }
-            .flatMap(\.fileChanges)
-            .map(\.path)
+        let recordedChanges = recordedFileChanges(for: task)
+        let changedFiles = recordedChanges
+            .map(\.change.path)
             .filter(outputs.isUserFacing)
         let discoveredChangedFiles = discoveredTaskOutputFiles.map(\.path)
         state.filesChanged = dedupeKeepingOrder(
@@ -918,8 +917,12 @@ public enum TaskContextStateManager {
         state.testCommand = normalizedTestCommand(task)
         state.decisionFacts = decisionFacts(for: state, task: task, planState: planState)
         state.blockerFacts = blockerFacts(for: task, planBlockers: planBlockers, eventBlockers: eventBlockers)
-        state.changedFiles = changedFileReferences(for: task, discoveredFiles: discoveredTaskOutputFiles, outputs: outputs)
-        state.artifacts = artifactReferences(for: task, discoveredFiles: discoveredTaskOutputFiles, outputs: outputs)
+        state.changedFiles = changedFileReferences(
+            recordedChanges: recordedChanges, discoveredFiles: discoveredTaskOutputFiles, outputs: outputs
+        )
+        state.artifacts = artifactReferences(
+            for: task, recordedChanges: recordedChanges, discoveredFiles: discoveredTaskOutputFiles, outputs: outputs
+        )
         state.verification = verificationState(task: task, events: events, latestRun: latestRun, artifacts: state.artifacts)
         state.validationContract = validationContractState(events: events, planState: planState)
         state.latestHandoff = latestHandoffState(events: events)
