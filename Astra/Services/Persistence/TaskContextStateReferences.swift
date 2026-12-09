@@ -141,7 +141,7 @@ extension TaskContextStateManager {
         // A store that cannot answer leaves the references as they were; the
         // next refresh reads them again.
         try? artifactReferences(
-            rows: TaskContextArtifactRows(task: task),
+            rows: try TaskContextArtifactRows(task: task),
             recordedChanges: recordedChanges,
             discoveredFiles: discoveredFiles,
             outputs: outputs,
@@ -161,9 +161,10 @@ extension TaskContextStateManager {
     ///
     /// A file's rows are found by the paths they may store: the spellings
     /// the normalizer maps onto its key (`storedSpellings`), the path a run
-    /// reported, the folder's, and any a page read. A row stores its path
-    /// normalized when it is written, so all but a row behind a symlink of its
-    /// own are found.
+    /// reported, the folder's, and any a page read. A row the app writes
+    /// stores its path normalized, and relative ones are read whole
+    /// (`TaskContextArtifactRows.held`), so all but a row behind a symlink of
+    /// its own, or an absolute path with a `.`, `..` or empty part, are found.
     @MainActor
     static func artifactReferences(
         rows: TaskContextArtifactRows,
@@ -196,7 +197,7 @@ extension TaskContextStateManager {
             unlistedPaths.insert(record.change.path)
         }
         var savedRows = try rows.savedRows(storedAt: unlistedPaths)
-        let keysWithRows = Set((savedRows + rows.unsaved).compactMap { artifactRowEntry($0.path, outputs: outputs).key })
+        let keysWithRows = Set((savedRows + rows.held).compactMap { artifactRowEntry($0.path, outputs: outputs).key })
         var latestRecord: [String: Int] = [:]
         for (index, entry) in records.enumerated() {
             // A reported file that is gone ranks with the rest, by its row: the
@@ -236,7 +237,7 @@ extension TaskContextStateManager {
         }
         savedRows += try rows.savedRows(storedAt: keptPaths.subtracting(unlistedPaths))
         // Oldest first, as the merges below expect; one date by version.
-        let keptRows = (savedRows + rows.unsaved)
+        let keptRows = (savedRows + rows.held)
             .compactMap { row -> (row: TaskContextArtifactRows.Row, path: String, key: String)? in
                 let entry = artifactRowEntry(row.path, outputs: outputs)
                 guard let key = entry.key, keptSet.contains(key) else { return nil }
@@ -342,7 +343,7 @@ extension TaskContextStateManager {
         while true {
             let page = try rows.newestSavedRows(count: pageSize)
             var newestRow: [String: Date] = [:]
-            let read = page.rows + rows.unsaved.map { TaskContextArtifactRows.DatedPath(path: $0.path, createdAt: $0.createdAt) }
+            let read = page.rows + rows.held.map { TaskContextArtifactRows.DatedPath(path: $0.path, createdAt: $0.createdAt) }
             for row in read {
                 // A folder file ranks by its own date, whatever its rows say.
                 guard let key = artifactRowEntry(row.path, outputs: outputs).key,

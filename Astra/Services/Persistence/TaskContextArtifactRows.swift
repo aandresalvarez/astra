@@ -19,6 +19,17 @@ import ASTRAModels
 /// inserted and changed rows of the task count as they are now, and the
 /// stored values of every row it changed or deleted no longer count. A task
 /// the store has not seen has only unsaved rows.
+///
+/// The capsule finds a file's saved rows by the paths they may store, and a
+/// few rows store a path no file's spellings include. Those are read whole
+/// once, with the unsaved ones (`held`):
+/// - saved rows whose path is relative, as an imported task may store it
+///   (`./tasks/…`): one query, 9 ms over 30,000 rows. Rows the app writes
+///   store their path absolute and normalized; matching an absolute path
+///   with a `.`, `..` or empty part too cost eight times that, and no row
+///   in use has one;
+/// - every row of a task outside any context, a launch's copy of a task,
+///   whose rows were copied into it and are in no store.
 @MainActor
 final class TaskContextArtifactRows {
     struct Row {
@@ -35,54 +46,67 @@ final class TaskContextArtifactRows {
         let createdAt: Date
     }
 
-    /// The task's rows its context holds unsaved, as they are now.
-    let unsaved: [Row]
+    /// Rows read whole, as they are now: the task's context's unsaved ones,
+    /// and those a read by path may miss. The reads below never return them.
+    let held: [Row]
     /// Saved rows fetched so far, over every read.
-    private(set) var savedRowsRead = 0
+    private(set) var savedRowsRead: Int
     private let owner: PersistentIdentifier
-    private let container: ModelContainer?
-    private let superseded: Set<PersistentIdentifier>
-    private lazy var store: ModelContext? = container.map { container in
-        let store = ModelContext(container)
-        store.autosaveEnabled = false
-        return store
-    }
+    private let store: ModelContext?
+    /// Saved rows the reads skip: `held` has them, or the task's context
+    /// changed or deleted them.
+    private let skipped: Set<PersistentIdentifier>
 
-    init(task: AgentTask) {
+    init(task: AgentTask) throws {
         let owner = task.persistentModelID
         self.owner = owner
         guard let context = task.modelContext else {
-            // Nothing to read: a task outside any context has no saved rows,
-            // and none of its own that a context tracks.
-            unsaved = []
-            superseded = []
-            container = nil
+            // A launch's copy of the task: its rows are in memory, and no
+            // store has them.
+            held = task.artifacts.map(Row.init)
+            savedRowsRead = 0
+            skipped = []
+            store = nil
             return
         }
-        var unsaved: [Row] = []
-        var superseded = Set<PersistentIdentifier>()
+        var held: [Row] = []
+        var skipped = Set<PersistentIdentifier>()
         let inserted = context.insertedModelsArray
         for model in inserted + context.changedModelsArray {
             guard let artifact = model as? Artifact else { continue }
-            superseded.insert(artifact.persistentModelID)
-            if artifact.task?.persistentModelID == owner {
-                unsaved.append(Row(
-                    id: artifact.id, path: artifact.path, type: artifact.type,
-                    version: artifact.version, createdAt: artifact.createdAt
-                ))
-            }
+            skipped.insert(artifact.persistentModelID)
+            if artifact.task?.persistentModelID == owner { held.append(Row(artifact)) }
         }
         for model in context.deletedModelsArray {
-            if let artifact = model as? Artifact { superseded.insert(artifact.persistentModelID) }
+            if let artifact = model as? Artifact { skipped.insert(artifact.persistentModelID) }
         }
-        self.unsaved = unsaved
-        self.superseded = superseded
-        // A task the store has not seen has no saved rows.
-        container = inserted.contains { $0.persistentModelID == owner } ? nil : context.container
+        var savedRowsRead = 0
+        if inserted.contains(where: { $0.persistentModelID == owner }) {
+            // A task the store has not seen has no saved rows.
+            store = nil
+        } else {
+            let store = ModelContext(context.container)
+            store.autosaveEnabled = false
+            let relative = try store.fetch(FetchDescriptor<Artifact>(predicate: TaskOwnerPredicate.pick(
+                for: owner,
+                in: store,
+                indexed: TaskOwnerPredicate.artifactsStoredRelative(ownedBy: owner),
+                portable: #Predicate<Artifact> { $0.task?.persistentModelID == owner && !$0.path.starts(with: "/") }
+            )))
+            savedRowsRead = relative.count
+            for artifact in relative where !skipped.contains(artifact.persistentModelID) {
+                skipped.insert(artifact.persistentModelID)
+                held.append(Row(artifact))
+            }
+            self.store = store
+        }
+        self.held = held
+        self.skipped = skipped
+        self.savedRowsRead = savedRowsRead
     }
 
     /// The saved rows whose stored path is one of `paths`, in no particular
-    /// order. Unsaved rows are not among them. Asked in batches: a long task
+    /// order. Held rows are not among them. Asked in batches: a long task
     /// has runs that reported thousands of files, and one query binds each
     /// path it names.
     func savedRows(storedAt paths: Set<String>) throws -> [Row] {
@@ -100,12 +124,7 @@ final class TaskContextArtifactRows {
             ))
             let fetched = try store.fetch(descriptor)
             savedRowsRead += fetched.count
-            for artifact in fetched where !superseded.contains(artifact.persistentModelID) {
-                rows.append(Row(
-                    id: artifact.id, path: artifact.path, type: artifact.type,
-                    version: artifact.version, createdAt: artifact.createdAt
-                ))
-            }
+            rows += fetched.filter { !skipped.contains($0.persistentModelID) }.map(Row.init)
         }
         return rows
     }
@@ -115,7 +134,7 @@ final class TaskContextArtifactRows {
     /// The newest `count` saved rows, newest first, and the date of the last
     /// one when there may be more: every saved row newer than it is among
     /// them, and some rows of its own date may not be. Nil once every saved
-    /// row has been read. Unsaved rows are not among them.
+    /// row has been read. Held rows are not among them.
     func newestSavedRows(count: Int) throws -> (rows: [DatedPath], horizon: Date?) {
         guard count > 0, let store else { return ([], nil) }
         let owner = owner
@@ -133,8 +152,17 @@ final class TaskContextArtifactRows {
         let page = try store.fetch(descriptor)
         savedRowsRead += page.count
         let rows = page
-            .filter { !superseded.contains($0.persistentModelID) }
+            .filter { !skipped.contains($0.persistentModelID) }
             .map { DatedPath(path: $0.path, createdAt: $0.createdAt) }
         return (rows, page.count < count ? nil : page.last?.createdAt)
+    }
+}
+
+private extension TaskContextArtifactRows.Row {
+    init(_ artifact: Artifact) {
+        self.init(
+            id: artifact.id, path: artifact.path, type: artifact.type,
+            version: artifact.version, createdAt: artifact.createdAt
+        )
     }
 }

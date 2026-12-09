@@ -43,7 +43,7 @@ struct TaskContextArtifactRowsTests {
         fixture.run(at: 20, reporting: [fixture.folderFile(5), fixture.outsideFile(2_597)])
         try fixture.context.save()
 
-        let (paged, rowsRead) = fixture.pagedReferences()
+        let (paged, rowsRead) = try fixture.pagedReferences()
         let whole = fixture.wholeListReferences()
         #expect(paged == whole)
         #expect(paged.count == 30)
@@ -78,7 +78,7 @@ struct TaskContextArtifactRowsTests {
         fixture.task.artifacts.removeAll { $0 === deleted }
         fixture.context.delete(deleted)
 
-        let (paged, _) = fixture.pagedReferences()
+        let (paged, _) = try fixture.pagedReferences()
         #expect(paged == fixture.wholeListReferences())
         let names = paged.map { ($0.path as NSString).lastPathComponent }
         // By newest row: the rename keeps its row's date, the moved row and
@@ -109,7 +109,7 @@ struct TaskContextArtifactRowsTests {
         }
         try fixture.context.save()
 
-        let (paged, rowsRead) = fixture.pagedReferences()
+        let (paged, rowsRead) = try fixture.pagedReferences()
         #expect(paged == fixture.wholeListReferences())
         #expect(paged.map { ($0.path as NSString).lastPathComponent }
             == (70..<100).map { String(format: "outside-%04d.md", $0) })
@@ -129,7 +129,7 @@ struct TaskContextArtifactRowsTests {
         fixture.run(at: 10, reporting: (0..<35).map(fixture.folderFile))
         try fixture.context.save()
 
-        let (paged, rowsRead) = fixture.pagedReferences()
+        let (paged, rowsRead) = try fixture.pagedReferences()
         #expect(paged == fixture.wholeListReferences())
         #expect(paged.map(\.path) == (5..<35).map { fixture.listedPath(fixture.folderFile($0)) })
         #expect(rowsRead == 30)
@@ -158,10 +158,64 @@ struct TaskContextArtifactRowsTests {
         fixture.run(at: 10, reporting: [outside])
         try fixture.context.save()
 
-        let (paged, _) = fixture.pagedReferences()
+        let (paged, _) = try fixture.pagedReferences()
         #expect(paged == fixture.wholeListReferences())
         #expect(paged.map(\.version) == [2, 1, 2])
         #expect(paged.map { $0.sourcePointers.filter { $0.kind == "artifact" }.count } == [2, 1, 2])
+    }
+
+    @Test("Rows stored with a relative path are found, in any form")
+    func relativeStoredPathsAreFound() throws {
+        // An imported task keeps the paths its file gave: the folder's files
+        // have rows that name them relative, in forms no spelling of a file's
+        // key lists. The newest page holds them, but a folder file ranks by
+        // its own date, so only the read of the kept files' rows could merge
+        // them.
+        let fixture = try RowsFixture(folderFiles: 3)
+        defer { fixture.remove() }
+        for index in 0..<3 { try fixture.touch(fixture.folderFile(index), at: 1_000 + Double(index)) }
+        let folder = String(fixture.folder.dropFirst(fixture.root.count + 1))
+        fixture.row(folder + "/report-00.md", at: 1_400)
+        fixture.row("./" + folder + "/report-00.md", at: 1_500, version: 3)
+        fixture.row(folder + "/sub/../report-01.md", at: 1_600, version: 2)
+        fixture.row(folder + "//report-02.md", at: 1_700, version: 4)
+        for index in 0..<200 {
+            try fixture.create(fixture.outsideFile(index))
+            fixture.row(fixture.outsideFile(index), at: Double(index))
+        }
+        try fixture.context.save()
+
+        let (paged, _) = try fixture.pagedReferences()
+        #expect(paged == fixture.wholeListReferences())
+        #expect(paged.suffix(3).map(\.version) == [3, 2, 4])
+        #expect(paged.suffix(3).map { $0.sourcePointers.filter { $0.kind == "artifact" }.count } == [2, 1, 1])
+    }
+
+    @Test("A launch's copy of a task keeps the rows copied into it")
+    func launchCopyKeepsItsRows() throws {
+        // Prompt assembly refreshes the capsule from a copy of the task that
+        // no context holds; its rows were copied into it.
+        let fixture = try RowsFixture(folderFiles: 2)
+        defer { fixture.remove() }
+        try fixture.touch(fixture.folderFile(0), at: 1_000)
+        try fixture.touch(fixture.folderFile(1), at: 1_001)
+        fixture.row(fixture.folderFile(0), at: 1_500)
+        fixture.row(fixture.folderFile(0), at: 1_600, version: 2)
+        for index in 0..<3 {
+            try fixture.create(fixture.outsideFile(index))
+            fixture.row(fixture.outsideFile(index), at: 900 + Double(index))
+        }
+        try fixture.context.save()
+
+        let projection = DetachedLaunchProjection(AgentTaskLaunchSnapshot(task: fixture.task), from: fixture.task)
+        let copy = projection.task
+        #expect(copy.modelContext == nil)
+        let (paged, rowsRead) = try fixture.pagedReferences(of: copy)
+        #expect(paged == fixture.wholeListReferences(of: copy))
+        #expect(paged == (try fixture.pagedReferences()).0)
+        #expect(paged.map(\.version) == [1, 1, 1, 2, 1])
+        #expect(paged.map { $0.sourcePointers.filter { $0.kind == "artifact" }.count } == [1, 1, 1, 2, 0])
+        #expect(rowsRead == 0)
     }
 }
 
@@ -248,21 +302,29 @@ private struct RowsFixture {
     }
 
     /// The references the capsule keeps, and the saved rows it read for them.
-    func pagedReferences() -> ([TaskContextState.ArtifactReference], Int) {
+    func pagedReferences() throws -> ([TaskContextState.ArtifactReference], Int) {
+        try pagedReferences(of: task)
+    }
+
+    func pagedReferences(of task: AgentTask) throws -> ([TaskContextState.ArtifactReference], Int) {
         let outputs = TaskOutputPathResolver(task: task, observation: nil)
-        let rows = TaskContextArtifactRows(task: task)
-        let references = try? TaskContextStateManager.artifactReferences(
+        let rows = try TaskContextArtifactRows(task: task)
+        let references = try TaskContextStateManager.artifactReferences(
             rows: rows,
             recordedChanges: TaskContextStateManager.recordedFileChanges(for: task),
             discoveredFiles: outputs.discoveredFiles,
             outputs: outputs,
             limit: 30
         )
-        return (references ?? [], rows.savedRowsRead)
+        return (references, rows.savedRowsRead)
     }
 
     /// The same rule over the task's whole list, as it read before.
     func wholeListReferences() -> [TaskContextState.ArtifactReference] {
+        wholeListReferences(of: task)
+    }
+
+    func wholeListReferences(of task: AgentTask) -> [TaskContextState.ArtifactReference] {
         WholeListArtifactRule.references(task: task, outputs: TaskOutputPathResolver(task: task, observation: nil))
     }
 
