@@ -165,6 +165,20 @@ public enum TaskOwnerPredicate {
         #Predicate<Artifact> { $0.task != nil && $0.task!.persistentModelID == owner }
     }
 
+    public static func artifacts(ownedBy owner: PersistentIdentifier, paths: [String]) -> Predicate<Artifact> {
+        #Predicate<Artifact> { $0.task != nil && $0.task!.persistentModelID == owner && paths.contains($0.path) }
+    }
+
+    public static func artifacts(
+        ownedBy owner: PersistentIdentifier,
+        createdFrom start: Date,
+        before end: Date
+    ) -> Predicate<Artifact> {
+        #Predicate<Artifact> {
+            $0.task != nil && $0.task!.persistentModelID == owner && $0.createdAt >= start && $0.createdAt < end
+        }
+    }
+
     // MARK: - Runs
 
     public static func runs(ownedBy owner: PersistentIdentifier) -> Predicate<TaskRun> {
