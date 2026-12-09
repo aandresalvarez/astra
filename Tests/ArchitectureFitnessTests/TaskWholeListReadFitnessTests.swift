@@ -110,7 +110,6 @@ struct TaskWholeListReadFitnessTests {
         "Astra/Services/Tasks/TaskForkManifestService.swift": 2,
         "Astra/Services/Tasks/TaskForkPolicyService.swift": 1,
         "Astra/Services/Tasks/TaskQueue+ScheduleResults.swift": 1,
-        "Astra/Services/Tasks/TaskWorkerHandoffService.swift": 1,
         "Astra/Services/Validation/TaskDeliverableExpectation.swift": 1
     ]
 

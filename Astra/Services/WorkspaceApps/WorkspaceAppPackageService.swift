@@ -220,6 +220,10 @@ private enum WorkspaceAppPackageFileResolutionError: Error {
     case missing
 }
 
+/// Thrown by `importPackage(at:validatedBy:…, revalidatesLateFileFailure: false)` when a package
+/// file changed after validation. The caller re-validates off the main actor to explain why.
+struct WorkspaceAppPackageChangedAfterValidation: Error, Equatable {}
+
 struct WorkspaceAppPackageImportResult {
     var app: WorkspaceApp
     var report: WorkspaceAppPackageValidationReport
@@ -434,7 +438,8 @@ struct WorkspaceAppPackageService {
         validatedBy report: WorkspaceAppPackageValidationReport,
         into workspace: Workspace,
         modelContext: ModelContext,
-        persistence: WorkspaceAppPersistenceMode = .saveAndAutoExport
+        persistence: WorkspaceAppPersistenceMode = .saveAndAutoExport,
+        revalidatesLateFileFailure: Bool = true
     ) throws -> WorkspaceAppPackageImportResult {
         guard report.canInstall,
               let package = report.package,
@@ -459,6 +464,8 @@ struct WorkspaceAppPackageService {
         do {
             try importStorageData(from: packageURL, manifest: result.manifest, workspace: workspace)
         } catch is WorkspaceAppPackageFileResolutionError {
+            // Re-validating scans the whole package; a main-actor caller opts out and does it off main.
+            guard revalidatesLateFileFailure else { throw WorkspaceAppPackageChangedAfterValidation() }
             throw WorkspaceAppPackageError.invalidPackage(validatePackage(at: packageURL))
         }
         return WorkspaceAppPackageImportResult(
