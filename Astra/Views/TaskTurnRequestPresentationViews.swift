@@ -70,8 +70,11 @@ extension TaskMainView {
     }
 
     var taskTurnWaitingDockPresentation: TaskDecisionDockPresentation? {
-        guard let title = taskActivityPresentation.dockTitle,
-              let summary = taskActivityPresentation.dockSummary else {
+        // Read once: each read fetches the task's active requests and asks
+        // which copy owns them, and `body` builds this dock on every pass.
+        let activity = taskActivityPresentation
+        guard let title = activity.dockTitle,
+              let summary = activity.dockSummary else {
             return nil
         }
         // While the turn waits, the task keeps its previous status, so the
@@ -80,11 +83,11 @@ extension TaskMainView {
         // offer the one way to retract a saved turn before it runs — scoped to
         // this request, not `.stop`, so cancelling a queued follow-up never
         // flips the task's own terminal status.
-        let dockRequest = taskActivityPresentation.cancellableQueuedRequest
+        let dockRequest = activity.cancellableQueuedRequest
         let cancelAction: TaskDecisionDockAction? = {
             guard taskQueue != nil,
                   let requestID = dockRequest?.id else { return nil }
-            let targetsOwnRequest = requestID == taskActivityPresentation.request?.id
+            let targetsOwnRequest = requestID == activity.request?.id
             return TaskDecisionDockAction(
                 kind: .cancelTurnRequest,
                 title: targetsOwnRequest ? "Cancel request" : "Cancel queued message",
@@ -99,7 +102,7 @@ extension TaskMainView {
         // `.stop`): the whole-task cancel terminalizes every active request,
         // which would silently break this action's queued-messages promise.
         let stopAction: TaskDecisionDockAction? = {
-            guard taskActivityPresentation.kind == .running, taskQueue != nil else { return nil }
+            guard activity.kind == .running, taskQueue != nil else { return nil }
             return TaskDecisionDockAction(
                 kind: .stopRun,
                 title: "Stop run",
@@ -108,7 +111,7 @@ extension TaskMainView {
             )
         }()
         let workspaceAction: TaskDecisionDockAction? = {
-            guard taskQueue != nil, taskActivityPresentation.kind == .waitingForResource,
+            guard taskQueue != nil, activity.kind == .waitingForResource,
                   let dockRequest, [.initial, .followUp, .retry].contains(dockRequest.kind), dockRequest.blockingTaskID != nil else { return nil }
             return TaskDecisionDockAction(kind: .reviewWorkspaceContinuation,
                 title: "Review workspace", systemImage: "arrow.triangle.branch",
@@ -117,8 +120,8 @@ extension TaskMainView {
         }()
         var presentation = TaskDecisionDockPresentation(
             id: "turn-request-\(dockRequest?.id.uuidString ?? task.id.uuidString)",
-            icon: taskActivityPresentation.sidebarSystemImage ?? "clock",
-            tone: taskActivityPresentation.kind == .running ? .running : .attention,
+            icon: activity.sidebarSystemImage ?? "clock",
+            tone: activity.kind == .running ? .running : .attention,
             title: title,
             summary: summary,
             metrics: [],
@@ -129,8 +132,8 @@ extension TaskMainView {
             prefersExpandedDetails: false
         )
         // Name what the request waits for in the row itself, not only in its tooltip.
-        if taskActivityPresentation.kind == .waitingForResource, dockRequest?.blockerSummary != title,
-           let blocker = taskActivityPresentation.blockerDetail {
+        if activity.kind == .waitingForResource, dockRequest?.blockerSummary != title,
+           let blocker = activity.blockerDetail {
             presentation.compactMeta = blocker
         }
         return presentation

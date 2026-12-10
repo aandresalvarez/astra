@@ -72,6 +72,18 @@ public enum TaskTurnRequestOwnership {
         // discard an unsaved run's inverse at save. Resolve the same candidate
         // identities through this context without refreshing its loaded graph.
         // Pending duplicates and deletions still reach the existing Resolver.
+        // On the main thread the stored identifiers are kept between saves
+        // (`TaskTurnRequestOwnerCandidates`): an open task asks on every body
+        // pass of its view, and no index serves the lookup.
+        if Thread.isMainThread {
+            return try TaskTurnRequestOwnerCandidates.candidates(taskID: taskID, in: context)
+        }
+        return try fetchedCandidates(taskID: taskID, in: context)
+    }
+
+    /// `candidates(taskID:in:)` asked of the store on every call, this
+    /// context's pending changes included.
+    static func fetchedCandidates(taskID: UUID, in context: ModelContext) throws -> [AgentTask] {
         let identifiers = try context.fetchIdentifiers(FetchDescriptor<AgentTask>(predicate: #Predicate { $0.id == taskID }))
         return try identifiers.map { identifier in
             guard let task = context.model(for: identifier) as? AgentTask else {
@@ -124,6 +136,9 @@ public enum TaskTurnRequestOwnership {
     }
 
     public static func owned(_ requests: [TaskTurnRequest], by task: AgentTask, in context: ModelContext) throws -> [TaskTurnRequest] {
+        // No request, no owner to look up. An open task's view asks for its
+        // active requests on every body pass, and usually there are none.
+        guard !requests.isEmpty else { return [] }
         var resolver = Resolver(candidates: try candidates(taskID: task.id, in: context))
         return owned(requests, by: task, resolver: &resolver)
     }

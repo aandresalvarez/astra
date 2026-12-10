@@ -191,7 +191,21 @@ struct TaskActivityPresentation: Equatable, Sendable {
     /// class in the process) while comparing the whole thing, including each
     /// `TaskTurnRequestSnapshot`'s JSON strings, on every graph update.
     static func requestsByOwner(tasks: [AgentTask], requests: [TaskTurnRequest]) -> [PersistentIdentifier: [TaskTurnRequest]] {
-        var resolver = TaskTurnRequestOwnership.Resolver(candidates: tasks)
+        requestsByOwner(requests: requests) { taskIDs in tasks.filter { !$0.isDeleted && taskIDs.contains($0.id) } }
+    }
+
+    /// `requestsByOwner(tasks:requests:)`, asking `candidates` only for the
+    /// rows carrying a portable ID the requests name, and not at all when
+    /// there are no requests. The resolver consults no other row. The
+    /// sidebar's body runs this on every pass; grouping all of its tasks
+    /// there read every row's `id` each time to answer for the few that
+    /// have a live request.
+    static func requestsByOwner(
+        requests: [TaskTurnRequest],
+        candidates: (Set<UUID>) -> [AgentTask]
+    ) -> [PersistentIdentifier: [TaskTurnRequest]] {
+        guard !requests.isEmpty else { return [:] }
+        var resolver = TaskTurnRequestOwnership.Resolver(candidates: candidates(Set(requests.map(\.taskID))))
         var result: [PersistentIdentifier: [TaskTurnRequest]] = [:]
         for request in requests {
             guard let task = resolver.resolve(request) else { continue }
