@@ -46,6 +46,16 @@ public enum TaskEventOwnership {
 
     private static let saves = OSAllocatedUnfairLock(initialState: (count: UInt64(0), observed: false))
 
+    /// The number of model-context saves in the process, or nil until the
+    /// observer has seen one (before that, a save may have gone uncounted).
+    /// Rows read from the store while the count stood at a value are still
+    /// the store's rows while it stands there. Read it before asking the
+    /// store, so a save that lands during the read makes the next one ask.
+    static var observedSaveCount: UInt64? {
+        let saved = saves.withLock { $0 }
+        return saved.observed ? saved.count : nil
+    }
+
     private static let observer: NSObjectProtocol = NotificationCenter.default.addObserver(
         forName: ModelContext.willSave, object: nil, queue: nil
     ) { note in

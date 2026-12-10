@@ -104,6 +104,43 @@ final class SidebarTaskStore {
     /// off the view-update path, and the view observes one `Int`.
     private(set) var tasksVersion = 0
 
+    /// The held rows by portable task ID, built on first use after the
+    /// snapshot changes. The sidebar's body asks which copy owns each live
+    /// turn request on every pass; with this it reads the `id` of the rows
+    /// those requests name, not of every held row.
+    @ObservationIgnored private var taskIDIndex: TaskIDIndex?
+
+    /// How many times that index has been built: once per snapshot change,
+    /// however many body passes ask.
+    @ObservationIgnored private(set) var taskIDIndexBuildCountForTesting = 0
+
+    private struct TaskIDIndex {
+        var rows: [UUID: [AgentTask]] = [:]
+        /// Rows not live when the index was built. Their `id` is not read
+        /// then; one that is live again (a rolled-back deletion) is matched
+        /// when asked.
+        var unread: [AgentTask] = []
+    }
+
+    /// The live held rows whose portable ID is one of `taskIDs`.
+    func rows(withTaskIDs taskIDs: Set<UUID>) -> [AgentTask] {
+        guard !taskIDs.isEmpty else { return [] }
+        let index = taskIDIndex ?? buildTaskIDIndex()
+        var rows = taskIDs.flatMap { index.rows[$0] ?? [] }
+        for row in index.unread where row.isLive && taskIDs.contains(row.id) { rows.append(row) }
+        return rows.filter(\.isLive)
+    }
+
+    private func buildTaskIDIndex() -> TaskIDIndex {
+        var index = TaskIDIndex()
+        for row in snapshot {
+            if row.isLive { index.rows[row.id, default: []].append(row) } else { index.unread.append(row) }
+        }
+        taskIDIndex = index
+        taskIDIndexBuildCountForTesting += 1
+        return index
+    }
+
     // Scheduling and source subscriptions are not presentation state.
     @ObservationIgnored private var context: ModelContext?
     @ObservationIgnored private var changes: SidebarTaskChangeObservation?
@@ -313,7 +350,10 @@ final class SidebarTaskStore {
         guard !deleted.isEmpty else { return }
         externalUpdates.subtract(deleted)
         let remaining = snapshot.filter { !deleted.contains($0.persistentModelID) }
-        if remaining.count != snapshot.count { snapshot = remaining }
+        if remaining.count != snapshot.count {
+            snapshot = remaining
+            taskIDIndex = nil
+        }
     }
 
     /// A manual snapshot needs an explicit refetch for writes from another
@@ -370,6 +410,7 @@ final class SidebarTaskStore {
 
         if !holdsSameTasks(as: fetched) {
             snapshot = fetched
+            taskIDIndex = nil
         }
         // Unconditional: a read that returned the same rows can still have
         // returned different *fields* on them, and the index is keyed on those.
@@ -380,6 +421,7 @@ final class SidebarTaskStore {
     /// report deleted row IDs before that probe is due.
     func replaceSnapshotForTesting(_ snapshot: [AgentTask]) {
         self.snapshot = snapshot
+        taskIDIndex = nil
     }
 
     /// Pointer identity, not field equality: SwiftData uniques a model to one

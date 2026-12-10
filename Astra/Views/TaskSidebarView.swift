@@ -52,7 +52,8 @@ struct TaskSidebarContainerView: View {
 
     var body: some View {
         let tasks = taskStore.tasks
-        let ownedRequests = TaskActivityPresentation.requestsByOwner(tasks: tasks, requests: turnRequests)
+        let ownedRequests = TaskActivityPresentation.requestsByOwner(
+            requests: turnRequests, candidates: taskStore.rows(withTaskIDs:))
         let taskActivities = TaskActivityPresentation.resolveByOwner(tasks: tasks, owned: ownedRequests)
         TaskSidebarView(
             appUpdateController: appUpdateController,
