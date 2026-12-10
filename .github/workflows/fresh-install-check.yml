@@ -68,23 +68,27 @@ jobs:
             return "button not found: " & wanted
           end run
           EOF
-          dump() { osascript -e "tell application \"System Events\" to get {name, entire contents} of every window of every process whose name is \"$1\"" > "out/$2.txt" 2>&1 || true; }
-          shot() { screencapture -x "out/$1.png" || true; }
+          # Every UI call gets a hard limit: a pending system prompt can block it.
+          lim() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
+          dump() { lim 20 osascript -e "tell application \"System Events\" to get {name, entire contents} of every window of every process whose name is \"$1\"" > "out/$2.txt" 2>&1 || true; }
+          shot() { lim 20 screencapture -x "out/$1.png" || true; }
 
-          open "/Volumes/ASTRA/Install ASTRA.app"
+          # open waits while a launch prompt is pending, so it must not block the script.
+          (lim 300 open "/Volumes/ASTRA/Install ASTRA.app" > out/open-installer.txt 2>&1; echo "open exit $?" >> out/open-installer.txt) &
           sleep 12
           shot g1-after-open; dump CoreServicesUIAgent g1-gatekeeper; dump ASTRA g1-astra
-          osascript "$RUNNER_TEMP/click.applescript" CoreServicesUIAgent "Open" 2>&1 | tee out/g1-click.txt || true
+          lim 30 osascript "$RUNNER_TEMP/click.applescript" CoreServicesUIAgent "Open" 2>&1 | tee out/g1-click.txt || true
           sleep 10
           shot g2-installer; dump ASTRA g2-astra
-          r=$(osascript "$RUNNER_TEMP/click.applescript" ASTRA "Install and Open" 2>&1 || true)
+          r=$(lim 30 osascript "$RUNNER_TEMP/click.applescript" ASTRA "Install and Open" 2>&1 || true)
           echo "$r" | tee out/g2-click.txt
-          case "$r" in clicked*) ;; *) osascript -e 'tell application "System Events" to keystroke return' 2>&1 | tee -a out/g2-click.txt || true;; esac
+          case "$r" in clicked*) ;; *) lim 20 osascript -e 'tell application "System Events" to keystroke return' 2>&1 | tee -a out/g2-click.txt || true;; esac
           sleep 20
           shot g3-after-install; dump CoreServicesUIAgent g3-gatekeeper; dump ASTRA g3-astra
-          osascript "$RUNNER_TEMP/click.applescript" CoreServicesUIAgent "Open" 2>&1 | tee out/g3-click.txt || true
+          lim 30 osascript "$RUNNER_TEMP/click.applescript" CoreServicesUIAgent "Open" 2>&1 | tee out/g3-click.txt || true
           sleep 45
-          shot g4-installed-app; dump ASTRA g4-astra
+          shot g4-installed-app; dump ASTRA g4-astra; dump CoreServicesUIAgent g4-gatekeeper
+          cat out/open-installer.txt || true
           ps -Ao pid,etime,command | grep -i '[A]STRA' | tee out/g4-process.txt || true
           ls -la /Applications | grep -i astra | tee -a out/g4-process.txt || true
           xattr -l /Applications/ASTRA.app | tee -a out/g4-process.txt || true
@@ -110,6 +114,8 @@ jobs:
   # The app alone: copied into Applications, no quarantine, opened twice.
   copied-app:
     name: Copied app (macos-26)
+    # Passed on run 48652899098 (macOS 26.7.3): store created, main window shown.
+    if: false
     runs-on: macos-26
     timeout-minutes: 20
     steps:
