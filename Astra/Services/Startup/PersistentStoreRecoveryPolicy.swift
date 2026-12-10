@@ -51,6 +51,46 @@ struct PersistentStoreRecoveryBlocker: Equatable, Sendable {
     var offersWayForward: Bool {
         actions.contains { $0 != .revealStore && $0 != .quit }
     }
+
+    /// What ASTRA does on its own while this screen is up, without a click.
+    var automaticRecovery: PersistentStoreAutomaticRecovery? {
+        if kind == .leaseConflict { return .waitForStoreLease }
+        if actions.first == .checkForUpdates { return .checkForUpdates }
+        return nil
+    }
+}
+
+enum PersistentStoreAutomaticRecovery: Equatable, Sendable {
+    /// Continue as soon as the other copy of ASTRA lets go of the store.
+    case waitForStoreLease
+    /// Look for an update as the screen appears; installing it stays the
+    /// updater's own confirmation.
+    case checkForUpdates
+}
+
+/// Shown once ASTRA opens after it set a store aside on its own.
+struct PersistentStoreRecoveryNotice: Equatable, Sendable {
+    static let title = "ASTRA started with a new store"
+
+    let previousStorePath: String
+    let reason: String
+
+    var message: String {
+        "ASTRA couldn't open its previous store, so it kept it unchanged and started a new one. Your workspaces and their tasks are rebuilt from your workspace folders. Show Previous Store opens the old one in Finder."
+    }
+}
+
+/// When ASTRA may set a store it cannot open aside and start a new one by
+/// itself: at most once an hour, so a new store that fails too shows the
+/// screen instead of starting another. A record dated in the future counts as
+/// recent.
+enum PersistentStoreAutomaticNewStorePolicy {
+    static let minimumInterval: TimeInterval = 60 * 60
+
+    static func allows(lastAutomaticNewStore: Date?, now: Date) -> Bool {
+        guard let lastAutomaticNewStore else { return true }
+        return now.timeIntervalSince(lastAutomaticNewStore) >= minimumInterval
+    }
 }
 
 /// Where each action goes on the screen: the first is the primary button; a
@@ -113,7 +153,7 @@ enum PersistentStoreRecoveryPolicy {
         PersistentStoreRecoveryBlocker(
             kind: .leaseConflict,
             title: "ASTRA is already using this store",
-            message: "\(ownerDescription) Quit that copy of ASTRA, then try again.",
+            message: "\(ownerDescription) Quit that copy of ASTRA; this one continues on its own as soon as it does.",
             technicalDetail: detail(reason: "store_lease_held"),
             actions: [.retry, .revealStore, .quit]
         )

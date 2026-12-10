@@ -329,6 +329,51 @@ struct PersistentStoreRecoveryTests {
         #expect(!didActivate)
     }
 
+    @Test("ASTRA starts a new store by itself at most once an hour")
+    func automaticNewStoreIsRateLimited() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(PersistentStoreAutomaticNewStorePolicy.allows(lastAutomaticNewStore: nil, now: now))
+        #expect(!PersistentStoreAutomaticNewStorePolicy.allows(
+            lastAutomaticNewStore: now.addingTimeInterval(-10 * 60), now: now))
+        #expect(PersistentStoreAutomaticNewStorePolicy.allows(
+            lastAutomaticNewStore: now.addingTimeInterval(-61 * 60), now: now))
+        // A record dated in the future counts as recent, never as permission.
+        #expect(!PersistentStoreAutomaticNewStorePolicy.allows(
+            lastAutomaticNewStore: now.addingTimeInterval(60), now: now))
+    }
+
+    @Test("the automatic new-store record survives a round trip and an unreadable one counts as none")
+    func automaticNewStoreRecordRoundTrips() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("g2/automatic-store-recovery.json")
+        #expect(AutomaticStoreRecoveryRecord.last(at: url) == nil)
+
+        let entry = AutomaticStoreRecoveryRecord.Entry(
+            recordedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            previousStorePath: "/tmp/old/default.store",
+            reason: "store_open_failed"
+        )
+        #expect(AutomaticStoreRecoveryRecord.record(entry, at: url))
+        #expect(AutomaticStoreRecoveryRecord.last(at: url) == entry)
+
+        try Data("not json".utf8).write(to: url)
+        #expect(AutomaticStoreRecoveryRecord.last(at: url) == nil)
+    }
+
+    @Test("a held store waits for the other copy and an update-first screen looks for the update by itself")
+    func blockersNameTheirAutomaticRecovery() {
+        #expect(PersistentStoreRecoveryPolicy.leaseHeldBlocker(ownerDescription: "Another copy owns it.")
+            .automaticRecovery == .waitForStoreLease)
+        #expect(PersistentStoreRecoveryPolicy.incompatibleBlocker(
+            requiredSchemaVersion: 23, supportedSchemaVersion: 22, channel: "prod", compatibleBundlePath: nil
+        ).automaticRecovery == .checkForUpdates)
+        #expect(PersistentStoreRecoveryPolicy.incompatibleBlocker(
+            requiredSchemaVersion: 23, supportedSchemaVersion: 22, channel: "dev", compatibleBundlePath: nil
+        ).automaticRecovery == nil)
+        #expect(PersistentStoreRecoveryPolicy.contentionBlocker().automaticRecovery == nil)
+    }
+
     private static func allBlockers(channel: String) -> [PersistentStoreRecoveryBlocker] {
         [
             PersistentStoreRecoveryPolicy.channelMismatchBlocker(channel: channel),

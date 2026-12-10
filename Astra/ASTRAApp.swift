@@ -327,6 +327,8 @@ enum AstraStoreStartupCoordinator {
         let modelContainer: ModelContainer
         let lease: PersistentStoreLease?
         let blocker: PersistentStoreRecoveryBlocker?
+        /// Set when ASTRA set a store aside by itself and opened a new one.
+        var notice: PersistentStoreRecoveryNotice? = nil
     }
 
     static func start(isUITesting: Bool, appInfo: AppBuildInfo) -> Result {
@@ -399,6 +401,14 @@ enum AstraStoreStartupCoordinator {
                 "result": "blocked_store_preparation_failed",
                 "error_type": String(describing: type(of: error))
             ], level: .error)
+            if let recovered = startNewStoreAutomatically(
+                replacing: WorkspaceRecoveryService.storeURL,
+                reason: "store_preparation_failed",
+                lease: lease,
+                appInfo: appInfo
+            ) {
+                return recovered
+            }
             return blocked(PersistentStoreRecoveryPolicy.storePreparationBlocker(
                 channel: appInfo.channelRawValue,
                 errorType: String(describing: type(of: error)),
@@ -578,6 +588,16 @@ enum AstraStoreStartupCoordinator {
             ], level: .warning)
         }
 
+        if decision == .blockedUnknown,
+           let recovered = startNewStoreAutomatically(
+               replacing: sourceStoreURL,
+               reason: "store_open_failed",
+               lease: lease,
+               appInfo: appInfo
+           ) {
+            return recovered
+        }
+
         guard decision == .verifiedCorruption else {
             let blocker: PersistentStoreRecoveryBlocker
             switch decision {
@@ -618,7 +638,12 @@ enum AstraStoreStartupCoordinator {
 
         do {
             _ = try WorkspaceRecoveryService.preserveReadableStoreBeforeRecovery(at: sourceStoreURL)
-            return createFreshRecoveryStore(lease: lease, appInfo: appInfo)
+            var result = createFreshRecoveryStore(lease: lease, appInfo: appInfo)
+            if result.blocker == nil {
+                result.notice = PersistentStoreRecoveryNotice(
+                    previousStorePath: sourceStoreURL.path, reason: "store_damaged")
+            }
+            return result
         } catch {
             AppLogger.audit(.dataStoreRecovered, category: "App", fields: [
                 "stage": "recovery_store_failed",
@@ -633,6 +658,56 @@ enum AstraStoreStartupCoordinator {
                 )
             )
         }
+    }
+
+    /// A store ASTRA can't open, or can't find through its pointer, is kept
+    /// exactly where it is and a new one is opened instead, at most once an
+    /// hour (`PersistentStoreAutomaticNewStorePolicy`). This launch's workspace
+    /// recovery then rebuilds workspaces and tasks from the folder mirrors,
+    /// which live outside the store. Nil when it isn't allowed or doesn't
+    /// work: the caller shows its screen.
+    private static func startNewStoreAutomatically(
+        replacing previousStoreURL: URL,
+        reason: String,
+        lease: PersistentStoreLease,
+        appInfo: AppBuildInfo
+    ) -> Result? {
+        let now = Date()
+        guard PersistentStoreAutomaticNewStorePolicy.allows(
+            lastAutomaticNewStore: AutomaticStoreRecoveryRecord.last()?.recordedAt,
+            now: now
+        ) else {
+            AppLogger.audit(.dataStoreRecovered, category: "App", fields: [
+                "result": "automatic_new_store_skipped",
+                "reason": reason,
+                "skip_reason": "recent_automatic_new_store"
+            ], level: .warning)
+            return nil
+        }
+        guard AutomaticStoreRecoveryRecord.record(.init(
+            recordedAt: now, previousStorePath: previousStoreURL.path, reason: reason
+        )) else {
+            AppLogger.audit(.dataStoreRecovered, category: "App", fields: [
+                "result": "automatic_new_store_skipped",
+                "reason": reason,
+                "skip_reason": "record_unwritable"
+            ], level: .warning)
+            return nil
+        }
+        // Best effort: refresh the folder mirrors from whatever of the old
+        // store is still readable, and keep a copy of it.
+        if FileManager.default.fileExists(atPath: previousStoreURL.path) {
+            _ = try? WorkspaceRecoveryService.preserveReadableStoreBeforeRecovery(at: previousStoreURL)
+        }
+        var result = createFreshRecoveryStore(lease: lease, appInfo: appInfo)
+        guard result.blocker == nil else { return nil }
+        AppLogger.audit(.dataStoreRecovered, category: "App", fields: [
+            "result": "automatic_new_store_started",
+            "reason": reason,
+            "store_generation": WorkspaceRecoveryService.storeGeneration
+        ], level: .warning)
+        result.notice = PersistentStoreRecoveryNotice(previousStorePath: previousStoreURL.path, reason: reason)
+        return result
     }
 
     private static func createFreshRecoveryStore(lease: PersistentStoreLease, appInfo: AppBuildInfo) -> Result {
@@ -741,6 +816,8 @@ public struct ASTRAApp: App {
     @StateObject private var feedbackCrashOfferService = FeedbackCrashOfferService()
     @State private var runtime = AppRuntimeController()
     @State private var folderAccess = StartupFolderAccessGate()
+    /// Shown once when this launch set a store aside by itself.
+    @State private var storeRecoveryNotice: PersistentStoreRecoveryNotice?
     private let startupBlocker: PersistentStoreRecoveryBlocker?
 
     public init() {
@@ -815,6 +892,7 @@ public struct ASTRAApp: App {
         modelContainer = startup.modelContainer
         startupBlocker = startup.blocker ?? (isUITesting ? nil : PluginSourceOperationRecovery.startupBlocker(modelContext: startup.modelContainer.mainContext))
         _storeLeaseHolder = StateObject(wrappedValue: StoreLeaseHolder(lease: startup.lease))
+        _storeRecoveryNotice = State(initialValue: startup.notice)
 
         Task.detached(priority: .utility) {
             StartupDiagnosticsService.record(
@@ -1393,6 +1471,23 @@ public struct ASTRAApp: App {
                     .onOpenURL { url in
                         guard let route = AstraExternalRouteCodec.route(from: url) else { return }
                         AstraExternalRouteStore.shared.submit(route)
+                    }
+                    .alert(
+                        PersistentStoreRecoveryNotice.title,
+                        isPresented: Binding(
+                            get: { storeRecoveryNotice != nil },
+                            set: { if !$0 { storeRecoveryNotice = nil } }
+                        ),
+                        presenting: storeRecoveryNotice
+                    ) { notice in
+                        Button("Show Previous Store") {
+                            NSWorkspace.shared.activateFileViewerSelecting([
+                                URL(fileURLWithPath: notice.previousStorePath)
+                            ])
+                        }
+                        Button("OK", role: .cancel) {}
+                    } message: { notice in
+                        Text(notice.message)
                     }
             }
         }

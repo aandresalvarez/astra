@@ -81,6 +81,9 @@ struct StoreStartupBlockedView: View {
             StoreStartupBlockedWindowConfigurator()
                 .frame(width: 0, height: 0)
         }
+        .task {
+            await runAutomaticRecovery()
+        }
         .alert("Start with a new store?", isPresented: $confirmsFreshStore) {
             Button("Start with New Store") {
                 startFreshStore()
@@ -116,6 +119,42 @@ struct StoreStartupBlockedView: View {
             .buttonStyle(StanfordButtonStyle())
             .fixedSize()
         }
+    }
+
+    /// What ASTRA does without a click while this screen is up: it looks
+    /// for an update, or it continues by itself once the other copy of ASTRA
+    /// lets go of the store.
+    private func runAutomaticRecovery() async {
+        switch blocker.automaticRecovery {
+        case .checkForUpdates?:
+            // Give the updater a moment to finish starting.
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            appUpdateController.checkForUpdatesFromButton()
+        case .waitForStoreLease?:
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                if Self.storeLeaseIsFree() {
+                    relaunch(bundleURL: Bundle.main.bundleURL, auditResult: "store_lease_released_relaunch_scheduled")
+                    return
+                }
+            }
+        case nil:
+            return
+        }
+    }
+
+    /// Takes the lease and lets go of it at once: free means the next launch
+    /// can own the store.
+    private static func storeLeaseIsFree() -> Bool {
+        let info = AppBuildInfo.current
+        guard let lease = try? PersistentStoreLease.acquire(
+            at: WorkspaceRecoveryService.storeLeaseURL,
+            owner: .init(channel: info.channelRawValue, version: info.version, build: info.build)
+        ) else { return false }
+        lease.release()
+        return true
     }
 
     private var diagnosticReport: String {
