@@ -189,6 +189,27 @@ enum TaskGeneratedFiles: Sendable {
         }.value
     }
 
+    /// Lists `folder` and picks its preferred file of `kind`, both off the
+    /// main actor. A view's `Task {}` runs on the main actor, so a pick made
+    /// there after `filesAsync` scored every file of the task on it.
+    static func preferredFileAsync(_ kind: PreviewKind, in folder: String) async -> String? {
+        await Task.detached(priority: .utility) {
+            preferredFile(kind, in: files(in: folder), taskFolder: folder)
+        }.value
+    }
+
+    enum PreviewKind: Sendable {
+        case html, markdown, sql
+    }
+
+    static func preferredFile(_ kind: PreviewKind, in paths: [String], taskFolder: String = "") -> String? {
+        switch kind {
+        case .html: preferredHTMLFile(in: paths, taskFolder: taskFolder)
+        case .markdown: preferredMarkdownFile(in: paths, taskFolder: taskFolder)
+        case .sql: preferredSQLFile(in: paths, taskFolder: taskFolder)
+        }
+    }
+
     /// `filesAsync` with the listing's derived facts, all off the main actor.
     static func listingAsync(in folder: String) async -> TaskGeneratedFileListing {
         await Task.detached(priority: .utility) {
@@ -236,30 +257,31 @@ enum TaskGeneratedFiles: Sendable {
     }
 
     static func preferredHTMLFile(in paths: [String], taskFolder: String = "") -> String? {
-        paths
-            .filter(isHTMLFile)
-            .sorted { lhs, rhs in
-                htmlPreviewScore(for: lhs, taskFolder: taskFolder) < htmlPreviewScore(for: rhs, taskFolder: taskFolder)
-            }
-            .first
+        lowestScored(paths.lazy.filter(isHTMLFile)) { htmlPreviewScore(for: $0, taskFolder: taskFolder) }
     }
 
     static func preferredMarkdownFile(in paths: [String], taskFolder: String = "") -> String? {
-        paths
-            .filter(isMarkdownFile)
-            .sorted { lhs, rhs in
-                markdownPreviewScore(for: lhs, taskFolder: taskFolder) < markdownPreviewScore(for: rhs, taskFolder: taskFolder)
-            }
-            .first
+        lowestScored(paths.lazy.filter(isMarkdownFile)) { markdownPreviewScore(for: $0, taskFolder: taskFolder) }
     }
 
     static func preferredSQLFile(in paths: [String], taskFolder: String = "") -> String? {
-        paths
-            .filter(isSQLFile)
-            .sorted { lhs, rhs in
-                markdownPreviewScore(for: lhs, taskFolder: taskFolder) < markdownPreviewScore(for: rhs, taskFolder: taskFolder)
-            }
-            .first
+        lowestScored(paths.lazy.filter(isSQLFile)) { markdownPreviewScore(for: $0, taskFolder: taskFolder) }
+    }
+
+    /// The path with the lowest score and, among equal scores, the earliest:
+    /// the first element of a stable sort by score. Each path is scored once,
+    /// where the sort's comparator scored both sides of every comparison.
+    private static func lowestScored<Paths: Sequence, Score: Comparable>(
+        _ paths: Paths,
+        score: (String) -> Score
+    ) -> String? where Paths.Element == String {
+        var best: (path: String, score: Score)?
+        for path in paths {
+            let candidate = score(path)
+            if let current = best, !(candidate < current.score) { continue }
+            best = (path, candidate)
+        }
+        return best?.path
     }
 
     static func isHTMLFile(_ path: String) -> Bool {
@@ -325,8 +347,7 @@ enum TaskGeneratedFiles: Sendable {
     }
 
     private static func htmlPreviewScore(for path: String, taskFolder: String) -> HTMLPreviewScore {
-        let url = URL(fileURLWithPath: path)
-        let name = url.lastPathComponent.lowercased()
+        let name = URL(fileURLWithPath: path, isDirectory: false).lastPathComponent.lowercased()
         let relativePath = relativePath(for: path, taskFolder: taskFolder)
         return HTMLPreviewScore(
             namePriority: name == "index.html" || name == "index.htm" ? 0 : 1,
@@ -336,8 +357,7 @@ enum TaskGeneratedFiles: Sendable {
     }
 
     private static func markdownPreviewScore(for path: String, taskFolder: String) -> MarkdownPreviewScore {
-        let url = URL(fileURLWithPath: path)
-        let name = url.lastPathComponent.lowercased()
+        let name = URL(fileURLWithPath: path, isDirectory: false).lastPathComponent.lowercased()
         let relativePath = relativePath(for: path, taskFolder: taskFolder)
         return MarkdownPreviewScore(
             namePriority: markdownNamePriority(name),

@@ -9,14 +9,22 @@ public enum TaskGeneratedFilePathPolicy {
     private static let markdownExtensions: Set<String> = ["md", "markdown", "qmd"]
 
     public static func isHTMLFile(_ path: String) -> Bool {
-        ["html", "htm"].contains(URL(fileURLWithPath: path).pathExtension.lowercased())
+        ["html", "htm"].contains(pathExtension(path))
     }
 
     public static func isMarkdownFile(_ path: String) -> Bool {
-        markdownExtensions.contains(URL(fileURLWithPath: path).pathExtension.lowercased())
+        markdownExtensions.contains(pathExtension(path))
     }
 
     public static func isSQLFile(_ path: String) -> Bool {
-        URL(fileURLWithPath: path).pathExtension.lowercased() == "sql"
+        pathExtension(path) == "sql"
+    }
+
+    /// The extension, lowercased. `URL(fileURLWithPath:)` without
+    /// `isDirectory` stats the path to learn whether it is a folder, and these
+    /// checks run once per file of a task's listing, on the main actor too.
+    /// The extension does not depend on the answer.
+    private static func pathExtension(_ path: String) -> String {
+        URL(fileURLWithPath: path, isDirectory: false).pathExtension.lowercased()
     }
 }
