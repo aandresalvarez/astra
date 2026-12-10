@@ -647,8 +647,8 @@ enum AstraStoreStartupCoordinator {
             _ = try WorkspaceRecoveryService.preserveReadableStoreBeforeRecovery(at: sourceStoreURL)
             var result = createFreshRecoveryStore(lease: lease, appInfo: appInfo)
             if result.blocker == nil {
-                result.notice = PersistentStoreRecoveryNotice(
-                    previousStorePath: sourceStoreURL.path, reason: "store_damaged")
+                announce(PersistentStoreRecoveryNotice(
+                    previousStorePath: sourceStoreURL.path, reason: "store_damaged"), in: &result)
             }
             return result
         } catch {
@@ -726,8 +726,20 @@ enum AstraStoreStartupCoordinator {
             "reason": reason,
             "store_generation": WorkspaceRecoveryService.storeGeneration
         ], level: .warning)
-        result.notice = PersistentStoreRecoveryNotice(previousStorePath: previousStoreURL.path, reason: reason)
+        announce(PersistentStoreRecoveryNotice(previousStorePath: previousStoreURL.path, reason: reason), in: &result)
         return result
+    }
+
+    /// Shows the notice this launch and keeps it for later ones until it is
+    /// dismissed (`PendingStoreRecoveryNotice`).
+    private static func announce(_ notice: PersistentStoreRecoveryNotice, in result: inout Result) {
+        result.notice = notice
+        if !PendingStoreRecoveryNotice.save(notice) {
+            AppLogger.audit(.dataStoreRecovered, category: "App", fields: [
+                "result": "store_recovery_notice_unsaved",
+                "reason": notice.reason
+            ], level: .warning)
+        }
     }
 
     private static func createFreshRecoveryStore(lease: PersistentStoreLease, appInfo: AppBuildInfo) -> Result {
@@ -912,7 +924,7 @@ public struct ASTRAApp: App {
         modelContainer = startup.modelContainer
         startupBlocker = startup.blocker ?? (isUITesting ? nil : PluginSourceOperationRecovery.startupBlocker(modelContext: startup.modelContainer.mainContext))
         _storeLeaseHolder = StateObject(wrappedValue: StoreLeaseHolder(lease: startup.lease))
-        _storeRecoveryNotice = State(initialValue: startup.notice)
+        _storeRecoveryNotice = State(initialValue: isUITesting ? nil : startup.notice ?? PendingStoreRecoveryNotice.load())
 
         Task.detached(priority: .utility) {
             StartupDiagnosticsService.record(
@@ -1500,12 +1512,15 @@ public struct ASTRAApp: App {
                         ),
                         presenting: storeRecoveryNotice
                     ) { notice in
+                        // Only these clear the kept notice: the alert is also
+                        // dismissed when the app quits with it open.
                         Button("Show Previous Store") {
+                            PendingStoreRecoveryNotice.clear()
                             NSWorkspace.shared.activateFileViewerSelecting([
                                 URL(fileURLWithPath: notice.previousStorePath)
                             ])
                         }
-                        Button("OK", role: .cancel) {}
+                        Button("OK", role: .cancel) { PendingStoreRecoveryNotice.clear() }
                     } message: { notice in
                         Text(notice.message)
                     }

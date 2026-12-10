@@ -69,7 +69,7 @@ enum PersistentStoreAutomaticRecovery: Equatable, Sendable {
 }
 
 /// Shown once ASTRA opens after it set a store aside on its own.
-struct PersistentStoreRecoveryNotice: Equatable, Sendable {
+struct PersistentStoreRecoveryNotice: Codable, Equatable, Sendable {
     static let title = "ASTRA started with a new store"
 
     let previousStorePath: String

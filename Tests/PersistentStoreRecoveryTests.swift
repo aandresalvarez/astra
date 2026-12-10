@@ -361,6 +361,23 @@ struct PersistentStoreRecoveryTests {
         #expect(AutomaticStoreRecoveryRecord.last(at: url) == nil)
     }
 
+    @Test("the new-store notice is kept until it is dismissed and an unreadable one counts as none")
+    func newStoreNoticeIsKeptUntilDismissed() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("g2/store-recovery-notice.json")
+        #expect(PendingStoreRecoveryNotice.load(at: url) == nil)
+
+        let notice = PersistentStoreRecoveryNotice(previousStorePath: "/tmp/old/default.store", reason: "store_open_failed")
+        #expect(PendingStoreRecoveryNotice.save(notice, at: url))
+        #expect(PendingStoreRecoveryNotice.load(at: url) == notice)
+        PendingStoreRecoveryNotice.clear(at: url)
+        #expect(PendingStoreRecoveryNotice.load(at: url) == nil)
+
+        try Data("not json".utf8).write(to: url)
+        #expect(PendingStoreRecoveryNotice.load(at: url) == nil)
+    }
+
     @Test("only a broken active-store pointer starts a new store; a failed legacy migration stays blocked")
     func onlyABrokenPointerStartsANewStore() {
         typealias Failure = WorkspaceRecoveryService.PersistentStorePreparationError
