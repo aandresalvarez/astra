@@ -131,6 +131,8 @@ struct TaskMainView: View {
     @State var taskFolderRevision = 0
     /// Not `private`: refreshed from `TaskMainViewDecisionArtifacts.swift`.
     @State var decisionArtifactPathsCache: [String] = []
+    /// Not `private`: refreshed from `TaskMainViewRecoveryJournal.swift`.
+    @State var recoveryJournalProjection = RuntimeRecoveryPresentation.Projection()
     @State var decisionOutcomeProjection = TaskDecisionOutcomeRefresh.Projection()
     @State var decisionOutcomeSaveRevision = 0
     @State private var deliverableIntentMemo = TaskDeliverableIntentMemo()
@@ -482,6 +484,12 @@ struct TaskMainView: View {
         .task(id: decisionArtifactPathsInputSignature) {
             await recomputeDecisionArtifactPaths()
         }
+        .modifier(TaskRecoveryJournalRefresh(
+            key: recoveryJournalProjectionKey,
+            taskID: task.id,
+            modelContext: modelContext,
+            recompute: recomputeRecoveryJournalProjection
+        ))
         .task(id: decisionOutcomeInputSignature) {
             recomputeDecisionOutcomes()
         }
@@ -3437,7 +3445,9 @@ struct TaskMainView: View {
 
     private var taskDecisionDockPresentation: TaskDecisionDockPresentation? {
         let permission = runtimePermissionState
-        let recoveryBlockMessage = RuntimeRecoveryPresentation.blockedMessage(task: task, context: modelContext)
+        // Cached: answering this reads the owner journal, one receipt per
+        // retained turn. Refreshed from `TaskMainViewRecoveryJournal.swift`.
+        let recoveryBlockMessage = recoveryJournalProjection.blockedMessage
         let timeoutRecoveryRunID = latestRun?.stopReason == TaskRunStopReason.providerRunWallClockExceeded.rawValue
             ? latestRun?.id : nil
         // Preserve a live permission decision, but keep Cancel request
@@ -3498,7 +3508,7 @@ struct TaskMainView: View {
 
     private var providerRecoveryAlternative: TaskDecisionDockPresentation.ProviderRecoveryAlternative? {
         TaskComposerCoordinator.providerRecoveryAlternative(
-            for: task, context: modelContext, latestRun: latestRun,
+            retryableBlockedRun: recoveryJournalProjection.retryableBlockedRun, latestRun: latestRun,
             recentRuns: currentThreadSnapshot.sortedRuns, readinessStates: runtimeReadinessStates)
     }
 

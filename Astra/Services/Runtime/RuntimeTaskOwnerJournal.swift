@@ -8,12 +8,15 @@ import ASTRAModels
 enum RuntimeTaskOwnerJournal {
     /// - Parameter sharingID: Every task with `task`'s portable ID, from a
     ///   caller that has already fetched them all. See `legacyOwner`.
+    /// - Parameter journal: Where the receipts come from; the store on disk
+    ///   when nil. A view passes a `RuntimeExecutionOwnerJournalSnapshot`.
     static func read(
-        task: AgentTask, context: ModelContext, sharingID: [AgentTask]? = nil
+        task: AgentTask, context: ModelContext, sharingID: [AgentTask]? = nil,
+        journal: (any RuntimeExecutionOwnerJournalSource)? = nil
     ) throws -> RuntimeExecutionOwnerRecord? {
-        let store = RuntimeExecutionOwner.store(in: context)
-        let scoped = try store.read(taskID: task.id, taskOwnerID: task.persistentModelID)
-        guard let legacy = try store.read(taskID: task.id) else { return scoped }
+        let journal = journal ?? RuntimeExecutionOwner.store(in: context)
+        let scoped = try journal.receipt(taskID: task.id, taskOwnerID: task.persistentModelID)
+        guard let legacy = try journal.receipt(taskID: task.id, taskOwnerID: nil) else { return scoped }
         let owner = try legacyOwner(legacy, context: context, sharingID: sharingID)
         guard owner == task.persistentModelID else { return scoped }
         guard scoped == nil else { throw RuntimeExecutionOwnerStore.Failure.unreadable }
