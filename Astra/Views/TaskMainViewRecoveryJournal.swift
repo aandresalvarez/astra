@@ -22,7 +22,9 @@ import ASTRAModels
 /// its latest run and run count, and a revision that
 /// `TaskRecoveryJournalRefresh` moves when this task's journal is written,
 /// when this app starts or stops owning its execution, and when the view's
-/// context saves one of its runs or turn requests.
+/// context saves one of its runs or turn requests. Another app process's exit
+/// moves none of these, so while a receipt it wrote names a live process the
+/// refresh reads again every `foreignProcessRecheckInterval`.
 extension TaskMainView {
     var recoveryJournalProjectionKey: TaskRecoveryJournalRefresh.Key {
         let snapshot = threadViewModel.snapshot
@@ -35,7 +37,9 @@ extension TaskMainView {
         )
     }
 
-    func recomputeRecoveryJournalProjection() async {
+    /// Returns whether the answer waits on another app process's exit
+    /// (`RuntimeExecutionOwnerJournalSnapshot.awaitsForeignProcessExit`).
+    func recomputeRecoveryJournalProjection() async -> Bool {
         let owner = task.persistentModelID
         // A running task shows no recovery block, and a provider switch is
         // offered only after a provider-resource stop: with neither possible
@@ -43,7 +47,7 @@ extension TaskMainView {
         guard task.status != .running
                 || threadViewModel.snapshot?.latestRun?.stopReason == RuntimeProviderResourceRegistry.Block.stopReason else {
             applyRecoveryJournalProjection(RuntimeRecoveryPresentation.Projection())
-            return
+            return false
         }
         // Off the main actor, and cancelled with this `.task(id:)`.
         let journal = await RuntimeExecutionOwnerJournalSnapshot.Request(task: task, context: modelContext).loaded()
@@ -51,13 +55,14 @@ extension TaskMainView {
         // The rules read the model, so a task deleted meanwhile is left alone
         // too; a persisted deletion can leave `isDeleted` false, hence the context.
         guard let journal, !Task.isCancelled, !task.isDeleted, task.modelContext != nil,
-              owner == task.persistentModelID else { return }
+              owner == task.persistentModelID else { return false }
         let startedAt = DispatchTime.now().uptimeNanoseconds
         let projection = RuntimeRecoveryPresentation.projection(task: task, context: modelContext, journal: journal)
         PerformanceTelemetry.logIfNeeded("task_recovery_journal_projection", start: startedAt,
             thresholdMilliseconds: PerformanceTelemetry.uiFrameThresholdMilliseconds,
             fields: ["task_status": task.status.rawValue], taskID: task.id)
         applyRecoveryJournalProjection(projection)
+        return journal.awaitsForeignProcessExit
     }
 
     /// An equal value is not written back: each write is a `body` pass.
@@ -102,19 +107,31 @@ struct TaskRecoveryJournalRefresh: ViewModifier {
     let key: Key
     let taskID: UUID
     let modelContext: ModelContext
-    let recompute: () async -> Void
+    let recompute: () async -> Bool
     @State private var revision = 0
+
+    /// How long the projection may lag another app process's exit.
+    static let foreignProcessRecheckInterval: Duration = .seconds(5)
 
     func body(content: Content) -> some View {
         content
             .task(id: Trigger(key: key, revision: revision)) {
-                await recompute()
+                await Self.refresh(every: Self.foreignProcessRecheckInterval, recompute)
             }
             .background {
                 TaskRecoveryJournalChangeObserver(taskID: taskID, ownerID: key.ownerID, modelContext: modelContext) {
                     revision &+= 1
                 }
             }
+    }
+
+    /// Runs `recompute`, then again after each `interval` while its answer
+    /// waits on another app process's exit. A key or revision change cancels
+    /// the `.task(id:)`, which ends the wait.
+    static func refresh(every interval: Duration, _ recompute: () async -> Bool) async {
+        while await recompute() {
+            do { try await Task.sleep(for: interval) } catch { return }
+        }
     }
 
     /// Whether the context is about to save a row the recovery rules read: one

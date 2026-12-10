@@ -146,6 +146,70 @@ struct RuntimeRecoveryJournalProjectionTests {
         #expect(moves())
     }
 
+    @Test("A receipt naming another app process's live process keeps the dock re-reading until that process exits")
+    func foreignLiveProcessKeepsRereading() throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        // The test runner's parent outlives this test and is no process of this app's.
+        let live = try #require(RuntimeProcessIdentity.read(getppid()))
+        let here = try #require(RuntimeProcessIdentity.read(ProcessInfo.processInfo.processIdentifier))
+        let task = h.makeTask(runtime: .claudeCode, goal: "Elsewhere", model: "test")
+        task.status = .failed
+        let run = TaskRun(task: task); run.status = .failed; h.context.insert(run)
+        try h.context.save()
+        let lease = try RuntimeExecutionOwner.store(in: h.context).acquire(taskID: task.id, taskOwnerID: task.persistentModelID)
+        func install(_ state: RuntimeExecutionOwnerRecord.State, app: RuntimeProcessIdentity, provider: RuntimeProcessIdentity?)
+            throws -> (awaits: Bool, message: String?) {
+            var record = RuntimeExecutionOwnerRecord(taskID: task.id, ownerID: UUID(), executionID: UUID(), runID: run.id,
+                appProcess: app, providerProcess: provider, runtime: task.resolvedRuntimeID.rawValue, sessionID: nil,
+                state: state, limits: Self.limits, stopProof: nil, resourceClaims: [], updatedAt: Date())
+            record.taskOwnerID = task.persistentModelID
+            try lease.save(record)
+            let snapshot = RuntimeExecutionOwnerJournalSnapshot.read(task: task, context: h.context)
+            return (snapshot.awaitsForeignProcessExit,
+                    RuntimeRecoveryPresentation.projection(task: task, context: h.context, journal: snapshot).blockedMessage)
+        }
+
+        // Another app process is still preparing: blocked. Its exit, which
+        // writes nothing, makes the preparation recoverable.
+        let preparing = try install(.preparing, app: live, provider: nil)
+        #expect(preparing.awaits)
+        #expect(preparing.message?.contains("cannot confirm") == true, "\(String(describing: preparing.message))")
+        let abandoned = try install(.preparing, app: Self.dead, provider: nil)
+        #expect(!abandoned.awaits)
+        #expect(abandoned.message == nil, "\(String(describing: abandoned.message))")
+        // A provider another app process launched is still running.
+        let running = try install(.launching, app: Self.dead, provider: live)
+        #expect(running.awaits)
+        #expect(running.message?.contains("still running") == true, "\(String(describing: running.message))")
+        #expect(try !install(.launching, app: Self.dead, provider: Self.dead).awaits)
+        // This app process announces its own changes, so its receipts never wait.
+        #expect(try !install(.launching, app: here, provider: live).awaits)
+    }
+
+    @Test("The refresh reads again while the answer waits on another process, and stops when cancelled")
+    func refreshRereadsWhileWaiting() async {
+        var answers = [true, true, false]
+        var reads = 0
+        await TaskRecoveryJournalRefresh.refresh(every: .milliseconds(1)) {
+            reads += 1
+            return answers.removeFirst()
+        }
+        #expect(reads == 3)
+
+        // Cancelled before its first wait ends: one read, then no more. A
+        // bound keeps a refresh that ignored cancellation from spinning forever.
+        let superseded = Task { @MainActor in
+            var reads = 0
+            await TaskRecoveryJournalRefresh.refresh(every: .seconds(3600)) {
+                reads += 1
+                return reads < 100
+            }
+            return reads
+        }
+        superseded.cancel()
+        #expect(await superseded.value == 1)
+    }
+
     @Test("TaskMainView's body reads the projection; only its refresh reads the journal, off the main actor")
     func bodyReadsNoReceipt() throws {
         let taskMainView = try sourceFile("Astra/Views/TaskMainView.swift")
@@ -175,13 +239,16 @@ struct RuntimeRecoveryJournalProjectionTests {
                 #expect(!text.contains(read), "\(name) reads the journal: \(read)")
             }
         }
-        let recompute = try code(in: refresh, from: "func recomputeRecoveryJournalProjection() async {",
+        let recompute = try code(in: refresh, from: "func recomputeRecoveryJournalProjection() async -> Bool {",
                                  to: "private func applyRecoveryJournalProjection(")
         // One read, through the `nonisolated async` loader, before the rules run.
         let load = try #require(recompute.range(of: "await RuntimeExecutionOwnerJournalSnapshot.Request(task: task, context: modelContext).loaded()"))
         #expect(!recompute.contains(".read("))
         let evaluation = try #require(recompute.range(of: "RuntimeRecoveryPresentation.projection(task: task, context: modelContext, journal: journal)"))
         #expect(load.upperBound < evaluation.lowerBound)
+        // The answer says whether to read again, and the refresh loops on it.
+        #expect(recompute.contains("return journal.awaitsForeignProcessExit"))
+        #expect(refresh.contains("await Self.refresh(every: Self.foreignProcessRecheckInterval, recompute)"))
         let snapshotSource = try sourceFile("Astra/Services/Runtime/RuntimeExecutionOwnerJournalSnapshot.swift")
         let loader = try code(in: snapshotSource, from: "nonisolated func loaded() async -> RuntimeExecutionOwnerJournalSnapshot? {", to: nil)
         let cancellation = try #require(loader.range(of: "guard !Task.isCancelled"))

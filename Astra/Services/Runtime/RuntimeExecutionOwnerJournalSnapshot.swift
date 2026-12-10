@@ -82,6 +82,11 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
     let taskID: UUID
     private let receipts: [Receipt]
     private let retained: [Retained]
+    /// Whether a receipt another app process wrote names a process that was
+    /// alive, or could not be ruled out, when the journal was read. That
+    /// process's exit writes no receipt and posts nothing here, yet it can
+    /// change the answers, so a view showing them reads again while this holds.
+    let awaitsForeignProcessExit: Bool
 
     /// Reads on the calling thread, for callers already on the main actor
     /// that need an answer now. A view uses `Request.read()` off the main actor.
@@ -113,6 +118,21 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
         self.taskID = taskID
         self.receipts = receipts
         self.retained = retained
+        let here = RuntimeProcessIdentity.read(ProcessInfo.processInfo.processIdentifier)
+        let records = receipts.compactMap { try? $0.result.get() } + retained.flatMap { (try? $0.result.get()) ?? [] }
+        awaitsForeignProcessExit = records.contains { Self.waitsOnForeignProcess($0, here: here) }
+    }
+
+    /// A receipt this app process wrote changes only through code that
+    /// announces it. One another app process wrote can change the answers when a
+    /// process it names exits: its app process (`canRecoverPreparation`), its
+    /// provider (`RuntimeSessionInspection`) or the process its stop proof
+    /// covers (`canReplace`). `.unknown` counts: it reads `.absent` once that
+    /// process is gone.
+    static func waitsOnForeignProcess(_ record: RuntimeExecutionOwnerRecord, here: RuntimeProcessIdentity?) -> Bool {
+        guard record.appProcess != here else { return false }
+        return [record.appProcess, record.providerProcess, record.stopProof?.process]
+            .contains { $0.map { $0.presence != .absent } ?? false }
     }
 
     func receipt(taskID: UUID, taskOwnerID: PersistentIdentifier?) throws -> RuntimeExecutionOwnerRecord? {
