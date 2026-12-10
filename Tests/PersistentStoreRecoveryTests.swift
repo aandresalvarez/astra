@@ -361,6 +361,42 @@ struct PersistentStoreRecoveryTests {
         #expect(AutomaticStoreRecoveryRecord.last(at: url) == nil)
     }
 
+    @Test("only a broken active-store pointer starts a new store; a failed legacy migration stays blocked")
+    func onlyABrokenPointerStartsANewStore() {
+        typealias Failure = WorkspaceRecoveryService.PersistentStorePreparationError
+        #expect(PersistentStoreAutomaticNewStorePolicy.startsNewStore(afterPreparationFailure: Failure.invalidActiveStorePointer))
+        for failure: Error in [Failure.migrationFailed("snapshot"), Failure.migrationSourceMissing,
+                               Failure.migrationDestinationExists, CocoaError(.fileReadNoPermission)] {
+            #expect(!PersistentStoreAutomaticNewStorePolicy.startsNewStore(afterPreparationFailure: failure))
+        }
+    }
+
+    @Test("an interrupted plugin or source change bound to the old store holds back an automatic new store")
+    func pendingPluginJournalsHoldBackANewStore() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = CapabilityLibrary(directory: root.appendingPathComponent("Capabilities"), publishesChanges: false)
+        let approvals = CapabilityApprovalStore(directory: root.appendingPathComponent("Approvals"), publishesChanges: false)
+        let sources = PluginSourceStore(root: root.appendingPathComponent("PluginSources"))
+        func pending() -> Bool { PluginOperationJournals.hasPending(library: library, approvals: approvals, sources: sources) }
+        #expect(!pending())
+
+        let fileOperations = root.appendingPathComponent("CapabilitiesOperations")
+        try FileManager.default.createDirectory(at: fileOperations, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: fileOperations.appendingPathComponent("notes.txt"))
+        #expect(!pending())
+        let fileJournal = fileOperations.appendingPathComponent(UUID().uuidString + ".json")
+        try Data("{}".utf8).write(to: fileJournal)
+        #expect(pending())
+        try FileManager.default.removeItem(at: fileJournal)
+
+        let intents = root.appendingPathComponent("PluginSources/OperationIntents")
+        try FileManager.default.createDirectory(at: intents, withIntermediateDirectories: true)
+        #expect(!pending())
+        try Data("{}".utf8).write(to: intents.appendingPathComponent(UUID().uuidString + ".json"))
+        #expect(pending())
+    }
+
     @Test("a held store waits for the other copy and an update-first screen looks for the update by itself")
     func blockersNameTheirAutomaticRecovery() {
         #expect(PersistentStoreRecoveryPolicy.leaseHeldBlocker(ownerDescription: "Another copy owns it.")

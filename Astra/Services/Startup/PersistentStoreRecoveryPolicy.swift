@@ -91,6 +91,14 @@ enum PersistentStoreAutomaticNewStorePolicy {
         guard let lastAutomaticNewStore else { return true }
         return now.timeIntervalSince(lastAutomaticNewStore) >= minimumInterval
     }
+
+    /// Of the preparation failures, only a broken active-store pointer starts
+    /// a new store. A failed legacy-store migration stays blocked and
+    /// retryable: a new store installs a valid pointer, so later launches
+    /// would skip that migration and leave the legacy data behind.
+    static func startsNewStore(afterPreparationFailure error: Error) -> Bool {
+        (error as? WorkspaceRecoveryService.PersistentStorePreparationError) == .invalidActiveStorePointer
+    }
 }
 
 /// Where each action goes on the screen: the first is the primary button; a

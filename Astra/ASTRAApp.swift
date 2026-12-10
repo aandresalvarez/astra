@@ -405,7 +405,8 @@ enum AstraStoreStartupCoordinator {
             // `storeURL` falls back to the original store, which may be older
             // than the mirrors. Nothing is exported from it, and the notice
             // shows the stores folder rather than guess which one it was.
-            if let recovered = startNewStoreAutomatically(
+            if PersistentStoreAutomaticNewStorePolicy.startsNewStore(afterPreparationFailure: error),
+               let recovered = startNewStoreAutomatically(
                 replacing: WorkspaceRecoveryService.storeGenerationDirectory,
                 reason: "store_preparation_failed",
                 exportsReadableWorkspaces: false,
@@ -672,15 +673,25 @@ enum AstraStoreStartupCoordinator {
     /// recovery then rebuilds workspaces and tasks from the folder mirrors,
     /// which live outside the store. Only a store known to be the active one
     /// may refresh those mirrors first (`exportsReadableWorkspaces`): an older
-    /// store would overwrite newer mirrors. Nil when it isn't allowed or
-    /// doesn't work: the caller shows its screen.
+    /// store would overwrite newer mirrors. An interrupted plugin change bound
+    /// to the old store keeps it (`PluginOperationJournals`). Nil when it
+    /// isn't allowed or doesn't work: the caller shows its screen.
     private static func startNewStoreAutomatically(
         replacing previousStoreURL: URL,
         reason: String,
         exportsReadableWorkspaces: Bool,
         lease: PersistentStoreLease,
-        appInfo: AppBuildInfo
+        appInfo: AppBuildInfo,
+        hasStoreBoundJournals: () -> Bool = { PluginOperationJournals.hasPending() }
     ) -> Result? {
+        guard !hasStoreBoundJournals() else {
+            AppLogger.audit(.dataStoreRecovered, category: "App", fields: [
+                "result": "automatic_new_store_skipped",
+                "reason": reason,
+                "skip_reason": "plugin_operations_pending"
+            ], level: .warning)
+            return nil
+        }
         let now = Date()
         guard PersistentStoreAutomaticNewStorePolicy.allows(
             lastAutomaticNewStore: AutomaticStoreRecoveryRecord.last()?.recordedAt,
