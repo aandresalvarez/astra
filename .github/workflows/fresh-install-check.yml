@@ -1,0 +1,89 @@
+# Temporary diagnostic: install the published ASTRA on a clean macOS 26 machine
+# the way a new user does, open it twice, and keep its log and screenshots.
+# Lives only on its own branch; delete the branch when done.
+name: Fresh install check (temporary)
+
+on:
+  push:
+    branches:
+      - claude/fresh-install-check
+
+permissions:
+  contents: read
+
+jobs:
+  fresh-install:
+    name: Fresh install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26]
+    steps:
+      - name: Machine
+        run: |
+          mkdir -p out
+          sw_vers | tee out/machine.txt
+          uname -m | tee -a out/machine.txt
+          ls -la "$HOME/Library/Application Support" | grep -i -E 'astra|agentflow' || echo "no ASTRA data before install" | tee -a out/machine.txt
+
+      - name: Download the public DMG
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ASTRA.dmg" https://github.com/aandresalvarez/astra/releases/latest/download/ASTRA.dmg
+          ls -l "$RUNNER_TEMP/ASTRA.dmg"
+
+      - name: Install by copying to Applications
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/ASTRA.dmg"
+          ls -la "$RUNNER_TEMP/dmg"
+          ditto "$RUNNER_TEMP/dmg/ASTRA.app" /Applications/ASTRA.app || sudo ditto "$RUNNER_TEMP/dmg/ASTRA.app" /Applications/ASTRA.app
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          defaults read /Applications/ASTRA.app/Contents/Info.plist CFBundleShortVersionString | tee out/version.txt
+          codesign -dv /Applications/ASTRA.app 2>&1 | grep -E 'TeamIdentifier|Authority' | tee -a out/version.txt || true
+          spctl -a -vv /Applications/ASTRA.app 2>&1 | tee -a out/version.txt || true
+
+      - name: First launch
+        run: |
+          open /Applications/ASTRA.app
+          sleep 60
+          pgrep -fl 'ASTRA.app/Contents/MacOS/ASTRA' | tee out/first-process.txt || echo "ASTRA is not running" | tee out/first-process.txt
+          screencapture -x out/first-launch.png || true
+          osascript -e 'tell application "System Events" to tell process "ASTRA" to get entire contents of every window' > out/first-windows.txt 2>&1 || true
+          log show --style compact --last 3m --predicate 'process == "ASTRA"' > out/first-unified-log.txt 2>&1 || true
+
+      - name: Quit
+        run: |
+          osascript -e 'tell application id "com.coral.ASTRA" to quit' || true
+          for i in $(seq 1 30); do pgrep -f 'ASTRA.app/Contents/MacOS/ASTRA' >/dev/null || break; sleep 1; done
+          pkill -TERM -f 'ASTRA.app/Contents/MacOS/ASTRA' || true
+          sleep 3
+
+      - name: Second launch
+        run: |
+          open /Applications/ASTRA.app
+          sleep 45
+          pgrep -fl 'ASTRA.app/Contents/MacOS/ASTRA' | tee out/second-process.txt || echo "ASTRA is not running" | tee out/second-process.txt
+          screencapture -x out/second-launch.png || true
+          osascript -e 'tell application "System Events" to tell process "ASTRA" to get entire contents of every window' > out/second-windows.txt 2>&1 || true
+          osascript -e 'tell application id "com.coral.ASTRA" to quit' || true
+          sleep 10
+          pkill -TERM -f 'ASTRA.app/Contents/MacOS/ASTRA' || true
+
+      - name: Collect
+        if: always()
+        run: |
+          cp -R "$HOME/Library/Logs/Astra" out/logs 2>/dev/null || echo "no ASTRA log folder" | tee out/no-logs.txt
+          find "$HOME/Library/Application Support/Astra" -maxdepth 4 > out/app-support-tree.txt 2>&1 || true
+          ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i astra > out/crash-reports.txt || true
+          for f in $(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i astra); do cp "$HOME/Library/Logs/DiagnosticReports/$f" out/ || true; done
+          echo "== store and startup lines"
+          grep -h -E 'data\.store|app\.installation|startup\.diagnostics|model_container|blocked' out/logs/*.log 2>/dev/null | cut -c1-300 | head -60 || true
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fresh-install-${{ matrix.os }}
+          path: out
+          retention-days: 7
