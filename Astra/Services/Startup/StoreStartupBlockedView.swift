@@ -29,11 +29,18 @@ struct StoreStartupBlockedView: View {
                     .font(Stanford.caption(12))
                     .foregroundStyle(Stanford.coolGrey)
 
-                Text(diagnosticReport)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .foregroundStyle(Stanford.coolGrey)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(diagnosticReport)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .foregroundStyle(Stanford.coolGrey)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(copiedDetails ? "Copied" : "Copy Details") {
+                        copyDetails()
+                    }
+                    .buttonStyle(.link)
+                    .font(Stanford.caption(12))
+                }
 
                 if blocker.actions.contains(.checkForUpdates),
                    let status = appUpdateController.statusMessage {
@@ -48,32 +55,17 @@ struct StoreStartupBlockedView: View {
                         .foregroundStyle(.red)
                 }
 
-                HStack {
-                    Button(copiedDetails ? "Copied" : "Copy Details") {
-                        copyDetails()
+                // Side by side when they fit, stacked at the trailing edge
+                // in a narrow window, so no title is ever cut off.
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Spacer(minLength: 0)
+                        actionButtons(layout)
                     }
-                    Spacer()
-                    if !layout.menu.isEmpty {
-                        Menu("Recovery Options") {
-                            ForEach(Array(layout.menu.enumerated()), id: \.offset) { _, action in
-                                Button(actionTitle(action)) {
-                                    perform(action)
-                                }
-                            }
-                        }
-                        .fixedSize()
+                    VStack(alignment: .trailing) {
+                        actionButtons(layout)
                     }
-                    if let action = layout.secondary {
-                        Button(actionTitle(action)) {
-                            perform(action)
-                        }
-                    }
-                    if let action = layout.primary {
-                        Button(actionTitle(action)) {
-                            perform(action)
-                        }
-                        .buttonStyle(StanfordButtonStyle())
-                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
             .padding(32)
@@ -96,6 +88,33 @@ struct StoreStartupBlockedView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(PersistentStoreRecoveryPolicy.freshStoreConfirmation)
+        }
+    }
+
+    @ViewBuilder
+    private func actionButtons(_ layout: PersistentStoreRecoveryActionLayout) -> some View {
+        if !layout.menu.isEmpty {
+            Menu("Recovery Options") {
+                ForEach(Array(layout.menu.enumerated()), id: \.offset) { _, action in
+                    Button(actionTitle(action)) {
+                        perform(action)
+                    }
+                }
+            }
+            .fixedSize()
+        }
+        if let action = layout.secondary {
+            Button(actionTitle(action)) {
+                perform(action)
+            }
+            .fixedSize()
+        }
+        if let action = layout.primary {
+            Button(actionTitle(action)) {
+                perform(action)
+            }
+            .buttonStyle(StanfordButtonStyle())
+            .fixedSize()
         }
     }
 
