@@ -401,9 +401,14 @@ enum AstraStoreStartupCoordinator {
                 "result": "blocked_store_preparation_failed",
                 "error_type": String(describing: type(of: error))
             ], level: .error)
+            // With the pointer unusable, the last active store isn't known:
+            // `storeURL` falls back to the original store, which may be older
+            // than the mirrors. Nothing is exported from it, and the notice
+            // shows the stores folder rather than guess which one it was.
             if let recovered = startNewStoreAutomatically(
-                replacing: WorkspaceRecoveryService.storeURL,
+                replacing: WorkspaceRecoveryService.storeGenerationDirectory,
                 reason: "store_preparation_failed",
+                exportsReadableWorkspaces: false,
                 lease: lease,
                 appInfo: appInfo
             ) {
@@ -592,6 +597,7 @@ enum AstraStoreStartupCoordinator {
            let recovered = startNewStoreAutomatically(
                replacing: sourceStoreURL,
                reason: "store_open_failed",
+               exportsReadableWorkspaces: true,
                lease: lease,
                appInfo: appInfo
            ) {
@@ -664,11 +670,14 @@ enum AstraStoreStartupCoordinator {
     /// exactly where it is and a new one is opened instead, at most once an
     /// hour (`PersistentStoreAutomaticNewStorePolicy`). This launch's workspace
     /// recovery then rebuilds workspaces and tasks from the folder mirrors,
-    /// which live outside the store. Nil when it isn't allowed or doesn't
-    /// work: the caller shows its screen.
+    /// which live outside the store. Only a store known to be the active one
+    /// may refresh those mirrors first (`exportsReadableWorkspaces`): an older
+    /// store would overwrite newer mirrors. Nil when it isn't allowed or
+    /// doesn't work: the caller shows its screen.
     private static func startNewStoreAutomatically(
         replacing previousStoreURL: URL,
         reason: String,
+        exportsReadableWorkspaces: Bool,
         lease: PersistentStoreLease,
         appInfo: AppBuildInfo
     ) -> Result? {
@@ -694,9 +703,9 @@ enum AstraStoreStartupCoordinator {
             ], level: .warning)
             return nil
         }
-        // Best effort: refresh the folder mirrors from whatever of the old
+        // Best effort: refresh the folder mirrors from whatever of the active
         // store is still readable, and keep a copy of it.
-        if FileManager.default.fileExists(atPath: previousStoreURL.path) {
+        if exportsReadableWorkspaces, FileManager.default.fileExists(atPath: previousStoreURL.path) {
             _ = try? WorkspaceRecoveryService.preserveReadableStoreBeforeRecovery(at: previousStoreURL)
         }
         var result = createFreshRecoveryStore(lease: lease, appInfo: appInfo)

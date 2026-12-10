@@ -76,7 +76,7 @@ struct PersistentStoreRecoveryNotice: Equatable, Sendable {
     let reason: String
 
     var message: String {
-        "ASTRA couldn't open its previous store, so it kept it unchanged and started a new one. Your workspaces and their tasks are rebuilt from your workspace folders. Show Previous Store opens the old one in Finder."
+        "ASTRA couldn't open its previous store, so it kept it unchanged and started a new one. Your workspaces and their tasks are rebuilt from your workspace folders. Show Previous Store shows in Finder where the old one is kept."
     }
 }
 
