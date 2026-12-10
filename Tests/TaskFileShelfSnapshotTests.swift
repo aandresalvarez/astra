@@ -917,6 +917,77 @@ extension TaskThreadSnapshotTests {
         #expect(TaskGeneratedFiles.preferredMarkdownFile(in: paths) == nil)
     }
 
+    @Test("Generated file preview keeps the earliest of equally scored files")
+    func generatedFilePreviewKeepsTheEarliestOfEqualScores() {
+        // Outside the task folder a path is scored by itself, lowercased, so
+        // these two tie. The pick is the earlier one: what the first element
+        // of a stable sort by score was.
+        let upper = "/tmp/astra-generated-files-ties/Report.md"
+        let lower = "/tmp/astra-generated-files-ties/report.md"
+
+        #expect(TaskGeneratedFiles.preferredMarkdownFile(in: [upper, lower], taskFolder: "/elsewhere") == upper)
+        #expect(TaskGeneratedFiles.preferredMarkdownFile(in: [lower, upper], taskFolder: "/elsewhere") == lower)
+    }
+
+    @Test("Generated SQL preview prefers the shallowest file, then the first path")
+    func generatedSQLPreviewPrefersTheShallowestThenTheFirstPath() {
+        let root = URL(fileURLWithPath: "/tmp/astra-generated-files-sql-preview")
+        let paths = [
+            root.appendingPathComponent("queries/deep/a.sql").path,
+            root.appendingPathComponent("queries/z.sql").path,
+            root.appendingPathComponent("queries/b.SQL").path,
+            root.appendingPathComponent("notes.md").path
+        ]
+
+        #expect(TaskGeneratedFiles.preferredSQLFile(in: paths, taskFolder: root.path) == root.appendingPathComponent("queries/b.SQL").path)
+    }
+
+    @Test("Preferred generated files are picked from the task folder's listing")
+    func preferredGeneratedFilesArePickedFromTheTaskFolder() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("astra-generated-files-preferred-\(UUID().uuidString)")
+        let nested = root.appendingPathComponent("nested")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["index.html", "README.md", "query.sql", "nested/page.html", "nested/report.md", "nested/other.sql"] {
+            try "content".write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+
+        let html = await TaskGeneratedFiles.preferredFileAsync(.html, in: root.path)
+        let markdown = await TaskGeneratedFiles.preferredFileAsync(.markdown, in: root.path)
+        let sql = await TaskGeneratedFiles.preferredFileAsync(.sql, in: root.path)
+        let empty = await TaskGeneratedFiles.preferredFileAsync(.sql, in: nested.appendingPathComponent("missing").path)
+
+        #expect(html == root.appendingPathComponent("index.html").path)
+        #expect(markdown == root.appendingPathComponent("README.md").path)
+        #expect(sql == root.appendingPathComponent("query.sql").path)
+        #expect(empty == nil)
+    }
+
+    @Test("File kind checks read a folder's extension as they did when they asked the disk")
+    func fileKindChecksReadExtensionsWithoutAskingTheDisk() throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("astra-file-kind-\(UUID().uuidString)")
+        let folders = ["notes.md", "site.HTML", "q.sql"].map { root.appendingPathComponent($0) }
+        for folder in folders {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = folders.flatMap { [$0.path, $0.path + "/"] } + [
+            "/missing/Page.HTM", "/missing/report.Markdown", "/missing/q.Sql",
+            "/missing/sql", "/missing/.md", "/missing/archive.md.zip", "relative/notes.qmd", ""
+        ]
+
+        // The kinds the checks gave when `URL(fileURLWithPath:)` stat'ed the
+        // path to learn whether it was a folder.
+        for path in paths {
+            let statted = URL(fileURLWithPath: path).pathExtension.lowercased()
+            #expect(TaskGeneratedFilePathPolicy.isHTMLFile(path) == ["html", "htm"].contains(statted), "\(path)")
+            #expect(TaskGeneratedFilePathPolicy.isMarkdownFile(path) == ["md", "markdown", "qmd"].contains(statted), "\(path)")
+            #expect(TaskGeneratedFilePathPolicy.isSQLFile(path) == (statted == "sql"), "\(path)")
+        }
+    }
+
     @Test("Generated file shelf destination routes web and text artifacts")
     func generatedFileShelfDestinationRoutesPreviewableArtifacts() {
         #expect(TaskGeneratedFiles.shelfDestination(for: "/tmp/index.html") == .browser)

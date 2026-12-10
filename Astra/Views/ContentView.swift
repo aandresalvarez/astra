@@ -1570,8 +1570,7 @@ struct ContentView: View {
         }
 
         markdownAvailabilityTask = Task {
-            let files = await TaskGeneratedFiles.filesAsync(in: taskFolder)
-            let generatedMarkdownPath = TaskGeneratedFiles.preferredMarkdownFile(in: files, taskFolder: taskFolder)
+            let generatedMarkdownPath = await TaskGeneratedFiles.preferredFileAsync(.markdown, in: taskFolder)
 
             await MainActor.run {
                 guard !Task.isCancelled,
@@ -1622,8 +1621,7 @@ struct ContentView: View {
         }
 
         queryAvailabilityTask = Task {
-            let files = await TaskGeneratedFiles.filesAsync(in: taskFolder)
-            let generatedSQLPath = TaskGeneratedFiles.preferredSQLFile(in: files, taskFolder: taskFolder)
+            let generatedSQLPath = await TaskGeneratedFiles.preferredFileAsync(.sql, in: taskFolder)
 
             await MainActor.run {
                 guard !Task.isCancelled,
@@ -1747,9 +1745,8 @@ struct ContentView: View {
 
         generatedHTMLDiscoveryTask?.cancel()
         generatedHTMLDiscoveryTask = Task {
-            let files = await TaskGeneratedFiles.filesAsync(in: taskFolder)
-            guard !Task.isCancelled,
-                  let path = TaskGeneratedFiles.preferredHTMLFile(in: files, taskFolder: taskFolder) else {
+            let preferredPath = await TaskGeneratedFiles.preferredFileAsync(.html, in: taskFolder)
+            guard !Task.isCancelled, let path = preferredPath else {
                 await MainActor.run {
                     guard !Task.isCancelled,
                           self.selectedTask?.persistentModelID == ownerID else {
