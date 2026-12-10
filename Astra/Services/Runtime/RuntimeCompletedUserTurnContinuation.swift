@@ -35,16 +35,19 @@ enum RuntimeCompletedUserTurnContinuation {
 
     static func hasCompletedTurn(_ saved: RuntimeExecutionOwnerRecord, task: AgentTask,
                                  context: ModelContext) -> Bool {
-        settledBasis(saved, task: task, context: context, excluding: [], requiresSuccess: true)
+        settledBasis(saved, task: task, context: context, excluding: [], requiresSuccess: true, journal: nil)
     }
 
     /// Failure ends the provider turn without certifying completion of the
     /// user's work. A new human message can continue the same reserved owner
     /// once local execution and settlement have ended. Automatic recovery and
     /// other tasks still need their original, stronger cleanup proof.
+    ///
+    /// - Parameter journal: The store on disk when nil. A view passes a
+    ///   `RuntimeExecutionOwnerJournalSnapshot` read off the main actor.
     static func hasSettledTurn(_ saved: RuntimeExecutionOwnerRecord, task: AgentTask,
-                               context: ModelContext) -> Bool {
-        settledBasis(saved, task: task, context: context, excluding: [], requiresSuccess: false)
+                               context: ModelContext, journal: (any RuntimeExecutionOwnerJournalSource)? = nil) -> Bool {
+        settledBasis(saved, task: task, context: context, excluding: [], requiresSuccess: false, journal: journal)
     }
 
     /// What a person's workspace decision in ANOTHER task accepts of the task
@@ -59,7 +62,7 @@ enum RuntimeCompletedUserTurnContinuation {
     static func hasEndedTurn(_ saved: RuntimeExecutionOwnerRecord, task: AgentTask,
                              context: ModelContext) -> Bool {
         saved.cancellationRequested != true && saved.stopProof?.processGroupEmpty == true
-            && settledBasis(saved, task: task, context: context, excluding: [], requiresSuccess: false)
+            && settledBasis(saved, task: task, context: context, excluding: [], requiresSuccess: false, journal: nil)
     }
 
     /// `RuntimeReservationRelease` ended this owner's reservation: nothing it
@@ -75,17 +78,35 @@ enum RuntimeCompletedUserTurnContinuation {
             && (try? RuntimeExecutionOwner.store(in: context).retainedExecutions(of: saved)) != nil
     }
 
+    /// - Parameter journal: As for `hasSettledTurn`.
     static func hasUnlaunchedPreparation(_ saved: RuntimeExecutionOwnerRecord, task: AgentTask,
-                                        context: ModelContext) -> Bool {
-        guard unlaunched(saved, task: task, context: context), let history = try? RuntimeExecutionOwner.store(in: context).retainedExecutions(of: saved),
+                                        context: ModelContext, journal: (any RuntimeExecutionOwnerJournalSource)? = nil) -> Bool {
+        guard unlaunched(saved, task: task, context: context),
+              let history = try? (journal ?? RuntimeExecutionOwner.store(in: context)).retainedReceipts(of: saved),
               let settledIndex = history.firstIndex(where: { settledState($0) }) else { return false }
         let preparations = [saved] + Array(history.prefix(settledIndex))
         guard preparations.allSatisfy({ unlaunched($0, task: task, context: context) }) else { return false }
         let ignored = Set(preparations.compactMap(\.runID))
-        return settledBasis(history[settledIndex], task: task, context: context, excluding: ignored, requiresSuccess: false)
+        return settledBasis(history[settledIndex], task: task, context: context, excluding: ignored,
+                            requiresSuccess: false, journal: journal)
     }
 
-    private static func settledState(_ saved: RuntimeExecutionOwnerRecord) -> Bool {
+    /// The retained receipt whose settlement `hasUnlaunchedPreparation` asks
+    /// the journal about, beyond `saved`'s own history: the newest settled
+    /// one, when `saved` is in a state an unlaunched preparation can be in.
+    /// Reads only receipt states, so `RuntimeExecutionOwnerJournalSnapshot`
+    /// reads that history ahead of time, off the main actor.
+    nonisolated static func settledPredecessor(of saved: RuntimeExecutionOwnerRecord,
+                                               in history: [RuntimeExecutionOwnerRecord]) -> RuntimeExecutionOwnerRecord? {
+        guard preparationState(saved) else { return nil }
+        return history.first(where: { settledState($0) })
+    }
+
+    nonisolated private static func preparationState(_ saved: RuntimeExecutionOwnerRecord) -> Bool {
+        saved.state == .preparing || saved.state == .notStarted
+    }
+
+    nonisolated private static func settledState(_ saved: RuntimeExecutionOwnerRecord) -> Bool {
         // Settlement may have committed before finish() persisted .finished.
         // All run, barrier and process evidence is checked separately below.
         saved.state == .finished || saved.state == .stopped || saved.state == .unverified
@@ -93,7 +114,7 @@ enum RuntimeCompletedUserTurnContinuation {
 
     private static func unlaunched(_ saved: RuntimeExecutionOwnerRecord, task: AgentTask,
                                    context: ModelContext) -> Bool {
-        guard (saved.state == .preparing || saved.state == .notStarted)
+        guard preparationState(saved)
             && saved.continuingUserRequestID != nil && saved.retainedExecutionHead != nil
             && saved.providerProcess == nil && saved.stopProof == nil
             && saved.settlementInProgress != true && saved.settlementLocalWorkStopped != false
@@ -132,7 +153,8 @@ enum RuntimeCompletedUserTurnContinuation {
     }
 
     private static func settledBasis(_ saved: RuntimeExecutionOwnerRecord, task: AgentTask,
-                                     context: ModelContext, excluding ignored: Set<UUID>, requiresSuccess: Bool) -> Bool {
+                                     context: ModelContext, excluding ignored: Set<UUID>, requiresSuccess: Bool,
+                                     journal: (any RuntimeExecutionOwnerJournalSource)?) -> Bool {
         guard saved.sessionVerificationPending != true, task.isLive, task.modelContext === context,
               saved.taskID == task.id, settledState(saved),
               saved.cancellationRequested != true || cancelledAttempt(saved, task: task, context: context),
@@ -154,7 +176,7 @@ enum RuntimeCompletedUserTurnContinuation {
               environment.isHost else { return false }
         // Imported event JSON cannot authorize a continuation. Every retained
         // receipt must still be readable from the protected journal.
-        return (try? RuntimeExecutionOwner.store(in: context).retainedExecutions(of: saved)) != nil
+        return (try? (journal ?? RuntimeExecutionOwner.store(in: context)).retainedReceipts(of: saved)) != nil
     }
 
     private static func settledOutcome(_ run: TaskRun, requiresSuccess: Bool, cancelled: Bool) -> Bool {

@@ -96,6 +96,9 @@ final class RuntimeExecutionOwnerStore {
             defer { close(fd); unlink(temporary.path) }
             let wrote = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
             guard wrote == data.count, fsync(fd) == 0, rename(temporary.path, recordURL.path) == 0 else { throw Failure.writeFailed }
+            // Every journal write lands here, and the rename has replaced the
+            // entry even if syncing its folder fails. Views keep a projection.
+            defer { RuntimeExecutionOwnerJournalChange.post(taskID: taskID) }
             let parent = open(recordURL.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
             guard parent >= 0 else { throw Failure.writeFailed }
             defer { close(parent) }

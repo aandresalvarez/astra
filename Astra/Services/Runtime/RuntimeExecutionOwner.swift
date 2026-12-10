@@ -48,10 +48,12 @@ final class RuntimeExecutionOwner {
 
     /// - Parameter sharingID: Every task with `task`'s portable ID, when the
     ///   caller has already fetched them all (`RuntimeTaskOwnerJournal.legacyOwner`).
+    /// - Parameter journal: The store on disk when nil; see `RuntimeTaskOwnerJournal.read`.
     static func existing(
-        task: AgentTask, context: ModelContext, sharingID: [AgentTask]? = nil
+        task: AgentTask, context: ModelContext, sharingID: [AgentTask]? = nil,
+        journal: (any RuntimeExecutionOwnerJournalSource)? = nil
     ) throws -> RuntimeExecutionOwnerRecord? {
-        let record = try RuntimeTaskOwnerJournal.read(task: task, context: context, sharingID: sharingID)
+        let record = try RuntimeTaskOwnerJournal.read(task: task, context: context, sharingID: sharingID, journal: journal)
         guard record == nil || record?.taskID == task.id else { throw RuntimeExecutionOwnerStore.Failure.unreadable }
         return record.map { reconciledCompletion($0, task: task) }
     }
@@ -112,8 +114,9 @@ final class RuntimeExecutionOwner {
         }
     }
 
-    static func inspection(task: AgentTask, context: ModelContext) throws -> RuntimeSessionInspection? {
-        guard let record = try existing(task: task, context: context) else { return nil }
+    static func inspection(task: AgentTask, context: ModelContext,
+                           journal: (any RuntimeExecutionOwnerJournalSource)? = nil) throws -> RuntimeSessionInspection? {
+        guard let record = try existing(task: task, context: context, journal: journal) else { return nil }
         return .inspect(record, ownedHere: active.contains(key(taskID: task.id, context: context)))
     }
 
@@ -260,7 +263,7 @@ final class RuntimeExecutionOwner {
             record.resourcesReleased = false
             record.legacySettledRunID = legacyRun?.id
             try lease.save(record) // fail closed before any worker/provider side effect
-            active.insert(key)
+            setActive(key, true, taskID: task.id)
             if let legacyRun { reportLegacyReconciliation(legacyRun, record: record, task: task, context: context) }
             return .init(key: key, lease: lease, record: record, isRecovery: recovering, task: task, context: context)
         } catch RuntimeExecutionOwnerStore.Failure.busy {
@@ -303,7 +306,7 @@ final class RuntimeExecutionOwner {
             saved.resourceClaims = claims
             saved.resourcesReleased = false
             try lease.save(saved)
-            active.insert(key)
+            setActive(key, true, taskID: task.id)
             return .acquired(.init(key: key, lease: lease, record: saved, isRecovery: true, task: task, context: context))
         } catch { return .deferred }
     }
@@ -516,7 +519,7 @@ final class RuntimeExecutionOwner {
     }
 
     func finish() {
-        defer { lease = nil; Self.active.remove(key) }
+        defer { lease = nil; Self.setActive(key, false, taskID: record.taskID) }
         guard lease != nil else { return }
         if !record.hasProviderLaunch { chargeElapsedPreparation() }
         reconcileUsage()
@@ -651,6 +654,13 @@ final class RuntimeExecutionOwner {
         context.insert(TaskEvent(task: task, eventType: TaskEventTypes.System.info, payload: message))
         if autoExport { WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: context) }
         else { WorkspacePersistenceCoordinator.saveWithoutAutoExport(modelContext: context) }
+    }
+
+    /// `RuntimeSessionInspection` reads whether an execution is owned here, so
+    /// a change to this set is announced like a journal write.
+    private static func setActive(_ key: String, _ isActive: Bool, taskID: UUID) {
+        let changed = isActive ? active.insert(key).inserted : active.remove(key) != nil
+        if changed { RuntimeExecutionOwnerJournalChange.post(taskID: taskID) }
     }
 
     private static func key(taskID: UUID, context: ModelContext) -> String { store(in: context).root.path + "/" + taskID.uuidString }

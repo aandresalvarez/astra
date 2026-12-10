@@ -184,13 +184,25 @@ enum TaskComposerCoordinator {
         ])
     }
 
+    /// Reads the journal on the calling thread. `TaskMainView` passes the
+    /// blocked run from its `RuntimeRecoveryPresentation.Projection` instead.
     @MainActor
     static func providerRecoveryAlternative(
         for task: AgentTask, context: ModelContext, latestRun: TaskRunSnapshot?,
         recentRuns: [TaskRunSnapshot], readinessStates: [AgentRuntimeID: RuntimeReadinessState]
     ) -> TaskDecisionDockPresentation.ProviderRecoveryAlternative? {
-        guard latestRun?.stopReason == RuntimeProviderResourceRegistry.Block.stopReason,
-              let run = RuntimeProviderResourceRegistry.retryableBlockedRun(task: task, context: context),
+        guard latestRun?.stopReason == RuntimeProviderResourceRegistry.Block.stopReason else { return nil }
+        return providerRecoveryAlternative(
+            retryableBlockedRun: RuntimeProviderResourceRegistry.retryableBlockedRun(task: task, context: context)
+                .map(RuntimeRecoveryPresentation.Projection.BlockedRun.init),
+            latestRun: latestRun, recentRuns: recentRuns, readinessStates: readinessStates)
+    }
+
+    static func providerRecoveryAlternative(
+        retryableBlockedRun run: RuntimeRecoveryPresentation.Projection.BlockedRun?, latestRun: TaskRunSnapshot?,
+        recentRuns: [TaskRunSnapshot], readinessStates: [AgentRuntimeID: RuntimeReadinessState]
+    ) -> TaskDecisionDockPresentation.ProviderRecoveryAlternative? {
+        guard latestRun?.stopReason == RuntimeProviderResourceRegistry.Block.stopReason, let run,
               run.runtimeID == AgentRuntimeID.antigravityCLI.rawValue else { return nil }
         let ready = AgentRuntimeAdapterRegistry.runtimeIDs.filter { $0 != .antigravityCLI && readinessStates[$0] == .ready }
         let previous = recentRuns.reversed().lazy
