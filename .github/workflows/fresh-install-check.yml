@@ -1,5 +1,5 @@
 # Temporary diagnostic: install the published ASTRA on a clean macOS 26 machine
-# the way a new user does, open it twice, and keep its log and screenshots.
+# the way a new user does, open it, and keep its log and screenshots.
 # Lives only on its own branch; delete the branch when done.
 name: Fresh install check (temporary)
 
@@ -11,79 +11,145 @@ on:
 permissions:
   contents: read
 
+env:
+  DMG_URL: https://github.com/aandresalvarez/astra/releases/latest/download/ASTRA.dmg
+
 jobs:
-  fresh-install:
-    name: Fresh install (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  # The DMG's own path: a browser-style quarantined download, "Install ASTRA"
+  # opened from the mounted image, the guided installer, then the relaunch.
+  guided-installer:
+    name: Guided installer (macos-26)
+    runs-on: macos-26
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26]
     steps:
       - name: Machine
         run: |
           mkdir -p out
           sw_vers | tee out/machine.txt
-          uname -m | tee -a out/machine.txt
-          ls -la "$HOME/Library/Application Support" | grep -i -E 'astra|agentflow' || echo "no ASTRA data before install" | tee -a out/machine.txt
+          ls "$HOME/Library/Application Support" | grep -i -E 'astra|agentflow' || echo "no ASTRA data before install" | tee -a out/machine.txt
 
-      - name: Download the public DMG
+      - name: Download like a browser and mount
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/ASTRA.dmg" https://github.com/aandresalvarez/astra/releases/latest/download/ASTRA.dmg
-          ls -l "$RUNNER_TEMP/ASTRA.dmg"
+          curl -fsSL -o "$HOME/Downloads/ASTRA.dmg" "$DMG_URL"
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" "$HOME/Downloads/ASTRA.dmg"
+          hdiutil attach -nobrowse "$HOME/Downloads/ASTRA.dmg" | tee out/mount.txt
+          ls -la /Volumes/ASTRA | tee -a out/mount.txt
+          xattr -l "/Volumes/ASTRA/Install ASTRA.app" | tee -a out/mount.txt || true
 
+      - name: Open Install ASTRA and click through
+        run: |
+          cat > "$RUNNER_TEMP/click.applescript" <<'EOF'
+          on run argv
+            set procName to item 1 of argv
+            set wanted to item 2 of argv
+            tell application "System Events"
+              if not (exists process procName) then return "no process " & procName
+              tell process procName
+                set frontmost to true
+                repeat with w in windows
+                  repeat with e in (entire contents of w)
+                    try
+                      if role of e is "AXButton" then
+                        set n to ""
+                        try
+                          set n to name of e
+                        end try
+                        if n is missing value then set n to ""
+                        if n contains wanted then
+                          click e
+                          return "clicked " & n
+                        end if
+                      end if
+                    end try
+                  end repeat
+                end repeat
+              end tell
+            end tell
+            return "button not found: " & wanted
+          end run
+          EOF
+          dump() { osascript -e "tell application \"System Events\" to get {name, entire contents} of every window of every process whose name is \"$1\"" > "out/$2.txt" 2>&1 || true; }
+          shot() { screencapture -x "out/$1.png" || true; }
+
+          open "/Volumes/ASTRA/Install ASTRA.app"
+          sleep 12
+          shot g1-after-open; dump CoreServicesUIAgent g1-gatekeeper; dump ASTRA g1-astra
+          osascript "$RUNNER_TEMP/click.applescript" CoreServicesUIAgent "Open" 2>&1 | tee out/g1-click.txt || true
+          sleep 10
+          shot g2-installer; dump ASTRA g2-astra
+          r=$(osascript "$RUNNER_TEMP/click.applescript" ASTRA "Install and Open" 2>&1 || true)
+          echo "$r" | tee out/g2-click.txt
+          case "$r" in clicked*) ;; *) osascript -e 'tell application "System Events" to keystroke return' 2>&1 | tee -a out/g2-click.txt || true;; esac
+          sleep 20
+          shot g3-after-install; dump CoreServicesUIAgent g3-gatekeeper; dump ASTRA g3-astra
+          osascript "$RUNNER_TEMP/click.applescript" CoreServicesUIAgent "Open" 2>&1 | tee out/g3-click.txt || true
+          sleep 45
+          shot g4-installed-app; dump ASTRA g4-astra
+          ps -Ao pid,etime,command | grep -i '[A]STRA' | tee out/g4-process.txt || true
+          ls -la /Applications | grep -i astra | tee -a out/g4-process.txt || true
+          xattr -l /Applications/ASTRA.app | tee -a out/g4-process.txt || true
+
+      - name: Collect
+        if: always()
+        run: |
+          log show --style compact --last 6m --predicate 'process == "ASTRA" OR process == "CoreServicesUIAgent" OR subsystem == "com.apple.launchservices"' > out/unified-log.txt 2>&1 || true
+          cp -R "$HOME/Library/Logs/Astra" out/logs 2>/dev/null || echo "no ASTRA log folder" | tee out/no-logs.txt
+          find "$HOME/Library/Application Support/Astra" -maxdepth 4 > out/app-support-tree.txt 2>&1 || true
+          for f in $(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i astra); do cp "$HOME/Library/Logs/DiagnosticReports/$f" out/ || true; done
+          echo "== store and startup lines"
+          grep -h -E 'data\.store|app\.installation|app\.started|startup\.diagnostics|blocked' out/logs/*.log 2>/dev/null | cut -c1-300 | head -60 || true
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guided-installer
+          path: out
+          retention-days: 7
+
+  # The app alone: copied into Applications, no quarantine, opened twice.
+  copied-app:
+    name: Copied app (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
       - name: Install by copying to Applications
         run: |
+          mkdir -p out
+          sw_vers | tee out/machine.txt
+          curl -fsSL -o "$RUNNER_TEMP/ASTRA.dmg" "$DMG_URL"
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/ASTRA.dmg"
-          ls -la "$RUNNER_TEMP/dmg"
-          ditto "$RUNNER_TEMP/dmg/ASTRA.app" /Applications/ASTRA.app || sudo ditto "$RUNNER_TEMP/dmg/ASTRA.app" /Applications/ASTRA.app
+          ditto "$RUNNER_TEMP/dmg/Install ASTRA.app" /Applications/ASTRA.app || sudo ditto "$RUNNER_TEMP/dmg/Install ASTRA.app" /Applications/ASTRA.app
           hdiutil detach "$RUNNER_TEMP/dmg"
           defaults read /Applications/ASTRA.app/Contents/Info.plist CFBundleShortVersionString | tee out/version.txt
-          codesign -dv /Applications/ASTRA.app 2>&1 | grep -E 'TeamIdentifier|Authority' | tee -a out/version.txt || true
-          spctl -a -vv /Applications/ASTRA.app 2>&1 | tee -a out/version.txt || true
 
-      - name: First launch
+      - name: First and second launch
         run: |
-          open /Applications/ASTRA.app
-          sleep 60
-          pgrep -fl 'ASTRA.app/Contents/MacOS/ASTRA' | tee out/first-process.txt || echo "ASTRA is not running" | tee out/first-process.txt
-          screencapture -x out/first-launch.png || true
-          osascript -e 'tell application "System Events" to tell process "ASTRA" to get entire contents of every window' > out/first-windows.txt 2>&1 || true
-          log show --style compact --last 3m --predicate 'process == "ASTRA"' > out/first-unified-log.txt 2>&1 || true
-
-      - name: Quit
-        run: |
-          osascript -e 'tell application id "com.coral.ASTRA" to quit' || true
-          for i in $(seq 1 30); do pgrep -f 'ASTRA.app/Contents/MacOS/ASTRA' >/dev/null || break; sleep 1; done
-          pkill -TERM -f 'ASTRA.app/Contents/MacOS/ASTRA' || true
-          sleep 3
-
-      - name: Second launch
-        run: |
-          open /Applications/ASTRA.app
-          sleep 45
-          pgrep -fl 'ASTRA.app/Contents/MacOS/ASTRA' | tee out/second-process.txt || echo "ASTRA is not running" | tee out/second-process.txt
-          screencapture -x out/second-launch.png || true
-          osascript -e 'tell application "System Events" to tell process "ASTRA" to get entire contents of every window' > out/second-windows.txt 2>&1 || true
-          osascript -e 'tell application id "com.coral.ASTRA" to quit' || true
-          sleep 10
-          pkill -TERM -f 'ASTRA.app/Contents/MacOS/ASTRA' || true
+          for n in first second; do
+            open /Applications/ASTRA.app
+            sleep 50
+            ps -Ao pid,etime,command | grep -i '[A]STRA.app' | tee "out/$n-process.txt" || true
+            screencapture -x "out/$n-launch.png" || true
+            osascript -e 'tell application "System Events" to get {name, entire contents} of every window of process "ASTRA"' > "out/$n-windows.txt" 2>&1 || true
+            osascript -e 'tell application id "com.coral.ASTRA" to quit' || true
+            for i in $(seq 1 30); do pgrep -f 'ASTRA.app/Contents/MacOS/ASTRA' >/dev/null || break; sleep 1; done
+            pkill -TERM -f 'ASTRA.app/Contents/MacOS/ASTRA' || true
+            sleep 3
+          done
 
       - name: Collect
         if: always()
         run: |
           cp -R "$HOME/Library/Logs/Astra" out/logs 2>/dev/null || echo "no ASTRA log folder" | tee out/no-logs.txt
           find "$HOME/Library/Application Support/Astra" -maxdepth 4 > out/app-support-tree.txt 2>&1 || true
-          ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i astra > out/crash-reports.txt || true
           for f in $(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i astra); do cp "$HOME/Library/Logs/DiagnosticReports/$f" out/ || true; done
           echo "== store and startup lines"
-          grep -h -E 'data\.store|app\.installation|startup\.diagnostics|model_container|blocked' out/logs/*.log 2>/dev/null | cut -c1-300 | head -60 || true
+          grep -h -E 'data\.store|app\.started|startup\.diagnostics|blocked' out/logs/*.log 2>/dev/null | cut -c1-300 | head -60 || true
 
       - name: Upload
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fresh-install-${{ matrix.os }}
+          name: copied-app
           path: out
           retention-days: 7
