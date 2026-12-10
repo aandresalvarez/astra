@@ -11,9 +11,12 @@ struct StoreStartupBlockedView: View {
     @State private var confirmsFreshStore = false
     @State private var copiedDetails = false
     @State private var actionError: String?
+    @State private var pluginChangesPending = PluginOperationJournals.hasPending()
 
     var body: some View {
-        let layout = PersistentStoreRecoveryActionLayout(actions: blocker.actions)
+        let actions = PersistentStoreRecoveryPolicy.availableActions(
+            blocker.actions, pluginChangesPending: pluginChangesPending)
+        let layout = PersistentStoreRecoveryActionLayout(actions: actions)
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Label(blocker.title, systemImage: "externaldrive.badge.exclamationmark")
@@ -47,6 +50,13 @@ struct StoreStartupBlockedView: View {
                     Text(status)
                         .font(Stanford.caption(12))
                         .foregroundStyle(Stanford.coolGrey)
+                }
+
+                if actions.count < blocker.actions.count {
+                    Text(PersistentStoreRecoveryPolicy.pendingPluginChangesNote)
+                        .font(Stanford.caption(12))
+                        .foregroundStyle(Stanford.coolGrey)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if let actionError {

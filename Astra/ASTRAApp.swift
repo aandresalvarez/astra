@@ -594,7 +594,8 @@ enum AstraStoreStartupCoordinator {
             ], level: .warning)
         }
 
-        if decision == .blockedUnknown,
+        if PersistentStoreAutomaticNewStorePolicy.startsNewStore(
+               afterOpenFailure: decision, legacyMigrationPending: canRecoverLegacyMigration),
            let recovered = startNewStoreAutomatically(
                replacing: sourceStoreURL,
                reason: "store_open_failed",

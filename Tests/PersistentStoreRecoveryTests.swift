@@ -388,6 +388,35 @@ struct PersistentStoreRecoveryTests {
         }
     }
 
+    @Test("only an unknown open failure starts a new store, never during a legacy-store migration")
+    func onlyAnUnknownOpenFailureStartsANewStore() {
+        let decisions: [PersistentStoreOpenDecision] = [.incompatibleNewerSchema, .transientContention, .verifiedCorruption, .blockedUnknown]
+        for decision in decisions {
+            #expect(PersistentStoreAutomaticNewStorePolicy.startsNewStore(afterOpenFailure: decision, legacyMigrationPending: false)
+                == (decision == .blockedUnknown))
+            #expect(!PersistentStoreAutomaticNewStorePolicy.startsNewStore(afterOpenFailure: decision, legacyMigrationPending: true))
+        }
+    }
+
+    @Test("a pending plugin change keeps the screen from offering a new or another store")
+    func pendingPluginChangesHideStoreSwitching() {
+        let switching: [PersistentStoreRecoveryAction] = [.startFreshStore, .chooseStore]
+        let closing: [PersistentStoreRecoveryAction] = [.revealStore, .quit]
+        for channel in ["dev", "beta", "prod"] {
+            let blockers: [PersistentStoreRecoveryBlocker] = Self.allBlockers(channel: channel)
+            for blocker in blockers {
+                let actions: [PersistentStoreRecoveryAction] = blocker.actions
+                let unchanged = PersistentStoreRecoveryPolicy.availableActions(actions, pluginChangesPending: false)
+                #expect(unchanged == actions)
+                let available = PersistentStoreRecoveryPolicy.availableActions(actions, pluginChangesPending: true)
+                let kept: [PersistentStoreRecoveryAction] = actions.filter { !switching.contains($0) }
+                #expect(available == kept)
+                let tail: [PersistentStoreRecoveryAction] = Array(available.suffix(2))
+                #expect(tail == closing)
+            }
+        }
+    }
+
     @Test("an interrupted plugin or source change bound to the old store holds back an automatic new store")
     func pendingPluginJournalsHoldBackANewStore() throws {
         let root = try temporaryDirectory()

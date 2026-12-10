@@ -99,6 +99,13 @@ enum PersistentStoreAutomaticNewStorePolicy {
     static func startsNewStore(afterPreparationFailure error: Error) -> Bool {
         (error as? WorkspaceRecoveryService.PersistentStorePreparationError) == .invalidActiveStorePointer
     }
+
+    /// Of the open failures, only an unknown one starts a new store, and
+    /// never while a copied legacy store is still being migrated: its
+    /// migration must stay blocked and retryable, for the same reason.
+    static func startsNewStore(afterOpenFailure decision: PersistentStoreOpenDecision, legacyMigrationPending: Bool) -> Bool {
+        decision == .blockedUnknown && !legacyMigrationPending
+    }
 }
 
 /// Where each action goes on the screen: the first is the primary button; a
@@ -233,6 +240,20 @@ enum PersistentStoreRecoveryPolicy {
 
     /// Plugin file and source recovery that could not finish: another launch
     /// may, once the folders are reachable, and a newer build may know how.
+    /// A store's identity is its path and inode, so a new store and a chosen
+    /// copy both strand an interrupted plugin change journaled against the
+    /// current one: its recovery would then block every later launch. While
+    /// one is pending (`PluginOperationJournals`), neither is offered.
+    static func availableActions(
+        _ actions: [PersistentStoreRecoveryAction],
+        pluginChangesPending: Bool
+    ) -> [PersistentStoreRecoveryAction] {
+        guard pluginChangesPending else { return actions }
+        return actions.filter { $0 != .startFreshStore && $0 != .chooseStore }
+    }
+
+    static let pendingPluginChangesNote = "An interrupted plugin change belongs to this store, so ASTRA won't start a new store or switch to another until it is recovered."
+
     static func pluginRecoveryBlocker(message: String, technicalDetail: String, channel: String) -> PersistentStoreRecoveryBlocker {
         PersistentStoreRecoveryBlocker(
             title: "A plugin change needs recovery",
