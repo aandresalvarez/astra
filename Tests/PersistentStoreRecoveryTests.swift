@@ -3,6 +3,7 @@ import Foundation
 import AppKit
 import Testing
 import UniformTypeIdentifiers
+import ASTRACore
 import ASTRAModels
 import ASTRAPersistence
 @testable import ASTRA
@@ -155,59 +156,140 @@ struct PersistentStoreRecoveryTests {
         #expect(blocker.actions.first == .locateCompatibleBuild(requiredSchemaVersion: 12))
     }
 
-    @Test("unknown open failures offer fresh-store recovery only in development")
-    func unknownOpenFailurePolicyIsDevelopmentOnly() {
+    @Test("unknown open failures offer an update where there is an updater, then a new store")
+    func unknownOpenFailureOffersWayForward() {
         let development = PersistentStoreRecoveryPolicy.unknownOpenFailureBlocker(channel: "dev")
-        let production = PersistentStoreRecoveryPolicy.unknownOpenFailureBlocker(channel: "prod")
-
-        #expect(development.actions.first == .createFreshDevelopmentStore)
-        #expect(development.actions.contains(.revealStore))
-        #expect(!production.actions.contains(.createFreshDevelopmentStore))
-        #expect(production.actions == [.revealStore, .quit])
-    }
-
-    @MainActor
-    @Test("fresh development recovery validates before atomically activating its new store")
-    func freshDevelopmentRecoveryValidatesBeforeActivation() throws {
-        let target = URL(fileURLWithPath: "/tmp/astra-fresh-dev-test.store")
-        var operations: [String] = []
-
-        let result = try DevelopmentStoreRecoveryService.createAndActivateFreshStore(
-            buildChannel: "dev",
-            effectiveChannel: .development,
-            makeRecoveryURL: {
-                operations.append("allocate")
-                return target
-            },
-            createContainer: { url in
-                #expect(url == target)
-                operations.append("create")
-            },
-            validateIntegrity: { url in
-                #expect(url == target)
-                operations.append("validate")
-                return true
-            },
-            activateStore: { url in
-                #expect(url == target)
-                operations.append("activate")
-            }
+        let production = PersistentStoreRecoveryPolicy.unknownOpenFailureBlocker(
+            channel: "prod",
+            diagnostics: ["error_domains": "NSCocoaErrorDomain,NSSQLiteErrorDomain", "error_codes": "134110,14"]
         )
 
-        #expect(result == target)
-        #expect(operations == ["allocate", "create", "validate", "activate"])
+        #expect(development.actions == [.startFreshStore, .retry, .chooseStore, .revealStore, .quit])
+        #expect(production.actions == [.checkForUpdates, .startFreshStore, .retry, .chooseStore, .revealStore, .quit])
+        #expect(production.technicalDetail
+            == "reason=store_open_failed error_codes=134110,14 error_domains=NSCocoaErrorDomain,NSSQLiteErrorDomain")
+    }
+
+    @Test("every blocker offers more than showing the store or quitting")
+    func everyBlockerOffersWayForward() {
+        for channel in ["prod", "beta", "dev"] {
+            let blockers = Self.allBlockers(channel: channel)
+            for blocker in blockers {
+                // A development binary linked for another channel is a build
+                // error that only a rebuild fixes.
+                let isDevelopmentBuildError = channel == "dev" && blocker.title == "ASTRA build channel mismatch"
+                #expect(blocker.offersWayForward || isDevelopmentBuildError, "\(channel) \(blocker.title) has no way forward")
+                #expect(blocker.actions.suffix(2) == [.revealStore, .quit], "\(channel) \(blocker.title)")
+                #expect(blocker.technicalDetail.hasPrefix("reason="), "\(channel) \(blocker.title)")
+                // Details are shown on screen and copied into reports: no paths.
+                #expect(!blocker.technicalDetail.contains("/"), "\(channel) \(blocker.title)")
+                #expect(blocker.actions.contains(.checkForUpdates) == (channel != "dev")
+                    || blocker.kind == .leaseConflict || blocker.kind == .contention,
+                    "\(channel) \(blocker.title)")
+            }
+        }
+    }
+
+    @Test("a new store is offered only to the process holding the store lease")
+    func freshStoreRequiresTheStoreLease() {
+        let held = PersistentStoreRecoveryPolicy.unknownOpenFailureBlocker(channel: "prod", holdsStoreLease: true)
+        let notHeld = PersistentStoreRecoveryPolicy.unknownOpenFailureBlocker(channel: "prod", holdsStoreLease: false)
+        #expect(held.actions.contains(.startFreshStore))
+        #expect(!notHeld.actions.contains(.startFreshStore))
+
+        for blocker in [
+            PersistentStoreRecoveryPolicy.leaseHeldBlocker(ownerDescription: "Another copy owns it."),
+            PersistentStoreRecoveryPolicy.leaseFailedBlocker(channel: "prod", errorType: "POSIXError"),
+            PersistentStoreRecoveryPolicy.storeDirectoryBlocker(channel: "prod", errorType: "CocoaError"),
+            PersistentStoreRecoveryPolicy.contentionBlocker()
+        ] {
+            #expect(!blocker.actions.contains(.startFreshStore), "\(blocker.title)")
+            #expect(blocker.actions.first == .retry, "\(blocker.title)")
+        }
+    }
+
+    @Test("production incompatibility offers an update first, then a new store beside the newer one")
+    func productionIncompatibilityOffersUpdateThenNewStore() {
+        let blocker = PersistentStoreRecoveryPolicy.incompatibleBlocker(
+            requiredSchemaVersion: 23,
+            supportedSchemaVersion: 22,
+            channel: "prod",
+            compatibleBundlePath: nil
+        )
+        #expect(blocker.actions == [.checkForUpdates, .startFreshStore, .chooseStore, .revealStore, .quit])
+        #expect(blocker.technicalDetail == "reason=store_requires_newer_build required_schema=23 supported_schema=22")
+    }
+
+    @Test("the screen shows the first action as primary and a forward second action beside it")
+    func actionLayoutPromotesForwardSecondAction() {
+        let forward = PersistentStoreRecoveryActionLayout(
+            actions: [.checkForUpdates, .startFreshStore, .retry, .revealStore, .quit]
+        )
+        #expect(forward.primary == .checkForUpdates)
+        #expect(forward.secondary == .startFreshStore)
+        #expect(forward.menu == [.retry, .revealStore, .quit])
+
+        let retryOnly = PersistentStoreRecoveryActionLayout(actions: [.retry, .revealStore, .quit])
+        #expect(retryOnly.primary == .retry)
+        #expect(retryOnly.secondary == nil)
+        #expect(retryOnly.menu == [.revealStore, .quit])
+    }
+
+    @Test("copied details name the build, channel, schema and macOS before the blocker detail")
+    func diagnosticReportNamesTheBuild() {
+        let report = PersistentStoreRecoveryPolicy.diagnosticReport(
+            blocker: PersistentStoreRecoveryPolicy.contentionBlocker(),
+            version: "0.1.36",
+            build: "10036",
+            channel: "prod",
+            schemaVersion: 22,
+            osVersion: "26.7.3"
+        )
+        #expect(report == "ASTRA 0.1.36 (10036) channel=prod schema=V22 macOS 26.7.3\nreason=store_busy retry_count=3")
     }
 
     @MainActor
-    @Test("fresh development recovery preserves the active store when validation fails")
-    func freshDevelopmentRecoveryDoesNotActivateInvalidStore() {
-        let target = URL(fileURLWithPath: "/tmp/astra-invalid-fresh-dev-test.store")
+    @Test("a new store is validated before it is atomically activated, in production too")
+    func freshStoreRecoveryValidatesBeforeActivation() throws {
+        let target = URL(fileURLWithPath: "/tmp/astra-fresh-store-test.store")
+        for (build, channel) in [("dev", AppChannel.development), ("prod", .production), ("beta", .beta)] {
+            var operations: [String] = []
+            let result = try FreshStoreRecoveryService.createAndActivateFreshStore(
+                buildChannel: build,
+                effectiveChannel: channel,
+                makeRecoveryURL: {
+                    operations.append("allocate")
+                    return target
+                },
+                createContainer: { url in
+                    #expect(url == target)
+                    operations.append("create")
+                },
+                validateIntegrity: { url in
+                    #expect(url == target)
+                    operations.append("validate")
+                    return true
+                },
+                activateStore: { url in
+                    #expect(url == target)
+                    operations.append("activate")
+                }
+            )
+            #expect(result == target)
+            #expect(operations == ["allocate", "create", "validate", "activate"], "\(build)")
+        }
+    }
+
+    @MainActor
+    @Test("a new store that fails validation leaves the current store active")
+    func freshStoreRecoveryDoesNotActivateInvalidStore() {
+        let target = URL(fileURLWithPath: "/tmp/astra-invalid-fresh-store-test.store")
         var operations: [String] = []
 
-        #expect(throws: DevelopmentStoreRecoveryService.RecoveryError.integrityValidationFailed) {
-            _ = try DevelopmentStoreRecoveryService.createAndActivateFreshStore(
-                buildChannel: "dev",
-                effectiveChannel: .development,
+        #expect(throws: FreshStoreRecoveryService.RecoveryError.integrityValidationFailed) {
+            _ = try FreshStoreRecoveryService.createAndActivateFreshStore(
+                buildChannel: "prod",
+                effectiveChannel: .production,
                 makeRecoveryURL: {
                     operations.append("allocate")
                     return target
@@ -225,14 +307,14 @@ struct PersistentStoreRecoveryTests {
     }
 
     @MainActor
-    @Test("fresh-store recovery rejects production before allocating or activating")
-    func freshStoreRecoveryRejectsProductionBeforeSideEffects() {
+    @Test("a binary linked for another channel never starts a new store")
+    func freshStoreRecoveryRejectsChannelMismatchBeforeSideEffects() {
         var didAllocate = false
         var didActivate = false
 
-        #expect(throws: DevelopmentStoreRecoveryService.RecoveryError.unavailableOutsideDevelopment) {
-            _ = try DevelopmentStoreRecoveryService.createAndActivateFreshStore(
-                buildChannel: "prod",
+        #expect(throws: FreshStoreRecoveryService.RecoveryError.channelMismatch) {
+            _ = try FreshStoreRecoveryService.createAndActivateFreshStore(
+                buildChannel: "dev",
                 effectiveChannel: .production,
                 makeRecoveryURL: {
                     didAllocate = true
@@ -245,6 +327,25 @@ struct PersistentStoreRecoveryTests {
         }
         #expect(!didAllocate)
         #expect(!didActivate)
+    }
+
+    private static func allBlockers(channel: String) -> [PersistentStoreRecoveryBlocker] {
+        [
+            PersistentStoreRecoveryPolicy.channelMismatchBlocker(channel: channel),
+            PersistentStoreRecoveryPolicy.storeDirectoryBlocker(channel: channel, errorType: "CocoaError"),
+            PersistentStoreRecoveryPolicy.leaseHeldBlocker(ownerDescription: "Another copy owns it."),
+            PersistentStoreRecoveryPolicy.leaseFailedBlocker(channel: channel, errorType: "POSIXError"),
+            PersistentStoreRecoveryPolicy.storePreparationBlocker(channel: channel, errorType: "CocoaError", holdsStoreLease: true),
+            PersistentStoreRecoveryPolicy.orphanedV12Blocker(channel: channel, holdsStoreLease: true),
+            PersistentStoreRecoveryPolicy.contentionBlocker(),
+            PersistentStoreRecoveryPolicy.unknownOpenFailureBlocker(channel: channel),
+            PersistentStoreRecoveryPolicy.recoveryFailedBlocker(channel: channel, errorType: "CocoaError"),
+            PersistentStoreRecoveryPolicy.pluginRecoveryBlocker(
+                message: "m", technicalDetail: PersistentStoreRecoveryPolicy.detail(reason: "plugin_operations_pending"),
+                channel: channel),
+            PersistentStoreRecoveryPolicy.incompatibleBlocker(
+                requiredSchemaVersion: 23, supportedSchemaVersion: 22, channel: channel, compatibleBundlePath: nil)
+        ]
     }
 
     @Test("post-open fallback preserves the actual required schema")

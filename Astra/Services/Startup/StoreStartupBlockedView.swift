@@ -8,10 +8,12 @@ import ASTRAPersistence
 struct StoreStartupBlockedView: View {
     let blocker: PersistentStoreRecoveryBlocker
     @ObservedObject var appUpdateController: AppUpdateController
-    @State private var showsTechnicalDetails = false
+    @State private var confirmsFreshStore = false
+    @State private var copiedDetails = false
     @State private var actionError: String?
 
     var body: some View {
+        let layout = PersistentStoreRecoveryActionLayout(actions: blocker.actions)
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Label(blocker.title, systemImage: "externaldrive.badge.exclamationmark")
@@ -27,12 +29,11 @@ struct StoreStartupBlockedView: View {
                     .font(Stanford.caption(12))
                     .foregroundStyle(Stanford.coolGrey)
 
-                if showsTechnicalDetails, !blocker.technicalDetail.isEmpty {
-                    Text(blocker.technicalDetail)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .foregroundStyle(Stanford.coolGrey)
-                }
+                Text(diagnosticReport)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .foregroundStyle(Stanford.coolGrey)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 if blocker.actions.contains(.checkForUpdates),
                    let status = appUpdateController.statusMessage {
@@ -48,22 +49,26 @@ struct StoreStartupBlockedView: View {
                 }
 
                 HStack {
-                    if !blocker.technicalDetail.isEmpty {
-                        Button(showsTechnicalDetails ? "Hide Details" : "Technical Details") {
-                            showsTechnicalDetails.toggle()
-                        }
+                    Button(copiedDetails ? "Copied" : "Copy Details") {
+                        copyDetails()
                     }
                     Spacer()
-                    if blocker.actions.count > 1 {
+                    if !layout.menu.isEmpty {
                         Menu("Recovery Options") {
-                            ForEach(Array(blocker.actions.dropFirst().enumerated()), id: \.offset) { _, action in
+                            ForEach(Array(layout.menu.enumerated()), id: \.offset) { _, action in
                                 Button(actionTitle(action)) {
                                     perform(action)
                                 }
                             }
                         }
+                        .fixedSize()
                     }
-                    if let action = blocker.actions.first {
+                    if let action = layout.secondary {
+                        Button(actionTitle(action)) {
+                            perform(action)
+                        }
+                    }
+                    if let action = layout.primary {
                         Button(actionTitle(action)) {
                             perform(action)
                         }
@@ -84,14 +89,42 @@ struct StoreStartupBlockedView: View {
             StoreStartupBlockedWindowConfigurator()
                 .frame(width: 0, height: 0)
         }
+        .alert("Start with a new store?", isPresented: $confirmsFreshStore) {
+            Button("Start with New Store") {
+                startFreshStore()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(PersistentStoreRecoveryPolicy.freshStoreConfirmation)
+        }
+    }
+
+    private var diagnosticReport: String {
+        let info = AppBuildInfo.current
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        return PersistentStoreRecoveryPolicy.diagnosticReport(
+            blocker: blocker,
+            version: info.version,
+            build: info.build,
+            channel: info.channelRawValue,
+            schemaVersion: info.schemaVersion,
+            osVersion: "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+        )
+    }
+
+    private func copyDetails() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(blocker.title + "\n" + diagnosticReport, forType: .string)
+        copiedDetails = true
     }
 
     private func actionTitle(_ action: PersistentStoreRecoveryAction) -> String {
         switch action {
-        case .createFreshDevelopmentStore: "Start Fresh Dev Store"
+        case .startFreshStore: "Start with a New Store…"
         case .openCompatibleBuild: "Restart with Compatible Build"
         case .locateCompatibleBuild: "Locate Compatible Build…"
         case .checkForUpdates: "Update ASTRA"
+        case .retry: "Try Again"
         case .chooseStore: "Choose Another Store…"
         case .revealStore: "Show Store"
         case .quit: "Quit ASTRA"
@@ -99,15 +132,18 @@ struct StoreStartupBlockedView: View {
     }
 
     private func perform(_ action: PersistentStoreRecoveryAction) {
+        actionError = nil
         switch action {
-        case .createFreshDevelopmentStore:
-            createFreshDevelopmentStore()
+        case .startFreshStore:
+            confirmsFreshStore = true
         case .openCompatibleBuild(let bundlePath):
             relaunch(bundleURL: URL(fileURLWithPath: bundlePath), auditResult: "compatible_build_relaunch_scheduled")
         case .locateCompatibleBuild(let requiredSchemaVersion):
             locateCompatibleBuild(requiredSchemaVersion: requiredSchemaVersion)
         case .checkForUpdates:
             appUpdateController.checkForUpdatesFromButton()
+        case .retry:
+            relaunch(bundleURL: Bundle.main.bundleURL, auditResult: "retry_relaunch_scheduled")
         case .chooseStore:
             chooseStore()
         case .revealStore:
@@ -117,12 +153,12 @@ struct StoreStartupBlockedView: View {
         }
     }
 
-    private func createFreshDevelopmentStore() {
+    private func startFreshStore() {
         do {
-            _ = try DevelopmentStoreRecoveryService.createAndActivateFreshStore()
-            relaunch(bundleURL: Bundle.main.bundleURL, auditResult: "fresh_development_store_relaunch_scheduled")
+            _ = try FreshStoreRecoveryService.createAndActivateFreshStore()
+            relaunch(bundleURL: Bundle.main.bundleURL, auditResult: "fresh_store_relaunch_scheduled")
         } catch {
-            actionError = "ASTRA could not create a fresh development store: \(error.localizedDescription)"
+            actionError = "ASTRA could not start a new store: \(error.localizedDescription)"
         }
     }
 

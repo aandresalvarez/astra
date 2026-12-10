@@ -33,8 +33,9 @@ struct PluginSourceOperationRecovery {
         let pending = Self(library: CapabilityLibrary(), store: PluginSourceStore())
             .resumePending(modelContext: modelContext, completesMirrors: false)
         guard pending > 0 else { return nil }
-        return PersistentStoreRecoveryBlocker(title: "A plugin change needs recovery",
-            message: "ASTRA couldn't safely recover an interrupted plugin or source change. Its recovery files were kept. Restore access to the plugin folders and relaunch.",
-            technicalDetail: "plugin_operations_pending=\(pending)", actions: [.revealStore, .quit])
+        return PersistentStoreRecoveryPolicy.pluginRecoveryBlocker(
+            message: "ASTRA couldn't safely recover an interrupted plugin or source change. Its recovery files were kept. Restore access to the plugin folders and try again.",
+            technicalDetail: PersistentStoreRecoveryPolicy.detail(reason: "plugin_operations_pending", ["count": String(pending)]),
+            channel: AppBuildInfo.current.channelRawValue)
     }
 }
