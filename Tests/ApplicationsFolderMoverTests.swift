@@ -434,6 +434,88 @@ struct ApplicationsFolderMoverTests {
         #expect(try marker(at: destination) == "foreign")
     }
 
+    @Test("a downloaded copy of the running code is installed without the download mark")
+    func installReleasesQuarantineFromVerifiedCopy() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (plan, destination) = try quarantinedInstallPlan(in: root)
+        var checked: [String] = []
+
+        let outcome = try ApplicationInstallationService.install(plan, stagingIdentifier: "verified") { staged in
+            ApplicationQuarantine.release(in: staged) { url in
+                checked.append(url.lastPathComponent)
+                return true
+            }
+        }
+
+        #expect(outcome == .released(itemCount: 4))
+        #expect(checked == [".ASTRA.app.installing-verified"])
+        #expect(ApplicationQuarantine.quarantinedItems(in: destination).isEmpty)
+        #expect(try marker(at: destination) == "downloaded")
+        // The source on the disk image is left as macOS marked it.
+        #expect(ApplicationQuarantine.isQuarantined(plan.source.path))
+    }
+
+    @Test("a copy that is not the running code keeps the download mark for Gatekeeper")
+    func installKeepsQuarantineOnUnverifiedCopy() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (plan, destination) = try quarantinedInstallPlan(in: root)
+
+        let outcome = try ApplicationInstallationService.install(plan, stagingIdentifier: "unverified") { staged in
+            ApplicationQuarantine.release(in: staged) { _ in false }
+        }
+
+        #expect(outcome == .keptUnverifiedCode)
+        #expect(ApplicationQuarantine.quarantinedItems(in: destination).count == 4)
+    }
+
+    @Test("an unsigned bundle never counts as the running app's code")
+    func unsignedBundleDoesNotMatchRunningCode() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = root.appendingPathComponent("ASTRA.app", isDirectory: true)
+        try writeApplication(at: bundle, version: "0.1.36", marker: "unsigned")
+
+        #expect(!ApplicationQuarantine.copyMatchesRunningCode(bundle))
+        #expect(ApplicationQuarantine.release(in: bundle, matchesRunningCode: { _ in true }) == .notQuarantined)
+    }
+
+    @Test("an exact copy of the running code counts as the running app's code")
+    func exactCopyOfRunningCodeMatches() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let running = try #require(Bundle.main.executableURL)
+        let copy = root.appendingPathComponent(running.lastPathComponent)
+        try FileManager.default.copyItem(at: running, to: copy)
+
+        #expect(ApplicationQuarantine.copyMatchesRunningCode(copy))
+    }
+
+    private func quarantinedInstallPlan(in root: URL) throws -> (ApplicationInstallationPlan, URL) {
+        let source = root.appendingPathComponent("Install ASTRA.app", isDirectory: true)
+        let destination = root.appendingPathComponent("Applications/ASTRA.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try writeApplication(at: source, version: "0.1.36", marker: "downloaded")
+        let value = Array("0083;6b1b2487;Safari;".utf8)
+        for path in [source.path] + (FileManager.default.subpaths(atPath: source.path) ?? []).map({ source.path + "/" + $0 }) {
+            let status = value.withUnsafeBufferPointer {
+                setxattr(path, ApplicationQuarantine.attributeName, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+            }
+            #expect(status == 0)
+        }
+        #expect(ApplicationQuarantine.quarantinedItems(in: source).count == 4)
+        let plan = ApplicationInstallationPlan(
+            source: source,
+            destination: destination,
+            sourceMetadata: try ApplicationBundleMetadata.read(from: source),
+            replacesExistingCopy: false,
+            existingVersion: nil,
+            createsDestinationDirectory: false
+        )
+        return (plan, destination)
+    }
+
     @Test("relaunch waits for the installer process to exit before opening the installed app")
     func relaunchWaitsForInstallerExit() {
         let destination = URL(fileURLWithPath: "/Applications/ASTRA.app")

@@ -191,11 +191,17 @@ enum ApplicationInstallationError: LocalizedError {
 }
 
 enum ApplicationInstallationService {
+    /// Copies through a hidden staging bundle, verified before and after it
+    /// replaces anything. The staged copy loses the download quarantine only
+    /// when its code is the running app's (`ApplicationQuarantine`), so the
+    /// installed app opens from Applications instead of a translocated copy.
+    @discardableResult
     static func install(
         _ plan: ApplicationInstallationPlan,
         fileManager: FileManager = .default,
-        stagingIdentifier: String = UUID().uuidString
-    ) throws {
+        stagingIdentifier: String = UUID().uuidString,
+        releaseQuarantine: (URL) -> ApplicationQuarantine.Outcome = ApplicationQuarantine.releaseIfCodeMatchesRunningApp
+    ) throws -> ApplicationQuarantine.Outcome {
         let source = plan.source.standardizedFileURL
         let destination = plan.destination.standardizedFileURL
         guard source.path != destination.path else {
@@ -253,6 +259,7 @@ enum ApplicationInstallationService {
               stagedMetadata.version == plan.sourceMetadata.version else {
             throw ApplicationInstallationError.copiedBundleDoesNotMatch
         }
+        let quarantine = releaseQuarantine(stagingURL)
 
         if fileManager.fileExists(atPath: destination.path) {
             _ = try fileManager.replaceItemAt(destination, withItemAt: stagingURL)
@@ -265,6 +272,7 @@ enum ApplicationInstallationService {
               installedMetadata.version == plan.sourceMetadata.version else {
             throw ApplicationInstallationError.installedBundleDoesNotMatch
         }
+        return quarantine
     }
 }
 
