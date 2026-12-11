@@ -45,11 +45,40 @@ struct RuntimeAuthRemediation: Equatable {
     /// Extra step the login needs beyond running the command.
     let instruction: String?
     let verification: RuntimeAuthVerification
+
+    /// The command to hand to Terminal for a runtime ASTRA found at
+    /// `executablePath`: `terminalCommand` with its leading binary replaced
+    /// by that path, shell-quoted, when the binary is the runtime's own.
+    /// Detection searches folders such as `~/.local/bin`, where the vendors'
+    /// native installers put the CLI, but a new Terminal window may not
+    /// have that folder on its PATH yet, and the bare name would fail with
+    /// "command not found". Commands for another tool (`gh`, `gcloud`), and
+    /// an empty or relative path, keep `terminalCommand` as written.
+    func launchCommand(executablePath: String) -> String {
+        let path = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard path.hasPrefix("/") else { return terminalCommand }
+        let words = terminalCommand.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let binary = words.first,
+              String(binary) == (path as NSString).lastPathComponent else {
+            return terminalCommand
+        }
+        let arguments = words.count > 1 ? " " + words[1] : ""
+        return RuntimeRemediationCatalog.shellQuoted(path) + arguments
+    }
 }
 
 struct RuntimeRemediation: Equatable {
     let install: RuntimeInstallRemediation
     let auth: RuntimeAuthRemediation
+}
+
+/// What a person runs themselves to install a runtime: the vendor's
+/// documented Terminal command and the page it comes from.
+struct RuntimeManualInstall: Equatable {
+    /// Nil when the vendor's current installer would leave a binary that
+    /// runtime detection does not find; the page is still offered.
+    let command: String?
+    let pageURL: URL?
 }
 
 /// Single machine-readable source for "what fixes this runtime": which
@@ -151,6 +180,47 @@ enum RuntimeRemediationCatalog {
 
     static func installURL(for runtime: AgentRuntimeID) -> URL? {
         AgentRuntimeAdapterRegistry.descriptor(for: runtime).prerequisite.installURL
+    }
+
+    /// The install command the first-run guide shows when no runtime is
+    /// installed. Each command is copied verbatim from the vendor's install
+    /// page, needs neither Homebrew nor npm, and puts the binary in
+    /// `~/.local/bin`, a folder runtime detection always searches, so
+    /// "Check again" finds it without a new login shell.
+    static func manualInstall(for runtime: AgentRuntimeID) -> RuntimeManualInstall {
+        switch runtime {
+        case .claudeCode:
+            // code.claude.com/docs/en/setup, "Native Install (Recommended)".
+            return RuntimeManualInstall(
+                command: "curl -fsSL https://claude.ai/install.sh | bash",
+                pageURL: installURL(for: runtime)
+            )
+        case .copilotCLI:
+            // The descriptor's page is GitHub's product page, which lists no
+            // command; the docs page below documents this install script.
+            return RuntimeManualInstall(
+                command: "curl -fsSL https://gh.io/copilot-install | bash",
+                pageURL: URL(string: "https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli")
+            )
+        case .codexCLI:
+            // The Codex CLI docs and github.com/openai/codex: standalone installer.
+            return RuntimeManualInstall(
+                command: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+                pageURL: installURL(for: runtime)
+            )
+        case .antigravityCLI:
+            // antigravity.google/docs/cli-getting-started, macOS installer.
+            return RuntimeManualInstall(
+                command: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+                pageURL: installURL(for: runtime)
+            )
+        default:
+            // Cursor's install page now installs a CLI other than
+            // `cursor-agent`, and OpenCode's installer writes to
+            // ~/.opencode/bin, which detection does not search. A copied
+            // command would end in "still not found", so offer the page.
+            return RuntimeManualInstall(command: nil, pageURL: installURL(for: runtime))
+        }
     }
 
     /// POSIX single-quote escaping: wraps in single quotes and escapes

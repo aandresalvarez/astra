@@ -65,6 +65,9 @@ final class RuntimeSetupModel: ObservableObject {
     /// True once the first full refresh has landed — UI seeding (e.g. the
     /// not-installed disclosure default) must wait for real probe data.
     @Published private(set) var hasCompletedInitialRefresh = false
+    /// The runtime whose install command the no-runtime guide copied last,
+    /// so its Copy button reads Copied.
+    @Published private(set) var lastCopiedInstallCommand: AgentRuntimeID?
 
     // MARK: Dependencies (injected for tests)
 
@@ -232,6 +235,20 @@ final class RuntimeSetupModel: ObservableObject {
         case .signingIn(let runtime):
             return "Waiting for the \(runtime.displayName) sign-in…"
         }
+    }
+
+    /// A full check found no runtime binary at all: the Runtime step shows
+    /// the install guide instead of the chooser.
+    var showsInstallGuide: Bool {
+        OnboardingRuntimeInstallGuidePresentation.showsGuide(
+            runtimes: runtimes,
+            statuses: statuses,
+            hasCompletedInitialRefresh: hasCompletedInitialRefresh
+        )
+    }
+
+    var installGuideEntries: [OnboardingRuntimeInstallGuideEntry] {
+        OnboardingRuntimeInstallGuidePresentation.entries(for: runtimes)
     }
 
     var isGitHubReady: Bool {
@@ -547,6 +564,28 @@ final class RuntimeSetupModel: ObservableObject {
 
     // MARK: - Install
 
+    /// Copies the vendor's install command for the user to paste into
+    /// Terminal. A runtime without a documented command copies nothing.
+    func copyInstallCommand(for runtime: AgentRuntimeID) {
+        guard let command = RuntimeRemediationCatalog.manualInstall(for: runtime).command else { return }
+        copyToPasteboard(command)
+        lastCopiedInstallCommand = runtime
+    }
+
+    func openTerminalForInstall() {
+        authRunner.launcher.openTerminalApp()
+    }
+
+    /// Coming back to ASTRA, from Terminal or a browser sign-in, is when an
+    /// install or sign-in lands. Re-verify a waiting sign-in, and while no
+    /// runtime is installed, look for one again so the guide gives way to
+    /// the chooser without a click.
+    func handleAppActivation() {
+        checkAuthNow()
+        guard showsInstallGuide, !isBusy else { return }
+        refresh(force: true)
+    }
+
     func install(_ runtime: AgentRuntimeID) {
         guard installState == nil else { return }
         installResult = nil
@@ -632,10 +671,12 @@ final class RuntimeSetupModel: ObservableObject {
             executablePath: resolvedExecutablePath(for: runtime),
             remediation: remediation
         )
+        // The pasted fallback runs the same binary Terminal would.
+        let command = remediation.launchCommand(executablePath: request.executablePath)
         let runner = authRunner
         authTask = Task { [weak self] in
             let outcome = await runner.run(request) { [weak self] phase in
-                await self?.handleAuthPhase(phase, command: remediation.terminalCommand)
+                await self?.handleAuthPhase(phase, command: command)
             }
             await self?.finishAuthSession(runtime: runtime, outcome: outcome)
         }
@@ -754,7 +795,7 @@ final class RuntimeSetupModel: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.checkAuthNow()
+                self?.handleAppActivation()
             }
         }
     }

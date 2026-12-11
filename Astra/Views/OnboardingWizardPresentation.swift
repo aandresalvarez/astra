@@ -18,6 +18,11 @@ struct OnboardingStepPresentation: Equatable {
 }
 
 enum OnboardingPresentationPolicy {
+    /// First-run setup cannot be closed; Quit is its way out, and setup
+    /// opens again on the next launch because onboarding is not complete.
+    static let quitActionTitle = "Quit ASTRA"
+    static let quitActionHelp = "Quits ASTRA. Setup opens again the next time you start it."
+
     static func shouldPresent(
         hasCompletedOnboarding: Bool,
         isUITestingSeededLaunch: Bool

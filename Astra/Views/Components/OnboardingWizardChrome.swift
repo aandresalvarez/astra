@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct OnboardingProgressHeader: View {
@@ -5,17 +6,26 @@ struct OnboardingProgressHeader: View {
     let stepCount: Int
     let allowsDismiss: Bool
     let onDismiss: () -> Void
+    /// First-run setup cannot be closed, so the header offers Quit instead:
+    /// someone without a runtime can leave and come back after installing.
+    var onQuit: () -> Void = { NSApplication.shared.terminate(nil) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 28) {
-                Text("Setup")
-                    .font(Stanford.ui(14, weight: .semibold))
-                    .foregroundStyle(Stanford.readingText)
+                HStack(spacing: 28) {
+                    Text("Setup")
+                        .font(Stanford.ui(14, weight: .semibold))
+                        .foregroundStyle(Stanford.readingText)
 
-                Text("Step \(currentStepIndex + 1) of \(stepCount)")
-                    .font(Stanford.body(13))
-                    .foregroundStyle(Stanford.textSecondary)
+                    Text("Step \(currentStepIndex + 1) of \(stepCount)")
+                        .font(Stanford.body(13))
+                        .foregroundStyle(Stanford.textSecondary)
+                }
+                // Only the progress text is one element: combining the whole
+                // header hid Close and Quit from VoiceOver.
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Setup, step \(currentStepIndex + 1) of \(stepCount)")
 
                 Spacer(minLength: 0)
 
@@ -24,6 +34,11 @@ struct OnboardingProgressHeader: View {
                         .font(Stanford.body(13))
                         .keyboardShortcut(.cancelAction)
                         .accessibilityLabel("Close setup")
+                } else {
+                    Button(OnboardingPresentationPolicy.quitActionTitle, action: onQuit)
+                        .font(Stanford.body(13))
+                        .help(OnboardingPresentationPolicy.quitActionHelp)
+                        .accessibilityHint(OnboardingPresentationPolicy.quitActionHelp)
                 }
             }
 
@@ -42,8 +57,7 @@ struct OnboardingProgressHeader: View {
         .padding(.horizontal, 28)
         .padding(.top, 18)
         .padding(.bottom, 16)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Setup, step \(currentStepIndex + 1) of \(stepCount)")
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -52,6 +66,7 @@ struct OnboardingActionFooter: View {
     let blocker: String?
     let warning: String?
     let requirement: String?
+    var requirementSystemImage = "pencil.line"
     let primaryActionTitle: String
     let guidance: OnboardingActionGuidance
     let isPrimaryActionEnabled: Bool
@@ -121,7 +136,7 @@ struct OnboardingActionFooter: View {
         } else if let warning {
             statusMessage(warning, systemImage: "exclamationmark.triangle.fill", tint: Stanford.statusWarn)
         } else if let requirement {
-            statusMessage(requirement, systemImage: "pencil.line", tint: Stanford.textSecondary)
+            statusMessage(requirement, systemImage: requirementSystemImage, tint: Stanford.textSecondary)
         } else {
             guidanceMessage
                 .opacity(showsGuidance ? 1 : 0.72)
