@@ -456,6 +456,33 @@ struct ApplicationsFolderMoverTests {
         #expect(ApplicationQuarantine.isQuarantined(plan.source.path))
     }
 
+    @Test("replacing an installed copy that still carries the mark leaves no mark behind")
+    func replacingQuarantinedInstallationReleasesTheMark() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (downloaded, destination) = try quarantinedInstallPlan(in: root)
+        // The copy a looping 0.1.35 install left behind, still quarantined.
+        try writeApplication(at: destination, version: "0.1.35", marker: "stuck")
+        try markQuarantined(destination)
+        #expect(ApplicationQuarantine.quarantinedItems(in: destination).count == 4)
+        let plan = ApplicationInstallationPlan(
+            source: downloaded.source,
+            destination: destination,
+            sourceMetadata: downloaded.sourceMetadata,
+            replacesExistingCopy: true,
+            existingVersion: "0.1.35",
+            createsDestinationDirectory: false
+        )
+
+        let outcome = try ApplicationInstallationService.install(plan, stagingIdentifier: "replace") { staged in
+            ApplicationQuarantine.release(in: staged) { _ in true }
+        }
+
+        #expect(outcome == .released(itemCount: 4))
+        #expect(try marker(at: destination) == "downloaded")
+        #expect(ApplicationQuarantine.quarantinedItems(in: destination).isEmpty)
+    }
+
     @Test("a copy that is not the running code keeps the download mark for Gatekeeper")
     func installKeepsQuarantineOnUnverifiedCopy() throws {
         let root = try temporaryRoot()
@@ -489,7 +516,40 @@ struct ApplicationsFolderMoverTests {
         let copy = root.appendingPathComponent(running.lastPathComponent)
         try FileManager.default.copyItem(at: running, to: copy)
 
+        // Throws the step that failed, so a host where this doesn't hold says why.
+        #expect(throws: Never.self) { try ApplicationQuarantine.verifyCopyMatchesRunningCode(copy) }
         #expect(ApplicationQuarantine.copyMatchesRunningCode(copy))
+    }
+
+    @Test("a validly signed build by the same signer is not the same code")
+    func differentSignedBuildIsNotTheSameCode() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Two Apple-signed universal tools: both satisfy "anchor apple", only
+        // one is the code being compared against.
+        let trueCopy = root.appendingPathComponent("true")
+        let falseCopy = root.appendingPathComponent("false")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: trueCopy)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/false"), to: falseCopy)
+        var original: SecStaticCode?
+        #expect(SecStaticCodeCreateWithPath(URL(fileURLWithPath: "/usr/bin/true") as CFURL, [], &original) == errSecSuccess)
+        let expected = try #require(original.flatMap(ApplicationQuarantine.codeHash(of:)))
+
+        #expect(throws: Never.self) { try ApplicationQuarantine.verify(trueCopy, matchesCodeHash: expected) }
+        #expect(throws: ApplicationQuarantine.MatchFailure.differentCode) {
+            try ApplicationQuarantine.verify(falseCopy, matchesCodeHash: expected)
+        }
+        #expect(!ApplicationQuarantine.copyMatchesRunningCode(trueCopy))
+    }
+
+    private func markQuarantined(_ bundle: URL) throws {
+        let value = Array("0083;6b1b2487;Safari;".utf8)
+        for path in [bundle.path] + (FileManager.default.subpaths(atPath: bundle.path) ?? []).map({ bundle.path + "/" + $0 }) {
+            let status = value.withUnsafeBufferPointer {
+                setxattr(path, ApplicationQuarantine.attributeName, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+            }
+            #expect(status == 0)
+        }
     }
 
     private func quarantinedInstallPlan(in root: URL) throws -> (ApplicationInstallationPlan, URL) {
@@ -497,13 +557,7 @@ struct ApplicationsFolderMoverTests {
         let destination = root.appendingPathComponent("Applications/ASTRA.app", isDirectory: true)
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try writeApplication(at: source, version: "0.1.36", marker: "downloaded")
-        let value = Array("0083;6b1b2487;Safari;".utf8)
-        for path in [source.path] + (FileManager.default.subpaths(atPath: source.path) ?? []).map({ source.path + "/" + $0 }) {
-            let status = value.withUnsafeBufferPointer {
-                setxattr(path, ApplicationQuarantine.attributeName, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
-            }
-            #expect(status == 0)
-        }
+        try markQuarantined(source)
         #expect(ApplicationQuarantine.quarantinedItems(in: source).count == 4)
         let plan = ApplicationInstallationPlan(
             source: source,

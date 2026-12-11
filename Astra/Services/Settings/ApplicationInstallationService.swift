@@ -262,7 +262,10 @@ enum ApplicationInstallationService {
         let quarantine = releaseQuarantine(stagingURL)
 
         if fileManager.fileExists(atPath: destination.path) {
-            _ = try fileManager.replaceItemAt(destination, withItemAt: stagingURL)
+            // Nothing of the replaced copy carries over, its download mark
+            // included: a copy stuck in the reinstall loop still has one.
+            _ = try fileManager.replaceItemAt(
+                destination, withItemAt: stagingURL, backupItemName: nil, options: .usingNewMetadataOnly)
         } else {
             try fileManager.moveItem(at: stagingURL, to: destination)
         }

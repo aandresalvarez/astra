@@ -6,9 +6,9 @@ import Security
 /// from a randomized read-only folder (App Translocation), where ASTRA is not
 /// in Applications and offers to install itself again, with no way out.
 /// Finder clears the mark when a person drags an app into place; the guided
-/// installer does the same, but only for a copy whose code satisfies the
-/// running app's designated requirement: the code macOS already let this
-/// process run. Any other copy keeps its mark, and Gatekeeper judges it.
+/// installer does the same, but only for a copy that is the running app's own
+/// code (same code directory hash), which macOS already let this process run.
+/// Any other copy keeps its mark, and Gatekeeper judges it.
 enum ApplicationQuarantine {
     enum Outcome: Equatable, Sendable {
         case notQuarantined
@@ -46,19 +46,56 @@ enum ApplicationQuarantine {
         return paths.filter(isQuarantined)
     }
 
+    /// Why a copy doesn't count as the running app's code.
+    enum MatchFailure: Error, Equatable {
+        case runningCodeUnavailable(OSStatus)
+        case runningCodeUnsigned
+        case copyUnreadable(OSStatus)
+        case copyInvalid(OSStatus)
+        case copyUnsigned
+        case differentCode
+    }
+
     static func copyMatchesRunningCode(_ bundle: URL) -> Bool {
+        (try? verifyCopyMatchesRunningCode(bundle)) != nil
+    }
+
+    /// The same code, not merely the same signer: a designated requirement
+    /// names the signer and bundle identifier, which another build by the same
+    /// signer also satisfies. So the copy must be validly signed (every
+    /// architecture, nested code, strictly) and its code directory hash must
+    /// equal the running app's.
+    static func verifyCopyMatchesRunningCode(_ bundle: URL) throws {
+        try verify(bundle, matchesCodeHash: runningCodeHash())
+    }
+
+    static func runningCodeHash() throws -> Data {
         var running: SecCode?
-        guard SecCodeCopySelf([], &running) == errSecSuccess, let running else { return false }
+        let copied = SecCodeCopySelf([], &running)
+        guard copied == errSecSuccess, let running else { throw MatchFailure.runningCodeUnavailable(copied) }
         var runningStatic: SecStaticCode?
-        guard SecCodeCopyStaticCode(running, [], &runningStatic) == errSecSuccess,
-              let runningStatic else { return false }
-        var requirement: SecRequirement?
-        guard SecCodeCopyDesignatedRequirement(runningStatic, [], &requirement) == errSecSuccess,
-              let requirement else { return false }
+        let resolved = SecCodeCopyStaticCode(running, [], &runningStatic)
+        guard resolved == errSecSuccess, let runningStatic else { throw MatchFailure.runningCodeUnavailable(resolved) }
+        guard let hash = codeHash(of: runningStatic) else { throw MatchFailure.runningCodeUnsigned }
+        return hash
+    }
+
+    static func verify(_ bundle: URL, matchesCodeHash expected: Data) throws {
         var copy: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &copy) == errSecSuccess,
-              let copy else { return false }
+        let created = SecStaticCodeCreateWithPath(bundle as CFURL, [], &copy)
+        guard created == errSecSuccess, let copy else { throw MatchFailure.copyUnreadable(created) }
         let flags = SecCSFlags(rawValue: UInt32(kSecCSCheckAllArchitectures) | UInt32(kSecCSStrictValidate) | UInt32(kSecCSCheckNestedCode))
-        return SecStaticCodeCheckValidity(copy, flags, requirement) == errSecSuccess
+        let validity = SecStaticCodeCheckValidity(copy, flags, nil)
+        guard validity == errSecSuccess else { throw MatchFailure.copyInvalid(validity) }
+        guard let hash = codeHash(of: copy) else { throw MatchFailure.copyUnsigned }
+        guard hash == expected else { throw MatchFailure.differentCode }
+    }
+
+    /// The code directory hash of the slice this Mac runs.
+    static func codeHash(of code: SecStaticCode) -> Data? {
+        var information: CFDictionary?
+        guard SecCodeCopySigningInformation(code, [], &information) == errSecSuccess,
+              let information = information as? [String: Any] else { return nil }
+        return information[kSecCodeInfoUnique as String] as? Data
     }
 }
