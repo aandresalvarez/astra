@@ -110,7 +110,7 @@ struct RuntimeAuthSessionRunnerTests {
         let outcome = await runner.run(codexRequest()) { _ in }
 
         #expect(outcome == .verified)
-        #expect(launcher.launchedCommands == ["codex login"])
+        #expect(launcher.launchedCommands == ["'/opt/homebrew/bin/codex' login"])
         let calls = await probe.recordedCalls()
         #expect(calls.count == 3)
         #expect(calls.allSatisfy { $0.path == "/opt/homebrew/bin/codex" && $0.args == ["login", "status"] })
@@ -163,7 +163,7 @@ struct RuntimeAuthSessionRunnerTests {
         }
         let calls = await probe.recordedCalls()
         #expect(calls.isEmpty)
-        #expect(launcher.launchedCommands.first == "copilot")
+        #expect(launcher.launchedCommands.first == "'/opt/homebrew/bin/copilot'")
     }
 
     @Test("Manual-recheck providers finish right after launch")

@@ -136,7 +136,9 @@ struct RuntimeAuthSessionRunner: Sendable {
         onPhase: @escaping @Sendable (RuntimeAuthSessionPhase) async -> Void
     ) async -> RuntimeAuthSessionOutcome {
         do {
-            try await launcher.launchInTerminal(command: request.remediation.terminalCommand)
+            try await launcher.launchInTerminal(
+                command: request.remediation.launchCommand(executablePath: request.executablePath)
+            )
             await onPhase(.launched(.scriptedTerminal))
             Self.log.info("auth session launched runtime=\(request.runtime.rawValue, privacy: .public) method=scripted")
         } catch {

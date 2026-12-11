@@ -155,6 +155,33 @@ struct RuntimeManualInstallCatalogTests {
     }
 }
 
+@Suite("Runtime sign-in launch command")
+struct RuntimeSignInLaunchCommandTests {
+    private let claude = RuntimeRemediationCatalog.remediation(for: .claudeCode).auth
+
+    @Test("A found runtime signs in through its own path, quoted")
+    func usesTheFoundPath() {
+        #expect(claude.launchCommand(executablePath: "/Users/test/.local/bin/claude") == "'/Users/test/.local/bin/claude' /login")
+        #expect(claude.launchCommand(executablePath: "/Users/o'neil/App Support/claude") == "'/Users/o'\\''neil/App Support/claude' /login")
+        let copilot = RuntimeRemediationCatalog.remediation(for: .copilotCLI).auth
+        #expect(copilot.launchCommand(executablePath: "/Users/test/.local/bin/copilot") == "'/Users/test/.local/bin/copilot'")
+    }
+
+    @Test("Another tool's command, or no usable path, keeps the command as written")
+    func keepsCommandOtherwise() {
+        #expect(claude.launchCommand(executablePath: "") == "claude /login")
+        #expect(claude.launchCommand(executablePath: "claude") == "claude /login")
+        #expect(claude.launchCommand(executablePath: "/opt/tools/claude-wrapper") == "claude /login")
+        let gh = RuntimeAuthRemediation(
+            terminalCommand: "gh auth login",
+            displayCommand: "gh auth login",
+            instruction: nil,
+            verification: .manualRecheck(note: "")
+        )
+        #expect(gh.launchCommand(executablePath: "/Users/test/.local/bin/copilot") == "gh auth login")
+    }
+}
+
 // MARK: - Model
 
 private final class StatusBox: @unchecked Sendable {
@@ -315,6 +342,24 @@ struct RuntimeSetupInstallGuideTests {
         #expect(!model.showsInstallGuide)
         #expect(model.isInstalled(.claudeCode))
         #expect(model.selectedRuntime == .claudeCode)
+    }
+
+    @Test("Sign in after Check again runs the binary that was found")
+    func signInUsesTheFoundBinary() async {
+        let statuses = StatusBox([:])
+        let launcher = RecordingLauncher()
+        let model = makeGuideModel(statuses: statuses, launcher: launcher)
+        await model.refreshAndWait(force: false)
+
+        statuses.set("claude", .unverified(path: "/Users/test/.local/bin/claude", detail: "not signed in"))
+        model.refresh(force: true)
+        await waitUntil { !model.showsInstallGuide && !model.isRefreshing }
+
+        model.signIn(.claudeCode)
+        await waitUntil { !launcher.launched.isEmpty }
+        model.cancelSignIn()
+
+        #expect(launcher.launched == ["'/Users/test/.local/bin/claude' /login"], "a new Terminal may not have ~/.local/bin on its PATH")
     }
 
     @Test("Coming back to ASTRA re-checks only while no runtime is installed")

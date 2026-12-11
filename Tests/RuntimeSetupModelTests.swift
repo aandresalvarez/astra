@@ -412,6 +412,6 @@ struct RuntimeSetupModelTests {
         model.signIn(.codexCLI)
         await waitUntil { model.authSession == nil }
 
-        #expect(copied.commands == ["codex login"])
+        #expect(copied.commands == ["'/bin/codex' login"], "the pasted command runs the binary ASTRA found")
     }
 }

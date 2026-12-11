@@ -45,6 +45,26 @@ struct RuntimeAuthRemediation: Equatable {
     /// Extra step the login needs beyond running the command.
     let instruction: String?
     let verification: RuntimeAuthVerification
+
+    /// The command to hand to Terminal for a runtime ASTRA found at
+    /// `executablePath`: `terminalCommand` with its leading binary replaced
+    /// by that path, shell-quoted, when the binary is the runtime's own.
+    /// Detection searches folders such as `~/.local/bin`, where the vendors'
+    /// native installers put the CLI, but a new Terminal window may not
+    /// have that folder on its PATH yet, and the bare name would fail with
+    /// "command not found". Commands for another tool (`gh`, `gcloud`), and
+    /// an empty or relative path, keep `terminalCommand` as written.
+    func launchCommand(executablePath: String) -> String {
+        let path = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard path.hasPrefix("/") else { return terminalCommand }
+        let words = terminalCommand.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let binary = words.first,
+              String(binary) == (path as NSString).lastPathComponent else {
+            return terminalCommand
+        }
+        let arguments = words.count > 1 ? " " + words[1] : ""
+        return RuntimeRemediationCatalog.shellQuoted(path) + arguments
+    }
 }
 
 struct RuntimeRemediation: Equatable {

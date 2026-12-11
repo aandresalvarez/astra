@@ -671,10 +671,12 @@ final class RuntimeSetupModel: ObservableObject {
             executablePath: resolvedExecutablePath(for: runtime),
             remediation: remediation
         )
+        // The pasted fallback runs the same binary Terminal would.
+        let command = remediation.launchCommand(executablePath: request.executablePath)
         let runner = authRunner
         authTask = Task { [weak self] in
             let outcome = await runner.run(request) { [weak self] phase in
-                await self?.handleAuthPhase(phase, command: remediation.terminalCommand)
+                await self?.handleAuthPhase(phase, command: command)
             }
             await self?.finishAuthSession(runtime: runtime, outcome: outcome)
         }
