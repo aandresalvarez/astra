@@ -244,8 +244,7 @@ enum ConnectorCredentialEditor {
         let rows = try fresh.fetch(query)
         guard rows.count <= 1 else { throw Failure.changedAccount }
         if let saved = rows.first {
-            ids.formUnion(try PluginStateMirrors.affectedWorkspaces(workspace: saved.workspace,
-                accounts: [saved], modelContext: fresh).map(\.id))
+            ids.formUnion(try PluginStateMirrors.affectedWorkspaces(ofStored: saved, modelContext: fresh).map(\.id))
         }
         return ids
     }

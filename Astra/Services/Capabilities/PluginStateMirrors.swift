@@ -11,6 +11,19 @@ import ASTRAPersistence
 /// a shared list or a skill, rather than only the clicked workspace.
 @MainActor
 enum PluginStateMirrors {
+    /// `affectedWorkspaces(workspace: account.workspace, accounts: [account])`
+    /// for a row of a temporary context, the saved state: the owner is found
+    /// among the stored workspaces by their `connectors`, never by reading
+    /// `account.workspace`. The scope reads those lists, and faulting both
+    /// directions retains the context and every row it read for good.
+    static func affectedWorkspaces(ofStored account: Connector, modelContext: ModelContext) throws -> [Workspace] {
+        let stored = try modelContext.fetch(FetchDescriptor<Workspace>())
+        let id = account.persistentModelID
+        let owner = stored.first { $0.connectors.contains { $0.persistentModelID == id } }
+        return try affectedWorkspaces(workspace: owner, accounts: [account], modelContext: modelContext,
+            fetchWorkspaces: { stored })
+    }
+
     static func affectedWorkspaces(
         workspace: Workspace?, accounts: [Connector] = [], modelContext: ModelContext,
         fetchWorkspaces: (() throws -> [Workspace])? = nil

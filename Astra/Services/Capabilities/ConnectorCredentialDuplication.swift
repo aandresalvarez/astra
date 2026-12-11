@@ -92,8 +92,7 @@ enum ConnectorCredentialDuplication {
         query.fetchLimit = 2
         let rows = try fresh.fetch(query)
         guard rows.count == 1, let stored = rows.first else { throw ConnectorCredentialEditor.Failure.changedAccount }
-        scope.formUnion(try PluginStateMirrors.affectedWorkspaces(workspace: stored.workspace,
-            accounts: [stored], modelContext: fresh).map(\.id))
+        scope.formUnion(try PluginStateMirrors.affectedWorkspaces(ofStored: stored, modelContext: fresh).map(\.id))
         for entry in try PluginPendingOperations.capture(modelContext: modelContext) {
             let ids = entry.snapshot.workspaceIDs
             if entry.snapshot.manifestDigest != nil || ids.isEmpty || !scope.isDisjoint(with: ids) { throw entry.problem }

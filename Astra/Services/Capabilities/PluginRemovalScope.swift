@@ -41,7 +41,7 @@ struct PluginRemovalScope: Equatable {
         let rows = try modelContext.fetch(FetchDescriptor<Workspace>())
         let entries = rows.filter { !$0.isDeleted }.compactMap { workspace -> WorkspaceEntry? in
             let activations = workspace.pluginActivations.filter { !$0.isDeleted && $0.pluginID == pluginID }
-                .sorted { $0.id.uuidString < $1.id.uuidString }.map(PluginActivationRecord.init)
+                .sorted { $0.id.uuidString < $1.id.uuidString }.map { PluginActivationRecord($0, in: workspace) }
             let version = WorkspaceCapabilityActivation.pendingLegacyInstallations(in: workspace)
                 .first { $0.id == pluginID }?.version
             let enabled = WorkspaceCapabilityActivation.pendingLegacyState(of: workspace).enabledPluginIDs.contains(pluginID)
