@@ -100,7 +100,8 @@ enum ApplicationInstallationCoordinator {
                     fields: ["destination": plan.destination.path]
                 )
                 do {
-                    try ApplicationInstallationService.install(plan)
+                    let quarantine = try ApplicationInstallationService.install(plan)
+                    AppLogger.info("Installed copy quarantine: \(quarantine)", category: "App")
                     return nil
                 } catch {
                     return error.localizedDescription

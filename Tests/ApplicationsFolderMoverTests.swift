@@ -434,6 +434,182 @@ struct ApplicationsFolderMoverTests {
         #expect(try marker(at: destination) == "foreign")
     }
 
+    @Test("a downloaded copy of the running code is installed without the download mark")
+    func installReleasesQuarantineFromVerifiedCopy() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (plan, destination) = try quarantinedInstallPlan(in: root)
+        var checked: [String] = []
+
+        let outcome = try ApplicationInstallationService.install(plan, stagingIdentifier: "verified") { staged in
+            ApplicationQuarantine.release(in: staged) { url in
+                checked.append(url.lastPathComponent)
+                return true
+            }
+        }
+
+        #expect(outcome == .released(itemCount: 4))
+        #expect(checked == [".ASTRA.app.installing-verified"])
+        #expect(ApplicationQuarantine.quarantinedItems(in: destination).isEmpty)
+        #expect(try marker(at: destination) == "downloaded")
+        // The source on the disk image is left as macOS marked it.
+        #expect(ApplicationQuarantine.isQuarantined(plan.source.path))
+    }
+
+    @Test("replacing an installed copy that still carries the mark leaves no mark behind")
+    func replacingQuarantinedInstallationReleasesTheMark() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (downloaded, destination) = try quarantinedInstallPlan(in: root)
+        // The copy a looping 0.1.35 install left behind, still quarantined.
+        try writeApplication(at: destination, version: "0.1.35", marker: "stuck")
+        try markQuarantined(destination)
+        #expect(ApplicationQuarantine.quarantinedItems(in: destination).count == 4)
+        let plan = ApplicationInstallationPlan(
+            source: downloaded.source,
+            destination: destination,
+            sourceMetadata: downloaded.sourceMetadata,
+            replacesExistingCopy: true,
+            existingVersion: "0.1.35",
+            createsDestinationDirectory: false
+        )
+
+        let outcome = try ApplicationInstallationService.install(plan, stagingIdentifier: "replace") { staged in
+            ApplicationQuarantine.release(in: staged) { _ in true }
+        }
+
+        #expect(outcome == .released(itemCount: 4))
+        #expect(try marker(at: destination) == "downloaded")
+        #expect(ApplicationQuarantine.quarantinedItems(in: destination).isEmpty)
+    }
+
+    @Test("a read-only item loses its mark and keeps its permissions")
+    func readOnlyItemLosesItsMark() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = root.appendingPathComponent("ASTRA.app", isDirectory: true)
+        try writeApplication(at: bundle, version: "0.1.36", marker: "read-only")
+        try markQuarantined(bundle)
+        let info = bundle.appendingPathComponent("Contents/Info.plist")
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: info.path)
+        // Without write access the mark can't be removed directly.
+        #expect(removexattr(info.path, ApplicationQuarantine.attributeName, XATTR_NOFOLLOW) != 0)
+
+        #expect(ApplicationQuarantine.release(in: bundle) { _ in true } == .released(itemCount: 4))
+        #expect(ApplicationQuarantine.quarantinedItems(in: bundle).isEmpty)
+        let permissions = try FileManager.default.attributesOfItem(atPath: info.path)[.posixPermissions] as? Int
+        #expect(permissions == 0o444)
+    }
+
+    @Test("a mark that can't be removed stops the install before anything is replaced")
+    func unclearedMarkStopsTheInstall() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (plan, destination) = try quarantinedInstallPlan(in: root)
+
+        #expect(throws: ApplicationInstallationError.self) {
+            try ApplicationInstallationService.install(plan, stagingIdentifier: "stuck") { staged in
+                ApplicationQuarantine.release(in: staged, matchesRunningCode: { _ in true }) { path in
+                    path == staged.path ? EACCES : ApplicationQuarantine.removeMark(at: path)
+                }
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: destination.deletingLastPathComponent().path)
+        #expect(leftovers.isEmpty)
+        let outcome = ApplicationQuarantine.release(in: plan.source, matchesRunningCode: { _ in true }) { path in
+            path == plan.source.path ? EACCES : nil
+        }
+        #expect(outcome == .incomplete(releasedCount: 3, failedCount: 1, firstFailure: "/ errno=\(EACCES)"))
+    }
+
+    @Test("a copy that is not the running code keeps the download mark for Gatekeeper")
+    func installKeepsQuarantineOnUnverifiedCopy() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (plan, destination) = try quarantinedInstallPlan(in: root)
+
+        let outcome = try ApplicationInstallationService.install(plan, stagingIdentifier: "unverified") { staged in
+            ApplicationQuarantine.release(in: staged) { _ in false }
+        }
+
+        #expect(outcome == .keptUnverifiedCode)
+        #expect(ApplicationQuarantine.quarantinedItems(in: destination).count == 4)
+    }
+
+    @Test("an unsigned bundle never counts as the running app's code")
+    func unsignedBundleDoesNotMatchRunningCode() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = root.appendingPathComponent("ASTRA.app", isDirectory: true)
+        try writeApplication(at: bundle, version: "0.1.36", marker: "unsigned")
+
+        #expect(!ApplicationQuarantine.copyMatchesRunningCode(bundle))
+        #expect(ApplicationQuarantine.release(in: bundle, matchesRunningCode: { _ in true }) == .notQuarantined)
+    }
+
+    @Test("an exact copy of the running code counts as the running app's code")
+    func exactCopyOfRunningCodeMatches() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let running = try #require(Bundle.main.executableURL)
+        let copy = root.appendingPathComponent(running.lastPathComponent)
+        try FileManager.default.copyItem(at: running, to: copy)
+
+        // Throws the step that failed, so a host where this doesn't hold says why.
+        #expect(throws: Never.self) { try ApplicationQuarantine.verifyCopyMatchesRunningCode(copy) }
+        #expect(ApplicationQuarantine.copyMatchesRunningCode(copy))
+    }
+
+    @Test("a validly signed build by the same signer is not the same code")
+    func differentSignedBuildIsNotTheSameCode() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Two Apple-signed universal tools: both satisfy "anchor apple", only
+        // one is the code being compared against.
+        let trueCopy = root.appendingPathComponent("true")
+        let falseCopy = root.appendingPathComponent("false")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: trueCopy)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/false"), to: falseCopy)
+        var original: SecStaticCode?
+        #expect(SecStaticCodeCreateWithPath(URL(fileURLWithPath: "/usr/bin/true") as CFURL, [], &original) == errSecSuccess)
+        let expected = try #require(original.flatMap(ApplicationQuarantine.codeHash(of:)))
+
+        #expect(throws: Never.self) { try ApplicationQuarantine.verify(trueCopy, matchesCodeHash: expected) }
+        #expect(throws: ApplicationQuarantine.MatchFailure.differentCode) {
+            try ApplicationQuarantine.verify(falseCopy, matchesCodeHash: expected)
+        }
+        #expect(!ApplicationQuarantine.copyMatchesRunningCode(trueCopy))
+    }
+
+    private func markQuarantined(_ bundle: URL) throws {
+        let value = Array("0083;6b1b2487;Safari;".utf8)
+        for path in [bundle.path] + (FileManager.default.subpaths(atPath: bundle.path) ?? []).map({ bundle.path + "/" + $0 }) {
+            let status = value.withUnsafeBufferPointer {
+                setxattr(path, ApplicationQuarantine.attributeName, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+            }
+            #expect(status == 0)
+        }
+    }
+
+    private func quarantinedInstallPlan(in root: URL) throws -> (ApplicationInstallationPlan, URL) {
+        let source = root.appendingPathComponent("Install ASTRA.app", isDirectory: true)
+        let destination = root.appendingPathComponent("Applications/ASTRA.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try writeApplication(at: source, version: "0.1.36", marker: "downloaded")
+        try markQuarantined(source)
+        #expect(ApplicationQuarantine.quarantinedItems(in: source).count == 4)
+        let plan = ApplicationInstallationPlan(
+            source: source,
+            destination: destination,
+            sourceMetadata: try ApplicationBundleMetadata.read(from: source),
+            replacesExistingCopy: false,
+            existingVersion: nil,
+            createsDestinationDirectory: false
+        )
+        return (plan, destination)
+    }
+
     @Test("relaunch waits for the installer process to exit before opening the installed app")
     func relaunchWaitsForInstallerExit() {
         let destination = URL(fileURLWithPath: "/Applications/ASTRA.app")

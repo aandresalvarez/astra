@@ -169,6 +169,7 @@ enum ApplicationInstallationError: LocalizedError {
     case destinationContainsDifferentApplication(URL)
     case copiedBundleDoesNotMatch
     case installedBundleDoesNotMatch
+    case downloadMarkNotCleared(String)
 
     var errorDescription: String? {
         switch self {
@@ -186,16 +187,24 @@ enum ApplicationInstallationError: LocalizedError {
             return "The copied application did not match the ASTRA release being installed."
         case .installedBundleDoesNotMatch:
             return "ASTRA could not verify the installed application."
+        case .downloadMarkNotCleared(let detail):
+            return "ASTRA could not remove macOS's download mark from the copy it was installing (\(detail)), so it would open as the installer again. Nothing was installed."
         }
     }
 }
 
 enum ApplicationInstallationService {
+    /// Copies through a hidden staging bundle, verified before and after it
+    /// replaces anything. The staged copy loses the download quarantine only
+    /// when its code is the running app's (`ApplicationQuarantine`), so the
+    /// installed app opens from Applications instead of a translocated copy.
+    @discardableResult
     static func install(
         _ plan: ApplicationInstallationPlan,
         fileManager: FileManager = .default,
-        stagingIdentifier: String = UUID().uuidString
-    ) throws {
+        stagingIdentifier: String = UUID().uuidString,
+        releaseQuarantine: (URL) -> ApplicationQuarantine.Outcome = ApplicationQuarantine.releaseIfCodeMatchesRunningApp
+    ) throws -> ApplicationQuarantine.Outcome {
         let source = plan.source.standardizedFileURL
         let destination = plan.destination.standardizedFileURL
         guard source.path != destination.path else {
@@ -253,9 +262,18 @@ enum ApplicationInstallationService {
               stagedMetadata.version == plan.sourceMetadata.version else {
             throw ApplicationInstallationError.copiedBundleDoesNotMatch
         }
+        let quarantine = releaseQuarantine(stagingURL)
+        // A copy that still carries a mark would reopen as the installer:
+        // stop before it replaces anything.
+        if case .incomplete(_, let failed, let first) = quarantine {
+            throw ApplicationInstallationError.downloadMarkNotCleared("\(failed) item(s), first \(first)")
+        }
 
         if fileManager.fileExists(atPath: destination.path) {
-            _ = try fileManager.replaceItemAt(destination, withItemAt: stagingURL)
+            // Nothing of the replaced copy carries over, its download mark
+            // included: a copy stuck in the reinstall loop still has one.
+            _ = try fileManager.replaceItemAt(
+                destination, withItemAt: stagingURL, backupItemName: nil, options: .usingNewMetadataOnly)
         } else {
             try fileManager.moveItem(at: stagingURL, to: destination)
         }
@@ -265,6 +283,7 @@ enum ApplicationInstallationService {
               installedMetadata.version == plan.sourceMetadata.version else {
             throw ApplicationInstallationError.installedBundleDoesNotMatch
         }
+        return quarantine
     }
 }
 
