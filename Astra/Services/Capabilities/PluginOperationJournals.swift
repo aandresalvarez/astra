@@ -12,12 +12,24 @@ enum PluginOperationJournals {
         sources: PluginSourceStore = PluginSourceStore(),
         fileManager: FileManager = .default
     ) -> Bool {
-        let fileChanges = (try? PluginFileOperationJournal(library: library, approvals: approvals).pendingIDs())
-            .map { !$0.isEmpty } ?? true
-        let intents = PluginSourceOperationJournal.directory(in: sources)
-        guard fileManager.fileExists(atPath: intents.path) else { return fileChanges }
-        let sourceChanges = (try? fileManager.contentsOfDirectory(at: intents, includingPropertiesForKeys: nil))
-            .map { $0.contains { $0.pathExtension == "json" } } ?? true
-        return fileChanges || sourceChanges
+        let directories = [
+            PluginFileOperationJournal(library: library, approvals: approvals).directory,
+            PluginSourceOperationJournal.directory(in: sources)
+        ]
+        return directories.contains { holdsJournal($0, fileManager: fileManager) }
+    }
+
+    /// Lists the folder itself rather than asking `fileExists`, which also
+    /// says no when a parent can't be searched. Only a missing folder is
+    /// empty; any other failure to list it counts as pending.
+    static func holdsJournal(_ directory: URL, fileManager: FileManager = .default) -> Bool {
+        do {
+            return try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                .contains { $0.pathExtension == "json" }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return false
+        } catch {
+            return true
+        }
     }
 }

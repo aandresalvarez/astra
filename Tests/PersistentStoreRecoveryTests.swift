@@ -443,6 +443,24 @@ struct PersistentStoreRecoveryTests {
         #expect(pending())
     }
 
+    @Test("a journal folder behind a parent that can't be searched counts as pending")
+    func unsearchableJournalFolderCountsAsPending() throws {
+        let root = try temporaryDirectory()
+        let sourcesRoot = root.appendingPathComponent("PluginSources")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sourcesRoot.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let intents = sourcesRoot.appendingPathComponent("OperationIntents")
+        try FileManager.default.createDirectory(at: intents, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: intents.appendingPathComponent(UUID().uuidString + ".json"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sourcesRoot.path)
+
+        #expect(!FileManager.default.fileExists(atPath: intents.path))
+        #expect(PluginOperationJournals.holdsJournal(intents))
+        #expect(!PluginOperationJournals.holdsJournal(root.appendingPathComponent("Missing/OperationIntents")))
+    }
+
     @Test("a held store waits for the other copy and an update-first screen looks for the update by itself")
     func blockersNameTheirAutomaticRecovery() {
         #expect(PersistentStoreRecoveryPolicy.leaseHeldBlocker(ownerDescription: "Another copy owns it.")
