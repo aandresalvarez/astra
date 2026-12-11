@@ -27,7 +27,11 @@ struct PluginSourceOperationJournal {
     struct Result { var completed = 0; var deferred = 0 }
 
     let store: PluginSourceStore
-    private var directory: URL { store.root.appendingPathComponent("OperationIntents", isDirectory: true) }
+    private var directory: URL { Self.directory(in: store) }
+
+    nonisolated static func directory(in store: PluginSourceStore) -> URL {
+        store.root.appendingPathComponent("OperationIntents", isDirectory: true)
+    }
     private let maximumBytes = 262_144
 
     func prepare(id: UUID = UUID(), pluginID: String, after: PluginSourceStore.Provenance?, modelContext: ModelContext) throws -> Prepared {
