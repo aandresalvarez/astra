@@ -372,6 +372,9 @@ struct OnboardingWizardView: View {
         }
         .frame(minWidth: 920, minHeight: 640)
         .background(Stanford.panelBackground)
+        // The first-run sheet cannot be dismissed; without this, AppKit
+        // refuses every quit while it is up.
+        .allowsApplicationTerminationWhileModal()
         .alert("Continue with unvalidated capabilities?", isPresented: $isShowingWorkspaceValidationWarning) {
             Button("Continue Anyway") {
                 createFirstWorkspaceAndAdvance()
@@ -400,20 +403,24 @@ struct OnboardingWizardView: View {
 
     private var cliStep: some View {
         let presentation = Step.requiredCLIs.presentation()
+        let showsInstallGuide = runtimeSetup.showsInstallGuide
+        let heading = showsInstallGuide ? OnboardingRuntimeInstallGuidePresentation.heading : presentation.heading
+        let subtitle = showsInstallGuide ? OnboardingRuntimeInstallGuidePresentation.subtitle : presentation.subtitle
+        let supportingText = showsInstallGuide ? nil : presentation.supportingText
 
         return VStack(alignment: .leading, spacing: 28) {
             HStack(alignment: .top, spacing: 22) {
                 AstraAppIconTile(size: 64, showsChannelBadge: false)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(presentation.heading)
+                    Text(heading)
                         .font(Stanford.heading(28))
                         .foregroundStyle(Stanford.readingText)
-                    Text(presentation.subtitle)
+                    Text(subtitle)
                         .font(Stanford.body(15))
                         .foregroundStyle(Stanford.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let supportingText = presentation.supportingText {
+                    if let supportingText {
                         Text(supportingText)
                             .font(Stanford.body(13))
                             .foregroundStyle(Stanford.textSecondary)
@@ -422,7 +429,11 @@ struct OnboardingWizardView: View {
                 }
             }
 
-            OnboardingRuntimeChooserView(model: runtimeSetup)
+            if showsInstallGuide {
+                OnboardingRuntimeInstallGuideView(model: runtimeSetup)
+            } else {
+                OnboardingRuntimeChooserView(model: runtimeSetup)
+            }
         }
         .task {
             runtimeSetup.attach(preflightCache: preflightCache)
@@ -605,6 +616,7 @@ struct OnboardingWizardView: View {
             blocker: continueBlocker,
             warning: continueWarning,
             requirement: continueRequirement,
+            requirementSystemImage: currentStep == .requiredCLIs ? "terminal" : "pencil.line",
             primaryActionTitle: presentation.primaryActionTitle,
             guidance: presentation.actionGuidance,
             isPrimaryActionEnabled: canContinueFromCurrentStep,
@@ -675,7 +687,9 @@ struct OnboardingWizardView: View {
     private var continueBlocker: String? {
         switch currentStep {
         case .requiredCLIs:
-            return runtimeSetup.continueBlockerText
+            // The guide already says what to do; a red error on first launch
+            // reads as a failure, so the hint moves to the neutral line.
+            return runtimeSetup.showsInstallGuide ? nil : runtimeSetup.continueBlockerText
         case .workspaceRoot:
             return workspaceValidationIssues.first
         default:
@@ -693,10 +707,15 @@ struct OnboardingWizardView: View {
     }
 
     private var continueRequirement: String? {
-        guard currentStep == .workspaceRoot,
-              workspaceDraft.trimmedName.isEmpty else {
+        switch currentStep {
+        case .requiredCLIs:
+            return runtimeSetup.showsInstallGuide
+                ? OnboardingRuntimeInstallGuidePresentation.continueRequirement
+                : nil
+        case .workspaceRoot:
+            return workspaceDraft.trimmedName.isEmpty ? WorkspaceCreationPresentation.emptyNameRequirement : nil
+        default:
             return nil
         }
-        return WorkspaceCreationPresentation.emptyNameRequirement
     }
 }
