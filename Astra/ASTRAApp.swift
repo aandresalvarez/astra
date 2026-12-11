@@ -1497,6 +1497,29 @@ public struct ASTRAApp: App {
                             // debounced workspace mirror exports on quit.
                             appDelegate.modelContainer = modelContainer
                         }
+                        // On the main view, not around the folder gate: the gate
+                        // shows a placeholder first, and swapping it for this view
+                        // dismissed an alert presented from outside before it showed.
+                        .alert(
+                            PersistentStoreRecoveryNotice.title,
+                            isPresented: Binding(
+                                get: { storeRecoveryNotice != nil },
+                                set: { if !$0 { storeRecoveryNotice = nil } }
+                            ),
+                            presenting: storeRecoveryNotice
+                        ) { notice in
+                            // Only these clear the kept notice: the alert is also
+                            // dismissed when the app quits with it open.
+                            Button("Show Previous Store") {
+                                PendingStoreRecoveryNotice.clear()
+                                NSWorkspace.shared.activateFileViewerSelecting([
+                                    URL(fileURLWithPath: notice.previousStorePath)
+                                ])
+                            }
+                            Button("OK", role: .cancel) { PendingStoreRecoveryNotice.clear() }
+                        } message: { notice in
+                            Text(notice.message)
+                        }
                 }
                     .frame(minWidth: AppWindowLayout.mainMinimumWidth, minHeight: AppWindowLayout.mainMinimumHeight)
                     .tint(Stanford.interactive)
@@ -1504,26 +1527,6 @@ public struct ASTRAApp: App {
                     .onOpenURL { url in
                         guard let route = AstraExternalRouteCodec.route(from: url) else { return }
                         AstraExternalRouteStore.shared.submit(route)
-                    }
-                    .alert(
-                        PersistentStoreRecoveryNotice.title,
-                        isPresented: Binding(
-                            get: { storeRecoveryNotice != nil },
-                            set: { if !$0 { storeRecoveryNotice = nil } }
-                        ),
-                        presenting: storeRecoveryNotice
-                    ) { notice in
-                        // Only these clear the kept notice: the alert is also
-                        // dismissed when the app quits with it open.
-                        Button("Show Previous Store") {
-                            PendingStoreRecoveryNotice.clear()
-                            NSWorkspace.shared.activateFileViewerSelecting([
-                                URL(fileURLWithPath: notice.previousStorePath)
-                            ])
-                        }
-                        Button("OK", role: .cancel) { PendingStoreRecoveryNotice.clear() }
-                    } message: { notice in
-                        Text(notice.message)
                     }
             }
         }

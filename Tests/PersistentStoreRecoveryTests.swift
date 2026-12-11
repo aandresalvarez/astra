@@ -587,6 +587,57 @@ struct PersistentStoreRecoveryTests {
         #expect(window.isRestorable)
     }
 
+    @Test("recovery window height follows its content within the screen")
+    func recoveryWindowHeightFollowsContent() {
+        let preferred = StoreStartupBlockedWindowLayout.preferredContentSize.height
+        let fitted: (CGFloat, CGFloat, CGFloat) -> CGFloat? = {
+            StoreStartupBlockedWindowLayout.fittedContentHeight(for: $0, current: $1, available: $2)
+        }
+        #expect(fitted(452.3, preferred, 1_000) == 453)
+        #expect(fitted(200, preferred, 1_000) == nil)
+        #expect(fitted(0, preferred, 1_000) == nil)
+        #expect(fitted(2_000, preferred, 700) == 700)
+        #expect(fitted(460, 500, 1_000) == nil)
+    }
+
+    @MainActor
+    @Test(
+        "recovery window grows to show its buttons and still restores the workspace frame",
+        arguments: [false, true]
+    )
+    func recoveryWindowGrowsToItsContent(contentUnderTitleBar: Bool) {
+        let workspaceFrame = NSRect(x: 80, y: 60, width: 1_360, height: 900)
+        var styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+        if contentUnderTitleBar { styleMask.insert(.fullSizeContentView) }
+        let window = NSWindow(contentRect: workspaceFrame, styleMask: styleMask, backing: .buffered, defer: false)
+        window.isRestorable = true
+        let originalFrame = window.frame
+        let coordinator = StoreStartupBlockedWindowConfigurator.Coordinator()
+        coordinator.configure(window)
+        let compactTop = window.frame.maxY
+        let compactWidth = window.frame.width
+        // What the recovery content gets: the area below the title bar.
+        let visibleHeight: (NSWindow) -> CGFloat = { $0.contentLayoutRect.height }
+
+        coordinator.fit(window, toContentHeight: 460, availableContentHeight: 1_000)
+        #expect(visibleHeight(window) == 460)
+        #expect(window.frame.maxY == compactTop)
+        #expect(window.frame.width == compactWidth)
+
+        coordinator.fit(window, toContentHeight: 380, availableContentHeight: 1_000)
+        #expect(visibleHeight(window) == 460)
+
+        coordinator.fit(window, toContentHeight: 2_000, availableContentHeight: 700)
+        #expect(visibleHeight(window) == 700)
+
+        coordinator.restoreWorkspaceLayoutIfNeeded()
+        #expect(window.frame == originalFrame)
+        #expect(window.isRestorable)
+
+        coordinator.fit(window, toContentHeight: 2_000, availableContentHeight: 1_000)
+        #expect(window.frame == originalFrame)
+    }
+
     @Test("contention retries are bounded")
     func contentionRetriesAreBounded() {
         #expect(PersistentStoreRetryPolicy.contentionDelays == [0.10, 0.25, 0.50])
