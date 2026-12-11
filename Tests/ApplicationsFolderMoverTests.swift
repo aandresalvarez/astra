@@ -483,6 +483,46 @@ struct ApplicationsFolderMoverTests {
         #expect(ApplicationQuarantine.quarantinedItems(in: destination).isEmpty)
     }
 
+    @Test("a read-only item loses its mark and keeps its permissions")
+    func readOnlyItemLosesItsMark() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = root.appendingPathComponent("ASTRA.app", isDirectory: true)
+        try writeApplication(at: bundle, version: "0.1.36", marker: "read-only")
+        try markQuarantined(bundle)
+        let info = bundle.appendingPathComponent("Contents/Info.plist")
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: info.path)
+        // Without write access the mark can't be removed directly.
+        #expect(removexattr(info.path, ApplicationQuarantine.attributeName, XATTR_NOFOLLOW) != 0)
+
+        #expect(ApplicationQuarantine.release(in: bundle) { _ in true } == .released(itemCount: 4))
+        #expect(ApplicationQuarantine.quarantinedItems(in: bundle).isEmpty)
+        let permissions = try FileManager.default.attributesOfItem(atPath: info.path)[.posixPermissions] as? Int
+        #expect(permissions == 0o444)
+    }
+
+    @Test("a mark that can't be removed stops the install before anything is replaced")
+    func unclearedMarkStopsTheInstall() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (plan, destination) = try quarantinedInstallPlan(in: root)
+
+        #expect(throws: ApplicationInstallationError.self) {
+            try ApplicationInstallationService.install(plan, stagingIdentifier: "stuck") { staged in
+                ApplicationQuarantine.release(in: staged, matchesRunningCode: { _ in true }) { path in
+                    path == staged.path ? EACCES : ApplicationQuarantine.removeMark(at: path)
+                }
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: destination.deletingLastPathComponent().path)
+        #expect(leftovers.isEmpty)
+        let outcome = ApplicationQuarantine.release(in: plan.source, matchesRunningCode: { _ in true }) { path in
+            path == plan.source.path ? EACCES : nil
+        }
+        #expect(outcome == .incomplete(releasedCount: 3, failedCount: 1, firstFailure: "/ errno=\(EACCES)"))
+    }
+
     @Test("a copy that is not the running code keeps the download mark for Gatekeeper")
     func installKeepsQuarantineOnUnverifiedCopy() throws {
         let root = try temporaryRoot()

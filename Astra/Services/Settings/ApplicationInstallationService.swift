@@ -169,6 +169,7 @@ enum ApplicationInstallationError: LocalizedError {
     case destinationContainsDifferentApplication(URL)
     case copiedBundleDoesNotMatch
     case installedBundleDoesNotMatch
+    case downloadMarkNotCleared(String)
 
     var errorDescription: String? {
         switch self {
@@ -186,6 +187,8 @@ enum ApplicationInstallationError: LocalizedError {
             return "The copied application did not match the ASTRA release being installed."
         case .installedBundleDoesNotMatch:
             return "ASTRA could not verify the installed application."
+        case .downloadMarkNotCleared(let detail):
+            return "ASTRA could not remove macOS's download mark from the copy it was installing (\(detail)), so it would open as the installer again. Nothing was installed."
         }
     }
 }
@@ -260,6 +263,11 @@ enum ApplicationInstallationService {
             throw ApplicationInstallationError.copiedBundleDoesNotMatch
         }
         let quarantine = releaseQuarantine(stagingURL)
+        // A copy that still carries a mark would reopen as the installer:
+        // stop before it replaces anything.
+        if case .incomplete(_, let failed, let first) = quarantine {
+            throw ApplicationInstallationError.downloadMarkNotCleared("\(failed) item(s), first \(first)")
+        }
 
         if fileManager.fileExists(atPath: destination.path) {
             // Nothing of the replaced copy carries over, its download mark
