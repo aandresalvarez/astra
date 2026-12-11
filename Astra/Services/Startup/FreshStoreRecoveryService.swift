@@ -4,22 +4,24 @@ import ASTRACore
 import ASTRAModels
 import ASTRAPersistence
 
-/// Creates a new validated store generation target without modifying or
-/// deleting the active store. The capability is intentionally unavailable to
-/// production and beta channels: frequent schema churn is a development-only
-/// concern, while production recovery remains fail-closed.
+/// Opens a new, validated, empty store and makes it the active one without
+/// modifying or deleting the current store, which stays where it is for a
+/// later "Choose Another Store…" or inspection. The next launch rebuilds the
+/// workspaces from their folder mirrors (`WorkspaceMirrorRegistry` lives
+/// outside the store for exactly this). Only a blocked start offers it, only
+/// to the process holding the store lease, and only after the person confirms.
 @MainActor
-enum DevelopmentStoreRecoveryService {
+enum FreshStoreRecoveryService {
     enum RecoveryError: LocalizedError, Equatable {
-        case unavailableOutsideDevelopment
+        case channelMismatch
         case integrityValidationFailed
 
         var errorDescription: String? {
             switch self {
-            case .unavailableOutsideDevelopment:
-                "Fresh-store recovery is available only in ASTRA Dev."
+            case .channelMismatch:
+                "This ASTRA build belongs to a different channel than the store it would replace."
             case .integrityValidationFailed:
-                "The new development store failed SQLite integrity validation."
+                "The new store failed SQLite integrity validation."
             }
         }
     }
@@ -44,8 +46,10 @@ enum DevelopmentStoreRecoveryService {
             )
         }
     ) throws -> URL {
-        guard buildChannel == "dev", effectiveChannel == .development else {
-            throw RecoveryError.unavailableOutsideDevelopment
+        // A binary linked for another channel would put its store under the
+        // wrong channel's folder.
+        guard AppChannel(rawValue: buildChannel) == effectiveChannel else {
+            throw RecoveryError.channelMismatch
         }
 
         let recoveryURL = try makeRecoveryURL()
@@ -55,7 +59,8 @@ enum DevelopmentStoreRecoveryService {
         }
         try activateStore(recoveryURL)
         AppLogger.audit(.dataStoreRecovered, category: "App", fields: [
-            "result": "fresh_development_store_activated",
+            "result": "fresh_store_activated",
+            "channel": buildChannel,
             "store_generation": WorkspaceRecoveryService.storeGeneration
         ], level: .warning)
         return recoveryURL
