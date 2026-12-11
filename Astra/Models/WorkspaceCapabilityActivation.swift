@@ -215,6 +215,15 @@ public enum WorkspaceCapabilityActivation {
     /// not prove that an absent legacy marker list was complete.
     public static func preserveCredentialRecoveryEvidence(_ evidence: PluginCredentialRecoveryEvidence, on activation: PluginActivation) {
         guard !evidence.isEmpty, let workspace = activation.workspace else { return }
+        preserveCredentialRecoveryEvidence(evidence, on: activation, in: workspace)
+    }
+
+    /// `preserveCredentialRecoveryEvidence(_:on:)` for one of
+    /// `workspace.pluginActivations`, without reading `activation.workspace`
+    /// (`credentialRecoveryEvidence(for:namespaceSeed:credentialNamespaceSeed:in:)`).
+    public static func preserveCredentialRecoveryEvidence(_ evidence: PluginCredentialRecoveryEvidence,
+        on activation: PluginActivation, in workspace: Workspace) {
+        guard !evidence.isEmpty else { return }
         var entries = retentionRecords(of: workspace)
         if let index = entries.firstIndex(where: { $0.pluginID == activation.pluginID }) {
             let merged = evidence.merging(entries[index].credentialRecoveryEvidence)
@@ -236,7 +245,7 @@ public enum WorkspaceCapabilityActivation {
         for record in records {
             guard let evidence = record.credentialRecoveryEvidence,
                   let activation = activation(for: record.pluginID, in: workspace) else { continue }
-            preserveCredentialRecoveryEvidence(evidence, on: activation)
+            preserveCredentialRecoveryEvidence(evidence, on: activation, in: workspace)
         }
     }
 
@@ -640,7 +649,7 @@ public enum WorkspaceCapabilityActivation {
     public static func snapshot(_ workspace: Workspace) -> Snapshot {
         Snapshot(
             state: state(of: workspace),
-            activations: activations(of: workspace).map(PluginActivationRecord.init),
+            activations: activations(of: workspace).map { PluginActivationRecord($0, in: workspace) },
             retired: retentionRecords(of: workspace),
             pendingLegacy: pendingLegacyState(of: workspace),
             updatedAt: workspace.updatedAt
@@ -681,7 +690,8 @@ public enum WorkspaceCapabilityActivation {
         to target: Workspace,
         accountsByID: [UUID: Connector]
     ) {
-        copyActivations(activations(of: source).map(PluginActivationRecord.init), of: source, to: target, accountsByID: accountsByID)
+        copyActivations(activations(of: source).map { PluginActivationRecord($0, in: source) }, of: source, to: target,
+            accountsByID: accountsByID)
     }
 
     /// Copies `records` (activations `source` had when a request was
@@ -1053,17 +1063,31 @@ public struct PluginActivationRecord: Codable, Equatable, Sendable {
     }
 
     public init(_ activation: PluginActivation) {
-        self.init(activation, configuration: (activation.configKeys, activation.configValues))
+        self.init(activation, owner: nil, configuration: (activation.configKeys, activation.configValues))
+    }
+
+    /// The record of one of `workspace.pluginActivations`. Its owner is
+    /// `workspace`, so `activation.workspace` is never read: faulting both
+    /// directions of that pair in a temporary context makes the models
+    /// retain each other and that context, its container and every row it
+    /// read, for the rest of the process.
+    public init(_ activation: PluginActivation, in workspace: Workspace) {
+        self.init(activation, owner: workspace.id, configuration: (activation.configKeys, activation.configValues))
     }
 
     /// A queued request carries credential references, never legacy plaintext.
     public static func forLaunch(_ activation: PluginActivation) -> Self {
-        Self(activation, configuration: PluginLaunchConfiguration.activation(activation))
+        Self(activation, owner: nil, configuration: PluginLaunchConfiguration.activation(activation))
     }
 
-    private init(_ activation: PluginActivation, configuration: (keys: [String], values: [String])) {
+    /// `forLaunch` for one of `workspace.pluginActivations`, as `init(_:in:)`.
+    public static func forLaunch(_ activation: PluginActivation, in workspace: Workspace) -> Self {
+        Self(activation, owner: workspace.id, configuration: PluginLaunchConfiguration.activation(activation))
+    }
+
+    private init(_ activation: PluginActivation, owner: UUID?, configuration: (keys: [String], values: [String])) {
         id = activation.id
-        workspaceID = activation.launchWorkspaceID ?? activation.workspace?.id
+        workspaceID = activation.launchWorkspaceID ?? owner ?? activation.workspace?.id
         pluginID = activation.pluginID
         isEnabled = activation.isEnabled
         recordedVersion = activation.recordedVersion

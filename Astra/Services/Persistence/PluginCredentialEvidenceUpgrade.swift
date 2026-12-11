@@ -28,18 +28,23 @@ enum PluginCredentialEvidenceUpgrade {
     }
 
     static func requiresAdmission(workspace: Workspace) -> Bool {
-        WorkspaceCapabilityActivation.activations(of: workspace).contains(where: requiresAdmission)
+        WorkspaceCapabilityActivation.activations(of: workspace).contains { requiresAdmission($0, in: workspace) }
     }
 
-    private static func requiresAdmission(_ activation: PluginActivation) -> Bool {
-        WorkspaceCapabilityActivation.credentialRecoveryEvidence(of: activation)?.hasAdmittedMirror(for: activation) != true
+    /// The activation is one of `workspace.pluginActivations`. Its evidence
+    /// is read through that owner, never `activation.workspace`: both
+    /// directions faulted in a temporary context retain it for good.
+    private static func requiresAdmission(_ activation: PluginActivation, in workspace: Workspace) -> Bool {
+        WorkspaceCapabilityActivation.credentialRecoveryEvidence(for: activation.pluginID,
+            namespaceSeed: activation.namespaceSeed, credentialNamespaceSeed: activation.credentialNamespaceSeed,
+            in: workspace)?.hasAdmittedMirror(for: activation) != true
     }
 
     static func admit(workspace: Workspace, context: ModelContext,
         load: (URL) throws -> Source? = loadPrior,
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
-        let activations = WorkspaceCapabilityActivation.activations(of: workspace).filter(requiresAdmission)
+        let activations = WorkspaceCapabilityActivation.activations(of: workspace).filter { requiresAdmission($0, in: workspace) }
         guard !activations.isEmpty else { return }
         let url = URL(fileURLWithPath: WorkspaceFileLayout.workspaceConfigFile(for: workspace.primaryPath))
         // Discovery runs asynchronously. Its decoded value may no longer
@@ -83,7 +88,7 @@ enum PluginCredentialEvidenceUpgrade {
                     connectorIDs: Set(activation.bindings.filter { !$0.isDeleted }.compactMap { $0.account?.id.uuidString }),
                     admittingPriorMirror: true))
             }
-            WorkspaceCapabilityActivation.preserveCredentialRecoveryEvidence(evidence, on: activation)
+            WorkspaceCapabilityActivation.preserveCredentialRecoveryEvidence(evidence, on: activation, in: workspace)
         }
         do {
             try WorkspaceSavedExportLease.preservingPriorProjection(for: workspace.id, context: context) { try save(context) }
