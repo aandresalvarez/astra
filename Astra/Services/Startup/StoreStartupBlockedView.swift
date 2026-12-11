@@ -12,6 +12,7 @@ struct StoreStartupBlockedView: View {
     @State private var copiedDetails = false
     @State private var actionError: String?
     @State private var pluginChangesPending = PluginOperationJournals.hasPending()
+    @State private var contentHeight: CGFloat = 0
 
     var body: some View {
         let actions = PersistentStoreRecoveryPolicy.availableActions(
@@ -79,6 +80,7 @@ struct StoreStartupBlockedView: View {
                 }
             }
             .padding(32)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             .frame(maxWidth: StoreStartupBlockedWindowLayout.maximumContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
@@ -88,7 +90,7 @@ struct StoreStartupBlockedView: View {
         )
         .background(Stanford.panelBackground)
         .background {
-            StoreStartupBlockedWindowConfigurator()
+            StoreStartupBlockedWindowConfigurator(contentHeight: contentHeight)
                 .frame(width: 0, height: 0)
         }
         .task {
