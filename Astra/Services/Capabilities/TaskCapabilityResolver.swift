@@ -326,6 +326,7 @@ struct TaskCapabilityResolver {
             }
         }
         memo.pendingLegacySkills = skills
+        UnmanagedResolutionGraphs.adopt(skills, by: task)
         return skills
     }
 
@@ -348,6 +349,11 @@ struct TaskCapabilityResolver {
             connectorMode: .runtimeCopies
         )
         memo.projection = projection
+        // For a never-inserted task (a launch copy, a composer preview) its
+        // owner releases these with the task (`UnmanagedGraphRelease`).
+        UnmanagedResolutionGraphs.adopt(
+            (projection.skills as [any PersistentModel]) + (projection.tools as [any PersistentModel])
+                + (projection.connectors as [any PersistentModel]), by: task)
         return projection
     }
 
