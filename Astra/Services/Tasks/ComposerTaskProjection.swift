@@ -14,6 +14,11 @@ import ASTRAModels
 /// the live draft's. Skills are therefore cloned, and the workspace is only
 /// handed to `AgentTask.init`, which sets the to-one without registering the
 /// inverse (a post-init `task.workspace = workspace` adopts the task too).
+///
+/// The projection's own models hold each other (the task and its cloned
+/// skills, each clone and its accounts and tools), and so do the plugin
+/// resources a resolution builds for it. Whoever builds one releases it with
+/// `UnmanagedGraphRelease.release(_:)` once nothing reads it any more.
 @MainActor
 enum ComposerTaskProjection {
     static func detachedTask(
@@ -58,6 +63,8 @@ enum ComposerTaskProjection {
             skills: selectedSkills,
             inputs: inputs
         )
+        // Only the caller's managed skills come back.
+        defer { UnmanagedGraphRelease.release(probe) }
         let managedByID = Dictionary(
             selectedSkills.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
