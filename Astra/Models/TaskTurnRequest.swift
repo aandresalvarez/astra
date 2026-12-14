@@ -96,8 +96,8 @@ public struct TaskExecutionPolicySnapshotV1: Codable, Equatable, Sendable {
         skillSnapshotsJSON = task.skillSnapshotsJSON
         runtimePermissionGrantsJSON = task.runtimePermissionGrantsJSON
         self.turnIntentSnapshot = turnIntentSnapshot
-        pluginActivations = task.workspace.map {
-            WorkspaceCapabilityActivation.activations(of: $0).map(PluginActivationRecord.forLaunch)
+        pluginActivations = task.workspace.map { workspace in
+            WorkspaceCapabilityActivation.activations(of: workspace).map { PluginActivationRecord.forLaunch($0, in: workspace) }
         }
         self.accountInventory = accountInventory
         standaloneToolIDs = TaskStandaloneToolRoles.capture(for: task)
