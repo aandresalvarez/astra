@@ -31,7 +31,8 @@ struct TemporaryModelContextReleaseTests {
             // The attachments are still resolved through their owner.
             let skill = try #require(config.skills.first { $0.id == fixture.skillID.uuidString })
             #expect(Set(skill.connectorIDs ?? []) == [fixture.attachedAccountID.uuidString])
-            #expect(skill.localToolIDs ?? [] == [fixture.toolID.uuidString])
+            // The other workspace's tool stays out; a tool nobody owns stays in.
+            #expect(Set(skill.localToolIDs ?? []) == [fixture.toolID.uuidString, fixture.unownedToolID.uuidString])
             #expect(config.installedPlugins?.first?.id == fixture.pluginID)
         }
     }
@@ -104,6 +105,8 @@ struct TemporaryModelContextReleaseTests {
         let attachedAccountID = UUID()
         let boundAccountID = UUID()
         let toolID = UUID()
+        let crossWorkspaceToolID = UUID()
+        let unownedToolID = UUID()
         let pluginID = "synthetic-release-plugin"
 
         func workspace(in context: ModelContext) throws -> Workspace {
@@ -116,7 +119,8 @@ struct TemporaryModelContextReleaseTests {
         }
 
         /// A workspace whose own skill has one of the workspace's accounts and
-        /// tools attached, a plugin activation binding another account, and
+        /// tools attached, plus a tool the second workspace owns and one no
+        /// workspace owns, a plugin activation binding another account, and
         /// tasks with runs, history and files, beside a second workspace.
         func seed(_ context: ModelContext) throws {
             let path = root.appendingPathComponent("workspace")
@@ -146,6 +150,18 @@ struct TemporaryModelContextReleaseTests {
             context.insert(tool)
             tool.workspace = workspace
             tool.skill = skill
+            // Exporting both workspaces in one context reads the second
+            // workspace's `localTools`, so this tool's owner must never be
+            // read back through `tool.workspace` while resolving the skill.
+            let crossWorkspaceTool = LocalTool(name: "synthetic-other-tool")
+            crossWorkspaceTool.id = crossWorkspaceToolID
+            context.insert(crossWorkspaceTool)
+            crossWorkspaceTool.workspace = other
+            crossWorkspaceTool.skill = skill
+            let unownedTool = LocalTool(name: "synthetic-unowned-tool")
+            unownedTool.id = unownedToolID
+            context.insert(unownedTool)
+            unownedTool.skill = skill
             for index in 0..<3 {
                 let task = AgentTask(title: "Synthetic task \(index)", goal: "Release", workspace: workspace)
                 context.insert(task)
