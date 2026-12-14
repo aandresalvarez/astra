@@ -99,7 +99,7 @@ enum TaskExecutionLaunchSnapshotApplicator {
             // does not change the run. Frozen with its definitions, each
             // keeps the acceptance it had with them.
             WorkspaceCapabilityActivation.copyActivations(
-                snapshot.pluginActivations ?? WorkspaceCapabilityActivation.activations(of: live).map(PluginActivationRecord.init),
+                snapshot.pluginActivations ?? WorkspaceCapabilityActivation.activations(of: live).map { PluginActivationRecord($0, in: live) },
                 of: live,
                 to: workspace,
                 accountsByID: Dictionary(workspace.connectors.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
