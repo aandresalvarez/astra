@@ -271,6 +271,10 @@ struct RuntimeEligibilityPreviewRequest {
                 model: defaultModel,
                 runtime: requestedRuntime
             )
+            // Only values derived from the evaluation are read from its
+            // snapshot (which runtimes are eligible, and why), so the preview
+            // and what its resolutions built are released once it returns.
+            defer { UnmanagedGraphRelease.release(previewTask) }
             // This closure runs again on every keystroke, and a fresh AgentTask
             // mints a fresh UUID. Left alone, no two previews of this composer
             // would agree on a task identity, `carryingForwardUnscoredCandidates`

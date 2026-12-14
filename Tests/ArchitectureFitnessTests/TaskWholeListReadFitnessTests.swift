@@ -68,7 +68,6 @@ struct TaskWholeListReadFitnessTests {
         "Astra/Services/Tasks/CodexSessionUsageCorrectionAdmission.swift": 1,
         "Astra/Services/Tasks/CodexSessionUsageCorrectionService.swift": 1,
         "Astra/Services/Tasks/DetachedLaunchHistory.swift": 2,
-        "Astra/Services/Tasks/DetachedLaunchProjection.swift": 2,
         "Astra/Services/Tasks/ExecutionRequestSubmissionService.swift": 4,
         "Astra/Services/Tasks/MissionControlPresentation.swift": 1,
         "Astra/Services/Tasks/PendingTaskReviewPolicy.swift": 1,
@@ -82,6 +81,7 @@ struct TaskWholeListReadFitnessTests {
         "Astra/Services/Tasks/TaskWedgedWorkerLeaseReclaimer.swift": 1,
         "Astra/Services/Tasks/TaskWorktreeCleanupService.swift": 3,
         "Astra/Services/Tasks/TaskWorktreeService.swift": 3,
+        "Astra/Services/Tasks/UnmanagedGraphRelease.swift": 2,
         "Astra/Services/Validation/MissionHardeningService.swift": 4,
         "Astra/Services/Validation/PlanStepCheckpointVerifier.swift": 1,
         "Astra/Services/Validation/ValidationService.swift": 3,
@@ -109,12 +109,12 @@ struct TaskWholeListReadFitnessTests {
         "Astra/Services/Persistence/WorkspaceConfigManager.swift": 1,
         "Astra/Services/Runtime/AgentPromptBuilder.swift": 1,
         "Astra/Services/Runtime/AgentRuntimeRunPersistence.swift": 1,
-        "Astra/Services/Tasks/DetachedLaunchProjection.swift": 2,
         "Astra/Services/Tasks/MissionControlPresentation.swift": 1,
         "Astra/Services/Tasks/TaskExecutionLaunchSnapshotApplicator.swift": 2,
         "Astra/Services/Tasks/TaskForkManifestService.swift": 2,
         "Astra/Services/Tasks/TaskForkPolicyService.swift": 1,
         "Astra/Services/Tasks/TaskQueue+ScheduleResults.swift": 1,
+        "Astra/Services/Tasks/UnmanagedGraphRelease.swift": 2,
         "Astra/Services/Validation/TaskDeliverableExpectation.swift": 1
     ]
 

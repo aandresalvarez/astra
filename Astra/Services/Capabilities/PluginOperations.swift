@@ -164,14 +164,30 @@ enum PluginOperations {
         _ account: Connector,
         fetchingWith fetchWorkspaces: () throws -> [Workspace]
     ) throws -> [Workspace] {
-        var seen = Set<UUID>()
-        let id = account.id.uuidString
         guard let workspaces = try? fetchWorkspaces(), let modelContext = account.modelContext else {
             throw OperationError.storeUnreadable
         }
+        return try workspacesUsing(accountID: account.id, owner: account.workspace, among: workspaces, modelContext: modelContext)
+    }
+
+    /// `workspacesUsing(_:)` for the saved account `id`, from `workspaces`
+    /// read in a temporary `modelContext`. Its owner is the workspace whose
+    /// `connectors` hold it, never the account's own `workspace`: the mirror
+    /// check reads those lists, and a temporary context that faults both
+    /// directions of one relationship pair is never released.
+    static func workspacesUsing(savedAccountID id: UUID, among workspaces: [Workspace], modelContext: ModelContext) throws -> [Workspace] {
+        let owner = workspaces.first { $0.connectors.contains { $0.id == id } }
+        return try workspacesUsing(accountID: id, owner: owner, among: workspaces, modelContext: modelContext)
+    }
+
+    private static func workspacesUsing(
+        accountID: UUID, owner: Workspace?, among workspaces: [Workspace], modelContext: ModelContext
+    ) throws -> [Workspace] {
+        var seen = Set<UUID>()
+        let id = accountID.uuidString
         let listing = workspaces.filter { WorkspaceCapabilityActivation.state(of: $0).globalConnectorIDs.contains(id) }
-        let mirroring = try WorkspaceConfigManager.workspacesMirroring(accountIDs: [account.id], among: workspaces, modelContext: modelContext)
-        return ([account.workspace].compactMap { $0 } + mirroring + listing)
+        let mirroring = try WorkspaceConfigManager.workspacesMirroring(accountIDs: [accountID], among: workspaces, modelContext: modelContext)
+        return ([owner].compactMap { $0 } + mirroring + listing)
             .filter { !$0.isDeleted && seen.insert($0.id).inserted }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
