@@ -162,6 +162,13 @@ struct RemoteWorkspaceJobTests {
         #expect(!FileManager.default.fileExists(atPath: host.home.appendingPathComponent(".astra/jobs/\(refused.jobID)").path))
         #expect(!FileManager.default.fileExists(atPath: host.home.appendingPathComponent("should-not-exist").path))
         #expect(record(host.manager().status(jobID: refused.jobID))?.status == .failed)
+
+        // Cancelling withdraws the never-issued permit; the refusal still stands.
+        let cancelled = try #require(record(host.manager().cancel(jobID: refused.jobID)))
+        #expect(cancelled.status == .failed)
+        #expect(cancelled.launchPermit == .withdrawn)
+        #expect(record(host.manager().status(jobID: refused.jobID))?.status == .failed)
+        #expect(!FileManager.default.fileExists(atPath: host.home.appendingPathComponent(".astra/jobs/\(refused.jobID)").path))
     }
 
     @Test("A launch ASTRA cannot confirm keeps its id and says so")

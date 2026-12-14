@@ -437,7 +437,9 @@ public final class RemoteWorkspaceJobManager {
         }
         // Refused before permission to launch was issued: no start script was
         // sent, so there is nothing remote to observe and no probe may reopen it.
-        if record.status == .failed, record.launchPermit == .pending, record.remoteClock == nil {
+        // A later cancellation only withdraws that never-issued permit.
+        if record.status == .failed, record.remoteClock == nil,
+           record.launchPermit == .pending || record.launchPermit == .withdrawn {
             return .record(record)
         }
         let observedAt = now()
