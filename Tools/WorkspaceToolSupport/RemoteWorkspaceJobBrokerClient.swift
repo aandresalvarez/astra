@@ -39,6 +39,10 @@ public enum RemoteWorkspaceJobBrokerClient {
                       record.executionID == configuration.ownerBinding?.executionID else {
                     throw RemoteWorkspaceJobError.notOffered
                 }
+                if record.status.isTerminal {
+                    return .init(exitCode: 1, stdout: "remote_job_id: \(record.jobID)\nstatus: \(record.status.rawValue)\n",
+                        stderr: (record.message ?? "ASTRA did not launch this job.") + "\n")
+                }
                 try configuration.ownerBinding?.validateLaunch()
                 let permission = try exchange(.authorizeLaunch(jobID: record.jobID))
                 guard permission.record?.jobID == record.jobID,
