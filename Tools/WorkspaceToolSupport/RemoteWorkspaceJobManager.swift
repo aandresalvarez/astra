@@ -435,6 +435,13 @@ public final class RemoteWorkspaceJobManager {
         } catch {
             return .failure(message: error.localizedDescription, record: record)
         }
+        // Refused before permission to launch was issued: no start script was
+        // sent, so there is nothing remote to observe and no probe may reopen it.
+        // A later cancellation only withdraws that never-issued permit.
+        if record.status == .failed, record.remoteClock == nil,
+           record.launchPermit == .pending || record.launchPermit == .withdrawn {
+            return .record(record)
+        }
         let observedAt = now()
         let result = transport.run(
             connection: connection,

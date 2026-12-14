@@ -7,6 +7,13 @@ public enum RemoteWorkspaceJobScripts {
     public static let tailMarker = "astra_tail"
     public static let existingJobExitCode: Int32 = 73
     public static let unwritableRootExitCode: Int32 = 70
+
+    /// Every remote step runs Python 3.9 code. Checked before anything is
+    /// written on the host, so a refusal proves that nothing was launched.
+    static let pythonRequirement = """
+    command -v python3 >/dev/null 2>&1 || { echo 'astra_error=Python 3.9 or newer is required on the SSH host; python3 was not found.'; exit \(unwritableRootExitCode); }
+    python3 -c 'import sys; v = sys.version_info[:2]; ok = v >= (3, 9); ok or print("astra_error=Python 3.9 or newer is required on the SSH host; its python3 is %d.%d." % v); sys.exit(0 if ok else 1)' || exit \(unwritableRootExitCode)
+    """
     public static let maximumTailLines = 500
     public static let maximumTailBytes = 64 * 1024
 
@@ -22,8 +29,7 @@ public enum RemoteWorkspaceJobScripts {
         return """
         set -e
         umask 077
-        command -v python3 >/dev/null 2>&1 || { echo 'astra_error=Python 3.9 or newer is required on the SSH host'; exit \(unwritableRootExitCode); }
-        python3 -c 'import sys; sys.exit(sys.version_info < (3,9))' || exit \(unwritableRootExitCode)
+        \(pythonRequirement)
         astra_root="$HOME/.astra"
         jobs_root="$astra_root/jobs"
         job_dir="$jobs_root/\(jobID)"

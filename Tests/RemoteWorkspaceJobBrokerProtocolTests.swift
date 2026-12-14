@@ -50,4 +50,31 @@ struct RemoteWorkspaceJobBrokerProtocolTests {
         #expect(FileManager.default.fileExists(atPath: host.home.appendingPathComponent("protocol-launched").path) == (mode == "start"))
         #expect(evidence.accounts(for: [command]))
     }
+
+    @Test("A host with an old python3 gets a clear refusal through the native client, never an uncertain launch")
+    func oldPythonIsReportedThroughTheClient() throws {
+        let host = try FakeSSHHost(); defer { host.cleanup() }
+        try host.installPython37()
+        let evidence = RuntimeManagedSSHBrokerEvidence()
+        let token = HostControlBrokerFileDrop.newToken()
+        let command = RemoteWorkspaceJobCLI.Command.start(connection: "pcornet-backup", label: nil,
+            timeoutSeconds: 10, command: "touch protocol-launched")
+        let listener = HostControlBrokerDropListener(token: token,
+            authorize: { $0 == ProcessInfo.processInfo.processIdentifier }, handle: { line in
+                let reply = RemoteWorkspaceJobBroker.reply(to: line, manager: host.manager(), evidence: evidence)
+                return String(decoding: try! JSONEncoder().encode(reply), as: UTF8.self)
+            })
+        let directory = try #require(listener.start(candidateDirectory: "/tmp/astra-job-protocol-" + UUID().uuidString))
+        defer { listener.invalidate(); try? FileManager.default.removeItem(atPath: directory) }
+        let output = RemoteWorkspaceJobBrokerClient.run(command, configuration: host.configuration,
+            environment: [RemoteWorkspaceJobBrokerClient.directoryKey: directory, RemoteWorkspaceJobBrokerClient.tokenKey: token])
+        #expect(output.exitCode == 1)
+        #expect(output.stdout.contains("status: failed"), "\(output.stdout)")
+        #expect(output.stderr.contains("Python 3.9 or newer is required"), "\(output.stderr)")
+        #expect(!output.stderr.contains("uncertain"))
+        let job = try #require(host.manager().store.records().first)
+        #expect(job.status == .failed)
+        #expect(job.launchPermit == .pending)
+        #expect(!FileManager.default.fileExists(atPath: host.home.appendingPathComponent("protocol-launched").path))
+    }
 }
