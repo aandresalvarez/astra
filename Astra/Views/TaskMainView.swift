@@ -2150,16 +2150,7 @@ struct TaskMainView: View {
             if showResponseActions || showsFooterSummary {
                 HStack(spacing: 12) {
                     if showResponseActions {
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(copyText, forType: .string)
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                                .font(Stanford.ui(12))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Stanford.coolGrey.opacity(0.7))
-                        .help("Copy")
+                        ChatCopyButton(text: copyText, help: "Copy answer")
 
                         if visibleFileChangeCount > 0 {
                             Button {

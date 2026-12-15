@@ -468,6 +468,73 @@ extension NSColor {
 
 // MARK: - Stanford View Modifiers
 
+// MARK: - AppKit faces and colours
+
+/// The AppKit twins of the chat's SwiftUI fonts and colours, for text that
+/// TextKit sets (`MarkdownProseView`). Each is derived from the same family,
+/// size, scale and hex values as its SwiftUI counterpart above.
+extension Stanford {
+    static func nsFont(
+        _ size: CGFloat,
+        weight: NSFont.Weight = .regular,
+        design: Font.Design = .default,
+        minimum: CGFloat = 10
+    ) -> NSFont {
+        let finalSize = scaled(normalizedFontSize(size, minimum: minimum))
+        if design == .monospaced {
+            return brandNSFont(family: monoFamily, size: finalSize, weight: weight)
+                ?? .monospacedSystemFont(ofSize: finalSize, weight: weight)
+        }
+        if design == .serif {
+            return brandNSFont(family: serifFamily, size: finalSize, weight: weight)
+                ?? systemNSFont(size: finalSize, weight: weight, design: .serif)
+        }
+        return brandNSFont(family: sansFamily, size: finalSize, weight: weight)
+            ?? .systemFont(ofSize: finalSize, weight: weight)
+    }
+
+    static func nsHeading(_ size: CGFloat = 22, weight: NSFont.Weight = .semibold) -> NSFont {
+        let finalSize = scaled(normalizedFontSize(size))
+        return brandNSFont(family: serifFamily, size: finalSize, weight: weight)
+            ?? systemNSFont(size: finalSize, weight: weight, design: .serif)
+    }
+
+    private static func brandNSFont(family: String, size: CGFloat, weight: NSFont.Weight) -> NSFont? {
+        guard NSFontManager.shared.availableFontFamilies.contains(family) else { return nil }
+        // NSFontManager's scale: 5 is regular, 6 medium, 8 semibold, 9 bold.
+        let value = weight.rawValue
+        let managerWeight = value >= NSFont.Weight.bold.rawValue ? 9
+            : value >= NSFont.Weight.semibold.rawValue ? 8
+            : value >= NSFont.Weight.medium.rawValue ? 6 : 5
+        return NSFontManager.shared.font(withFamily: family, traits: [], weight: managerWeight, size: size)
+    }
+
+    private static func systemNSFont(size: CGFloat, weight: NSFont.Weight, design: NSFontDescriptor.SystemDesign) -> NSFont {
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
+        return base.fontDescriptor.withDesign(design).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+    }
+
+    static let readingTextNSColor = NSColor.stanford(light: readingTextLightHex, dark: readingTextDarkHex)
+    /// `coolGrey.opacity(0.72)`: a list marker.
+    static let listMarkerNSColor = NSColor.stanfordScaling(.secondaryLabelColor, alpha: 0.72)
+    /// `inlineCodeBackground`.
+    static let inlineCodeBackgroundNSColor = NSColor.stanfordScaling(.labelColor, alpha: 0.065)
+}
+
+extension NSColor {
+    /// A system colour at a fraction of its own opacity, resolved per
+    /// appearance at draw time, as `Color.opacity` does.
+    static func stanfordScaling(_ color: NSColor, alpha: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            var resolved = color
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.sRGB) ?? color
+            }
+            return resolved.withAlphaComponent(resolved.alphaComponent * alpha)
+        }
+    }
+}
+
 struct StanfordCardStyle: ViewModifier {
     func body(content: Content) -> some View {
         content

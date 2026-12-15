@@ -1,0 +1,53 @@
+import AppKit
+import SwiftUI
+
+/// Copies a text and says so: the icon turns into a check mark for a moment,
+/// because a copy that shows nothing gets clicked twice.
+struct ChatCopyButton: View {
+    let text: String
+    /// Shown beside the icon when given ("Copy"); the icon alone otherwise.
+    var title: String?
+    var help = "Copy"
+    var fontSize: CGFloat = 12
+    var tint = Stanford.coolGrey.opacity(0.7)
+
+    @State private var copied = false
+    @State private var resetTask: Task<Void, Never>?
+
+    static let confirmationSeconds: Double = 1.6
+
+    var body: some View {
+        Button(action: copy) {
+            HStack(spacing: 3) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(Stanford.ui(fontSize))
+                if let title {
+                    Text(copied ? "Copied" : title)
+                        .font(Stanford.ui(fontSize))
+                }
+            }
+            .foregroundStyle(copied ? Stanford.lagunita : tint)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(copied ? "Copied" : help)
+        .accessibilityLabel(copied ? "Copied" : help)
+        .onDisappear { resetTask?.cancel() }
+    }
+
+    private func copy() {
+        Self.write(text)
+        copied = true
+        resetTask?.cancel()
+        resetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(Self.confirmationSeconds))
+            guard !Task.isCancelled else { return }
+            copied = false
+        }
+    }
+
+    static func write(_ text: String, to pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+}

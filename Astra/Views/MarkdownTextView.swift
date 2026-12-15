@@ -23,7 +23,13 @@ struct MarkdownTextView: View, Equatable {
     let isSelectable: Bool
     @State private var renderDocument: RenderDocument
     @State private var skippedSuggestionIDs: Set<UUID> = []
-    private var blocks: [MarkdownBlock] { renderDocument.blocks }
+    private var renderSegments: [RenderSegment] {
+        renderDocument.segments(
+            selectable: isSelectable,
+            offersSuggestions: onSuggestedNextStep != nil,
+            skipped: skippedSuggestionIDs
+        )
+    }
 
     /// `.equatable()` skips unchanged bubbles; closure *presence* affects rendering (Cluster 4).
     static func == (lhs: MarkdownTextView, rhs: MarkdownTextView) -> Bool {
@@ -50,13 +56,23 @@ struct MarkdownTextView: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
-                markdownBlockView(
-                    block,
-                    suggestedNextActions: renderDocument.suggestions[block.id] ?? []
-                )
-                    .frame(maxWidth: maxWidth(for: block), alignment: .leading)
-                    .padding(.top, topSpacing(for: block, previous: index > 0 ? blocks[index - 1] : nil))
+            ForEach(renderSegments) { segment in
+                switch segment.content {
+                case .prose(let prose):
+                    // One text view for the run: a selection crosses its
+                    // paragraphs, headings and list items.
+                    MarkdownProseView(prose: prose, linkColor: Stanford.lagunitaNSColor, message: text)
+                        .frame(maxWidth: maxContentWidth, alignment: .leading)
+                        .padding(.top, segment.spacingBefore)
+                        .padding(.bottom, segment.spacingAfter)
+                case .block(let block):
+                    markdownBlockView(
+                        block,
+                        suggestedNextActions: renderDocument.suggestions[block.id] ?? []
+                    )
+                        .frame(maxWidth: maxWidth(for: block), alignment: .leading)
+                        .padding(.top, segment.spacingBefore)
+                }
             }
         }
         .markdownTextSelection(isSelectable)
@@ -193,7 +209,7 @@ struct MarkdownTextView: View, Equatable {
         }
     }
 
-    private func topSpacing(for block: MarkdownBlock, previous: MarkdownBlock?) -> CGFloat {
+    static func topSpacing(for block: MarkdownBlock, previous: MarkdownBlock?) -> CGFloat {
         guard let previous else { return 0 }
         if previous.kind == .blank { return 0 }
 
@@ -344,10 +360,38 @@ struct MarkdownTextView: View, Equatable {
     final class RenderDocument {
         let blocks: [MarkdownBlock]
         let suggestions: [UUID: [SuggestedNextAction]]
+        private var segmentCache: (key: SegmentKey, segments: [RenderSegment])?
+
+        private struct SegmentKey: Equatable {
+            let selectable: Bool
+            let offersSuggestions: Bool
+            let skipped: Set<UUID>
+            let scale: Double
+        }
 
         init(blocks: [MarkdownBlock], suggestions: [UUID: [SuggestedNextAction]]) {
             self.blocks = blocks
             self.suggestions = suggestions
+        }
+
+        /// The document as the view draws it one way. Kept: a prose segment's
+        /// text view tells an unchanged text by identity on every layout pass.
+        @MainActor
+        func segments(selectable: Bool, offersSuggestions: Bool, skipped: Set<UUID>) -> [RenderSegment] {
+            let key = SegmentKey(
+                selectable: selectable, offersSuggestions: offersSuggestions,
+                skipped: skipped, scale: Stanford.uiScale
+            )
+            if let segmentCache, segmentCache.key == key { return segmentCache.segments }
+            let segments = MarkdownTextView.makeSegments(
+                blocks: blocks,
+                prose: selectable ? .chat : nil,
+                carriesControls: { block in
+                    offersSuggestions && !skipped.contains(block.id) && !(suggestions[block.id] ?? []).isEmpty
+                }
+            )
+            segmentCache = (key, segments)
+            return segments
         }
     }
 
@@ -401,19 +445,7 @@ struct MarkdownTextView: View, Equatable {
 
                 Spacer()
 
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(code, forType: .string)
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "doc.on.doc")
-                            .font(Stanford.ui(11))
-                        Text("Copy")
-                            .font(Stanford.ui(11))
-                    }
-                    .foregroundStyle(Stanford.coolGrey)
-                }
-                .buttonStyle(.plain)
+                ChatCopyButton(text: code, title: "Copy", help: "Copy code", fontSize: 11, tint: Stanford.coolGrey)
             }
             .padding(.horizontal, 10)
             .padding(.top, 8)
@@ -446,7 +478,23 @@ struct MarkdownTextView: View, Equatable {
         // column, so a table that fits is drawn at its natural width (no empty
         // border, no scrollbar) and only a genuinely wider one falls back to
         // the horizontal scroller with its trailing fade cue.
-        return ViewThatFits(in: .horizontal) {
+        return tableBody(table, columnWidths: columnWidths, numericColumns: numericColumns, tableWidth: tableWidth)
+            // A table is cells, so a drag selects one cell at a time. The
+            // menu copies all of it: tab-separated for a spreadsheet, or as
+            // the agent wrote it.
+            .contextMenu {
+                Button("Copy Table") { ChatCopyButton.write(Self.tabSeparatedText(rows: table.rows)) }
+                Button("Copy Table as Markdown") { ChatCopyButton.write(raw) }
+            }
+    }
+
+    private func tableBody(
+        _ table: MarkdownTable,
+        columnWidths: [CGFloat],
+        numericColumns: Set<Int>,
+        tableWidth: CGFloat
+    ) -> some View {
+        ViewThatFits(in: .horizontal) {
             tableGrid(table, columnWidths: columnWidths, numericColumns: numericColumns, tableWidth: tableWidth)
                 .frame(width: tableWidth, alignment: .leading)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
