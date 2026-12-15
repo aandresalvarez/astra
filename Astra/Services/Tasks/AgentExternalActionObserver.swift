@@ -692,12 +692,19 @@ enum ObservedExternalActionRecordSource: ExternalActionRecordSource {
     static func record(payload: Data, eventID: UUID, timestamp: Date) -> ExternalActionRecord? {
         let decoder = TaskEventPayloadCodec.makeDecoder()
         let observation: AgentExternalActionObserver.Observation
+        var observedCommand: ExternalActionRecord.ObservedCommand?
         if let marker = try? decoder.decode(AgentExternalActionObserver.ResultMarker.self, from: payload) {
+            let failed = marker.failed == true
             guard let verdict = marker.verdict,
                   let derived = AgentExternalActionObserver.observation(
-                      of: verdict, sourceEventID: eventID, output: marker.output, failed: marker.failed == true
+                      of: verdict, sourceEventID: eventID, output: marker.output, failed: failed
                   ) else { return nil }
             observation = derived
+            // The same rule `observation(of:)` titles by: a failed call, or one
+            // no action was read from, is only the programs it ran.
+            if failed || AgentExternalActionObserver.decodeAction(verdict.action) == nil {
+                observedCommand = .init(names: verdict.names, failed: failed)
+            }
         } else if let stored = try? decoder.decode(AgentExternalActionObserver.Observation.self, from: payload) {
             observation = stored
         } else {
@@ -711,7 +718,8 @@ enum ObservedExternalActionRecordSource: ExternalActionRecordSource {
             url: observation.url.flatMap(URL.init(string:)),
             authorization: .agentObserved,
             timestamp: timestamp,
-            legacyNotices: []
+            legacyNotices: [],
+            observedCommand: observedCommand
         )
     }
 }
