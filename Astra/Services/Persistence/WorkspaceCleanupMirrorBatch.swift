@@ -28,6 +28,9 @@ public final class WorkspaceCleanupMirrorBatch {
 
     @MainActor
     public static func prepare(modelContext: ModelContext) async -> WorkspaceCleanupMirrorBatch? {
+        // Foundation errors all report their type as NSError. The step and
+        // the error's domain and code say which of them held this pass.
+        var stage = "evidence_admission"
         do {
             let source = WorkspaceSavedExportSource(modelContext.container)
             guard source.resolve() != nil else { return nil }
@@ -41,8 +44,10 @@ public final class WorkspaceCleanupMirrorBatch {
             guard source.resolve() != nil, admitted.destinations.values.allSatisfy(\.isCurrent) else { return nil }
             // Register generation BEFORE fetching the final committed scope.
             // A different context can commit during admission or capture.
+            stage = "store_generation"
             let generation = try WorkspaceCleanupStoreGeneration(source: source)
             guard generation.isCurrent else { return nil }
+            stage = "workspace_scope"
             let scope = try WorkspacePersistenceWork.measure("cleanup_mirror_workspaces", workspaceID: "none") {
                 try autoreleasepool {
                     let saved = ModelContext(modelContext.container)
@@ -64,6 +69,7 @@ public final class WorkspaceCleanupMirrorBatch {
             }
             let needsCopy = !tickets.isEmpty
                 && !modelContext.container.configurations.allSatisfy(\.isStoredInMemoryOnly)
+            stage = "store_copy"
             let captured = needsCopy ? try await WorkspaceSavedAutoExport.shared.captureCleanupStore(
                 container: modelContext.container, workspaceID: tickets.keys.first?.uuidString ?? "none") : nil
             guard !Task.isCancelled, generation.isCurrent,
@@ -72,9 +78,9 @@ public final class WorkspaceCleanupMirrorBatch {
                 tickets: tickets, destinations: destinations, skipsExports: skipsExports)
         } catch {
             AuditLoggingSeam.required.audit(.workspaceExported, category: "Persistence", fields: [
-                "result": "auto_export_failed", "operation": "cleanup_mirror_snapshot",
+                "result": "auto_export_failed", "operation": "cleanup_mirror_snapshot", "stage": stage,
                 "error_type": String(describing: type(of: error))
-            ], level: .error)
+            ].merging(PersistentStoreOpenFailurePolicy.diagnosticFields(for: error)) { current, _ in current }, level: .error)
             return nil
         }
     }

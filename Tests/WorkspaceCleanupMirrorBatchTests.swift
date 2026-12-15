@@ -103,6 +103,26 @@ struct WorkspaceCleanupMirrorBatchTests {
         #expect(try env.snapshotDirectories().isEmpty)
     }
 
+    @Test("A missing workspace folder holds the pass and logs the step, domain and code that held it",
+          .disabled(if: WorkspacePersistenceCoordinator.shouldSkipAutoExport()))
+    func missingWorkspaceFolderLogsItsCause() async throws {
+        let env = try Fixture()
+        defer { env.removeFiles() }
+        try FileManager.default.removeItem(atPath: env.workspaces[0].primaryPath)
+        let capture = CleanupMirrorFailureCapture()
+        let totals = StartupCleanupAggregate()
+        let batch = await WorkspacePersistenceWork.$cleanupJob.withValue(totals) {
+            await WorkspaceCleanupMirrorBatch.prepare(modelContext: env.context)
+        }
+        #expect(batch == nil)
+        #expect(totals.fields()["copy_attempts"] == "0")
+        // Every Foundation error reports its type as NSError; the domain and
+        // code are what tell a missing folder from a failed store copy.
+        let lines = capture.messages()
+        #expect(lines.contains { $0.contains("stage=evidence_admission")
+            && $0.contains("error_domains=\(NSPOSIXErrorDomain)") && $0.contains("error_codes=\(ENOENT)") }, "\(lines)")
+    }
+
     @Test("A stable 23-workspace cleanup makes one backup and 23 equivalent distinct recovery exports")
     func stablePass() async throws {
         let env = try Fixture(count: 23)
@@ -453,5 +473,28 @@ struct WorkspaceCleanupMirrorBatchTests {
                 .filter { $0.contains(".astra-export-") }
         }
         func removeFiles() { try? FileManager.default.removeItem(at: root) }
+    }
+}
+
+/// Collects this process's cleanup-snapshot failure lines while it lives.
+final class CleanupMirrorFailureCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var collected: [String] = []
+    private var observer: (any NSObjectProtocol)?
+
+    init() {
+        observer = NotificationCenter.default.addObserver(
+            forName: .appLoggerDidAppendEntry, object: nil, queue: nil
+        ) { [weak self] notification in
+            guard let self, let entry = notification.userInfo?["entry"] as? LogEntry,
+                  entry.message.contains("operation=cleanup_mirror_snapshot") else { return }
+            self.lock.withLock { self.collected.append(entry.message) }
+        }
+    }
+
+    func messages() -> [String] { lock.withLock { collected } }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 }
