@@ -1474,7 +1474,7 @@ struct TaskMainView: View {
 
                 Button {
                     if let run = currentThreadSnapshot.sortedRuns.last {
-                        ChatCopyButton.write(turnMarkdown(for: run, in: currentThreadSnapshot))
+                        ChatCopyButton.write(turnMarkdown(for: run, in: currentThreadSnapshot, standalone: true))
                     }
                 } label: {
                     Label("Copy Last Turn", systemImage: "text.bubble")
@@ -2183,7 +2183,7 @@ struct TaskMainView: View {
                             help: "Copy answer",
                             alternate: timeline.isEmpty ? nil : (
                                 title: "Copy Whole Turn",
-                                text: { turnMarkdown(for: run, in: currentThreadSnapshot) }
+                                text: { turnMarkdown(for: run, in: currentThreadSnapshot, standalone: true) }
                             )
                         )
 
@@ -4356,12 +4356,28 @@ struct TaskMainView: View {
     }
 
     /// A run as it reads in the thread: its messages on the way, then its answer.
-    private func turnMarkdown(for run: TaskRunSnapshot, in snapshot: TaskThreadSnapshot) -> String {
+    ///
+    /// The history window can open in the middle of the earliest run it
+    /// shows; that run copied on its own (`standalone`) says its first
+    /// messages may be missing.
+    private func turnMarkdown(for run: TaskRunSnapshot, in snapshot: TaskThreadSnapshot, standalone: Bool = false) -> String {
         let output = snapshot.outputPresentation(for: run)
         let answer = output.hasDisplayText
             ? output.displayText
             : (snapshot.protocolState(for: run).completionSummary ?? "")
-        return TaskConversationMarkdown.turn(timeline: snapshot.timeline(for: run), answer: answer)
+        var mayOmitEarlierMessages = false
+        if standalone, threadViewModel.hasEarlierHistory {
+            let earliestShownRunID = snapshot.conversationItems.lazy.compactMap { item -> UUID? in
+                if case .agentResponse(let shown) = item { return shown.id }
+                return nil
+            }.first
+            mayOmitEarlierMessages = earliestShownRunID == run.id
+        }
+        return TaskConversationMarkdown.turn(
+            timeline: snapshot.timeline(for: run),
+            answer: answer,
+            mayOmitEarlierMessages: mayOmitEarlierMessages
+        )
     }
 
     /// The loaded conversation as Markdown: what each side said, in order.

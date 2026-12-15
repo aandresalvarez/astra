@@ -80,9 +80,12 @@ enum ConversationQuote {
 
     /// The draft with the quote under what is already written, and a blank
     /// line after it to write the reply on. Nil when there is nothing to quote.
+    /// What is written keeps its own start: an indented first line stays
+    /// indented. Only the space at its end makes way for the quote.
     static func draft(adding selection: String, to draft: String) -> String? {
         guard let quote = quoted(selection) else { return nil }
-        let written = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        var written = Substring(draft)
+        while let last = written.last, last.isWhitespace { written.removeLast() }
         return (written.isEmpty ? "" : written + "\n\n") + quote + "\n\n"
     }
 }

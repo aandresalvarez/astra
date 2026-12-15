@@ -40,6 +40,30 @@ struct MarkdownProseTests {
         #expect(segments.first?.id == "prose-0", "by position: a live answer keeps its text view as it grows")
     }
 
+    @Test("A block with no text keeps its line, whether it comes first or between others")
+    func emptyBlocksKeepTheirLine() throws {
+        // "#" alone on a line parses as a heading with no text.
+        let blocks = MarkdownTextView.parse("#\n\nHello")
+        let segments = MarkdownTextView.makeSegments(blocks: blocks, prose: .chat, carriesControls: { _ in false })
+        #expect(segments.compactMap(Self.prose).map(\.string).joined().hasSuffix("Hello"))
+
+        let empty = MarkdownProseBlock(kind: .heading(level: 2), content: AttributedString(""), spacingBefore: 0)
+        let text = MarkdownProseBlock(kind: .text, content: AttributedString("Hello"), spacingBefore: 8)
+        let item = MarkdownProseBlock(kind: .listItem(depth: 0, marker: "•"), content: AttributedString(""), spacingBefore: 4)
+
+        let leading = MarkdownProseComposer.attributedString(blocks: [empty, text], style: .chat)
+        #expect(leading.string == "\nHello")
+        let breakFont = try #require(leading.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        #expect(breakFont == MarkdownProseStyle.chat.heading(2), "the empty line is as tall as its block")
+
+        let between = MarkdownProseComposer.attributedString(blocks: [text, empty, empty, text], style: .chat)
+        #expect(between.string == "Hello\n\n\nHello")
+
+        // An item with no text ends in its marker: the break after it is still a break.
+        let list = MarkdownProseComposer.attributedString(blocks: [item, text], style: .chat)
+        #expect(MarkdownProseComposer.plainText(of: list) == "- \nHello")
+    }
+
     @Test("Text that is not selectable, and a block with suggestion controls, are drawn block by block")
     func blocksWithControlsStayBlocks() {
         let blocks = MarkdownTextView.parse("First.\n\nSecond.\n\nThird.")

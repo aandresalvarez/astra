@@ -47,15 +47,51 @@ enum MarkdownProseComposer {
         // another paragraph follows; SwiftUI text does not. Taken off the
         // space above the next block, the two measure the same.
         var spacingAbove: CGFloat = 0
+        // What the line break that ends the block before carries.
+        var lineBreak: [NSAttributedString.Key: Any] = [:]
         for (index, block) in blocks.enumerated() {
             if index > 0 {
-                output.append(NSAttributedString(string: "\n", attributes: output.attributes(at: output.length - 1, effectiveRange: nil)))
+                output.append(NSAttributedString(string: "\n", attributes: lineBreak))
             }
             let before = index == 0 ? 0 : max(0, block.spacingBefore - spacingAbove)
-            output.append(paragraph(block, spacingBefore: before, style: style))
+            let piece = paragraph(block, spacingBefore: before, style: style)
+            output.append(piece)
+            lineBreak = lineBreakAttributes(after: piece, block: block, spacingBefore: before, style: style)
             spacingAbove = lineSpacing(for: block.kind, style: style)
         }
         return output
+    }
+
+    /// A block's line break continues its last character. A block with no
+    /// text ("#" alone on a line) has none: its break carries the block's own
+    /// face, so the empty line is as tall as the block would be. A copy writes
+    /// the break as a break, never as the list marker it may follow.
+    private static func lineBreakAttributes(
+        after piece: NSAttributedString,
+        block: MarkdownProseBlock,
+        spacingBefore: CGFloat,
+        style: MarkdownProseStyle
+    ) -> [NSAttributedString.Key: Any] {
+        var attributes: [NSAttributedString.Key: Any]
+        if piece.length > 0 {
+            attributes = piece.attributes(at: piece.length - 1, effectiveRange: nil)
+        } else {
+            let paragraphStyle = NSMutableParagraphStyle()
+            paragraphStyle.lineSpacing = lineSpacing(for: block.kind, style: style)
+            paragraphStyle.paragraphSpacingBefore = spacingBefore
+            attributes = [.font: font(for: block.kind, style: style), .paragraphStyle: paragraphStyle]
+        }
+        attributes[copyTextKey] = nil
+        attributes[.link] = nil
+        return attributes
+    }
+
+    private static func font(for kind: MarkdownProseBlock.Kind, style: MarkdownProseStyle) -> NSFont {
+        switch kind {
+        case .text, .listItem: style.body
+        case .heading(let level): style.heading(level)
+        case .label: style.label
+        }
     }
 
     private static func lineSpacing(for kind: MarkdownProseBlock.Kind, style: MarkdownProseStyle) -> CGFloat {
@@ -67,12 +103,7 @@ enum MarkdownProseComposer {
     }
 
     private static func paragraph(_ block: MarkdownProseBlock, spacingBefore: CGFloat, style: MarkdownProseStyle) -> NSAttributedString {
-        let font: NSFont
-        switch block.kind {
-        case .text, .listItem: font = style.body
-        case .heading(let level): font = style.heading(level)
-        case .label: font = style.label
-        }
+        let font = font(for: block.kind, style: style)
 
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineSpacing = lineSpacing(for: block.kind, style: style)
@@ -253,7 +284,8 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
         guard !storage.isEqual(to: newProse) else { return }
         let selection = selectedRange()
         // Replacing the text moves the selection twice, inside a layout pass:
-        // the observer hears once, afterwards, and only if it was lost.
+        // the observer hears once, afterwards. It hears even when the range
+        // survives, because the characters in it may have changed.
         isReplacingText = true
         storage.setAttributedString(newProse)
         measuredSizes.removeAll(keepingCapacity: true)
@@ -262,7 +294,7 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
             setSelectedRange(selection)
         }
         isReplacingText = false
-        if selection.length > 0, selectedRange().length == 0 {
+        if selection.length > 0 {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.selectionObserver?.selectionChanged(in: self)

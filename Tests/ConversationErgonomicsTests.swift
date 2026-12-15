@@ -33,6 +33,11 @@ struct ConversationErgonomicsTests {
         #expect(ConversationQuote.draft(adding: "The count is 12.", to: "") == "> The count is 12.\n\n")
         #expect(ConversationQuote.draft(adding: "The count is 12.", to: "Two things:\n") == "Two things:\n\n> The count is 12.\n\n")
         #expect(ConversationQuote.draft(adding: "  ", to: "Kept") == nil)
+        #expect(
+            ConversationQuote.draft(adding: "Quoted", to: "    let x = 1\nSee above. \n\n") == "    let x = 1\nSee above.\n\n> Quoted\n\n",
+            "the draft keeps its own start; only the space at its end makes way"
+        )
+        #expect(ConversationQuote.draft(adding: "Quoted", to: " \n ") == "> Quoted\n\n")
     }
 
     @Test("The conversation knows what is selected, and forgets it when the selection ends")
@@ -95,6 +100,25 @@ struct ConversationErgonomicsTests {
         #expect(view.selectedPlainText == "answer")
     }
 
+    @Test("Text that changes under a selection is what gets quoted")
+    func changedTextUnderASelectionIsRefreshed() async {
+        let selection = ConversationSelection()
+        let view = MarkdownProseTextView.make()
+        view.selectionObserver = selection
+        view.setProse(NSAttributedString(string: "The *answer so far"))
+        view.setSelectedRange(NSRange(location: 4, length: 7))
+        #expect(selection.selectedText == "*answer")
+
+        // The closing mark arrives: the same range now holds other characters.
+        view.setProse(NSAttributedString(string: "The answer so far"))
+        // The observer hears after the layout pass that replaced the text.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+
+        #expect(selection.selectedText == "answer ")
+    }
+
     // MARK: - Copy
 
     @Test("A turn copies as its messages in order, then its answer")
@@ -118,6 +142,12 @@ struct ConversationErgonomicsTests {
             "a run in progress shows its latest text both ways; it is copied once"
         )
         #expect(TaskConversationMarkdown.turn(timeline: .empty, answer: " Done. ") == "Done.")
+        #expect(
+            TaskConversationMarkdown.turn(timeline: .empty, answer: "Done.", mayOmitEarlierMessages: true)
+                == "_Earlier messages are not included._\n\nDone.",
+            "a turn copied on its own says when its first messages may not be loaded"
+        )
+        #expect(TaskConversationMarkdown.turn(timeline: .empty, answer: " ", mayOmitEarlierMessages: true).isEmpty)
     }
 
     @Test("A conversation copies as Markdown, each side named")

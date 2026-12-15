@@ -9,9 +9,14 @@ enum TaskConversationMarkdown {
         case agent(String)
     }
 
-    /// A run as text: its messages in order, then its answer.
-    static func turn(timeline: RunThreadTimeline, answer: String) -> String {
-        var parts: [String] = timeline.segments.compactMap { segment in
+    static let earlierMessagesNotice = "_Earlier messages are not included._"
+
+    /// A run as text: its messages in order, then its answer. A turn copied
+    /// on its own says so when its first messages may not be loaded; inside a
+    /// conversation the conversation says it once.
+    static func turn(timeline: RunThreadTimeline, answer: String, mayOmitEarlierMessages: Bool = false) -> String {
+        var parts: [String] = mayOmitEarlierMessages ? [earlierMessagesNotice] : []
+        parts += timeline.segments.compactMap { segment -> String? in
             guard case .narration(let message) = segment else { return nil }
             let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
             return text.isEmpty ? nil : text
@@ -19,12 +24,13 @@ enum TaskConversationMarkdown {
         let answer = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         // A run still in progress shows its latest text both ways.
         if !answer.isEmpty, parts.last != answer { parts.append(answer) }
+        if mayOmitEarlierMessages, parts.count == 1 { return "" }
         return parts.joined(separator: "\n\n")
     }
 
     static func conversation(title: String, entries: [Entry], omitsEarlierMessages: Bool) -> String {
         var sections = ["# \(title.trimmingCharacters(in: .whitespacesAndNewlines))"]
-        if omitsEarlierMessages { sections.append("_Earlier messages are not included._") }
+        if omitsEarlierMessages { sections.append(earlierMessagesNotice) }
         for entry in entries {
             let (speaker, text): (String, String) = switch entry {
             case .user(let text): ("You", text)
