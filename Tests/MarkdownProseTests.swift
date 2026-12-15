@@ -153,6 +153,10 @@ struct MarkdownProseTests {
         #expect(view.frame.height > 0)
         #expect(!view.isEditable)
         #expect(!view.canBecomeKeyView, "Tab passes over the text")
+        #expect(
+            view.selectedTextAttributes[.backgroundColor] as? NSColor == Stanford.textSelectionNSColor,
+            "a selection has the app's colour, as in its other text surfaces"
+        )
 
         view.setSelectedRange(NSRange(location: 0, length: (view.string as NSString).length))
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("astra.tests.prose.\(UUID().uuidString)"))

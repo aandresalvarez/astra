@@ -249,6 +249,8 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
         view.isEditable = false
         view.isSelectable = true
         view.drawsBackground = false
+        // The selection colour every other text surface in the app uses.
+        view.selectedTextAttributes = Stanford.textSelectionAttributes
         view.textContainerInset = .zero
         view.isVerticallyResizable = false
         view.isHorizontallyResizable = false
