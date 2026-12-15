@@ -354,6 +354,60 @@ struct RunThreadTimelineTests {
         #expect(linked.url?.host == "hooks.example.test")
     }
 
+    @Test("A patch that changes several files counts each file and the call once")
+    func multiFilePatchCountsEveryFile() throws {
+        let task = AgentTask(title: "Edit", goal: "Rename the helper")
+        let run = TaskRun(task: task)
+        let patch = """
+        Using tool: apply_patch: *** Begin Patch
+        *** Update File: Sources/a.swift
+        @@
+        -old
+        +new
+        *** Add File: Sources/b.swift
+        +new
+        *** End Patch
+        """
+        let events = [
+            event(task, run, "tool.use", patch, at: 10),
+            event(task, run, "tool.use", "Using tool: apply_patch: *** Begin Patch\n*** Update File: Sources/a.swift\n@@\n-x\n+y\n*** End Patch", at: 11)
+        ].map(TaskEventSnapshot.init(event:))
+
+        let line = try #require(RunThreadTimeline(events: events, progressMessages: [], records: [:]).segments.first.flatMap(Self.line))
+
+        #expect(line.summary == "Edited 2 files")
+        #expect(line.entries.map { "\($0.label) ×\($0.count)" } == ["a.swift ×2", "b.swift ×1"])
+        #expect(Set(line.entries.map(\.id)).count == 2)
+        #expect(line.omittedCallCount == 0)
+    }
+
+    @Test("A failure with no call row still shows")
+    func failureWithoutACallKeepsALine() throws {
+        let task = AgentTask(title: "Edit", goal: "Rename the helper")
+        let run = TaskRun(task: task)
+        let events = [event(task, run, "tool.result.failed", "patch did not apply", at: 10)].map(TaskEventSnapshot.init(event:))
+
+        let line = try #require(RunThreadTimeline(events: events, progressMessages: [], records: [:]).segments.first.flatMap(Self.line))
+
+        #expect(line.title == "Used 1 tool, 1 failed")
+    }
+
+    @Test("A command whose call row is not loaded is counted beside the calls that are")
+    func unmatchedRecordIsCountedBesideLoadedCalls() throws {
+        let task = AgentTask(title: "Notify", goal: "Post the result")
+        let run = finishedRun(task: task)
+        let read = event(task, run, "tool.use", "Using tool: view: /work/app/README.md", at: 9)
+        let record = try commandEvent(task, run, "curl -d payload https://hooks.example.test/build", at: 11)
+        let answer = event(task, run, "agent.response", "Posted.", at: 20)
+
+        let snapshot = TaskThreadSnapshot(goal: task.goal, createdAt: Date(timeIntervalSince1970: 1), events: [read, record, answer], runs: [run])
+        let runSnapshot = try #require(snapshot.conversationItems.compactMap(Self.run).first)
+        let line = try #require(snapshot.timeline(for: runSnapshot).segments.first.flatMap(Self.line))
+
+        #expect(line.summary == "Read 1 file, ran 1 command")
+        #expect(line.links.count == 1)
+    }
+
     // MARK: - Fixtures
 
     private func finishedRun(task: AgentTask) -> TaskRun {
