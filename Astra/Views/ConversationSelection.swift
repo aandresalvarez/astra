@@ -14,8 +14,9 @@ final class ConversationSelection: ObservableObject {
     /// given the selection up, by the time the reader clicks.
     private(set) var selectedText = ""
     private weak var source: MarkdownProseTextView?
-    /// Puts a quote of the text into the reply.
-    var onQuote: ((String) -> Void)?
+    /// Puts a quote of the text into the reply. Whoever sets it keeps it
+    /// free of anything that holds this object, and clears it when done.
+    var onQuote: (@MainActor (String) -> Void)?
 
     func selectionChanged(in view: MarkdownProseTextView) {
         let text = view.selectedPlainText

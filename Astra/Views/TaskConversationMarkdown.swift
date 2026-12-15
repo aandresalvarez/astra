@@ -59,3 +59,56 @@ enum TaskConversationMarkdown {
         return String(body)
     }
 }
+
+/// The same copies, read from a task's thread as it is loaded.
+extension TaskConversationMarkdown {
+    /// A run as it reads in the thread: its messages on the way, then its answer.
+    ///
+    /// The history window can open in the middle of the earliest run it
+    /// shows. Copied on its own while earlier history is not loaded
+    /// (`standaloneWithEarlierHistory`), that run says its first messages may
+    /// be missing.
+    @MainActor
+    static func turn(
+        for run: TaskRunSnapshot,
+        in snapshot: TaskThreadSnapshot,
+        standaloneWithEarlierHistory: Bool = false
+    ) -> String {
+        let output = snapshot.outputPresentation(for: run)
+        let answer = output.hasDisplayText
+            ? output.displayText
+            : (snapshot.protocolState(for: run).completionSummary ?? "")
+        var mayOmitEarlierMessages = false
+        if standaloneWithEarlierHistory {
+            let earliestShownRunID = snapshot.conversationItems.lazy.compactMap { item -> UUID? in
+                if case .agentResponse(let shown) = item { return shown.id }
+                return nil
+            }.first
+            mayOmitEarlierMessages = earliestShownRunID == run.id
+        }
+        return turn(
+            timeline: snapshot.timeline(for: run),
+            answer: answer,
+            mayOmitEarlierMessages: mayOmitEarlierMessages
+        )
+    }
+
+    /// The loaded conversation as Markdown: what each side said, in order.
+    @MainActor
+    static func conversation(title: String, snapshot: TaskThreadSnapshot, omitsEarlierMessages: Bool) -> String {
+        let entries: [Entry] = snapshot.conversationItems.compactMap { item in
+            switch item {
+            case .userMessage(_, let text, _), .planUserMessage(let text, _):
+                return .user(text)
+            case .planAssistantMessage(let text, _), .recapResult(let text, _):
+                // A recap is an answer the thread shows as text; it has no run.
+                return .agent(text)
+            case .agentResponse(let run):
+                return .agent(turn(for: run, in: snapshot))
+            case .scheduleResult, .systemInfo, .externalAction, .agentCommands, .systemError:
+                return nil
+            }
+        }
+        return conversation(title: title, entries: entries, omitsEarlierMessages: omitsEarlierMessages)
+    }
+}

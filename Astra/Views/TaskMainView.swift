@@ -1467,14 +1467,18 @@ struct TaskMainView: View {
 
             Section {
                 Button {
-                    ChatCopyButton.write(conversationMarkdown())
+                    ChatCopyButton.write(TaskConversationMarkdown.conversation(
+                        title: task.title,
+                        snapshot: currentThreadSnapshot,
+                        omitsEarlierMessages: threadViewModel.hasEarlierHistory
+                    ))
                 } label: {
                     Label("Copy Conversation", systemImage: "doc.on.doc")
                 }
 
                 Button {
                     if let run = currentThreadSnapshot.sortedRuns.last {
-                        ChatCopyButton.write(turnMarkdown(for: run, in: currentThreadSnapshot, standalone: true))
+                        ChatCopyButton.write(copiedTurn(run))
                     }
                 } label: {
                     Label("Copy Last Turn", systemImage: "text.bubble")
@@ -1574,7 +1578,20 @@ struct TaskMainView: View {
                         .padding(.bottom, 10)
                 }
                 .onAppear {
-                    conversationSelection.onQuote = { quoteInReply($0) }
+                    // The closure holds the draft and the reply's focus, not
+                    // this view: the view's state holds the selection, and a
+                    // closure in it that held the view would keep the task's
+                    // whole thread alive after the task is closed.
+                    let draft = composerDraft
+                    let replyFocus = $isComposerFocused
+                    conversationSelection.onQuote = { selection in
+                        guard let quoted = ConversationQuote.draft(adding: selection, to: draft.text) else { return }
+                        draft.text = quoted
+                        replyFocus.wrappedValue = true
+                    }
+                }
+                .onDisappear {
+                    conversationSelection.onQuote = nil
                 }
                 .overlay(alignment: .bottom) {
                     newActivityPill(proxy: proxy)
@@ -2183,7 +2200,7 @@ struct TaskMainView: View {
                             help: "Copy answer",
                             alternate: timeline.isEmpty ? nil : (
                                 title: "Copy Whole Turn",
-                                text: { turnMarkdown(for: run, in: currentThreadSnapshot, standalone: true) }
+                                text: { copiedTurn(run) }
                             )
                         )
 
@@ -4348,58 +4365,11 @@ struct TaskMainView: View {
         }
     }
 
-    /// Puts the selected text under the draft as a quote and moves to the reply.
-    private func quoteInReply(_ selection: String) {
-        guard let draft = ConversationQuote.draft(adding: selection, to: composerDraft.text) else { return }
-        composerDraft.text = draft
-        isComposerFocused = true
-    }
-
-    /// A run as it reads in the thread: its messages on the way, then its answer.
-    ///
-    /// The history window can open in the middle of the earliest run it
-    /// shows; that run copied on its own (`standalone`) says its first
-    /// messages may be missing.
-    private func turnMarkdown(for run: TaskRunSnapshot, in snapshot: TaskThreadSnapshot, standalone: Bool = false) -> String {
-        let output = snapshot.outputPresentation(for: run)
-        let answer = output.hasDisplayText
-            ? output.displayText
-            : (snapshot.protocolState(for: run).completionSummary ?? "")
-        var mayOmitEarlierMessages = false
-        if standalone, threadViewModel.hasEarlierHistory {
-            let earliestShownRunID = snapshot.conversationItems.lazy.compactMap { item -> UUID? in
-                if case .agentResponse(let shown) = item { return shown.id }
-                return nil
-            }.first
-            mayOmitEarlierMessages = earliestShownRunID == run.id
-        }
-        return TaskConversationMarkdown.turn(
-            timeline: snapshot.timeline(for: run),
-            answer: answer,
-            mayOmitEarlierMessages: mayOmitEarlierMessages
-        )
-    }
-
-    /// The loaded conversation as Markdown: what each side said, in order.
-    private func conversationMarkdown() -> String {
-        let snapshot = currentThreadSnapshot
-        let entries: [TaskConversationMarkdown.Entry] = snapshot.conversationItems.compactMap { item in
-            switch item {
-            case .userMessage(_, let text, _), .planUserMessage(let text, _):
-                return .user(text)
-            case .planAssistantMessage(let text, _), .recapResult(let text, _):
-                // A recap is an answer the thread shows as text; it has no run.
-                return .agent(text)
-            case .agentResponse(let run):
-                return .agent(turnMarkdown(for: run, in: snapshot))
-            case .scheduleResult, .systemInfo, .externalAction, .agentCommands, .systemError:
-                return nil
-            }
-        }
-        return TaskConversationMarkdown.conversation(
-            title: task.title,
-            entries: entries,
-            omitsEarlierMessages: threadViewModel.hasEarlierHistory
+    private func copiedTurn(_ run: TaskRunSnapshot) -> String {
+        TaskConversationMarkdown.turn(
+            for: run,
+            in: currentThreadSnapshot,
+            standaloneWithEarlierHistory: threadViewModel.hasEarlierHistory
         )
     }
 
