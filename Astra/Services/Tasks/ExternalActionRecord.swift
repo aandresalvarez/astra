@@ -69,6 +69,15 @@ enum ExternalActionRecordProjection {
         return source.record(payload: data, eventID: eventID, timestamp: timestamp)
     }
 
+    /// Every record the events hold, by the id of the event that wrote it.
+    static func records(in events: [TaskEventSnapshot]) -> [UUID: ExternalActionRecord] {
+        var records: [UUID: ExternalActionRecord] = [:]
+        for event in events where eventTypes.contains(event.type) {
+            records[event.id] = record(type: event.type, payload: event.payload, eventID: event.id, timestamp: event.timestamp)
+        }
+        return records
+    }
+
     static func repository(fromGitHubURL url: String) -> String? {
         guard let components = URLComponents(string: url),
               components.host?.lowercased() == "github.com" else {

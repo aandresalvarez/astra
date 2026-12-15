@@ -105,10 +105,13 @@ struct AgentCommandActivity: Equatable, Hashable, Sendable, Identifiable {
     /// and 2 more". Nil for a single command, whose summary already names it,
     /// unless it has a host to add.
     var reachSummary: String? {
-        let shown = count == 1 ? reaches.filter { $0 != entries.first?.names } : reaches
-        guard !shown.isEmpty else { return nil }
-        let named = shown.prefix(Self.maximumNamedReaches).joined(separator: ", ")
-        let rest = shown.count - Self.maximumNamedReaches
+        Self.summary(ofReaches: count == 1 ? reaches.filter { $0 != entries.first?.names } : reaches)
+    }
+
+    static func summary(ofReaches reaches: [String]) -> String? {
+        guard !reaches.isEmpty else { return nil }
+        let named = reaches.prefix(maximumNamedReaches).joined(separator: ", ")
+        let rest = reaches.count - maximumNamedReaches
         return rest > 0 ? "\(named) and \(rest) more" : named
     }
 
