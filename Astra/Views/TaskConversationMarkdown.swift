@@ -18,10 +18,10 @@ enum TaskConversationMarkdown {
         var parts: [String] = mayOmitEarlierMessages ? [earlierMessagesNotice] : []
         parts += timeline.segments.compactMap { segment -> String? in
             guard case .narration(let message) = segment else { return nil }
-            let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = body(of: message.text)
             return text.isEmpty ? nil : text
         }
-        let answer = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        let answer = body(of: answer)
         // A run still in progress shows its latest text both ways.
         if !answer.isEmpty, parts.last != answer { parts.append(answer) }
         if mayOmitEarlierMessages, parts.count == 1 { return "" }
@@ -36,9 +36,26 @@ enum TaskConversationMarkdown {
             case .user(let text): ("You", text)
             case .agent(let text): ("Agent", text)
             }
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { sections.append("**\(speaker):**\n\n\(trimmed)") }
+            let body = body(of: text)
+            if !body.isEmpty { sections.append("**\(speaker):**\n\n\(body)") }
         }
         return sections.joined(separator: "\n\n") + "\n"
+    }
+
+    /// A message without the blank lines around it. Its first line keeps an
+    /// indentation that means something: four spaces or a tab there make a
+    /// code block in Markdown, and fewer spaces make nothing.
+    static func body(of text: String) -> String {
+        var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        while let first = lines.first, first.allSatisfy(\.isWhitespace) { lines.removeFirst() }
+        if let first = lines.first {
+            let indentation = first.prefix(while: \.isWhitespace)
+            if indentation.count < 4, indentation.allSatisfy({ $0 == " " }) {
+                lines[0] = String(first.dropFirst(indentation.count))
+            }
+        }
+        var body = Substring(lines.joined(separator: "\n"))
+        while let last = body.last, last.isWhitespace { body.removeLast() }
+        return String(body)
     }
 }

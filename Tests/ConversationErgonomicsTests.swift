@@ -150,6 +150,21 @@ struct ConversationErgonomicsTests {
         #expect(TaskConversationMarkdown.turn(timeline: .empty, answer: " ", mayOmitEarlierMessages: true).isEmpty)
     }
 
+    @Test("A copied message keeps the indentation of its first line")
+    func copiedMessageKeepsItsIndentation() {
+        #expect(TaskConversationMarkdown.body(of: "\n  \n    let x = 1\nDone.\n\n") == "    let x = 1\nDone.")
+        #expect(TaskConversationMarkdown.body(of: " \n\t\n").isEmpty)
+        #expect(TaskConversationMarkdown.body(of: "  Done. ") == "Done.", "a stray space is not indentation")
+        #expect(TaskConversationMarkdown.body(of: "\tlet x = 1") == "\tlet x = 1")
+
+        let markdown = TaskConversationMarkdown.conversation(
+            title: "Snippet",
+            entries: [.user("    let x = 1\n\nWhat does this do?")],
+            omitsEarlierMessages: false
+        )
+        #expect(markdown == "# Snippet\n\n**You:**\n\n    let x = 1\n\nWhat does this do?\n")
+    }
+
     @Test("A conversation copies as Markdown, each side named")
     func conversationCopiesAsMarkdown() {
         let markdown = TaskConversationMarkdown.conversation(

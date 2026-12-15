@@ -4387,11 +4387,12 @@ struct TaskMainView: View {
             switch item {
             case .userMessage(_, let text, _), .planUserMessage(let text, _):
                 return .user(text)
-            case .planAssistantMessage(let text, _):
+            case .planAssistantMessage(let text, _), .recapResult(let text, _):
+                // A recap is an answer the thread shows as text; it has no run.
                 return .agent(text)
             case .agentResponse(let run):
                 return .agent(turnMarkdown(for: run, in: snapshot))
-            case .scheduleResult, .systemInfo, .recapResult, .externalAction, .agentCommands, .systemError:
+            case .scheduleResult, .systemInfo, .externalAction, .agentCommands, .systemError:
                 return nil
             }
         }

@@ -55,25 +55,25 @@ struct RunThreadTimelineView: View, Equatable {
 }
 
 /// One of the agent's messages on the way, with a copy button that shows
-/// while the pointer is over the message. It sits in the bottom corner, over
-/// the end of the last line's row, which a paragraph rarely fills.
+/// while the pointer is over the message. The button has its own room beside
+/// the text, so it never covers the end of a line or takes a click meant to
+/// select there.
 private struct RunNarrationRow: View {
     let text: String
     let isSelectable: Bool
     @State private var isHovering = false
 
     var body: some View {
-        MarkdownTextView(text: text, maxContentWidth: Stanford.chatParagraphMaxWidth, isSelectable: isSelectable)
-            .equatable()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottomTrailing) {
-                ChatCopyButton(text: text, help: "Copy message")
-                    .padding(4)
-                    .background(Stanford.canvasBackground.opacity(0.92), in: RoundedRectangle(cornerRadius: 6))
-                    .opacity(isHovering ? 1 : 0)
-                    .allowsHitTesting(isHovering)
-            }
-            .onHover { isHovering = $0 }
+        HStack(alignment: .bottom, spacing: 6) {
+            MarkdownTextView(text: text, maxContentWidth: Stanford.chatParagraphMaxWidth, isSelectable: isSelectable)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ChatCopyButton(text: text, help: "Copy message")
+                .frame(width: 18)
+                .opacity(isHovering ? 1 : 0)
+                .allowsHitTesting(isHovering)
+        }
+        .onHover { isHovering = $0 }
     }
 }
 

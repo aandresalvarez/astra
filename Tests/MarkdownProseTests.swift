@@ -64,6 +64,19 @@ struct MarkdownProseTests {
         #expect(MarkdownProseComposer.plainText(of: list) == "- \nHello")
     }
 
+    @Test("A table copy writes a long bare address whole, and keeps a link's own label")
+    func tableCopyKeepsLongAddresses() {
+        let address = "https://example.test/exports/2026/quarterly/patients/summary-report-final.csv"
+        #expect(address.count >= 58, "long enough to be drawn under a short label")
+        #expect(String(MarkdownTextView.markdownAttributed(address).characters) != address)
+
+        #expect(MarkdownTextView.plainCellText(address) == address)
+        #expect(MarkdownTextView.plainCellText("See \(address) today") == "See \(address) today")
+        #expect(MarkdownTextView.plainCellText("[the report](\(address))") == "the report")
+        #expect(MarkdownTextView.plainCellText("**12** rows in `patients`") == "12 rows in patients")
+        #expect(MarkdownTextView.tabSeparatedText(rows: [["File", "Rows"], [address, "12"]]) == "File\tRows\n\(address)\t12")
+    }
+
     @Test("Text that is not selectable, and a block with suggestion controls, are drawn block by block")
     func blocksWithControlsStayBlocks() {
         let blocks = MarkdownTextView.parse("First.\n\nSecond.\n\nThird.")
