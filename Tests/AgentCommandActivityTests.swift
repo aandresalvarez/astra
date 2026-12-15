@@ -146,6 +146,20 @@ struct AgentCommandActivityTests {
         #expect(several.contextLine == "Ran 2 commands · hooks.example.test: curl (\(link)), pdftotext")
     }
 
+    @Test("The context line keeps a link past its first entries")
+    func contextLineKeepsLaterLinks() throws {
+        let task = AgentTask(title: "Notify", goal: "Post the results")
+        let events = try (1...8).map { index in
+            try commandEvent(task: task, "curl -d payload https://hooks\(index).example.test/build", at: TimeInterval(10 + index))
+        }
+
+        let activity = try #require(Self.activity(threadItems(task: task, events: events).first))
+        let links = activity.entries.compactMap { $0.url?.absoluteString }
+
+        #expect(Set(links).count == 8, "each command keeps its own link")
+        for link in links { #expect(activity.contextLine.contains("(\(link))")) }
+    }
+
     @Test("A single failed command says so without a count")
     func singleFailedCommand() throws {
         let task = AgentTask(title: "Query", goal: "Run the query")

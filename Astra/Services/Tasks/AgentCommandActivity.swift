@@ -145,8 +145,13 @@ struct AgentCommandActivity: Equatable, Hashable, Sendable, Identifiable {
         guard count > 1 else {
             return title + (entries.first?.url.map { ": \($0.absoluteString)" } ?? "")
         }
-        let listed = entries.prefix(Self.maximumContextEntries).map(\.contextSummary).joined(separator: ", ")
-        let rest = entries.count - Self.maximumContextEntries
-        return "\(title): \(listed)" + (rest > 0 || omittedCommandCount > 0 ? " and more" : "")
+        // The first few entries, and every later one that carries a link: a
+        // host in the title does not say which pull request or which page.
+        let listed = entries.enumerated()
+            .filter { $0.offset < Self.maximumContextEntries || $0.element.url != nil }
+            .map(\.element)
+        let rest = entries.count - listed.count
+        return "\(title): \(listed.map(\.contextSummary).joined(separator: ", "))"
+            + (rest > 0 || omittedCommandCount > 0 ? " and more" : "")
     }
 }

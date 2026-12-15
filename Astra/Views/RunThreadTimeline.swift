@@ -310,24 +310,40 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
             guard call.rawPayload.hasPrefix("Using") else { return }
             if failed { failedCount += 1 }
             let kind = Kind(toolName: call.toolName)
-            let target = RunActivityLine.target(of: call, kind: kind)
             callCount += 1
             callCounts[kind, default: 0] += 1
-            // By the whole target, not the label: two files of the same name
-            // in different folders are two files.
-            let key = "\(kind.rawValue)#\(target ?? "tool:\(call.toolName)")"
-            if let index = indexByKey[key] {
-                entries[index].count += 1
-                if failed { entries[index].failed = true }
-            } else {
-                indexByKey[key] = entries.count
-                targets.append(target ?? "")
-                entries.append(Entry(
-                    id: call.id, kind: kind,
-                    label: RunActivityLine.label(forTarget: target, kind: kind, toolName: call.toolName),
-                    count: 1, failed: failed
-                ))
+            // One call, and one entry per target: a patch can change several files.
+            let callTargets = RunActivityLine.targets(of: call, kind: kind)
+            for (offset, target) in (callTargets.isEmpty ? [nil] : callTargets.map(Optional.some)).enumerated() {
+                // By the whole target, not the label: two files of the same
+                // name in different folders are two files.
+                let key = "\(kind.rawValue)#\(target ?? "tool:\(call.toolName)")"
+                if let index = indexByKey[key] {
+                    entries[index].count += 1
+                    if failed { entries[index].failed = true }
+                } else {
+                    indexByKey[key] = entries.count
+                    targets.append(target ?? "")
+                    entries.append(Entry(
+                        id: Self.entryID(call.id, offset: offset),
+                        kind: kind,
+                        label: RunActivityLine.label(forTarget: target, kind: kind, toolName: call.toolName),
+                        count: 1, failed: failed
+                    ))
+                }
             }
+        }
+
+        /// The call's own id for its first target. A further file of the
+        /// same patch needs one of its own, the same on every rebuild.
+        private static func entryID(_ id: UUID, offset: Int) -> UUID {
+            guard offset > 0 else { return id }
+            var bytes = id.uuid
+            withUnsafeMutableBytes(of: &bytes) { raw in
+                raw[15] = raw[15] &+ UInt8(truncatingIfNeeded: offset)
+                raw[14] = raw[14] &+ UInt8(truncatingIfNeeded: offset >> 8)
+            }
+            return UUID(uuid: bytes)
         }
 
         mutating func addFailure() {
@@ -340,8 +356,10 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
 
         func build(id: String) -> RunActivityLine? {
             // A command whose `tool.use` row left the loaded history still has
-            // its record, and the thread shows that record nowhere else.
-            guard callCount > 0 || !records.isEmpty else { return nil }
+            // its record, and a failure can come with no call at all (Codex
+            // reports a failed file change only by its result). The thread
+            // shows neither anywhere else.
+            guard callCount > 0 || !records.isEmpty || failedCount > 0 else { return nil }
             var counts: [Kind: Int] = [:]
             for kind in Kind.allCases {
                 let count = kind.countsDistinctTargets
@@ -349,7 +367,10 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
                     : callCounts[kind] ?? 0
                 if count > 0 { counts[kind] = count }
             }
-            if callCount == 0 { counts[.command] = records.count }
+            // Each record is one command: more records than loaded command
+            // calls are commands whose call row is not loaded.
+            if records.count > counts[.command] ?? 0 { counts[.command] = records.count }
+            if counts.isEmpty { counts[.other] = failedCount }
             var shown = Array(entries.prefix(RunActivityLine.maximumEntries))
             // Files of the same name are told apart by their folder.
             let fileLabels = shown.filter(\.kind.countsDistinctTargets).map(\.label)
@@ -370,17 +391,30 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
                 failedCount: failedCount,
                 reaches: AgentCommandActivity(records: records, after: nil)?.reaches ?? [],
                 entries: shown,
-                omittedCallCount: callCount - shown.reduce(0) { $0 + $1.count },
+                omittedCallCount: entries.dropFirst(RunActivityLine.maximumEntries).reduce(0) { $0 + $1.count },
                 links: Array(links.prefix(RunActivityLine.maximumLinks))
             )
         }
     }
 
     /// What a call acted on, whole: the path, the command, the pattern, the
-    /// address. Nil when the call does not say, and for a tool of no known kind.
+    /// address; every file of a patch. Empty when the call does not say, and
+    /// for a tool of no known kind.
+    static func targets(of call: TaskToolCall, kind: Kind) -> [String] {
+        guard kind != .other, let detail = call.detail else { return [] }
+        let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("*** Begin Patch") else { return argument(inDetail: detail).map { [$0] } ?? [] }
+        var files: [String] = []
+        for match in patchFilePattern?.matches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) ?? [] {
+            guard let range = Range(match.range(at: 1), in: trimmed) else { continue }
+            let file = trimmed[range].trimmingCharacters(in: .whitespaces)
+            if !file.isEmpty, !files.contains(file) { files.append(file) }
+        }
+        return files
+    }
+
     static func target(of call: TaskToolCall, kind: Kind) -> String? {
-        guard kind != .other, let detail = call.detail else { return nil }
-        return argument(inDetail: detail)
+        targets(of: call, kind: kind).first
     }
 
     /// What the open line calls a target: the file for a read or an edit, the
