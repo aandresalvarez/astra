@@ -1283,11 +1283,13 @@ struct TaskMainView: View {
                 return "Planning assistant: \(text)"
             case .scheduleResult(let text, _):
                 return "Routine result: \(text)"
-            case .systemInfo, .externalAction:
+            case .systemInfo, .externalAction, .agentCommands:
                 return item.systemContextLine
             case .recapResult(let text, _):
                 return "Recap: \(text)"
-            case .userMessage, .agentResponse, .systemError:
+            case .agentResponse(let run):
+                return currentThreadSnapshot.timeline(for: run).commandContextLine.map { "System: \($0)" }
+            case .userMessage, .systemError:
                 return nil
             }
         }.joined(separator: "\n\n")
@@ -1315,12 +1317,15 @@ struct TaskMainView: View {
                     ? outputPresentation.displayText
                     : (protocolState.completionSummary ?? "")
                 let output = String(response.prefix(3000))
+                if includePlanningAndSystem, let commands = currentThreadSnapshot.timeline(for: run).commandContextLine {
+                    lines.append("System: \(commands)")
+                }
                 lines.append("Agent: \(output)")
             case .scheduleResult(let text, _):
                 if includePlanningAndSystem {
                     lines.append("Routine result: \(text)")
                 }
-            case .systemInfo, .externalAction, .systemError:
+            case .systemInfo, .externalAction, .agentCommands, .systemError:
                 if includePlanningAndSystem, let line = item.systemContextLine {
                     lines.append(line)
                 }
@@ -1692,6 +1697,8 @@ struct TaskMainView: View {
             recapBubble(text: text, timestamp: timestamp)
         case .externalAction(let record):
             ExternalActionRecordRow(record: record)
+        case .agentCommands(let activity):
+            AgentCommandActivityRow(activity: activity)
         case .systemError(_, let text, _, let count): TaskSystemErrorRow(text: text, count: count)
         }
     }
@@ -2079,8 +2086,15 @@ struct TaskMainView: View {
         let visibleFileChangeCount = self.visibleFileChangeCount(for: run)
         let copyText = outputPresentation.hasDisplayText ? outputPresentation.displayText : (protocolState.completionSummary ?? "")
         let showResponseActions = run.status != .running
+        let timeline = currentThreadSnapshot.timeline(for: run)
 
         return VStack(alignment: .leading, spacing: 8) {
+            // What the agent said and did on the way, in order; the answer follows.
+            if !timeline.isEmpty {
+                RunThreadTimelineView(timeline: timeline, isLive: run.status == .running)
+                    .equatable()
+            }
+
             if hasUserFacingOutput {
                 if run.status == .running {
                     StreamingAgentTextView(displayText: outputPresentation.displayText)
@@ -2128,7 +2142,12 @@ struct TaskMainView: View {
                 runNoticeView(notice, prominence: .actionable)
             }
 
-            if showResponseActions || shouldShowRunFooterSummary(run) {
+            // A finished turn states its outcome once: on the line that opens
+            // its details when there is one, otherwise here.
+            let showsRunDetailsLine = currentThreadSnapshot.hasVisibleActivityDetails(for: run)
+                && !runDetailsLiveInDock(run, decisionDockVisible: decisionDockVisible)
+            let showsFooterSummary = shouldShowRunFooterSummary(run) && !showsRunDetailsLine
+            if showResponseActions || showsFooterSummary {
                 HStack(spacing: 12) {
                     if showResponseActions {
                         Button {
@@ -2166,17 +2185,18 @@ struct TaskMainView: View {
                         .help(isCreatingFork ? "A fork is being created" : "Fork conversation from here")
                     }
 
-                    runFooterSummaryLabel(
-                        run: run,
-                        presentation: runActivityPresentation,
-                        notices: displayNotices
-                    )
+                    if showsFooterSummary {
+                        runFooterSummaryLabel(
+                            run: run,
+                            presentation: runActivityPresentation,
+                            notices: displayNotices
+                        )
+                    }
                 }
                 .padding(.top, 2)
             }
 
-            if currentThreadSnapshot.hasVisibleActivityDetails(for: run),
-               !runDetailsLiveInDock(run, decisionDockVisible: decisionDockVisible) {
+            if showsRunDetailsLine {
                 runActivityDisclosure(
                     run: run,
                     presentation: runActivityPresentation,
@@ -2331,7 +2351,7 @@ struct TaskMainView: View {
     ) -> some View {
         let isExpanded = runActivityDisclosureState.isExpanded(runID: run.id, presentation: presentation)
         let accent = runActivitySummaryColor(run: run, notices: notices)
-        let title = runActivityDisclosureTitle(run: run, notices: notices)
+        let title = runActivityDisclosureTitle(run: run, presentation: presentation, notices: notices)
         // Run activity counts change from persisted events, not from time.
         // Keep this summary static so the live badge is the disclosure's only
         // clock-driven leaf.
@@ -2365,7 +2385,8 @@ struct TaskMainView: View {
                             // truncating "Running github_search_prs…" hides the
                             // one thing the user is watching for.
                             Text(title)
-                                .font(Stanford.chatSection())
+                                .font(run.status == .running ? Stanford.chatSection() : Stanford.chatMeta(12))
+                                .monospacedDigit()
                                 .lineLimit(run.status == .running ? 3 : 1)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .multilineTextAlignment(.leading)
@@ -2382,20 +2403,6 @@ struct TaskMainView: View {
                             presentation: presentation,
                             notices: notices
                         )
-                        // The agent's newest narration, in full, while the run
-                        // is live and the disclosure is collapsed. Expanding
-                        // shows the complete Progress updates list instead.
-                        if run.status == .running,
-                           !isExpanded,
-                           let latestUpdate = presentation.progressMessages.last {
-                            Text(latestUpdate.text)
-                                .font(Stanford.chatMeta())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(4)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .multilineTextAlignment(.leading)
-                                .padding(.top, 1)
-                        }
                     }
                     Spacer(minLength: 8)
                 }
@@ -2430,12 +2437,20 @@ struct TaskMainView: View {
         .transition(chatStatusBlockTransition)
     }
 
-    private func runActivityDisclosureTitle(run: TaskRunSnapshot, notices: [TaskRunNotice]) -> String {
+    /// A live run names what it is doing. A finished one states its outcome
+    /// ("Completed · 24 tool calls · Ran for 2 min"): the line that opens the
+    /// details is also the turn's status line.
+    private func runActivityDisclosureTitle(
+        run: TaskRunSnapshot,
+        presentation: RunActivityPresentation,
+        notices: [TaskRunNotice]
+    ) -> String {
         if run.status == .running {
             let message = runtimeHealth.message.trimmingCharacters(in: .whitespacesAndNewlines)
             return message.isEmpty ? "Agent is working..." : message
         }
-        return "Details"
+        return runFooterSummaryParts(run: run, presentation: presentation, notices: notices, now: Date())
+            .joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -2444,7 +2459,11 @@ struct TaskMainView: View {
         presentation: RunActivityPresentation,
         notices: [TaskRunNotice]
     ) -> some View {
-        let parts = runActivitySummaryParts(run: run, presentation: presentation, notices: notices)
+        // A finished run's counts are in its title; this line then holds only
+        // what needs attention (a warning, a permission, a stop).
+        let parts = runActivitySummaryParts(
+            run: run, presentation: presentation, notices: notices, includingCounts: run.status == .running
+        )
         if !parts.isEmpty {
             Text(parts.joined(separator: " · "))
                 .font(Stanford.chatMeta())
@@ -2562,7 +2581,8 @@ struct TaskMainView: View {
     private func runActivitySummaryParts(
         run: TaskRunSnapshot,
         presentation: RunActivityPresentation,
-        notices: [TaskRunNotice]
+        notices: [TaskRunNotice],
+        includingCounts: Bool = true
     ) -> [String] {
         var parts: [String] = []
         let toolCallCount = presentation.tools.reduce(0) { $0 + $1.count }
@@ -2571,10 +2591,10 @@ struct TaskMainView: View {
         let warningCount = presentation.issues.filter { $0.severity == .warning }.count
         let issueCount = presentation.issues.filter { $0.severity == .error }.count
 
-        if toolCallCount > 0 {
+        if toolCallCount > 0, includingCounts {
             parts.append("\(toolCallCount) tool \(toolCallCount == 1 ? "call" : "calls")")
         }
-        if progressCount > 0 {
+        if progressCount > 0, includingCounts {
             parts.append("\(progressCount) progress \(progressCount == 1 ? "update" : "updates")")
         }
         if warningCount > 0 {
@@ -2593,7 +2613,7 @@ struct TaskMainView: View {
         } else if issueCount > 0 {
             parts.append("\(issueCount) \(issueCount == 1 ? "issue" : "issues")")
         }
-        if presentation.files.count > 0 {
+        if presentation.files.count > 0, includingCounts {
             parts.append("\(presentation.files.count) \(presentation.files.count == 1 ? "file" : "files") changed")
         }
         if presentation.policy != nil && !parts.contains(where: { $0.contains("policy") }) {
@@ -2602,7 +2622,7 @@ struct TaskMainView: View {
         if presentation.technicalOutputs.count > 0 && toolCallCount == 0 {
             parts.append("\(presentation.technicalOutputs.count) technical \(presentation.technicalOutputs.count == 1 ? "output" : "outputs")")
         }
-        guard !parts.isEmpty else { return [runStatusLabel(run).lowercased()] }
+        guard !parts.isEmpty else { return includingCounts ? [runStatusLabel(run).lowercased()] : [] }
         return Array(parts.prefix(4))
     }
 
@@ -3299,39 +3319,35 @@ struct TaskMainView: View {
         }
     }
 
+    /// What the agent reported when it finished, as part of the conversation:
+    /// its summary as text and its own statement of how it checked, as a grey
+    /// line. No panel: the answer above is the message, this is its footnote.
     private func agentCompletionPanel(_ state: TaskRunProtocolState) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "checkmark.seal.fill")
-                .font(Stanford.ui(15))
-                .foregroundStyle(Stanford.paloAltoGreen)
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 4) {
-                if let summary = state.completionSummary {
-                    Text(summary)
-                        .font(Stanford.chatBody(15))
-                        .foregroundStyle(Stanford.readingText)
-                        .lineSpacing(Stanford.chatCompactLineSpacing)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
-                if let verifiedBy = state.verifiedBy, !verifiedBy.isEmpty {
-                    Text("Verified by \(verifiedBy)")
-                        .font(Stanford.chatSection())
-                        .foregroundStyle(Stanford.coolGrey)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
+        VStack(alignment: .leading, spacing: 4) {
+            if let summary = state.completionSummary {
+                Text(summary)
+                    .font(Stanford.chatBody(15))
+                    .foregroundStyle(Stanford.readingText)
+                    .lineSpacing(Stanford.chatCompactLineSpacing)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
-            Spacer(minLength: 0)
+            if let verifiedBy = state.verifiedBy, !verifiedBy.isEmpty {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "checkmark.seal")
+                        .font(Stanford.ui(11, weight: .medium))
+                        .frame(width: 14)
+                        .padding(.top, 2)
+                    Text("Verified by \(verifiedBy)")
+                        .font(Stanford.chatMeta(12))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                .foregroundStyle(Stanford.coolGrey)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(Stanford.paloAltoGreen.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Stanford.paloAltoGreen.opacity(Stanford.strokeActive), lineWidth: 1)
-        )
+        .frame(maxWidth: Stanford.chatParagraphMaxWidth, alignment: .leading)
+        .accessibilityIdentifier("AgentCompletionNote")
     }
 
     private func runCancellationNotice(_ run: TaskRunSnapshot) -> some View {
@@ -4920,7 +4936,7 @@ struct TaskMainView: View {
                     return (role: "user", content: text)
                 case .planAssistantMessage(let text, _):
                     return (role: "assistant", content: text)
-                case .userMessage, .agentResponse, .scheduleResult, .systemInfo, .recapResult, .externalAction, .systemError:
+                case .userMessage, .agentResponse, .scheduleResult, .systemInfo, .recapResult, .externalAction, .agentCommands, .systemError:
                     return nil
                 }
             })
@@ -4942,7 +4958,7 @@ struct TaskMainView: View {
                     ? currentThreadSnapshot.protocolState(for: run).completionSummary
                     : run.output
                 return response.map { (role: "assistant", content: String($0.prefix(2000))) }
-            case .scheduleResult, .systemInfo, .recapResult, .externalAction, .systemError:
+            case .scheduleResult, .systemInfo, .recapResult, .externalAction, .agentCommands, .systemError:
                 return nil
             }
         })

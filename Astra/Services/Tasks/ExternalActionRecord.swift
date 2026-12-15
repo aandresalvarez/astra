@@ -23,6 +23,16 @@ struct ExternalActionRecord: Equatable, Hashable, Sendable, Identifiable {
     /// Text notices older builds wrote beside this receipt. The thread hides
     /// them while the record is shown, so one action is not narrated twice.
     let legacyNotices: [String]
+    /// Set when the record is a shell command the agent ran that ASTRA could
+    /// not name as an action. The thread counts these in one line
+    /// (`AgentCommandActivity`) instead of giving each a row.
+    var observedCommand: ObservedCommand? = nil
+
+    struct ObservedCommand: Equatable, Hashable, Sendable {
+        /// The programs it ran, as the title names them: "`uv run`, `sed`".
+        let names: String
+        let failed: Bool
+    }
 
     /// The record as one line of conversation context for a provider.
     var contextLine: String {
@@ -57,6 +67,15 @@ enum ExternalActionRecordProjection {
             return nil
         }
         return source.record(payload: data, eventID: eventID, timestamp: timestamp)
+    }
+
+    /// Every record the events hold, by the id of the event that wrote it.
+    static func records(in events: [TaskEventSnapshot]) -> [UUID: ExternalActionRecord] {
+        var records: [UUID: ExternalActionRecord] = [:]
+        for event in events where eventTypes.contains(event.type) {
+            records[event.id] = record(type: event.type, payload: event.payload, eventID: event.id, timestamp: event.timestamp)
+        }
+        return records
     }
 
     static func repository(fromGitHubURL url: String) -> String? {

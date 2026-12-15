@@ -19,6 +19,9 @@ enum TaskConversationItem: Identifiable, Sendable {
     case recapResult(text: String, timestamp: Date)
     /// Something ASTRA did outside the machine, read from its receipt.
     case externalAction(ExternalActionRecord)
+    /// The shell commands an agent ran in one stretch of an Auto run, counted
+    /// in one line instead of a row each.
+    case agentCommands(AgentCommandActivity)
     /// An error event with no run (a refused turn, or a check after the run),
     /// so no run's activity shows it. `count` > 1: the same error repeated.
     case systemError(eventID: UUID, text: String, timestamp: Date, count: Int)
@@ -34,6 +37,7 @@ enum TaskConversationItem: Identifiable, Sendable {
         case .systemInfo(_, let timestamp, _): return "system-\(timestamp.timeIntervalSince1970)"
         case .recapResult(_, let timestamp): return "recap-\(timestamp.timeIntervalSince1970)"
         case .externalAction(let record): return "external-\(record.id.uuidString)"
+        case .agentCommands(let activity): return "commands-\(activity.id)"
         case .systemError(let eventID, _, _, _): return "system-error-\(eventID.uuidString)"
         }
     }
@@ -43,6 +47,7 @@ enum TaskConversationItem: Identifiable, Sendable {
         switch self {
         case .systemInfo(let text, _, _): "System: \(text)"
         case .externalAction(let record): "System: \(record.contextLine)"
+        case .agentCommands(let activity): "System: \(activity.contextLine)"
         default: nil
         }
     }
@@ -476,97 +481,6 @@ struct TaskToolSummary: Identifiable, Hashable, Sendable {
     var id: String { name }
 }
 
-enum TaskToolDetailKind: String, Hashable, Sendable {
-    case command
-    case path
-    case url
-    case summary
-    case none
-}
-
-struct TaskToolCall: Identifiable, Hashable, Sendable {
-    let id: UUID
-    let toolName: String
-    let detail: String?
-    let detailKind: TaskToolDetailKind
-    let rawPayload: String
-
-    init(id: UUID = UUID(), payload: String) {
-        self.id = id
-        rawPayload = payload
-
-        let parsed = Self.parse(payload)
-        toolName = parsed.toolName
-        detail = parsed.detail
-        detailKind = parsed.detailKind
-    }
-
-    private static func parse(_ payload: String) -> (toolName: String, detail: String?, detailKind: TaskToolDetailKind) {
-        let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return ("Unknown tool", nil, .none)
-        }
-
-        if trimmed == "Running validation tests..." {
-            return ("Validation tests", nil, .none)
-        }
-
-        if trimmed == "Running AI self-check..." {
-            return ("AI self-check", nil, .none)
-        }
-
-        if trimmed.hasPrefix("Isolation:") {
-            let detail = trimmed
-                .dropFirst("Isolation:".count)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return ("Workspace isolation", detail.isEmpty ? nil : detail, .summary)
-        }
-
-        if trimmed.hasPrefix("Using tool:") {
-            let remainder = trimmed
-                .dropFirst("Using tool:".count)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !remainder.isEmpty else {
-                return ("Unknown tool", nil, .none)
-            }
-            guard let separator = remainder.firstIndex(of: ":") else {
-                return (remainder, nil, .none)
-            }
-
-            let name = remainder[..<separator].trimmingCharacters(in: .whitespacesAndNewlines)
-            let detail = remainder[remainder.index(after: separator)...]
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolvedName = name.isEmpty ? "Unknown tool" : name
-            return (resolvedName, detail.isEmpty ? nil : detail, detailKind(for: resolvedName, detail: detail))
-        }
-
-        if trimmed.hasPrefix("Using ") {
-            let name = trimmed
-                .dropFirst("Using ".count)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !name.isEmpty {
-                return (name, nil, .none)
-            }
-        }
-
-        return (trimmed, nil, .none)
-    }
-
-    private static func detailKind(for toolName: String, detail: String) -> TaskToolDetailKind {
-        guard !detail.isEmpty else { return .none }
-        switch toolName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "bash", "shell":
-            return .command
-        case "read", "write", "edit", "multiedit":
-            return .path
-        case "webfetch", "websearch":
-            return .url
-        default:
-            return .summary
-        }
-    }
-}
-
 struct TaskToolResult: Identifiable, Hashable, Sendable {
     let id: UUID
     let payload: String
@@ -836,6 +750,7 @@ struct TaskThreadSnapshot: Sendable {
     private let protocolByRunID: [UUID: TaskRunProtocolState]
     private let outputPresentationByRunID: [UUID: TaskRunOutputPresentation]
     private let activityPresentationByRunID: [UUID: RunActivityPresentation]
+    private let timelineByRunID: [UUID: RunThreadTimeline]
 
     static let empty = TaskThreadSnapshot(
         goal: "",
@@ -1086,11 +1001,23 @@ struct TaskThreadSnapshot: Sendable {
         activityPresentationByRunID = activityPresentations
 
         try cancellationCheck()
+        let externalActionRecords = ExternalActionRecordProjection.records(in: sortedEvents)
+        var timelines: [UUID: RunThreadTimeline] = [:]
+        for run in sortedRuns {
+            try cancellationCheck()
+            timelines[run.id] = RunThreadTimeline(
+                events: eventsByRunID[run.id] ?? [],
+                progressMessages: outputPresByRunID[run.id]?.progressMessages ?? [],
+                records: externalActionRecords
+            )
+        }
+        timelineByRunID = timelines
         conversationItems = try Self.makeConversationItems(
             goal: goal,
             createdAt: createdAt,
             events: sortedEvents,
             runs: sortedRuns,
+            externalActionRecords: externalActionRecords,
             activityByRunID: activity,
             protocolByRunID: protocolStatesByRunID,
             cancellationCheck: cancellationCheck
@@ -1112,6 +1039,11 @@ struct TaskThreadSnapshot: Sendable {
 
     func activityPresentation(for run: TaskRunSnapshot) -> RunActivityPresentation {
         activityPresentationByRunID[run.id] ?? .empty
+    }
+
+    /// The run's messages and work in order, as its bubble shows them.
+    func timeline(for run: TaskRunSnapshot) -> RunThreadTimeline {
+        timelineByRunID[run.id] ?? .empty
     }
 
     func activityPresentation(for run: TaskRun) -> RunActivityPresentation {
@@ -1166,6 +1098,7 @@ struct TaskThreadSnapshot: Sendable {
         createdAt: Date,
         events: [TaskEventSnapshot],
         runs: [TaskRunSnapshot],
+        externalActionRecords: [UUID: ExternalActionRecord],
         activityByRunID: [UUID: TaskRunActivity],
         protocolByRunID: [UUID: TaskRunProtocolState],
         cancellationCheck: () throws -> Void = {}
@@ -1193,16 +1126,7 @@ struct TaskThreadSnapshot: Sendable {
         var nextRunIndex = 0
         // A receipt renders as a record row; the text notice an older build
         // wrote beside it would narrate the same action a second time.
-        let externalActionRecords: [UUID: ExternalActionRecord] = Dictionary(
-            uniqueKeysWithValues: conversationEvents.compactMap { event in
-                ExternalActionRecordProjection.record(
-                    type: event.type,
-                    payload: event.payload,
-                    eventID: event.id,
-                    timestamp: event.timestamp
-                ).map { (event.id, $0) }
-            }
-        )
+        let visibleRunIDs = Set(visibleRuns.map(\.id))
         let supersededNotices = Set(externalActionRecords.values.flatMap(\.legacyNotices))
 
         func appendCompletedRuns(upTo timestamp: Date) {
@@ -1221,7 +1145,10 @@ struct TaskThreadSnapshot: Sendable {
             appendCompletedRuns(upTo: event.timestamp)
 
             if let record = externalActionRecords[event.id] {
-                items.append(.externalAction(record))
+                // A command with no name of its own is counted in its run's
+                // bubble (`RunThreadTimeline`), next to the work around it.
+                let countedInRun = record.observedCommand != nil && event.runID.map(visibleRunIDs.contains) == true
+                if !countedInRun { items.append(.externalAction(record)) }
                 continue
             }
             if event.type == "task.approved" || event.type == "system.info",
@@ -1262,7 +1189,7 @@ struct TaskThreadSnapshot: Sendable {
         }
 
         try cancellationCheck()
-        return coalescedSystemTimelineItems(items)
+        return TaskConversationItem.groupingAgentCommands(coalescedSystemTimelineItems(items))
     }
 
     /// One live approval narrates itself twice (the channel's "Live permission
@@ -1607,6 +1534,8 @@ struct TaskThreadTranscriptMetrics: Equatable, Sendable {
                 agentResponseCount += 1
             case .externalAction(let record):
                 text = record.contextLine
+            case .agentCommands(let activity):
+                text = activity.contextLine
             case .systemError(_, let value, _, _):
                 text = value
             }
