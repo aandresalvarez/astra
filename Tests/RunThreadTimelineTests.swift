@@ -211,6 +211,149 @@ struct RunThreadTimelineTests {
         #expect(whole.segments.map(\.id) == evicted.segments.map(\.id), "the same line, so one the reader opened stays open as the run goes on")
     }
 
+    @Test("A run's counted commands stay one line for a recap or a routine prompt")
+    func countedCommandsKeepAPromptLine() throws {
+        let task = AgentTask(title: "Notify", goal: "Post the result")
+        let run = finishedRun(task: task)
+        let use = event(task, run, "tool.use", "Using tool: bash: curl -d payload https://hooks.example.test/build", at: 10)
+        let record = try commandEvent(task, run, "curl -d payload https://hooks.example.test/build", at: 11)
+        let answer = event(task, run, "agent.response", "Posted.", at: 20)
+
+        let snapshot = TaskThreadSnapshot(goal: task.goal, createdAt: Date(timeIntervalSince1970: 1), events: [use, record, answer], runs: [run])
+        let runSnapshot = try #require(snapshot.conversationItems.compactMap(Self.run).first)
+
+        let timeline = snapshot.timeline(for: runSnapshot)
+        let link = try #require(timeline.segments.first.flatMap(Self.line)?.links.first?.url.absoluteString)
+        let line = try #require(timeline.commandContextLine)
+        #expect(line.contains("curl"))
+        #expect(line.hasSuffix(link), "the link the command named, as its record keeps it")
+        #expect(!snapshot.conversationItems.contains { $0.systemContextLine != nil }, "the command has no row of its own to read it from")
+    }
+
+    @Test("A command whose call left the loaded history still has its line")
+    func recordWithoutItsCallKeepsALine() throws {
+        let task = AgentTask(title: "Notify", goal: "Post the result")
+        let run = finishedRun(task: task)
+        let record = try commandEvent(task, run, "curl -d payload https://hooks.example.test/build", at: 11)
+        let answer = event(task, run, "agent.response", "Posted.", at: 20)
+
+        let snapshot = TaskThreadSnapshot(goal: task.goal, createdAt: Date(timeIntervalSince1970: 1), events: [record, answer], runs: [run])
+        let runSnapshot = try #require(snapshot.conversationItems.compactMap(Self.run).first)
+        let line = try #require(snapshot.timeline(for: runSnapshot).segments.first.flatMap(Self.line))
+
+        #expect(line.summary == "Ran 1 command")
+        #expect(line.links.map(\.url.host) == ["hooks.example.test"])
+    }
+
+    @Test("A message stored as several rows reads as one message")
+    func rowsOfOneMessageAreJoined() throws {
+        let task = AgentTask(title: "Explain", goal: "Explain the query")
+        let run = TaskRun(task: task)
+        let first = event(task, run, "agent.response", "Here is the query:\n\n```sql\nselect id\n", at: 10)
+        let second = event(task, run, "agent.response", "from visits\n```\n\nIt reads one table.", at: 11)
+        let other = event(task, run, "agent.response", "Next I'll run it.", at: 12)
+        let index = TaskEvent(
+            task: task, type: RunAnswerSelectionPolicy.messageRecordType,
+            payload: TaskEvent.payloadString(AssistantMessageRecord(key: "m1", rows: [first.id, second.id], subagent: false)), run: run
+        )
+        let otherIndex = TaskEvent(
+            task: task, type: RunAnswerSelectionPolicy.messageRecordType,
+            payload: TaskEvent.payloadString(AssistantMessageRecord(key: "m2", rows: [other.id], subagent: false)), run: run
+        )
+        let snapshots = [first, second, other, index, otherIndex].map(TaskEventSnapshot.init(event:))
+        let messages = [first, second, other].map { TaskRunProgressMessage(id: $0.id, text: $0.payload, timestamp: $0.timestamp) }
+
+        let timeline = RunThreadTimeline(events: snapshots, progressMessages: messages, records: [:])
+
+        #expect(timeline.segments.map(Self.text) == [
+            "Here is the query:\n\n```sql\nselect id\nfrom visits\n```\n\nIt reads one table.",
+            "Next I'll run it."
+        ], "the code fence that crosses the row boundary stays one fence; the next message stays its own")
+        #expect(timeline.segments.first?.id == "narration-\(first.id.uuidString)")
+    }
+
+    @Test("Without message records, rows join only when one message must have overflowed a row")
+    func unkeyedRowsJoinByTheRowCap() {
+        let task = AgentTask(title: "Explain", goal: "Explain the query")
+        let run = TaskRun(task: task)
+        let cap = TaskRunAnswerPresentationPolicy.conversationChunkCoalescingCap
+        let full = event(task, run, "agent.response", String(repeating: "a", count: cap), at: 10)
+        let rest = event(task, run, "agent.response", "b.", at: 11)
+        let short = event(task, run, "agent.response", "First.", at: 20)
+        let next = event(task, run, "agent.response", "Second.", at: 21)
+        func timeline(_ events: [TaskEvent]) -> RunThreadTimeline {
+            RunThreadTimeline(
+                events: events.map(TaskEventSnapshot.init(event:)),
+                progressMessages: events.map { TaskRunProgressMessage(id: $0.id, text: $0.payload, timestamp: $0.timestamp) },
+                records: [:]
+            )
+        }
+
+        #expect(timeline([full, rest]).segments.map(Self.text) == [String(repeating: "a", count: cap) + "b."])
+        #expect(timeline([short, next]).segments.map(Self.text) == ["First.", "Second."])
+    }
+
+    @Test("A call that failed without output is counted from its operation record, and none twice")
+    func failuresComeFromOperationRecords() throws {
+        let task = AgentTask(title: "Query", goal: "Run the queries")
+        let run = TaskRun(task: task)
+        let silent = event(task, run, "tool.use", "Using tool: bash: bq query 'select 1'", at: 10)
+        let loud = event(task, run, "tool.use", "Using tool: bash: bq query 'select 2'", at: 11)
+        let loudResult = event(task, run, "tool.result.failed", "Access Denied", at: 12)
+        let fine = event(task, run, "tool.use", "Using tool: bash: ls", at: 13)
+        let legacyResult = event(task, run, "tool.result.failed", "old_string not found", at: 14)
+        let operations = TaskEvent(
+            task: task, type: ToolOperationRecord.eventType,
+            payload: TaskEvent.payloadString(ToolOperationBatch(operations: [
+                ToolOperationRecord(callID: "1", tool: "bash", outcome: .failed, hasOutput: false, useEventID: silent.id),
+                ToolOperationRecord(callID: "2", tool: "bash", outcome: .failed, hasOutput: true, useEventID: loud.id, resultEventID: loudResult.id),
+                ToolOperationRecord(callID: "3", tool: "bash", outcome: .succeeded, hasOutput: false, useEventID: fine.id)
+            ])), run: run
+        )
+        let events = [silent, loud, loudResult, fine, legacyResult, operations].map(TaskEventSnapshot.init(event:))
+
+        let line = try #require(RunThreadTimeline(events: events, progressMessages: [], records: [:]).segments.first.flatMap(Self.line))
+
+        #expect(line.title == "Ran 3 commands, 3 failed", "the silent failure, the one with output once, and the result no record names")
+        #expect(line.entries.map(\.failed) == [true, true, false])
+        #expect(RunActivityLinePresentation.content(for: line).entries.map(\.failed) == [true, true, false])
+    }
+
+    @Test("Files of the same name in different folders are two files")
+    func sameNameFilesAreCountedApart() {
+        let task = AgentTask(title: "Read", goal: "Read both entry points")
+        let run = TaskRun(task: task)
+        let events = [
+            event(task, run, "tool.use", "Using tool: view: /work/app/Sources/main.swift", at: 10),
+            event(task, run, "tool.use", "Using tool: view: /work/app/Tests/main.swift", at: 11),
+            event(task, run, "tool.use", "Using tool: view: /work/app/Tests/main.swift", at: 12),
+            event(task, run, "tool.use", "Using tool: view: /work/app/README.md", at: 13)
+        ].map(TaskEventSnapshot.init(event:))
+
+        let line = RunThreadTimeline(events: events, progressMessages: [], records: [:]).segments.first.flatMap(Self.line)
+
+        #expect(line?.summary == "Read 3 files")
+        #expect(line?.entries.map { "\($0.label) ×\($0.count)" } == ["Sources/main.swift ×1", "Tests/main.swift ×2", "README.md ×1"])
+    }
+
+    @Test("A link a counted command named is in the open line")
+    func commandLinksStayReachable() throws {
+        let task = AgentTask(title: "Notify", goal: "Post the result")
+        let run = finishedRun(task: task)
+        let use = event(task, run, "tool.use", "Using tool: bash: curl -d payload https://hooks.example.test/build", at: 10)
+        let record = try commandEvent(task, run, "curl -d payload https://hooks.example.test/build", at: 11)
+        let answer = event(task, run, "agent.response", "Posted.", at: 20)
+
+        let snapshot = TaskThreadSnapshot(goal: task.goal, createdAt: Date(timeIntervalSince1970: 1), events: [use, record, answer], runs: [run])
+        let runSnapshot = try #require(snapshot.conversationItems.compactMap(Self.run).first)
+        let line = try #require(snapshot.timeline(for: runSnapshot).segments.first.flatMap(Self.line))
+
+        #expect(line.links.map(\.url.host) == ["hooks.example.test"])
+        let linked = try #require(RunActivityLinePresentation.content(for: line).entries.last)
+        #expect(linked.label == "curl")
+        #expect(linked.url?.host == "hooks.example.test")
+    }
+
     // MARK: - Fixtures
 
     private func finishedRun(task: AgentTask) -> TaskRun {

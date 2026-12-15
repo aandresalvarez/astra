@@ -67,8 +67,10 @@ enum RunActivityLinePresentation {
             entries: line.entries.map { entry in
                 ChatActivityLineContent.Entry(
                     id: entry.id.uuidString, verb: verb(for: entry.kind), label: entry.label,
-                    isCode: entry.kind == .command || entry.kind == .search, count: entry.count
+                    isCode: entry.kind == .command || entry.kind == .search, count: entry.count, failed: entry.failed
                 )
+            } + line.links.map { link in
+                ChatActivityLineContent.Entry(id: "link-\(link.id.uuidString)", label: link.names, isCode: true, url: link.url)
             },
             omittedCount: line.omittedCallCount,
             accessibilityLabel: "The agent \(line.title.prefix(1).lowercased() + line.title.dropFirst())"

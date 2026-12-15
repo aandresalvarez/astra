@@ -22,12 +22,19 @@ struct RunThreadTimeline: Equatable, Sendable {
 
     let segments: [Segment]
 
+    /// The run's unnamed commands as one line for a prompt (a recap, a
+    /// routine): what they reached, how many failed, and their links. The
+    /// thread counts these commands inside the run, so they are no
+    /// conversation item of their own for a prompt to read.
+    let commandContextLine: String?
+
     static let empty = RunThreadTimeline(segments: [])
 
     var isEmpty: Bool { segments.isEmpty }
 
     init(segments: [Segment]) {
         self.segments = segments
+        commandContextLine = nil
     }
 
     /// - Parameters:
@@ -42,10 +49,15 @@ struct RunThreadTimeline: Equatable, Sendable {
         records: [UUID: ExternalActionRecord]
     ) {
         let messagesByEventID = Dictionary(progressMessages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let messageKeys = Self.messageKeysByRow(in: events)
+        let outcomes = OperationOutcomes(events: events)
         var placed: Set<UUID> = []
         var segments: [Segment] = []
         var pending = RunActivityLine.Builder()
         var lineID = RunActivityLine.leadingID
+        // The row the last message ends with, while nothing has followed it.
+        var openRow: (id: UUID, payloads: [String])?
+        var observed: [ExternalActionRecord] = []
 
         func flush() {
             if let line = pending.build(id: lineID) { segments.append(.activity(line)) }
@@ -57,29 +69,112 @@ struct RunThreadTimeline: Equatable, Sendable {
                 placed.insert(message.id)
                 // Left out without ending the stretch of work it sits in.
                 if Self.isBareAcknowledgement(message.text) { continue }
+                // A message longer than a row is stored as several rows. Set
+                // one by one, a code fence or a table that crosses a row
+                // boundary breaks; joined, it is the message the agent wrote.
+                if let open = openRow, pending.isEmpty, case .narration(let first)? = segments.last,
+                   Self.continues(event, after: open, messageKeys: messageKeys) {
+                    let payloads = open.payloads + [event.payload]
+                    // Joined as the answer's rows are, seam rules included.
+                    let text = TaskRunAnswerPresentationPolicy.joinedResponsePayloads(payloads)
+                    segments[segments.count - 1] = .narration(TaskRunProgressMessage(
+                        id: first.id,
+                        text: text.isEmpty ? first.text + message.text : text,
+                        timestamp: first.timestamp
+                    ))
+                    openRow = (event.id, payloads)
+                    continue
+                }
                 flush()
                 segments.append(.narration(message))
                 lineID = RunActivityLine.id(after: message)
+                openRow = (event.id, [event.payload])
                 continue
             }
             switch event.type {
             case "tool.use":
-                pending.add(call: TaskToolCall(id: event.id, payload: event.payload))
+                pending.add(call: TaskToolCall(id: event.id, payload: event.payload), failed: outcomes.failedUseIDs.contains(event.id))
             case "tool.result.failed":
-                pending.addFailure()
+                // Counted here only when no operation record places it at its
+                // call: a run recorded before those records, or a call whose
+                // `tool.use` row was never seen.
+                if outcomes.failedResultIDs.contains(event.id) || !outcomes.recordedResultIDs.contains(event.id) {
+                    pending.addFailure()
+                }
             default:
                 // Only a command ASTRA could not name is counted here; a named
                 // action (a push, a pull request) has its own row in the thread.
                 if let record = records[event.id], record.observedCommand != nil {
                     pending.add(record: record)
+                    observed.append(record)
                 }
             }
         }
         flush()
+        commandContextLine = AgentCommandActivity(records: observed, after: nil)?.contextLine
         segments.append(contentsOf: progressMessages
             .filter { !placed.contains($0.id) && !Self.isBareAcknowledgement($0.text) }
             .map(Segment.narration))
         self.segments = segments
+    }
+
+    /// Each `agent.response` row's message, from the run's `agent.message`
+    /// records. They are written when the run's stream ends, so a run in
+    /// progress, and one recorded before messages were keyed, has none.
+    private static func messageKeysByRow(in events: [TaskEventSnapshot]) -> [UUID: String] {
+        var keys: [UUID: String] = [:]
+        for event in events where event.type == RunAnswerSelectionPolicy.messageRecordType {
+            guard let data = event.payload.data(using: .utf8),
+                  let record = try? JSONDecoder().decode(AssistantMessageRecord.self, from: data) else { continue }
+            for row in record.rows { keys[row] = record.key }
+        }
+        return keys
+    }
+
+    /// Whether `row` goes on with the message `open` ends. With message
+    /// records, exactly. Without them, by how rows are cut: a row that ends
+    /// within a streamed piece of the row limit was closed by the limit, not
+    /// by the message ending (the rule the answer's rows are joined by,
+    /// `MarkdownRenderPreparation.joinChunks`).
+    private static func continues(
+        _ row: TaskEventSnapshot,
+        after open: (id: UUID, payloads: [String]),
+        messageKeys: [UUID: String]
+    ) -> Bool {
+        let openKey = messageKeys[open.id]
+        let rowKey = messageKeys[row.id]
+        if openKey != nil || rowKey != nil { return openKey == rowKey }
+        let cap = TaskRunAnswerPresentationPolicy.conversationChunkCoalescingCap
+        return (open.payloads.last?.count ?? 0) >= cap - rowLimitMargin
+    }
+
+    private static let rowLimitMargin = 64
+
+    /// Which calls failed, from the run's `tool.operation` records. A call
+    /// that failed without output, and a denied one, leave no
+    /// `tool.result.failed` row; the record is the only place they show.
+    private struct OperationOutcomes {
+        var failedUseIDs: Set<UUID> = []
+        /// Failed calls whose `tool.use` row is not among the events: never
+        /// recorded, or dropped from the loaded history. Counted at the result.
+        var failedResultIDs: Set<UUID> = []
+        /// Result rows a record accounts for, so none is counted twice.
+        var recordedResultIDs: Set<UUID> = []
+
+        init(events: [TaskEventSnapshot]) {
+            let useIDs = Set(events.lazy.filter { $0.type == "tool.use" }.map(\.id))
+            for event in events where event.type == ToolOperationRecord.eventType {
+                for operation in ToolOperationBatch.decode(from: event.payload)?.operations ?? [] {
+                    if let result = operation.resultEventID { recordedResultIDs.insert(result) }
+                    guard operation.outcome == .failed else { continue }
+                    if let use = operation.useEventID, useIDs.contains(use) {
+                        failedUseIDs.insert(use)
+                    } else if let result = operation.resultEventID {
+                        failedResultIDs.insert(result)
+                    }
+                }
+            }
+        }
     }
 
     /// A provider's one-word acknowledgement of a tool call, which the stream
@@ -140,12 +235,24 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
         let id: UUID
         let kind: Kind
         /// A file name, the start of a command, or the tool's name.
-        let label: String
+        var label: String
         var count: Int
+        var failed = false
+    }
+
+    /// A link one of the stretch's commands named: the pull request a longer
+    /// command created, which has no row of its own in the thread.
+    struct Link: Equatable, Hashable, Sendable, Identifiable {
+        /// The command's record.
+        let id: UUID
+        /// The programs the command ran, as its record keeps them.
+        let names: String
+        let url: URL
     }
 
     /// The open line lists this many entries; the rest are counted.
     static let maximumEntries = 12
+    static let maximumLinks = 6
     static let maximumLabelLength = 72
 
     /// Where the line starts in its run: after a message, or at the start of
@@ -162,6 +269,7 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
     let entries: [Entry]
     /// Calls the entries leave out.
     let omittedCallCount: Int
+    var links: [Link] = []
 
     /// "Read 4 files, ran 13 commands".
     var summary: String {
@@ -186,25 +294,39 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
     /// Collects one stretch of a run.
     struct Builder {
         private var entries: [Entry] = []
+        /// Each entry's whole target: the path, the command, the address.
+        private var targets: [String] = []
         private var indexByKey: [String: Int] = [:]
         private var callCount = 0
         private var callCounts: [Kind: Int] = [:]
         private var failedCount = 0
         private var records: [ExternalActionRecord] = []
 
-        mutating func add(call: TaskToolCall) {
+        /// Nothing the line would show has been added.
+        var isEmpty: Bool { callCount == 0 && failedCount == 0 && records.isEmpty }
+
+        mutating func add(call: TaskToolCall, failed: Bool = false) {
             // ASTRA's own steps ("Running validation tests...") are not the agent's tools.
             guard call.rawPayload.hasPrefix("Using") else { return }
+            if failed { failedCount += 1 }
             let kind = Kind(toolName: call.toolName)
-            let label = RunActivityLine.label(for: call, kind: kind)
+            let target = RunActivityLine.target(of: call, kind: kind)
             callCount += 1
             callCounts[kind, default: 0] += 1
-            let key = "\(kind.rawValue)#\(label)"
+            // By the whole target, not the label: two files of the same name
+            // in different folders are two files.
+            let key = "\(kind.rawValue)#\(target ?? "tool:\(call.toolName)")"
             if let index = indexByKey[key] {
                 entries[index].count += 1
+                if failed { entries[index].failed = true }
             } else {
                 indexByKey[key] = entries.count
-                entries.append(Entry(id: call.id, kind: kind, label: label, count: 1))
+                targets.append(target ?? "")
+                entries.append(Entry(
+                    id: call.id, kind: kind,
+                    label: RunActivityLine.label(forTarget: target, kind: kind, toolName: call.toolName),
+                    count: 1, failed: failed
+                ))
             }
         }
 
@@ -217,7 +339,9 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
         }
 
         func build(id: String) -> RunActivityLine? {
-            guard callCount > 0 else { return nil }
+            // A command whose `tool.use` row left the loaded history still has
+            // its record, and the thread shows that record nowhere else.
+            guard callCount > 0 || !records.isEmpty else { return nil }
             var counts: [Kind: Int] = [:]
             for kind in Kind.allCases {
                 let count = kind.countsDistinctTargets
@@ -225,37 +349,63 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
                     : callCounts[kind] ?? 0
                 if count > 0 { counts[kind] = count }
             }
-            let shown = Array(entries.prefix(RunActivityLine.maximumEntries))
+            if callCount == 0 { counts[.command] = records.count }
+            var shown = Array(entries.prefix(RunActivityLine.maximumEntries))
+            // Files of the same name are told apart by their folder.
+            let fileLabels = shown.filter(\.kind.countsDistinctTargets).map(\.label)
+            let repeated = Set(fileLabels.filter { label in fileLabels.filter { $0 == label }.count > 1 })
+            for index in shown.indices where shown[index].kind.countsDistinctTargets && repeated.contains(shown[index].label) {
+                let folderAndName = (targets[index] as NSString).pathComponents.suffix(2).joined(separator: "/")
+                shown[index].label = RunActivityLine.clipped(folderAndName)
+            }
+            var links: [Link] = []
+            for record in records {
+                guard let url = record.url, let command = record.observedCommand,
+                      !links.contains(where: { $0.url == url }) else { continue }
+                links.append(Link(id: record.id, names: command.names.replacingOccurrences(of: "`", with: ""), url: url))
+            }
             return RunActivityLine(
                 id: id,
                 counts: counts,
                 failedCount: failedCount,
                 reaches: AgentCommandActivity(records: records, after: nil)?.reaches ?? [],
                 entries: shown,
-                omittedCallCount: callCount - shown.reduce(0) { $0 + $1.count }
+                omittedCallCount: callCount - shown.reduce(0) { $0 + $1.count },
+                links: Array(links.prefix(RunActivityLine.maximumLinks))
             )
         }
     }
 
-    /// What the open line calls a call: the file for a read or an edit, the
+    /// What a call acted on, whole: the path, the command, the pattern, the
+    /// address. Nil when the call does not say, and for a tool of no known kind.
+    static func target(of call: TaskToolCall, kind: Kind) -> String? {
+        guard kind != .other, let detail = call.detail else { return nil }
+        return argument(inDetail: detail)
+    }
+
+    /// What the open line calls a target: the file for a read or an edit, the
     /// start of a command, a search's pattern, otherwise the tool's name.
-    static func label(for call: TaskToolCall, kind: Kind) -> String {
-        guard let detail = call.detail, let value = argument(inDetail: detail) else { return call.toolName }
-        let firstLine = value.split(whereSeparator: \.isNewline).first.map(String.init) ?? value
+    static func label(forTarget target: String?, kind: Kind, toolName: String) -> String {
+        guard let target else { return toolName }
+        let firstLine = target.split(whereSeparator: \.isNewline).first.map(String.init) ?? target
         switch kind {
         case .read, .edit:
             let name = (firstLine as NSString).lastPathComponent
-            return name.isEmpty ? call.toolName : clipped(name)
+            return name.isEmpty ? toolName : clipped(name)
         case .web:
             return URLComponents(string: firstLine)?.host ?? clipped(firstLine)
         case .command, .search:
             return clipped(firstLine)
         case .other:
-            return call.toolName
+            return toolName
         }
     }
 
-    private static func clipped(_ text: String) -> String {
+    static func label(for call: TaskToolCall, kind: Kind) -> String {
+        label(forTarget: target(of: call, kind: kind), kind: kind, toolName: call.toolName)
+    }
+
+    fileprivate static func clipped(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         return trimmed.count > maximumLabelLength ? String(trimmed.prefix(maximumLabelLength - 1)) + "…" : trimmed
     }

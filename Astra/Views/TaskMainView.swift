@@ -1287,7 +1287,9 @@ struct TaskMainView: View {
                 return item.systemContextLine
             case .recapResult(let text, _):
                 return "Recap: \(text)"
-            case .userMessage, .agentResponse, .systemError:
+            case .agentResponse(let run):
+                return currentThreadSnapshot.timeline(for: run).commandContextLine.map { "System: \($0)" }
+            case .userMessage, .systemError:
                 return nil
             }
         }.joined(separator: "\n\n")
@@ -1315,6 +1317,9 @@ struct TaskMainView: View {
                     ? outputPresentation.displayText
                     : (protocolState.completionSummary ?? "")
                 let output = String(response.prefix(3000))
+                if includePlanningAndSystem, let commands = currentThreadSnapshot.timeline(for: run).commandContextLine {
+                    lines.append("System: \(commands)")
+                }
                 lines.append("Agent: \(output)")
             case .scheduleResult(let text, _):
                 if includePlanningAndSystem {
