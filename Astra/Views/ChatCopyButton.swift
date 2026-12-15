@@ -45,6 +45,8 @@ struct ChatCopyButton: View {
     }
 
     private func copy() {
+        // Nothing was copied, so nothing is confirmed.
+        guard !text.isEmpty else { return }
         Self.write(text)
         copied = true
         resetTask?.cancel()
