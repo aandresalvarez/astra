@@ -106,6 +106,9 @@ struct TaskMainView: View {
     /// non-lazy transcript. Read it in `body` only through a
     /// `TaskComposerTextReader`; see `TaskComposerDraft`.
     @State var composerDraft = TaskComposerDraft()
+    /// A plain reference, not observed here: only the quote button redraws
+    /// when the selection changes.
+    @State private var conversationSelection = ConversationSelection()
     // Read by `runtimeEligibilityPreviewRequest` in RuntimeEligibilityPreviewModifier.swift.
     @State var attachedFiles: [String] = []
     @State private var isDragOver = false
@@ -1464,6 +1467,21 @@ struct TaskMainView: View {
 
             Section {
                 Button {
+                    ChatCopyButton.write(conversationMarkdown())
+                } label: {
+                    Label("Copy Conversation", systemImage: "doc.on.doc")
+                }
+
+                Button {
+                    if let run = currentThreadSnapshot.sortedRuns.last {
+                        ChatCopyButton.write(turnMarkdown(for: run, in: currentThreadSnapshot))
+                    }
+                } label: {
+                    Label("Copy Last Turn", systemImage: "text.bubble")
+                }
+                .disabled(currentThreadSnapshot.sortedRuns.isEmpty)
+
+                Button {
                     showContextPreview = true
                 } label: {
                     Label("Context Preview", systemImage: "doc.text.magnifyingglass")
@@ -1549,6 +1567,15 @@ struct TaskMainView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .coordinateSpace(name: "task-chat-scroll")
+                .environment(\.conversationSelection, conversationSelection)
+                .overlay(alignment: .bottomTrailing) {
+                    ConversationQuoteChip(selection: conversationSelection)
+                        .padding(.trailing, 18)
+                        .padding(.bottom, 10)
+                }
+                .onAppear {
+                    conversationSelection.onQuote = { quoteInReply($0) }
+                }
                 .overlay(alignment: .bottom) {
                     newActivityPill(proxy: proxy)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -1922,7 +1949,8 @@ struct TaskMainView: View {
         VStack(alignment: .trailing, spacing: 4) {
             ChatTranscriptUserBubble(
                 attributedText: MarkdownTextView.markdownAttributed(text),
-                style: .task
+                style: .task,
+                copyText: text
             )
 
             if let lifecycle, lifecycle.isVisible {
@@ -2150,7 +2178,14 @@ struct TaskMainView: View {
             if showResponseActions || showsFooterSummary {
                 HStack(spacing: 12) {
                     if showResponseActions {
-                        ChatCopyButton(text: copyText, help: "Copy answer")
+                        ChatCopyButton(
+                            text: copyText,
+                            help: "Copy answer",
+                            alternate: timeline.isEmpty ? nil : (
+                                title: "Copy Whole Turn",
+                                text: { turnMarkdown(for: run, in: currentThreadSnapshot) }
+                            )
+                        )
 
                         if visibleFileChangeCount > 0 {
                             Button {
@@ -4311,6 +4346,44 @@ struct TaskMainView: View {
             NSEvent.removeMonitor(monitor)
             pasteMonitor = nil
         }
+    }
+
+    /// Puts the selected text under the draft as a quote and moves to the reply.
+    private func quoteInReply(_ selection: String) {
+        guard let draft = ConversationQuote.draft(adding: selection, to: composerDraft.text) else { return }
+        composerDraft.text = draft
+        isComposerFocused = true
+    }
+
+    /// A run as it reads in the thread: its messages on the way, then its answer.
+    private func turnMarkdown(for run: TaskRunSnapshot, in snapshot: TaskThreadSnapshot) -> String {
+        let output = snapshot.outputPresentation(for: run)
+        let answer = output.hasDisplayText
+            ? output.displayText
+            : (snapshot.protocolState(for: run).completionSummary ?? "")
+        return TaskConversationMarkdown.turn(timeline: snapshot.timeline(for: run), answer: answer)
+    }
+
+    /// The loaded conversation as Markdown: what each side said, in order.
+    private func conversationMarkdown() -> String {
+        let snapshot = currentThreadSnapshot
+        let entries: [TaskConversationMarkdown.Entry] = snapshot.conversationItems.compactMap { item in
+            switch item {
+            case .userMessage(_, let text, _), .planUserMessage(let text, _):
+                return .user(text)
+            case .planAssistantMessage(let text, _):
+                return .agent(text)
+            case .agentResponse(let run):
+                return .agent(turnMarkdown(for: run, in: snapshot))
+            case .scheduleResult, .systemInfo, .recapResult, .externalAction, .agentCommands, .systemError:
+                return nil
+            }
+        }
+        return TaskConversationMarkdown.conversation(
+            title: task.title,
+            entries: entries,
+            omitsEarlierMessages: threadViewModel.hasEarlierHistory
+        )
     }
 
     private func pursueSuggestedNextStep(_ suggestion: String) {

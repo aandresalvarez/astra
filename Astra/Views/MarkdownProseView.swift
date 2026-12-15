@@ -179,11 +179,16 @@ struct MarkdownProseView: NSViewRepresentable {
         MarkdownProseTextView.make()
     }
 
+    static func dismantleNSView(_ view: MarkdownProseTextView, coordinator: ()) {
+        view.selectionObserver?.viewRemoved(view)
+    }
+
     func updateNSView(_ view: MarkdownProseTextView, context: Context) {
         let openURL = context.environment.openURL
         view.openLink = { openURL($0) }
         view.linkTextAttributes = [.foregroundColor: linkColor, .cursor: NSCursor.pointingHand]
         view.message = message
+        view.selectionObserver = context.environment.conversationSelection
         view.setProse(prose)
     }
 
@@ -196,6 +201,9 @@ struct MarkdownProseView: NSViewRepresentable {
 final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
     var openLink: ((URL) -> Void)?
     var message: String?
+    /// Told when the selection changes, so the conversation can offer to quote it.
+    weak var selectionObserver: ConversationSelection?
+    private var isReplacingText = false
     private var prose: NSAttributedString?
     private var measuredSizes: [CGFloat: CGSize] = [:]
 
@@ -244,12 +252,34 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
         prose = newProse
         guard !storage.isEqual(to: newProse) else { return }
         let selection = selectedRange()
+        // Replacing the text moves the selection twice, inside a layout pass:
+        // the observer hears once, afterwards, and only if it was lost.
+        isReplacingText = true
         storage.setAttributedString(newProse)
         measuredSizes.removeAll(keepingCapacity: true)
         // A live answer grows under a selection; keep what is still there.
         if selection.length > 0, selection.upperBound <= storage.length {
             setSelectedRange(selection)
         }
+        isReplacingText = false
+        if selection.length > 0, selectedRange().length == 0 {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.selectionObserver?.selectionChanged(in: self)
+            }
+        }
+    }
+
+    /// The selection as it would be copied.
+    var selectedPlainText: String {
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage, range.upperBound <= storage.length else { return "" }
+        return MarkdownProseComposer.plainText(of: storage.attributedSubstring(from: range))
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        guard !isReplacingText else { return }
+        selectionObserver?.selectionChanged(in: self)
     }
 
     /// The size of the text at a width; without a usable one, its size unwrapped.
@@ -306,7 +336,17 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
         item.target = self
         let copyIndex = menu.indexOfItem(withTarget: nil, andAction: #selector(NSText.copy(_:)))
         menu.insertItem(item, at: copyIndex >= 0 ? copyIndex + 1 : 0)
+        if selectionObserver?.onQuote != nil, !selectedPlainText.isEmpty {
+            let quote = NSMenuItem(title: "Quote in Reply", action: #selector(quoteSelection(_:)), keyEquivalent: "")
+            quote.target = self
+            menu.insertItem(quote, at: (copyIndex >= 0 ? copyIndex + 1 : 0) + 1)
+        }
         return menu
+    }
+
+    @objc private func quoteSelection(_ sender: Any?) {
+        selectionObserver?.selectionChanged(in: self)
+        selectionObserver?.quoteSelection()
     }
 
     @objc private func copyMessage(_ sender: Any?) {

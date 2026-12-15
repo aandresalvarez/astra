@@ -10,6 +10,9 @@ struct ChatCopyButton: View {
     var help = "Copy"
     var fontSize: CGFloat = 12
     var tint = Stanford.coolGrey.opacity(0.7)
+    /// A second thing to copy, in the button's menu: the whole turn where
+    /// the button copies its answer. Its text is built when it is chosen.
+    var alternate: (title: String, text: () -> String)?
 
     @State private var copied = false
     @State private var resetTask: Task<Void, Never>?
@@ -32,6 +35,12 @@ struct ChatCopyButton: View {
         .buttonStyle(.plain)
         .help(copied ? "Copied" : help)
         .accessibilityLabel(copied ? "Copied" : help)
+        .contextMenu {
+            if let alternate {
+                Button(help) { copy() }
+                Button(alternate.title) { Self.write(alternate.text()) }
+            }
+        }
         .onDisappear { resetTask?.cancel() }
     }
 

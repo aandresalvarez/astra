@@ -33,22 +33,45 @@ struct ChatTranscriptUserBubble: View {
     let text: Text
     let timestamp: Date?
     let style: ChatTranscriptUserBubbleStyle
+    /// The message as typed. When given, a copy button shows beside the
+    /// bubble while the pointer is over the message's row.
+    let copyText: String?
+    @State private var isHovering = false
+
+    /// The copy button's room is taken from the space beside the bubble, so
+    /// the bubble is as wide with it as without.
+    private static let oppositeSpacing: CGFloat = 120
+    private static let copyButtonRoom: CGFloat = 26
 
     init(text: String, timestamp: Date? = nil, style: ChatTranscriptUserBubbleStyle) {
         self.text = Text(text)
         self.timestamp = timestamp
         self.style = style
+        copyText = nil
     }
 
-    init(attributedText: AttributedString, timestamp: Date? = nil, style: ChatTranscriptUserBubbleStyle) {
+    init(
+        attributedText: AttributedString,
+        timestamp: Date? = nil,
+        style: ChatTranscriptUserBubbleStyle,
+        copyText: String? = nil
+    ) {
         self.text = Text(attributedText)
         self.timestamp = timestamp
         self.style = style
+        self.copyText = copyText
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Spacer(minLength: 120)
+        HStack(alignment: .bottom, spacing: 10) {
+            Spacer(minLength: Self.oppositeSpacing - (copyText == nil ? 0 : Self.copyButtonRoom))
+            if let copyText {
+                ChatCopyButton(text: copyText, help: "Copy message")
+                    .frame(width: Self.copyButtonRoom - 10)
+                    .padding(.bottom, 6)
+                    .opacity(isHovering ? 1 : 0)
+                    .allowsHitTesting(isHovering)
+            }
             VStack(alignment: .trailing, spacing: 4) {
                 text
                     .font(Stanford.chatBody())
@@ -69,6 +92,10 @@ struct ChatTranscriptUserBubble: View {
                         .padding(.trailing, 4)
                 }
             }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if copyText != nil { isHovering = hovering }
         }
     }
 

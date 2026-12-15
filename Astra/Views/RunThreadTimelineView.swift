@@ -36,15 +36,12 @@ struct RunThreadTimelineView: View, Equatable {
             ForEach(timeline.segments.dropFirst(hiddenCount)) { segment in
                 switch segment {
                 case .narration(let message):
-                    MarkdownTextView(
+                    RunNarrationRow(
                         text: message.text,
-                        maxContentWidth: Stanford.chatParagraphMaxWidth,
                         isSelectable: isLive
                             ? TaskAnswerTextSelectionPolicy.liveAnswerTextIsSelectable
                             : TaskAnswerTextSelectionPolicy.completedAnswerMarkdownIsSelectable
                     )
-                    .equatable()
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 case .activity(let line):
                     ChatActivityLineRow(
                         content: RunActivityLinePresentation.content(for: line),
@@ -54,6 +51,29 @@ struct RunThreadTimelineView: View, Equatable {
             }
         }
         .accessibilityIdentifier("RunThreadTimeline")
+    }
+}
+
+/// One of the agent's messages on the way, with a copy button that shows
+/// while the pointer is over the message. It sits in the bottom corner, over
+/// the end of the last line's row, which a paragraph rarely fills.
+private struct RunNarrationRow: View {
+    let text: String
+    let isSelectable: Bool
+    @State private var isHovering = false
+
+    var body: some View {
+        MarkdownTextView(text: text, maxContentWidth: Stanford.chatParagraphMaxWidth, isSelectable: isSelectable)
+            .equatable()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottomTrailing) {
+                ChatCopyButton(text: text, help: "Copy message")
+                    .padding(4)
+                    .background(Stanford.canvasBackground.opacity(0.92), in: RoundedRectangle(cornerRadius: 6))
+                    .opacity(isHovering ? 1 : 0)
+                    .allowsHitTesting(isHovering)
+            }
+            .onHover { isHovering = $0 }
     }
 }
 
