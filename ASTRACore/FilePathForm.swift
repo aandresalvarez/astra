@@ -47,14 +47,25 @@ public enum FilePathForm {
     ///
     /// Lexical: empty components and a trailing slash are dropped, `.` and
     /// `..` are kept as written, so pass a standardized path.
+    ///
+    /// Components are cut at slash bytes, as the filesystem cuts them. A
+    /// `Character` split would miss the slash before a folder whose name
+    /// starts with a combining mark, which Swift reads as one character with
+    /// that slash, and skip the folder above it.
     public static func ancestors(of path: String) -> [String] {
-        guard path.utf8.first == UInt8(ascii: "/") else { return [] }
-        let components = path.split(separator: "/", omittingEmptySubsequences: true)
-        var ancestors: [String] = []
-        ancestors.reserveCapacity(components.count + 1)
-        for count in stride(from: components.count, to: 0, by: -1) {
-            ancestors.append("/" + components.prefix(count).joined(separator: "/"))
+        let slash = UInt8(ascii: "/")
+        guard path.utf8.first == slash else { return [] }
+        // Each end is the byte count of the path up to and including one
+        // component: the slash that opens it is kept, repeated ones are not.
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(path.utf8.count)
+        var ends: [Int] = []
+        for component in path.utf8.split(separator: slash, omittingEmptySubsequences: true) {
+            bytes.append(slash)
+            bytes.append(contentsOf: component)
+            ends.append(bytes.count)
         }
+        var ancestors = ends.reversed().map { String(decoding: bytes[..<$0], as: UTF8.self) }
         ancestors.append("/")
         return ancestors
     }

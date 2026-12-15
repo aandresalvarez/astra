@@ -21,6 +21,24 @@ struct PathAncestorWalkTests {
         #expect(FilePathForm.ancestors(of: "/Users/me/My Folder/ñ") == ["/Users/me/My Folder/ñ", "/Users/me/My Folder", "/Users/me", "/Users", "/"])
     }
 
+    @Test("A folder whose name starts with a combining mark keeps the folder above it")
+    func componentsAreCutAtSlashBytes() {
+        // Swift reads the slash and the mark after it as one character, so
+        // a character split would lose `/repo` here.
+        let marked = "/repo/\u{0301}child/src"
+        let ancestors = FilePathForm.ancestors(of: marked)
+        // Compared as bytes: `==` on strings would also accept a list that
+        // lost or merged the mark.
+        let expected: [String] = [marked, "/repo/\u{0301}child", "/repo", "/"]
+        let expectedBytes: [[UInt8]] = expected.map { Array($0.utf8) }
+        let actualBytes: [[UInt8]] = ancestors.map { Array($0.utf8) }
+        #expect(actualBytes == expectedBytes)
+        for (folder, parent) in zip(ancestors, ancestors.dropFirst()) {
+            #expect(Array((folder as NSString).deletingLastPathComponent.utf8) == Array(parent.utf8))
+        }
+        #expect(FilePathForm.ancestors(of: "\u{0301}/a").isEmpty)
+    }
+
     @Test("A path that is not absolute has no ancestors to walk")
     func relativePathsListNothing() {
         for path in ["", "a", "a/b", "./a", "../a", "~/a", " /a"] {
@@ -73,11 +91,14 @@ struct PathAncestorWalkTests {
         _ = try fixture.makeFolder("outer/vendor/inner/.git")
         let nested = try fixture.makeFolder("outer/vendor/inner/src/deep")
         let plain = try fixture.makeFolder("outer/docs/guide")
+        let marked = try fixture.makeFolder("outer/\u{0301}marked/src")
 
         #expect(GitCheckoutLayout.worktreeRoot(containing: nested) == inner)
         #expect(GitCheckoutLayout.worktreeRoot(containing: inner) == inner)
         #expect(GitCheckoutLayout.worktreeRoot(containing: plain) == checkout)
         #expect(GitCheckoutLayout.worktreeRoot(containing: checkout) == checkout)
+        #expect(GitCheckoutLayout.worktreeRoot(containing: marked) == checkout)
+        #expect(GitCheckoutLayout.commonDirectory(for: marked) == checkout + "/.git")
         #expect(GitCheckoutLayout.commonDirectory(for: nested) == inner + "/.git")
         #expect(GitCheckoutLayout.commonDirectory(for: plain) == checkout + "/.git")
     }
