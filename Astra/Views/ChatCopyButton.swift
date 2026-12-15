@@ -55,7 +55,10 @@ struct ChatCopyButton: View {
         }
     }
 
+    /// Nothing to copy leaves the pasteboard as it is: a turn still waiting
+    /// for its first message must not cost the reader what they had copied.
     static func write(_ text: String, to pasteboard: NSPasteboard = .general) {
+        guard !text.isEmpty else { return }
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
     }

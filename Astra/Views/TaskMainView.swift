@@ -1470,7 +1470,8 @@ struct TaskMainView: View {
                     ChatCopyButton.write(TaskConversationMarkdown.conversation(
                         title: task.title,
                         snapshot: currentThreadSnapshot,
-                        omitsEarlierMessages: threadViewModel.hasEarlierHistory
+                        omitsEarlierMessages: threadViewModel.hasEarlierHistory,
+                        omitsNewerMessages: threadViewModel.hasNewerHistory
                     ))
                 } label: {
                     Label("Copy Conversation", systemImage: "doc.on.doc")

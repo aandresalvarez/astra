@@ -10,6 +10,7 @@ enum TaskConversationMarkdown {
     }
 
     static let earlierMessagesNotice = "_Earlier messages are not included._"
+    static let newerMessagesNotice = "_Newer messages are not included._"
 
     /// A run as text: its messages in order, then its answer. A turn copied
     /// on its own says so when its first messages may not be loaded; inside a
@@ -28,7 +29,14 @@ enum TaskConversationMarkdown {
         return parts.joined(separator: "\n\n")
     }
 
-    static func conversation(title: String, entries: [Entry], omitsEarlierMessages: Bool) -> String {
+    /// The notices say what the copy leaves out: the thread shows a window of
+    /// a long history, and the reader may be looking at an older part of it.
+    static func conversation(
+        title: String,
+        entries: [Entry],
+        omitsEarlierMessages: Bool,
+        omitsNewerMessages: Bool = false
+    ) -> String {
         var sections = ["# \(title.trimmingCharacters(in: .whitespacesAndNewlines))"]
         if omitsEarlierMessages { sections.append(earlierMessagesNotice) }
         for entry in entries {
@@ -39,6 +47,7 @@ enum TaskConversationMarkdown {
             let body = body(of: text)
             if !body.isEmpty { sections.append("**\(speaker):**\n\n\(body)") }
         }
+        if omitsNewerMessages { sections.append(newerMessagesNotice) }
         return sections.joined(separator: "\n\n") + "\n"
     }
 
@@ -95,7 +104,12 @@ extension TaskConversationMarkdown {
 
     /// The loaded conversation as Markdown: what each side said, in order.
     @MainActor
-    static func conversation(title: String, snapshot: TaskThreadSnapshot, omitsEarlierMessages: Bool) -> String {
+    static func conversation(
+        title: String,
+        snapshot: TaskThreadSnapshot,
+        omitsEarlierMessages: Bool,
+        omitsNewerMessages: Bool
+    ) -> String {
         let entries: [Entry] = snapshot.conversationItems.compactMap { item in
             switch item {
             case .userMessage(_, let text, _), .planUserMessage(let text, _):
@@ -109,6 +123,11 @@ extension TaskConversationMarkdown {
                 return nil
             }
         }
-        return conversation(title: title, entries: entries, omitsEarlierMessages: omitsEarlierMessages)
+        return conversation(
+            title: title,
+            entries: entries,
+            omitsEarlierMessages: omitsEarlierMessages,
+            omitsNewerMessages: omitsNewerMessages
+        )
     }
 }

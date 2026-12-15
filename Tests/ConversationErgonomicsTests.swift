@@ -165,6 +165,38 @@ struct ConversationErgonomicsTests {
         #expect(markdown == "# Snippet\n\n**You:**\n\n    let x = 1\n\nWhat does this do?\n")
     }
 
+    @Test("A copy of an older part of a long conversation says what it leaves out on both sides")
+    func conversationCopySaysWhatItLeavesOut() {
+        let markdown = TaskConversationMarkdown.conversation(
+            title: "Long task",
+            entries: [.user("And then?")],
+            omitsEarlierMessages: true,
+            omitsNewerMessages: true
+        )
+        #expect(markdown == """
+        # Long task
+
+        _Earlier messages are not included._
+
+        **You:**
+
+        And then?
+
+        _Newer messages are not included._
+
+        """)
+    }
+
+    @Test("Nothing to copy leaves the pasteboard as it was")
+    func emptyCopyKeepsThePasteboard() {
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("astra.tests.copy.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        ChatCopyButton.write("kept", to: pasteboard)
+        // A turn still waiting for its first message copies as nothing.
+        ChatCopyButton.write(TaskConversationMarkdown.turn(timeline: .empty, answer: ""), to: pasteboard)
+        #expect(pasteboard.string(forType: .string) == "kept")
+    }
+
     @Test("A conversation copies as Markdown, each side named")
     func conversationCopiesAsMarkdown() {
         let markdown = TaskConversationMarkdown.conversation(
