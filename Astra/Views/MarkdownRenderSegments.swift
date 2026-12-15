@@ -29,35 +29,16 @@ extension MarkdownTextView {
         }.joined(separator: "\n")
     }
 
-    /// A cell's text without its marks. A long bare address is drawn under a
-    /// short label the reader never typed; a copy writes the address itself.
-    /// A link the agent labelled (`[report](https://…)`) keeps its label.
+    /// A cell's text without its marks, read from the cell as written. The
+    /// drawn text is not used: it shows a long bare address under a short
+    /// label the agent never wrote. Here an address is copied whole and a
+    /// link the agent labelled (`[the **report**](https://…)`) as its label.
     static func plainCellText(_ cell: String) -> String {
-        let attributed = markdownAttributed(cell)
-        var output = ""
-        var linked: (url: URL, shown: String)?
-        func flushLink() {
-            guard let link = linked else { return }
-            let address = link.url.absoluteString
-            output += !cell.contains(link.shown) && cell.contains(address) ? address : link.shown
-            linked = nil
-        }
-        for run in attributed.runs {
-            let shown = String(attributed[run.range].characters)
-            if let url = run.link {
-                if linked?.url == url {
-                    linked?.shown += shown
-                } else {
-                    flushLink()
-                    linked = (url, shown)
-                }
-            } else {
-                flushLink()
-                output += shown
-            }
-        }
-        flushLink()
-        return output
+        guard let parsed = try? AttributedString(
+            markdown: cell,
+            options: .init(interpretedSyntax: .inlineOnly)
+        ) else { return cell }
+        return String(parsed.characters)
     }
 
     /// The height `markdownBlockView` gives a blank block.

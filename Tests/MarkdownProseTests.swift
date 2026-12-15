@@ -73,6 +73,10 @@ struct MarkdownProseTests {
         #expect(MarkdownTextView.plainCellText(address) == address)
         #expect(MarkdownTextView.plainCellText("See \(address) today") == "See \(address) today")
         #expect(MarkdownTextView.plainCellText("[the report](\(address))") == "the report")
+        #expect(MarkdownTextView.plainCellText("[the **report**](https://example.test/report.csv)") == "the report")
+        let query = "https://example.test/?token=abcdefghijklmnopqrstuvwxyz0123456789&file=summary_report_final.csv"
+        #expect(query.count >= 58)
+        #expect(MarkdownTextView.plainCellText(query) == query)
         #expect(MarkdownTextView.plainCellText("**12** rows in `patients`") == "12 rows in patients")
         #expect(MarkdownTextView.tabSeparatedText(rows: [["File", "Rows"], [address, "12"]]) == "File\tRows\n\(address)\t12")
     }
