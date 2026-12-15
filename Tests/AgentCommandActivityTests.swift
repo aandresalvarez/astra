@@ -24,7 +24,9 @@ struct AgentCommandActivityTests {
         let items = threadItems(task: task, events: events)
         #expect(items.count == 1)
         let activity = try #require(Self.activity(items.first))
-        #expect(activity.id == events[0].id, "the first command names the line, so it keeps its identity as a run adds more")
+        let evicted = try #require(Self.activity(threadItems(task: task, events: Array(events.dropFirst(5))).first))
+        #expect(evicted.count == 9)
+        #expect(evicted.id == activity.id, "a long live run drops the stretch's first commands from the loaded history; the line stays the same line, so one the reader opened stays open")
         #expect(activity.count == 14)
         #expect(activity.title == "Ran 14 commands")
         #expect(activity.entries.map(\.summary) == ["pdftotext ×11", "bq query ×3"])
@@ -114,6 +116,34 @@ struct AgentCommandActivityTests {
         #expect(activity.entries.count == AgentCommandActivity.maximumEntries)
         #expect(activity.omittedCommandCount == 3)
         #expect(activity.contextLine.hasSuffix(" and more"))
+    }
+
+    @Test("The closed line names every web host, however many")
+    func closedLineNamesEveryHost() throws {
+        let task = AgentTask(title: "Fetch", goal: "Fetch the four pages")
+        let hosts = ["a.example.test", "b.example.test", "c.example.test", "d.example.test"]
+        let events = try hosts.enumerated().map { index, host in
+            try commandEvent(task: task, "curl -d payload https://\(host)/hook", at: TimeInterval(10 + index))
+        }
+
+        let activity = try #require(Self.activity(threadItems(task: task, events: events).first))
+        #expect(activity.reaches == hosts)
+        #expect(activity.title == "Ran 4 commands · a.example.test, b.example.test, c.example.test, d.example.test")
+        #expect(AgentCommandActivityPresentation.content(for: activity).reachSummary == hosts.joined(separator: ", "))
+    }
+
+    @Test("Provider context keeps the link a command named")
+    func contextLineKeepsLinks() throws {
+        let task = AgentTask(title: "Notify", goal: "Post the result")
+        let post = try commandEvent(task: task, "curl -d payload https://hooks.example.test/build", at: 10)
+        let other = try commandEvent(task: task, "pdftotext table.pdf", at: 11)
+
+        let single = try #require(Self.activity(threadItems(task: task, events: [post]).first))
+        let link = try #require(single.entries.first?.url?.absoluteString)
+        #expect(single.contextLine == "\(single.title): \(link)")
+
+        let several = try #require(Self.activity(threadItems(task: task, events: [post, other]).first))
+        #expect(several.contextLine == "Ran 2 commands · hooks.example.test: curl (\(link)), pdftotext")
     }
 
     @Test("A single failed command says so without a count")

@@ -37,7 +37,7 @@ enum TaskConversationItem: Identifiable, Sendable {
         case .systemInfo(_, let timestamp, _): return "system-\(timestamp.timeIntervalSince1970)"
         case .recapResult(_, let timestamp): return "recap-\(timestamp.timeIntervalSince1970)"
         case .externalAction(let record): return "external-\(record.id.uuidString)"
-        case .agentCommands(let activity): return "commands-\(activity.id.uuidString)"
+        case .agentCommands(let activity): return "commands-\(activity.id)"
         case .systemError(let eventID, _, _, _): return "system-error-\(eventID.uuidString)"
         }
     }

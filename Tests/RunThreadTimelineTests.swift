@@ -39,7 +39,7 @@ struct RunThreadTimelineTests {
             "Edited 1 file, 1 failed"
         ], "the answer is not a step: the bubble shows it after these")
         let first = try #require(Self.line(timeline.segments[1]))
-        #expect(first.id == events[1].id, "the first call names the line, so it keeps its identity as a live run adds work")
+        #expect(first.id == "after-\(events[0].id.uuidString)", "the message before the work names the line")
         #expect(first.entries.map { "\($0.label) ×\($0.count)" } == ["v1.pdf ×2", "v2.pdf ×1", "pdftotext -layout v1.pdf ×2"])
         #expect(first.omittedCallCount == 0)
     }
@@ -195,6 +195,20 @@ struct RunThreadTimelineTests {
         #expect(content.symbolName == "terminal")
         #expect(content.entries.map(\.verb) == ["Read", nil])
         #expect(content.isExpandable)
+    }
+
+    @Test("A line keeps its identity while a long run drops its first calls from the loaded history")
+    func lineIdentitySurvivesHistoryEviction() throws {
+        let task = AgentTask(title: "Convert", goal: "Convert every page")
+        let run = TaskRun(task: task)
+        let calls = (0..<8).map { TaskEventSnapshot(event: event(task, run, "tool.use", "Using tool: bash: pdftotext page\($0).pdf", at: TimeInterval(10 + $0))) }
+
+        let whole = RunThreadTimeline(events: calls, progressMessages: [], records: [:])
+        let evicted = RunThreadTimeline(events: Array(calls.dropFirst(3)), progressMessages: [], records: [:])
+
+        #expect(whole.segments.map(Self.text) == ["Ran 8 commands"])
+        #expect(evicted.segments.map(Self.text) == ["Ran 5 commands"])
+        #expect(whole.segments.map(\.id) == evicted.segments.map(\.id), "the same line, so one the reader opened stays open as the run goes on")
     }
 
     // MARK: - Fixtures

@@ -75,10 +75,12 @@ struct ChatActivityLineRow: View {
                 .foregroundStyle(Stanford.coolGrey)
                 .frame(width: 14)
                 .padding(.top, 2)
+            // No line limit: the closed line names every failure, `git` or
+            // `gh` command and web host, and none of them may be cut off.
             summaryText
                 .font(Stanford.chatMeta(12))
-                .lineLimit(2)
                 .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
             if content.isExpandable {
                 Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                     .font(Stanford.ui(9, weight: .semibold))

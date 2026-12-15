@@ -9,7 +9,9 @@ extension TaskConversationItem {
         var output: [TaskConversationItem] = []
         var pending: [ExternalActionRecord] = []
         func flush() {
-            if let activity = AgentCommandActivity(records: pending) { output.append(.agentCommands(activity)) }
+            if let activity = AgentCommandActivity(records: pending, after: output.last?.id) {
+                output.append(.agentCommands(activity))
+            }
             pending.removeAll(keepingCapacity: true)
         }
         for item in items {

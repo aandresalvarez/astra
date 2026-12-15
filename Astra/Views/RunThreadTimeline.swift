@@ -15,7 +15,7 @@ struct RunThreadTimeline: Equatable, Sendable {
         var id: String {
             switch self {
             case .narration(let message): "narration-\(message.id.uuidString)"
-            case .activity(let line): "activity-\(line.id.uuidString)"
+            case .activity(let line): "activity-\(line.id)"
             }
         }
     }
@@ -45,9 +45,10 @@ struct RunThreadTimeline: Equatable, Sendable {
         var placed: Set<UUID> = []
         var segments: [Segment] = []
         var pending = RunActivityLine.Builder()
+        var lineID = RunActivityLine.leadingID
 
         func flush() {
-            if let line = pending.build() { segments.append(.activity(line)) }
+            if let line = pending.build(id: lineID) { segments.append(.activity(line)) }
             pending = RunActivityLine.Builder()
         }
 
@@ -58,6 +59,7 @@ struct RunThreadTimeline: Equatable, Sendable {
                 if Self.isBareAcknowledgement(message.text) { continue }
                 flush()
                 segments.append(.narration(message))
+                lineID = RunActivityLine.id(after: message)
                 continue
             }
             switch event.type {
@@ -146,9 +148,13 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
     static let maximumEntries = 12
     static let maximumLabelLength = 72
 
-    /// The first call's event, so the line keeps its identity while a live
-    /// run adds work to it.
-    let id: UUID
+    /// Where the line starts in its run: after a message, or at the start of
+    /// the run's loaded events. Not its first call, which a long live run
+    /// drops from the loaded history while the same stretch goes on; the line
+    /// would be a new one on every call and close itself under the reader.
+    let id: String
+    static let leadingID = "leading"
+    static func id(after message: TaskRunProgressMessage) -> String { "after-\(message.id.uuidString)" }
     let counts: [Kind: Int]
     let failedCount: Int
     /// What the commands reached outside the machine (`AgentCommandActivity.reaches`).
@@ -179,7 +185,6 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
 
     /// Collects one stretch of a run.
     struct Builder {
-        private var firstID: UUID?
         private var entries: [Entry] = []
         private var indexByKey: [String: Int] = [:]
         private var callCount = 0
@@ -192,7 +197,6 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
             guard call.rawPayload.hasPrefix("Using") else { return }
             let kind = Kind(toolName: call.toolName)
             let label = RunActivityLine.label(for: call, kind: kind)
-            firstID = firstID ?? call.id
             callCount += 1
             callCounts[kind, default: 0] += 1
             let key = "\(kind.rawValue)#\(label)"
@@ -212,8 +216,8 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
             records.append(record)
         }
 
-        func build() -> RunActivityLine? {
-            guard let firstID else { return nil }
+        func build(id: String) -> RunActivityLine? {
+            guard callCount > 0 else { return nil }
             var counts: [Kind: Int] = [:]
             for kind in Kind.allCases {
                 let count = kind.countsDistinctTargets
@@ -223,10 +227,10 @@ struct RunActivityLine: Equatable, Hashable, Sendable, Identifiable {
             }
             let shown = Array(entries.prefix(RunActivityLine.maximumEntries))
             return RunActivityLine(
-                id: firstID,
+                id: id,
                 counts: counts,
                 failedCount: failedCount,
-                reaches: AgentCommandActivity(records: records)?.reaches ?? [],
+                reaches: AgentCommandActivity(records: records, after: nil)?.reaches ?? [],
                 entries: shown,
                 omittedCallCount: callCount - shown.reduce(0) { $0 + $1.count }
             )
