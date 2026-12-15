@@ -1283,7 +1283,7 @@ struct TaskMainView: View {
                 return "Planning assistant: \(text)"
             case .scheduleResult(let text, _):
                 return "Routine result: \(text)"
-            case .systemInfo, .externalAction:
+            case .systemInfo, .externalAction, .agentCommands:
                 return item.systemContextLine
             case .recapResult(let text, _):
                 return "Recap: \(text)"
@@ -1320,7 +1320,7 @@ struct TaskMainView: View {
                 if includePlanningAndSystem {
                     lines.append("Routine result: \(text)")
                 }
-            case .systemInfo, .externalAction, .systemError:
+            case .systemInfo, .externalAction, .agentCommands, .systemError:
                 if includePlanningAndSystem, let line = item.systemContextLine {
                     lines.append(line)
                 }
@@ -1692,6 +1692,8 @@ struct TaskMainView: View {
             recapBubble(text: text, timestamp: timestamp)
         case .externalAction(let record):
             ExternalActionRecordRow(record: record)
+        case .agentCommands(let activity):
+            AgentCommandActivityRow(activity: activity)
         case .systemError(_, let text, _, let count): TaskSystemErrorRow(text: text, count: count)
         }
     }
@@ -4920,7 +4922,7 @@ struct TaskMainView: View {
                     return (role: "user", content: text)
                 case .planAssistantMessage(let text, _):
                     return (role: "assistant", content: text)
-                case .userMessage, .agentResponse, .scheduleResult, .systemInfo, .recapResult, .externalAction, .systemError:
+                case .userMessage, .agentResponse, .scheduleResult, .systemInfo, .recapResult, .externalAction, .agentCommands, .systemError:
                     return nil
                 }
             })
@@ -4942,7 +4944,7 @@ struct TaskMainView: View {
                     ? currentThreadSnapshot.protocolState(for: run).completionSummary
                     : run.output
                 return response.map { (role: "assistant", content: String($0.prefix(2000))) }
-            case .scheduleResult, .systemInfo, .recapResult, .externalAction, .systemError:
+            case .scheduleResult, .systemInfo, .recapResult, .externalAction, .agentCommands, .systemError:
                 return nil
             }
         })

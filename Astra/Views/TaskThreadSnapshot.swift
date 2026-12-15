@@ -19,6 +19,9 @@ enum TaskConversationItem: Identifiable, Sendable {
     case recapResult(text: String, timestamp: Date)
     /// Something ASTRA did outside the machine, read from its receipt.
     case externalAction(ExternalActionRecord)
+    /// The shell commands an agent ran in one stretch of an Auto run, counted
+    /// in one line instead of a row each.
+    case agentCommands(AgentCommandActivity)
     /// An error event with no run (a refused turn, or a check after the run),
     /// so no run's activity shows it. `count` > 1: the same error repeated.
     case systemError(eventID: UUID, text: String, timestamp: Date, count: Int)
@@ -34,6 +37,7 @@ enum TaskConversationItem: Identifiable, Sendable {
         case .systemInfo(_, let timestamp, _): return "system-\(timestamp.timeIntervalSince1970)"
         case .recapResult(_, let timestamp): return "recap-\(timestamp.timeIntervalSince1970)"
         case .externalAction(let record): return "external-\(record.id.uuidString)"
+        case .agentCommands(let activity): return "commands-\(activity.id.uuidString)"
         case .systemError(let eventID, _, _, _): return "system-error-\(eventID.uuidString)"
         }
     }
@@ -43,6 +47,7 @@ enum TaskConversationItem: Identifiable, Sendable {
         switch self {
         case .systemInfo(let text, _, _): "System: \(text)"
         case .externalAction(let record): "System: \(record.contextLine)"
+        case .agentCommands(let activity): "System: \(activity.contextLine)"
         default: nil
         }
     }
@@ -1262,7 +1267,7 @@ struct TaskThreadSnapshot: Sendable {
         }
 
         try cancellationCheck()
-        return coalescedSystemTimelineItems(items)
+        return TaskConversationItem.groupingAgentCommands(coalescedSystemTimelineItems(items))
     }
 
     /// One live approval narrates itself twice (the channel's "Live permission
@@ -1607,6 +1612,8 @@ struct TaskThreadTranscriptMetrics: Equatable, Sendable {
                 agentResponseCount += 1
             case .externalAction(let record):
                 text = record.contextLine
+            case .agentCommands(let activity):
+                text = activity.contextLine
             case .systemError(_, let value, _, _):
                 text = value
             }

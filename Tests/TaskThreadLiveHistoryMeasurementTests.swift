@@ -100,6 +100,7 @@ private struct LiveHistoryMeasurementTranscript: View {
              .systemInfo(let text, _, _), .recapResult(let text, _), .systemError(_, let text, _, _): text
         case .agentResponse(let run): run.output
         case .externalAction(let record): record.contextLine
+        case .agentCommands(let activity): activity.contextLine
         }
     }
 }
