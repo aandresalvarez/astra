@@ -67,6 +67,99 @@ struct CopilotStreamRegressionTests {
         #expect(telemetry.snapshot().unknownEventCount == 0)
     }
 
+    /// Copilot CLI 1.0.91 added `model.call_final_result`, sent after every
+    /// model call: right after `tool.execution_start` when the call asked for a
+    /// tool, and after the last `assistant.message`. Its `result` code reached
+    /// the text fallback, so a run stored one `success` update per tool call
+    /// and ended its answer with the word.
+    @Test("The result code of a model call never becomes agent text")
+    func modelCallResultCodeIsNotAgentText() throws {
+        let toolCallID = "toolu_view"
+        let lines = try [
+            jsonLine([
+                "type": "assistant.message",
+                "data": [
+                    "messageId": "message-1",
+                    "content": "",
+                    "toolRequests": [["toolCallId": toolCallID, "name": "view", "arguments": ["path": "notes.md"]]]
+                ]
+            ]),
+            jsonLine([
+                "type": "tool.execution_start",
+                "data": ["toolCallId": toolCallID, "toolName": "view", "arguments": ["path": "notes.md"]]
+            ]),
+            jsonLine([
+                "type": "model.call_final_result",
+                "ephemeral": true,
+                "data": ["isByok": false, "model": "claude-sonnet-5", "result": "success"]
+            ]),
+            jsonLine([
+                "type": "tool.execution_complete",
+                "data": ["toolCallId": toolCallID, "success": true, "result": ["content": "Three notes."]]
+            ]),
+            jsonLine([
+                "type": "assistant.message",
+                "data": ["messageId": "message-2", "content": "The file holds three notes."]
+            ]),
+            jsonLine([
+                "type": "model.call_final_result",
+                "ephemeral": true,
+                "data": ["isByok": false, "model": "claude-sonnet-5", "result": "success"]
+            ])
+        ]
+
+        // What the worker records: the only assistant text is the answer.
+        let recorded = lines.flatMap(CopilotStreamEventParser.parseIdentifiedAgentEvents(line:))
+        #expect(Self.assistantTexts(in: recorded) == ["The file holds three notes."])
+        #expect(recorded.filter(Self.isToolUse).count == 1)
+        #expect(recorded.filter(Self.isToolResult).count == 1)
+
+        // The unkeyed and monitor paths read the same frames.
+        let unkeyed = lines.flatMap(CopilotStreamEventParser.parseAgentEvents(line:))
+        #expect(Self.assistantTexts(in: unkeyed) == ["The file holds three notes."])
+        let monitored = lines.flatMap(CopilotStreamEventParser.parseAll(line:)).compactMap { event -> String? in
+            if case .text(let text) = event { text } else { nil }
+        }
+        #expect(monitored == ["The file holds three notes."])
+
+        let telemetry = AgentRuntimeStreamTelemetry()
+        telemetry.recordParsed(recorded)
+        #expect(telemetry.snapshot().unknownEventCount == 0)
+    }
+
+    @Test("A frame of another namespace with no case of its own is a diagnostic, not agent text",
+          arguments: ["model.call_outcome", "hook.end", "system.status", "skill.invoked"])
+    func unknownFramesOfOtherNamespacesAreNotAgentText(type: String) throws {
+        let line = try jsonLine([
+            "type": type,
+            "ephemeral": true,
+            "data": ["result": "success", "message": "done", "content": "Text Copilot wrote, not the agent."]
+        ])
+
+        for agentEvents in [
+            CopilotStreamEventParser.parseAgentEvents(line: line),
+            CopilotStreamEventParser.parseIdentifiedAgentEvents(line: line)
+        ] {
+            #expect(Self.assistantTexts(in: agentEvents).isEmpty)
+            #expect(agentEvents.count == 1)
+            if case .unknown(_, let parsed, _) = agentEvents.first {
+                #expect(parsed == type)
+            } else {
+                Issue.record("Expected \(type) to stay an unknown provider shape")
+            }
+        }
+        #expect(!CopilotStreamEventParser.parseAll(line: line).contains { event in
+            if case .text = event { true } else { false }
+        })
+    }
+
+    @Test("An unknown frame that can be the agent speaking is still read as text",
+          arguments: ["assistant.message_chunk", "agent.message.delta", "agent_message"])
+    func unknownAgentFramesKeepTheTextFallback(type: String) throws {
+        let line = try jsonLine(["type": type, "data": ["content": "Still the agent."]])
+        #expect(Self.assistantTexts(in: CopilotStreamEventParser.parseAgentEvents(line: line)) == ["Still the agent."])
+    }
+
     /// Copilot CLI 1.0.114 sends the guidance it adds to the model's context as
     /// a stream frame. Read as text, it opened the answer the user saw.
     @Test("Instructions Copilot gives the model never become agent text", arguments: ["instruction.update", "system.message"])
@@ -374,6 +467,18 @@ struct CopilotStreamRegressionTests {
     private func jsonLine(_ object: [String: Any]) throws -> String {
         let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         return try #require(String(data: data, encoding: .utf8))
+    }
+
+    /// Every piece of assistant text in the events, by whichever case carries it.
+    private static func assistantTexts(in events: [AgentEvent]) -> [String] {
+        events.compactMap { event -> String? in
+            switch event {
+            case .text(let text): text
+            case .completed(let summary): summary
+            case .assistantMessage(.fragment(let fragment)): fragment.text
+            default: nil
+            }
+        }
     }
 
     private static func isToolUse(_ event: AgentEvent) -> Bool {
