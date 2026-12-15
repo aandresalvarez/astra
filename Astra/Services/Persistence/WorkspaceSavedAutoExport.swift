@@ -103,7 +103,7 @@ actor WorkspaceSavedAutoExport {
             AuditLoggingSeam.required.audit(.workspaceExported, category: "Persistence", fields: [
                 "result": "auto_export_failed", "operation": "cleanup_mirror_projection",
                 "workspace_id": workspaceID.uuidString, "error_type": String(describing: type(of: error))
-            ], level: .error)
+            ].merging(PersistentStoreOpenFailurePolicy.diagnosticFields(for: error)) { current, _ in current }, level: .error)
             return nil
         }
     }
