@@ -1690,15 +1690,9 @@ enum AgentPromptBuilder {
         Do not describe sandbox retries as full access, elevated access, or broad access unless ASTRA explicitly granted that permission for this run.
         """, kind: .tools, to: &sections, sourcePointers: [sourcePointer(label: "runtime permissions", target: "sandbox reporting contract")])
 
-        appendSection("""
-        Progress updates:
-        The person supervising this task follows it through your short messages, not your tool calls. Write one or two plain sentences when you:
-        - finish investigating and decide what to do, or change direction;
-        - hit a failure or blocker that matters, saying what you will try next;
-        - start something long, such as a full test run, a build, or waiting on a background job;
-        - get an important result and decide the next step.
-        Write these as ordinary assistant text, not ASTRA_EVENT markers. Do not narrate every tool call, and do not repeat tool output or system notifications verbatim.
-        """, kind: .tools, to: &sections, sourcePointers: [sourcePointer(label: "runtime protocol", target: "progress narration")])
+        appendSection(AgentResponseContract.progressUpdates, kind: .tools, to: &sections, sourcePointers: [sourcePointer(label: "runtime protocol", target: "progress narration")])
+
+        appendSection(AgentResponseContract.finalAnswer, kind: .tools, to: &sections, sourcePointers: [sourcePointer(label: "runtime protocol", target: "final answer")])
 
         appendSection("""
         Astra Run Protocol v1:
