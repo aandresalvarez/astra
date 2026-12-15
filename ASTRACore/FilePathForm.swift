@@ -34,4 +34,28 @@ public enum FilePathForm {
         }
         return !(componentIsDots && componentLength <= 2)
     }
+
+    /// `path` and each folder above it, nearest first and ending at `/`;
+    /// empty for a path that is not absolute.
+    ///
+    /// The list comes from the path's own components, so it is finite
+    /// whatever Foundation answers for the parent of `/`. That answer
+    /// depends on the macOS version: `URL.deletingLastPathComponent()` gives
+    /// `/` on current macOS and `/..` on macOS 15, where a walk that stops
+    /// once a folder's parent is the folder itself never ends. Use this
+    /// instead of such a walk.
+    ///
+    /// Lexical: empty components and a trailing slash are dropped, `.` and
+    /// `..` are kept as written, so pass a standardized path.
+    public static func ancestors(of path: String) -> [String] {
+        guard path.utf8.first == UInt8(ascii: "/") else { return [] }
+        let components = path.split(separator: "/", omittingEmptySubsequences: true)
+        var ancestors: [String] = []
+        ancestors.reserveCapacity(components.count + 1)
+        for count in stride(from: components.count, to: 0, by: -1) {
+            ancestors.append("/" + components.prefix(count).joined(separator: "/"))
+        }
+        ancestors.append("/")
+        return ancestors
+    }
 }
