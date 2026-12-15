@@ -7,7 +7,13 @@ public enum RemoteWorkspaceJobClock {
     static let domain = "posix-clock-monotonic-v1"
     enum ReservationError: LocalizedError {
         case alreadyExists
-        var errorDescription: String? { "The remote job directory already exists. No command was launched." }
+        case hostRefused(String)
+        var errorDescription: String? {
+            switch self {
+            case .alreadyExists: return "The remote job directory already exists. No command was launched."
+            case .hostRefused(let reason): return "The host refused the launch: \(reason) No command was launched."
+            }
+        }
     }
 
     // Python <3.10 on macOS makes time.monotonic() process-relative. The
@@ -42,9 +48,15 @@ ASTRA_CLOCK_PY
     static func sample(_ transport: RemoteWorkspaceJobTransport, connection: RemoteWorkspaceJobConnection,
                        registering job: RemoteWorkspaceJobRecord? = nil) throws -> (bootID: String, monotonic: TimeInterval) {
         let preparation = job.map {
-            RemoteWorkspaceJobLaunchTicket.operation("reserve", jobID: $0.jobID, nonce: $0.launchNonce ?? "")
+            RemoteWorkspaceJobScripts.pythonRequirement + "\n"
+                + RemoteWorkspaceJobLaunchTicket.operation("reserve", jobID: $0.jobID, nonce: $0.launchNonce ?? "")
         } ?? ""
         let result = transport.run(connection: connection, script: "set -e\n" + preparation + "\n" + script, timeoutSeconds: 30)
+        // The requirement runs before the reservation: nothing was written.
+        if job != nil, !result.isTransportFailure, result.exitCode == RemoteWorkspaceJobScripts.unwritableRootExitCode,
+           let reason = RemoteWorkspaceJobManager.scriptError(in: result.stdout) {
+            throw ReservationError.hostRefused(reason)
+        }
         if let job, !result.isTransportFailure, result.exitCode == RemoteWorkspaceJobScripts.existingJobExitCode,
            result.stdout.split(separator: "\n").contains(Substring("astra_reservation_exists=" + job.jobID)) {
             throw ReservationError.alreadyExists

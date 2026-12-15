@@ -144,6 +144,33 @@ struct RemoteWorkspaceJobTests {
         #expect(!FileManager.default.fileExists(atPath: host.home.appendingPathComponent("should-not-exist").path))
     }
 
+    @Test("A host whose python3 is too old refuses the launch before anything is reserved")
+    func oldPythonRefusesBeforeReservation() throws {
+        let host = try FakeSSHHost()
+        defer { host.cleanup() }
+        try host.installPython37()
+        let outcome = host.manager().start(connectionTarget: "pcornet-backup", command: "touch should-not-exist")
+        guard case .failure(let message, let refused) = outcome, let refused else {
+            Issue.record("expected a refused launch with a record, got \(outcome)")
+            return
+        }
+        #expect(message.contains("Python 3.9 or newer is required on the SSH host; its python3 is 3.7."))
+        #expect(message.contains("No command was launched"))
+        #expect(refused.status == .failed)
+        #expect(refused.launchPermit == .pending)
+        #expect(refused.remoteClock == nil)
+        #expect(!FileManager.default.fileExists(atPath: host.home.appendingPathComponent(".astra/jobs/\(refused.jobID)").path))
+        #expect(!FileManager.default.fileExists(atPath: host.home.appendingPathComponent("should-not-exist").path))
+        #expect(record(host.manager().status(jobID: refused.jobID))?.status == .failed)
+
+        // Cancelling withdraws the never-issued permit; the refusal still stands.
+        let cancelled = try #require(record(host.manager().cancel(jobID: refused.jobID)))
+        #expect(cancelled.status == .failed)
+        #expect(cancelled.launchPermit == .withdrawn)
+        #expect(record(host.manager().status(jobID: refused.jobID))?.status == .failed)
+        #expect(!FileManager.default.fileExists(atPath: host.home.appendingPathComponent(".astra/jobs/\(refused.jobID)").path))
+    }
+
     @Test("A launch ASTRA cannot confirm keeps its id and says so")
     func unconfirmedLaunchKeepsItsID() throws {
         let host = try FakeSSHHost()
@@ -668,7 +695,7 @@ struct FakeSSHHost {
             *) shift ;;
           esac
         done
-        HOME=\(quoted(home)) SHELL=/bin/sh exec "$@"
+        HOME=\(quoted(home)) SHELL=/bin/sh PATH=\(quoted(home))/bin:"$PATH" exec "$@"
         """.write(to: ssh, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ssh.path)
         connections = targets.enumerated().map { index, target in
@@ -716,6 +743,23 @@ struct FakeSSHHost {
     func kill(_ launch: RemoteWorkspaceJobLaunchEvidence) {
         if let supervisor = launch.supervisorPID { _ = Darwin.kill(supervisor, SIGKILL) }
         _ = Darwin.kill(-launch.pid, SIGKILL)
+    }
+
+    /// A `python3` that reports 3.7 to `-c` checks and is the system Python otherwise.
+    func installPython37() throws {
+        let bin = home.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let shim = bin.appendingPathComponent("python3")
+        try """
+        #!/bin/sh
+        if [ "$1" = "-c" ]; then
+          code="$2"; shift 2
+          exec /usr/bin/python3 -c "import sys; sys.version_info = (3, 7, 3, 'final', 0)
+        $code" "$@"
+        fi
+        exec /usr/bin/python3 "$@"
+        """.write(to: shim, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shim.path)
     }
 
     func cleanup() {
