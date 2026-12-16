@@ -182,6 +182,23 @@ struct RunAnswerSelectionPolicyTests {
         #expect(RunAnswerSelectionPolicy.legacySelection(legacy)?.answer == [[said]])
     }
 
+    /// OpenCode, for one, keys a text part only when the part has an id, so a
+    /// keyed run of another provider can hold a real message no record lists.
+    @Test("Another provider's unlisted one-word answer is kept", arguments: ["opencode", "claude", "codex"])
+    func anotherProvidersUnlistedAnswerIsKept(provider: String) {
+        let narration = UUID(), answer = UUID()
+        let events = [
+            Self.event("agent.response", "Running the check.", id: narration),
+            Self.event("tool.use", "Using tool: bash: make check"),
+            Self.event("tool.result", "ok"),
+            Self.event("agent.response", "success", id: answer),
+            Self.record("\(provider):m1", [narration])
+        ]
+        let selection = RunAnswerSelectionPolicy.select(events)
+        #expect(selection?.answer == [[answer]])
+        #expect(selection?.messages == [[narration], [answer]])
+    }
+
     @MainActor
     @Test("A stored answer does not end with the result code that followed it")
     func storedAnswerDoesNotEndWithAResultCode() throws {

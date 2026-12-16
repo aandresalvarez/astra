@@ -112,9 +112,10 @@ extension RunAnswerSelectionPolicy {
     /// recorded before messages were keyed (it has no `agent.message`
     /// records); `legacySelection` reads those.
     ///
-    /// A row no record lists is a message of its own, unless its whole text is
-    /// a model-call result code (`isModelCallResultCode`): that row is not a
-    /// message, so it is neither the answer nor part of the full response.
+    /// A row no record lists is a message of its own, except in a Copilot run
+    /// when its whole text is a model-call result code
+    /// (`isModelCallResultCode`): that row is not a message, so it is neither
+    /// the answer nor part of the full response.
     public static func select(_ events: [Event]) -> Selection? {
         let records = events.compactMap { event -> AssistantMessageRecord? in
             guard event.type == messageRecordType, let data = event.payload.data(using: .utf8) else { return nil }
@@ -142,6 +143,9 @@ extension RunAnswerSelectionPolicy {
             for row in record.rows { messageOfRow[row] = index }
         }
 
+        // Message keys carry their provider: `copilot:<message id>`.
+        let isCopilotRun = records.contains { $0.key.hasPrefix("copilot:") }
+
         // Group the rows that are present (compaction may have removed some)
         // into messages, noting where each message starts. A row no record
         // lists is a message of its own.
@@ -159,9 +163,10 @@ extension RunAnswerSelectionPolicy {
                 if let listed = messageOfRow[event.id] {
                     message = listed
                 } else {
-                    // The agent's own words are listed in a record even when
-                    // they are this short; the provider's result code is not.
-                    if !records.isEmpty, isModelCallResultCode(event.payload) { continue }
+                    // Copilot's own words are listed in a record even when
+                    // they are this short; its result code is not. Another
+                    // provider may leave a real message unlisted.
+                    if isCopilotRun, isModelCallResultCode(event.payload) { continue }
                     message = unlisted
                     unlisted += 1
                 }
