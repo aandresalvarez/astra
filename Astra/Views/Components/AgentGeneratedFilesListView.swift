@@ -9,6 +9,13 @@ import ASTRACore
 enum AgentGeneratedFilesListPresentation {
     static let collapsedRowLimit = 6
     static let expandedRowLimit = 50
+    /// Up to this many files are named in the conversation; more are one
+    /// line with a count, opened on request.
+    static let inlineFileLimit = 2
+
+    static func summary(pathCount: Int) -> String {
+        "\(pathCount.formatted()) files"
+    }
 
     enum Overflow: Equatable {
         case allShown
@@ -36,6 +43,11 @@ enum AgentGeneratedFilesListPresentation {
 /// into its own struct so the parent bubble does not re-evaluate this `ForEach`
 /// each time unrelated bubble state changes.
 ///
+/// It reads as lines of the conversation, not as a card: one or two files are
+/// named, each on a line that opens it; more are one line with a count that
+/// opens the list. The task's Files index and Outputs panel hold the same
+/// files, so nothing is lost while the line is closed.
+///
 /// Per body pass it touches only the visible rows and the count. Anything a
 /// row needs from the whole list comes precomputed on the listing: recounting
 /// basenames per row cost ~0.8 s a pass on a 31,774-file task folder.
@@ -44,66 +56,86 @@ struct AgentGeneratedFilesListView: View {
     let onOpen: ((String) -> Void)?
     let onShowAllFiles: () -> Void
     @State private var isExpanded = false
+    @State private var isOpen = false
 
     var body: some View {
         let pathCount = listing.paths.count
+        let isCounted = pathCount > AgentGeneratedFilesListPresentation.inlineFileLimit
         let visiblePaths = AgentGeneratedFilesListPresentation.visiblePaths(listing.paths, isExpanded: isExpanded)
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                Image(systemName: "doc.text")
-                    .font(Stanford.ui(11, weight: .semibold))
+        VStack(alignment: .leading, spacing: 4) {
+            if isCounted {
+                Button {
+                    isOpen.toggle()
+                } label: {
+                    HStack(alignment: .top, spacing: 7) {
+                        Image(systemName: "doc.text")
+                            .font(Stanford.ui(11, weight: .medium))
+                            .frame(width: 14)
+                            .padding(.top, 2)
+                        Text(AgentGeneratedFilesListPresentation.summary(pathCount: pathCount))
+                            .font(Stanford.chatMeta(12))
+                        Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+                            .font(Stanford.ui(9, weight: .semibold))
+                            .padding(.top, 4)
+                        Spacer(minLength: 0)
+                    }
                     .foregroundStyle(Stanford.coolGrey)
-                Text("Files")
-                    .font(Stanford.caption(12).weight(.semibold))
-                    .foregroundStyle(Stanford.black)
-                Text("\(pathCount)")
-                    .font(Stanford.caption(11).weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(AgentGeneratedFilesListPresentation.summary(pathCount: pathCount))
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                .accessibilityIdentifier("AgentGeneratedFilesLine")
             }
 
-            ForEach(groupedPaths(visiblePaths), id: \.title) { group in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(group.title)
-                        .font(Stanford.caption(10).weight(.semibold))
-                        .foregroundStyle(Stanford.coolGrey)
+            if !isCounted || isOpen {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(visiblePaths), id: \.self) { path in
+                        fileRow(path)
+                    }
 
-                    ForEach(group.paths, id: \.self) { path in
-                        Button {
-                            if let onOpen {
-                                onOpen(path)
-                            } else {
-                                NSWorkspace.shared.open(URL(fileURLWithPath: path))
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: Formatters.fileIcon(for: path))
-                                    .font(Stanford.ui(11))
-                                Text(TaskFileIndex.displayName(for: path, duplicateBasenames: listing.duplicateBasenames))
-                                    .font(Stanford.caption(12))
-                                    .underline()
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                            .foregroundStyle(Stanford.lagunita)
-                        }
-                        .buttonStyle(.plain)
-                        .help(TaskGeneratedFiles.shelfDestination(for: path)?.title ?? "Open file")
+                    switch AgentGeneratedFilesListPresentation.overflow(pathCount: pathCount, visibleCount: visiblePaths.count) {
+                    case .allShown:
+                        EmptyView()
+                    case .expandInline:
+                        overflowButton("Show all") { isExpanded = true }
+                    case .openFilesIndex:
+                        overflowButton(AgentGeneratedFilesListPresentation.filesIndexTitle(pathCount: pathCount),
+                                       action: onShowAllFiles)
+                            .help("Open the task's Files list")
                     }
                 }
-            }
-
-            switch AgentGeneratedFilesListPresentation.overflow(pathCount: pathCount, visibleCount: visiblePaths.count) {
-            case .allShown:
-                EmptyView()
-            case .expandInline:
-                overflowButton("Show all") { isExpanded = true }
-            case .openFilesIndex:
-                overflowButton(AgentGeneratedFilesListPresentation.filesIndexTitle(pathCount: pathCount),
-                               action: onShowAllFiles)
-                    .help("Open the task's Files list")
+                // Under the counted line's text: its icon column plus spacing.
+                .padding(.leading, isCounted ? 21 : 0)
             }
         }
-        .padding(.top, 2)
+        .padding(.vertical, 2)
+    }
+
+    private func fileRow(_ path: String) -> some View {
+        Button {
+            if let onOpen {
+                onOpen(path)
+            } else {
+                NSWorkspace.shared.open(URL(fileURLWithPath: path))
+            }
+        } label: {
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: Formatters.fileIcon(for: path))
+                    .font(Stanford.ui(11, weight: .medium))
+                    .foregroundStyle(Stanford.coolGrey)
+                    .frame(width: 14)
+                    .padding(.top, 2)
+                Text(TaskFileIndex.displayName(for: path, duplicateBasenames: listing.duplicateBasenames))
+                    .font(Stanford.chatMeta(12))
+                    .foregroundStyle(Stanford.lagunita)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(TaskGeneratedFiles.shelfDestination(for: path)?.title ?? "Open file")
     }
 
     private func overflowButton(_ title: String, action: @escaping () -> Void) -> some View {
@@ -113,24 +145,5 @@ struct AgentGeneratedFilesListView: View {
                 .foregroundStyle(Stanford.lagunita)
         }
         .buttonStyle(.plain)
-    }
-
-    private func groupedPaths(_ visiblePaths: ArraySlice<String>) -> [(title: String, paths: [String])] {
-        let grouped = Dictionary(grouping: visiblePaths, by: groupTitle(for:))
-        return ["Task docs", "Project changes"].compactMap { title in
-            guard let paths = grouped[title], !paths.isEmpty else { return nil }
-            return (title, paths)
-        }
-    }
-
-    private func groupTitle(for path: String) -> String {
-        let url = URL(fileURLWithPath: path)
-        let name = url.lastPathComponent.lowercased()
-        let ext = url.pathExtension.lowercased()
-        if ["plan.md", "guidelines.md", "status_report.md", "pr_review_analysis.md", "pr_description.md"].contains(name) ||
-            ["md", "markdown", "qmd", "txt", "html", "htm", "pdf"].contains(ext) {
-            return "Task docs"
-        }
-        return "Project changes"
     }
 }

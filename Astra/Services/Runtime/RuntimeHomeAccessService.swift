@@ -146,16 +146,24 @@ enum RuntimeHomeAccessService {
             guard error == ENOENT else { return "\(display) is inaccessible" }
             if required { return "\(display) is missing; the selected session cannot be resumed" }
             guard create else { return nil }
-            var parent = (path as NSString).deletingLastPathComponent
-            while stat(parent, &info) != 0 {
+            // The nearest folder above `path` that exists. A path that is not
+            // absolute lists none: the parent of a relative path ends at the
+            // empty string, whose parent is the empty string again, so the
+            // open-ended walk this replaces never returned for one.
+            var existingParent: String?
+            for parent in FilePathForm.ancestors(of: path).dropFirst() {
+                if stat(parent, &info) == 0 {
+                    existingParent = parent
+                    break
+                }
                 let parentError = errno
                 var entry = stat()
                 if lstat(parent, &entry) == 0 {
                     return "\(display) has a broken or inaccessible ancestor: \(parent)"
                 }
                 guard parentError == ENOENT, parent != "/" else { return "\(display) has an inaccessible parent" }
-                parent = (parent as NSString).deletingLastPathComponent
             }
+            guard let parent = existingParent else { return "\(display) has an inaccessible parent" }
             guard (info.st_mode & S_IFMT) == S_IFDIR, access(parent, W_OK | X_OK) == 0,
                   !CopilotHomeAccessCheck.lockState(of: parent, followLinks: true).immutable else {
                 return "\(display) cannot be created"
