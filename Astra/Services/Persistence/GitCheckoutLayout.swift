@@ -1,4 +1,5 @@
 import Foundation
+import ASTRACore
 
 /// Read-only probes of a Git checkout's on-disk layout. Paths are standardized
 /// but not symlink-resolved, matching the keys admission claims use.
@@ -6,16 +7,13 @@ public enum GitCheckoutLayout {
     /// The nearest directory at or above `path` that holds a `.git` entry.
     public static func worktreeRoot(containing path: String) -> String? {
         guard let standardized = standardizedPath(path) else { return nil }
-        var candidate = URL(fileURLWithPath: standardized, isDirectory: true)
-        while true {
-            let dotGit = candidate.appendingPathComponent(".git").path
+        for candidate in FilePathForm.ancestors(of: standardized) {
+            let dotGit = (candidate as NSString).appendingPathComponent(".git")
             if FileManager.default.fileExists(atPath: dotGit) {
-                return candidate.path
+                return candidate
             }
-            let parent = candidate.deletingLastPathComponent()
-            guard parent.path != candidate.path else { return nil }
-            candidate = parent
         }
+        return nil
     }
 
     /// The Git directory every worktree of the checkout containing `path`
@@ -27,19 +25,16 @@ public enum GitCheckoutLayout {
     /// repository rather than part of the one that stores it.
     public static func commonDirectory(for path: String) -> String? {
         guard let standardized = standardizedPath(path) else { return nil }
-        var candidate = URL(fileURLWithPath: standardized, isDirectory: true)
-        while true {
+        for candidate in FilePathForm.ancestors(of: standardized) {
             // A probe that fails for another reason than a missing file stops
             // the search with no identity: going on upward would take the
             // repository that stores this one, as a superproject does.
-            guard let dotGit = itemExists(candidate.appendingPathComponent(".git").path),
-                  let head = itemExists(candidate.appendingPathComponent("HEAD").path) else { return nil }
-            if dotGit { return commonDirectory(ofWorktreeRoot: candidate.path) }
-            if head, let common = commonDirectory(ofGitDirectory: candidate.path) { return common }
-            let parent = candidate.deletingLastPathComponent()
-            guard parent.path != candidate.path else { return nil }
-            candidate = parent
+            guard let dotGit = itemExists((candidate as NSString).appendingPathComponent(".git")),
+                  let head = itemExists((candidate as NSString).appendingPathComponent("HEAD")) else { return nil }
+            if dotGit { return commonDirectory(ofWorktreeRoot: candidate) }
+            if head, let common = commonDirectory(ofGitDirectory: candidate) { return common }
         }
+        return nil
     }
 
     /// The common directory of the checkout containing `path` when that
