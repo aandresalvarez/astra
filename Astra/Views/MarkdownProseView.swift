@@ -370,7 +370,7 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
         item.target = self
         let copyIndex = menu.indexOfItem(withTarget: nil, andAction: #selector(NSText.copy(_:)))
         menu.insertItem(item, at: copyIndex >= 0 ? copyIndex + 1 : 0)
-        if selectionObserver?.onQuote != nil, !selectedPlainText.isEmpty {
+        if selectionObserver?.onQuote != nil, selectionObserver?.isReplyAvailable == true, !selectedPlainText.isEmpty {
             let quote = NSMenuItem(title: "Quote in Reply", action: #selector(quoteSelection(_:)), keyEquivalent: "")
             quote.target = self
             menu.insertItem(quote, at: (copyIndex >= 0 ? copyIndex + 1 : 0) + 1)

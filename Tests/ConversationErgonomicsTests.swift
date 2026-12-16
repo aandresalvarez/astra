@@ -64,6 +64,29 @@ struct ConversationErgonomicsTests {
         #expect(selection.selectedText.isEmpty)
     }
 
+    @Test("Nothing is quoted while the reply cannot be written in")
+    func noQuoteWhileTheReplyIsClosed() {
+        let selection = ConversationSelection()
+        var quoted: [String] = []
+        selection.onQuote = { quoted.append($0) }
+        let view = MarkdownProseTextView.make()
+        view.selectionObserver = selection
+        view.setProse(NSAttributedString(string: "Reading the files now."))
+        view.setSelectedRange(NSRange(location: 0, length: 7))
+        #expect(selection.canQuote)
+
+        // A run is going: the reply is closed to typing.
+        selection.isReplyAvailable = false
+        #expect(selection.hasSelection, "the text can still be selected and copied")
+        #expect(!selection.canQuote)
+        selection.quoteSelection()
+        #expect(quoted.isEmpty)
+
+        selection.isReplyAvailable = true
+        selection.quoteSelection()
+        #expect(quoted == ["Reading"])
+    }
+
     @Test("A selection in another text takes over; a text that leaves takes its selection with it")
     func selectionFollowsTheTextThatHoldsIt() {
         let selection = ConversationSelection()

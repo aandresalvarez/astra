@@ -17,6 +17,11 @@ final class ConversationSelection: ObservableObject {
     /// Puts a quote of the text into the reply. Whoever sets it keeps it
     /// free of anything that holds this object, and clears it when done.
     var onQuote: (@MainActor (String) -> Void)?
+    /// False while the reply cannot be written in, as during a run: a quote
+    /// put there could be neither continued nor taken back out.
+    @Published var isReplyAvailable = true
+
+    var canQuote: Bool { hasSelection && isReplyAvailable && onQuote != nil }
 
     func selectionChanged(in view: MarkdownProseTextView) {
         let text = view.selectedPlainText
@@ -36,7 +41,7 @@ final class ConversationSelection: ObservableObject {
 
     func quoteSelection() {
         let text = selectedText
-        guard !text.isEmpty else { return }
+        guard isReplyAvailable, !text.isEmpty else { return }
         onQuote?(text)
     }
 
@@ -96,7 +101,7 @@ struct ConversationQuoteChip: View {
     @ObservedObject var selection: ConversationSelection
 
     var body: some View {
-        if selection.hasSelection {
+        if selection.hasSelection, selection.isReplyAvailable {
             Button {
                 selection.quoteSelection()
             } label: {

@@ -1583,6 +1583,7 @@ struct TaskMainView: View {
                     // this view: the view's state holds the selection, and a
                     // closure in it that held the view would keep the task's
                     // whole thread alive after the task is closed.
+                    conversationSelection.isReplyAvailable = task.status != .running
                     let draft = composerDraft
                     let replyFocus = $isComposerFocused
                     conversationSelection.onQuote = { selection in
@@ -1594,6 +1595,8 @@ struct TaskMainView: View {
                 .onDisappear {
                     conversationSelection.onQuote = nil
                 }
+                // The reply is closed to typing during a run.
+                .onChange(of: task.status) { conversationSelection.isReplyAvailable = task.status != .running }
                 .overlay(alignment: .bottom) {
                     newActivityPill(proxy: proxy)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
