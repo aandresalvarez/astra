@@ -34,7 +34,8 @@ struct ChatTranscriptUserBubble: View {
     let timestamp: Date?
     let style: ChatTranscriptUserBubbleStyle
     /// The message as typed. When given, a copy button shows beside the
-    /// bubble while the pointer is over the message's row.
+    /// bubble while the pointer is over the message's row, or while the
+    /// keyboard is on the button.
     let copyText: String?
     @State private var isHovering = false
 
@@ -66,11 +67,9 @@ struct ChatTranscriptUserBubble: View {
         HStack(alignment: .bottom, spacing: 10) {
             Spacer(minLength: Self.oppositeSpacing - (copyText == nil ? 0 : Self.copyButtonRoom))
             if let copyText {
-                ChatCopyButton(text: copyText, help: "Copy message")
+                ChatCopyButton(text: copyText, help: "Copy message", showsWhile: isHovering)
                     .frame(width: Self.copyButtonRoom - 10)
                     .padding(.bottom, 6)
-                    .opacity(isHovering ? 1 : 0)
-                    .allowsHitTesting(isHovering)
             }
             VStack(alignment: .trailing, spacing: 4) {
                 text

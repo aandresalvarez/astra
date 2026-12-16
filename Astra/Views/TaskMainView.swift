@@ -2201,6 +2201,8 @@ struct TaskMainView: View {
                     if showResponseActions {
                         ChatCopyButton(
                             text: copyText,
+                            textWhenPressed: outputPresentation.isAnswerTooLargeToShow
+                                ? { TaskConversationMarkdown.answer(for: run, in: currentThreadSnapshot) } : nil,
                             help: "Copy answer",
                             alternate: timeline.isEmpty ? nil : (
                                 title: "Copy Whole Turn",
@@ -4373,7 +4375,8 @@ struct TaskMainView: View {
         TaskConversationMarkdown.turn(
             for: run,
             in: currentThreadSnapshot,
-            standaloneWithEarlierHistory: threadViewModel.hasEarlierHistory
+            standaloneWithEarlierHistory: threadViewModel.hasEarlierHistory,
+            standaloneWithNewerHistory: threadViewModel.hasNewerHistory
         )
     }
 

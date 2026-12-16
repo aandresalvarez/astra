@@ -1,4 +1,6 @@
 import AppKit
+import ASTRACore
+import ASTRAModels
 import Foundation
 import Testing
 @testable import ASTRA
@@ -246,5 +248,148 @@ struct ConversationErgonomicsTests {
         Thanks
 
         """)
+    }
+
+    // MARK: - What a copy leaves out, and what it must not
+
+    @Test("A turn copied alone says which end the loaded history may not reach")
+    func turnSaysWhichEndMayBeMissing() {
+        let start = Date(timeIntervalSince1970: 50)
+        let end = Date(timeIntervalSince1970: 100)
+        func ends(_ loaded: ClosedRange<TimeInterval>?, earlier: Bool = true, newer: Bool = true, completed: Bool = true)
+            -> TaskConversationMarkdown.MissingEnds {
+            TaskConversationMarkdown.missingEnds(
+                runStartedAt: start,
+                runCompletedAt: completed ? end : nil,
+                loadedEvents: loaded.map { Date(timeIntervalSince1970: $0.lowerBound)...Date(timeIntervalSince1970: $0.upperBound) },
+                hasEarlierHistory: earlier,
+                hasNewerHistory: newer
+            )
+        }
+
+        #expect(ends(40...120) == .init(), "loaded from before the run began to after it ended: the run is whole")
+        #expect(ends(60...120) == .init(earlier: true), "the loaded messages begin inside the run")
+        #expect(ends(40...90) == .init(newer: true), "the loaded messages stop inside the run")
+        #expect(ends(40...100) == .init(newer: true), "nothing loaded after the run ended says it ended there")
+        #expect(ends(40...120, completed: false) == .init(newer: true), "a run still going has more to come")
+        #expect(ends(60...90, earlier: false, newer: false) == .init(), "all history loaded: nothing can be missing")
+        #expect(ends(nil) == .init(earlier: true, newer: true))
+        #expect(ends(nil, earlier: false, newer: false) == .init())
+
+        let both = TaskConversationMarkdown.turn(
+            timeline: .empty, answer: "Done.", mayOmitEarlierMessages: true, mayOmitNewerMessages: true
+        )
+        #expect(both == "_Earlier messages are not included._\n\nDone.\n\n_Newer messages are not included._")
+        #expect(TaskConversationMarkdown.turn(timeline: .empty, answer: "", mayOmitNewerMessages: true).isEmpty)
+    }
+
+    @Test("A turn's notice follows where the loaded messages begin and end, not which run comes first")
+    func turnNoticeFollowsTheLoadedMessages() {
+        let task = AgentTask(title: "T", goal: "G")
+        let run = TaskRun(task: task)
+        run.status = .completed
+        run.startedAt = Date(timeIntervalSince1970: 50)
+        run.completedAt = Date(timeIntervalSince1970: 100)
+        run.setOutput("There are 4,210 patients.")
+        func event(_ type: String, _ payload: String, at time: TimeInterval, in run: TaskRun? = nil) -> TaskEvent {
+            let event = TaskEvent(task: task, type: type, payload: payload, run: run)
+            event.timestamp = Date(timeIntervalSince1970: time)
+            return event
+        }
+        let answer = event("agent.response", "There are 4,210 patients.", at: 60, in: run)
+        // A state record kept from the start of the task is not a loaded message.
+        let anchor = event("astra.complete", "{}", at: 1, in: run)
+        let question = event("user.message", "How many patients?", at: 40)
+        let next = event("user.message", "Thanks", at: 120)
+        func copied(_ events: [TaskEvent]) -> String {
+            let snapshot = TaskThreadSnapshot(goal: "G", createdAt: Date(timeIntervalSince1970: 0), events: events, runs: [run])
+            return TaskConversationMarkdown.turn(
+                for: TaskRunSnapshot(input: TaskRunSnapshotInput(run: run)),
+                in: snapshot,
+                standaloneWithEarlierHistory: true,
+                standaloneWithNewerHistory: true
+            )
+        }
+
+        #expect(copied([question, answer, next]) == "There are 4,210 patients.")
+        #expect(copied([anchor, answer, next]) == "_Earlier messages are not included._\n\nThere are 4,210 patients.")
+        #expect(copied([question, answer]) == "There are 4,210 patients.\n\n_Newer messages are not included._")
+    }
+
+    @Test("An answer too large to draw is copied whole, not as the notice shown in its place")
+    func oversizedAnswerIsCopiedWhole() {
+        let report = (1...12_000).map { "Line \($0) of the report." }.joined(separator: "\n")
+        #expect(report.utf8.count > 262_144)
+        let notice = "very large"
+
+        /// `keyed` nil: a run with no recorded messages, only its raw output.
+        func check(keyed: Bool?, sourceLocation: SourceLocation = #_sourceLocation) {
+            let task = AgentTask(title: "T", goal: "G")
+            let run = TaskRun(task: task)
+            run.status = .completed
+            run.startedAt = Date(timeIntervalSince1970: 0)
+            run.completedAt = Date(timeIntervalSince1970: 100)
+            var clock = 1.0
+            func add(_ type: String, _ payload: String) -> TaskEvent {
+                let event = TaskEvent(task: task, type: type, payload: payload, run: run)
+                event.timestamp = Date(timeIntervalSince1970: clock)
+                clock += 1
+                return event
+            }
+            var events = [add("tool.use", "Using tool: bash: build_report"), add("tool.result", "ok")]
+            if let keyed {
+                let answer = add("agent.response", report)
+                events.append(answer)
+                if keyed {
+                    events.append(add("agent.message", TaskEvent.payloadString(
+                        AssistantMessageRecord(key: "claude:m1", rows: [answer.id], subagent: false)
+                    )))
+                }
+            } else {
+                run.setOutput(report)
+            }
+            let snapshot = TaskThreadSnapshot(goal: "G", createdAt: Date(timeIntervalSince1970: 0), events: events, runs: [run])
+            let runSnapshot = TaskRunSnapshot(input: TaskRunSnapshotInput(run: run))
+            let shown = snapshot.outputPresentation(for: runSnapshot)
+
+            #expect(shown.isAnswerTooLargeToShow, sourceLocation: sourceLocation)
+            #expect(shown.displayText.contains(notice), sourceLocation: sourceLocation)
+            for copied in [
+                TaskConversationMarkdown.answer(for: runSnapshot, in: snapshot),
+                TaskConversationMarkdown.turn(for: runSnapshot, in: snapshot)
+            ] {
+                #expect(copied.hasPrefix("Line 1 of the report."), sourceLocation: sourceLocation)
+                #expect(copied.hasSuffix("Line 12000 of the report."), sourceLocation: sourceLocation)
+                #expect(copied.contains("Line 6000 of the report."), sourceLocation: sourceLocation)
+                #expect(!copied.contains(notice), sourceLocation: sourceLocation)
+            }
+        }
+
+        check(keyed: true)
+        check(keyed: false)
+        check(keyed: nil)
+    }
+
+    @Test("An answer that fits is not marked, and copies as it is shown")
+    func ordinaryAnswerIsNotMarked() {
+        let task = AgentTask(title: "T", goal: "G")
+        let run = TaskRun(task: task)
+        run.status = .completed
+        run.completedAt = Date(timeIntervalSince1970: 100)
+        run.setOutput("There are 4,210 patients.")
+        let answer = TaskEvent(task: task, type: "agent.response", payload: "There are 4,210 patients.", run: run)
+        let snapshot = TaskThreadSnapshot(goal: "G", createdAt: Date(), events: [answer], runs: [run])
+        let runSnapshot = TaskRunSnapshot(input: TaskRunSnapshotInput(run: run))
+
+        #expect(!snapshot.outputPresentation(for: runSnapshot).isAnswerTooLargeToShow)
+        #expect(TaskConversationMarkdown.answer(for: runSnapshot, in: snapshot) == "There are 4,210 patients.")
+    }
+
+    @Test("A message's copy button shows under the pointer or under the keyboard")
+    func hoverCopyButtonShowsForTheKeyboardToo() {
+        #expect(!ChatCopyButton.isShown(showsWhile: false, hasKeyboardFocus: false))
+        #expect(ChatCopyButton.isShown(showsWhile: true, hasKeyboardFocus: false))
+        #expect(ChatCopyButton.isShown(showsWhile: false, hasKeyboardFocus: true), "a button reached with Tab is seen")
+        #expect(ChatCopyButton.isShown(showsWhile: nil, hasKeyboardFocus: false), "a button that never hides")
     }
 }

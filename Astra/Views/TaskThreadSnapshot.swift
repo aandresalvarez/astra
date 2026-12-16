@@ -508,6 +508,9 @@ struct TaskRunOutputPresentation: Hashable, Sendable {
     /// Every main-agent message of the run, joined at message boundaries: the
     /// full response the answer was chosen from.
     private(set) var fullText = ""
+    /// True when the thread shows a notice where the answer would be, because
+    /// the answer is too large to draw. A copy takes `answerPastDrawingLimit`.
+    private(set) var isAnswerTooLargeToShow = false
 
     static let empty = TaskRunOutputPresentation(displayText: "", progressMessages: [], rawText: "")
 
@@ -565,6 +568,7 @@ struct TaskRunOutputPresentation: Hashable, Sendable {
             let presentation = Self.rawOutputPresentation(for: run)
             displayText = presentation.displayText
             progressMessages = presentation.progressMessages
+            isAnswerTooLargeToShow = presentation.isAnswerTooLargeToShow
             return
         }
 
@@ -573,6 +577,7 @@ struct TaskRunOutputPresentation: Hashable, Sendable {
             cancellationCheck: cancellationCheck
         ) {
             displayText = "This run produced a very large final response. Open Diagnostics for the raw output."
+            isAnswerTooLargeToShow = true
             let finalIDs = Set(finalResponseEvents.map(\.id))
             progressMessages = Self.progressMessages(from: responseEvents.filter { !finalIDs.contains($0.id) })
             return
@@ -588,6 +593,7 @@ struct TaskRunOutputPresentation: Hashable, Sendable {
             let presentation = Self.rawOutputPresentation(for: run)
             displayText = presentation.displayText
             progressMessages = presentation.progressMessages
+            isAnswerTooLargeToShow = presentation.isAnswerTooLargeToShow
             return
         }
 
@@ -610,10 +616,12 @@ struct TaskRunOutputPresentation: Hashable, Sendable {
 
     private static func rawOutputPresentation(for run: TaskRunSnapshot) -> TaskRunOutputPresentation {
         guard run.output.utf8.count <= maximumFinalAnswerPresentationBytes else {
-            return TaskRunOutputPresentation(
+            var presentation = TaskRunOutputPresentation(
                 displayText: "This run produced very large raw output. Open Diagnostics for the full output.",
                 progressMessages: [], rawText: run.output
             )
+            presentation.isAnswerTooLargeToShow = true
+            return presentation
         }
         let presentation = TaskRunAnswerPresentationPolicy.presentation(rawText: run.output)
         return TaskRunOutputPresentation(
@@ -621,6 +629,27 @@ struct TaskRunOutputPresentation: Hashable, Sendable {
             progressMessages: progressMessages(from: presentation.progressMessages, run: run),
             rawText: run.output
         )
+    }
+
+    /// The answer of a run whose answer is too large to draw, for a copy: the
+    /// messages the initializer's rule chose, whole, as they would read in the
+    /// thread. Built only when the reader asks for the copy.
+    static func answerPastDrawingLimit(run: TaskRunSnapshot, events: [TaskEventSnapshot]) -> String {
+        let transcript = events.map { RunAnswerSelectionPolicy.Event(id: $0.id, type: $0.type, payload: $0.payload) }
+        let keyed = RunAnswerSelectionPolicy.select(transcript)
+        let selection = keyed ?? RunAnswerSelectionPolicy.legacySelection(transcript)
+        let rowsByID = Dictionary(
+            events.lazy
+                .filter { $0.type == "agent.response" && !$0.payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let messages = (selection?.answer ?? []).map { rows in rows.compactMap { rowsByID[$0] } }.filter { !$0.isEmpty }
+        let chosen = keyed != nil
+            ? TaskRunAnswerPresentationPolicy.presentation(messages: messages.map { $0.map(\.payload).joined() }).answerText
+            : TaskRunAnswerPresentationPolicy.presentation(normalizedText: joinResponsePayloads(messages.flatMap { $0 })).answerText
+        guard chosen.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return chosen }
+        return TaskRunAnswerPresentationPolicy.presentation(rawText: run.output).answerText
     }
 
     private static func progressMessages(from events: [TaskEventSnapshot]) -> [TaskRunProgressMessage] {
@@ -1074,6 +1103,11 @@ struct TaskThreadSnapshot: Sendable {
 
     func outputPresentation(for run: TaskRunSnapshot) -> TaskRunOutputPresentation {
         outputPresentationByRunID[run.id] ?? .empty
+    }
+
+    /// A run's answer when it is too large to draw, read from the loaded events.
+    func answerPastDrawingLimit(for run: TaskRunSnapshot) -> String {
+        TaskRunOutputPresentation.answerPastDrawingLimit(run: run, events: sortedEvents.filter { $0.runID == run.id })
     }
 
     private static func summarizeToolCalls(_ calls: [TaskToolCall]) -> [TaskToolSummary] {

@@ -13,11 +13,15 @@ enum TaskConversationMarkdown {
     static let newerMessagesNotice = "_Newer messages are not included._"
 
     /// A run as text: its messages in order, then its answer. A turn copied
-    /// on its own says so when its first messages may not be loaded; inside a
-    /// conversation the conversation says it once.
-    static func turn(timeline: RunThreadTimeline, answer: String, mayOmitEarlierMessages: Bool = false) -> String {
-        var parts: [String] = mayOmitEarlierMessages ? [earlierMessagesNotice] : []
-        parts += timeline.segments.compactMap { segment -> String? in
+    /// on its own says so when its first or last messages may not be loaded;
+    /// inside a conversation the conversation says it once.
+    static func turn(
+        timeline: RunThreadTimeline,
+        answer: String,
+        mayOmitEarlierMessages: Bool = false,
+        mayOmitNewerMessages: Bool = false
+    ) -> String {
+        var parts = timeline.segments.compactMap { segment -> String? in
             guard case .narration(let message) = segment else { return nil }
             let text = body(of: message.text)
             return text.isEmpty ? nil : text
@@ -25,8 +29,37 @@ enum TaskConversationMarkdown {
         let answer = body(of: answer)
         // A run still in progress shows its latest text both ways.
         if !answer.isEmpty, parts.last != answer { parts.append(answer) }
-        if mayOmitEarlierMessages, parts.count == 1 { return "" }
+        // A notice with nothing under it is not a copy.
+        guard !parts.isEmpty else { return "" }
+        if mayOmitEarlierMessages { parts.insert(earlierMessagesNotice, at: 0) }
+        if mayOmitNewerMessages { parts.append(newerMessagesNotice) }
         return parts.joined(separator: "\n\n")
+    }
+
+    /// The ends of a run that the loaded history may not reach.
+    struct MissingEnds: Equatable {
+        var earlier = false
+        var newer = false
+    }
+
+    /// History is read in pages, runs and events each at their own pace, so a
+    /// run can be shown with only part of its messages loaded. A run is whole
+    /// at its start when the loaded events begin before the run did, and whole
+    /// at its end when they go on after the run ended. `loadedEvents` is the
+    /// span from the first to the last loaded message; nil when none is.
+    static func missingEnds(
+        runStartedAt: Date,
+        runCompletedAt: Date?,
+        loadedEvents: ClosedRange<Date>?,
+        hasEarlierHistory: Bool,
+        hasNewerHistory: Bool
+    ) -> MissingEnds {
+        guard let loadedEvents else { return MissingEnds(earlier: hasEarlierHistory, newer: hasNewerHistory) }
+        let endsInside = runCompletedAt.map { $0 < loadedEvents.upperBound } ?? false
+        return MissingEnds(
+            earlier: hasEarlierHistory && loadedEvents.lowerBound >= runStartedAt,
+            newer: hasNewerHistory && !endsInside
+        )
     }
 
     /// The notices say what the copy leaves out: the thread shows a window of
@@ -71,34 +104,49 @@ enum TaskConversationMarkdown {
 
 /// The same copies, read from a task's thread as it is loaded.
 extension TaskConversationMarkdown {
+    /// A run's answer as the thread reads it. An answer too large to draw is
+    /// shown as a notice; the copy takes the answer itself.
+    @MainActor
+    static func answer(for run: TaskRunSnapshot, in snapshot: TaskThreadSnapshot) -> String {
+        let output = snapshot.outputPresentation(for: run)
+        if output.isAnswerTooLargeToShow { return snapshot.answerPastDrawingLimit(for: run) }
+        return output.hasDisplayText
+            ? output.displayText
+            : (snapshot.protocolState(for: run).completionSummary ?? "")
+    }
+
     /// A run as it reads in the thread: its messages on the way, then its answer.
     ///
-    /// The history window can open in the middle of the earliest run it
-    /// shows. Copied on its own while earlier history is not loaded
-    /// (`standaloneWithEarlierHistory`), that run says its first messages may
-    /// be missing.
+    /// Copied on its own while part of the history is not loaded
+    /// (`standaloneWithEarlierHistory`, `standaloneWithNewerHistory`), a run
+    /// the loaded events may cut says which end may be missing.
     @MainActor
     static func turn(
         for run: TaskRunSnapshot,
         in snapshot: TaskThreadSnapshot,
-        standaloneWithEarlierHistory: Bool = false
+        standaloneWithEarlierHistory: Bool = false,
+        standaloneWithNewerHistory: Bool = false
     ) -> String {
-        let output = snapshot.outputPresentation(for: run)
-        let answer = output.hasDisplayText
-            ? output.displayText
-            : (snapshot.protocolState(for: run).completionSummary ?? "")
-        var mayOmitEarlierMessages = false
-        if standaloneWithEarlierHistory {
-            let earliestShownRunID = snapshot.conversationItems.lazy.compactMap { item -> UUID? in
-                if case .agentResponse(let shown) = item { return shown.id }
-                return nil
-            }.first
-            mayOmitEarlierMessages = earliestShownRunID == run.id
+        var missing = MissingEnds()
+        if standaloneWithEarlierHistory || standaloneWithNewerHistory {
+            // State records are kept from anywhere in the task; they say
+            // nothing of where the loaded messages begin or end.
+            let isMessage: (TaskEventSnapshot) -> Bool = { !TaskThreadStateEventPolicy.contains($0.type) }
+            let first = snapshot.sortedEvents.first(where: isMessage)?.timestamp
+            let last = snapshot.sortedEvents.last(where: isMessage)?.timestamp
+            missing = missingEnds(
+                runStartedAt: run.startedAt,
+                runCompletedAt: run.completedAt,
+                loadedEvents: first.flatMap { first in last.map { first...max(first, $0) } },
+                hasEarlierHistory: standaloneWithEarlierHistory,
+                hasNewerHistory: standaloneWithNewerHistory
+            )
         }
         return turn(
             timeline: snapshot.timeline(for: run),
-            answer: answer,
-            mayOmitEarlierMessages: mayOmitEarlierMessages
+            answer: answer(for: run, in: snapshot),
+            mayOmitEarlierMessages: missing.earlier,
+            mayOmitNewerMessages: missing.newer
         )
     }
 
