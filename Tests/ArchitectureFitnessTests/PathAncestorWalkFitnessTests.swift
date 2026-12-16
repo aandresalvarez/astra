@@ -136,6 +136,31 @@ struct PathAncestorWalkFitnessTests {
                 repeat { step() } while url.deletingLastPathComponent() != stop
             }
             """) == ["a", "b", "c"])
+        // A `repeat` condition wrapped over several lines: in parentheses,
+        // after an operator, before one, and in a trailing closure.
+        #expect(functions("""
+            func d() {
+                repeat { step() } while (
+                    url.deletingLastPathComponent() != stop
+                )
+            }
+            func e() {
+                repeat { step() } while !done &&
+                    url.deletingLastPathComponent() != stop
+            }
+            func f() {
+                repeat {
+                    step()
+                } while !done
+                    // still the condition
+                    && url.deletingLastPathComponent() != stop
+            }
+            func g() {
+                repeat { step() } while folders.contains {
+                    $0.deletingLastPathComponent() == stop
+                }
+            }
+            """) == ["d", "e", "f", "g"])
         // A loop nested in a `for`, and a call nested below the loop.
         #expect(functions("""
             func roots() {
@@ -165,6 +190,12 @@ struct PathAncestorWalkFitnessTests {
                 }
                 while let next = queue.popLast() { visit(next) }
                 let parent = url.deletingLastPathComponent()
+                repeat { step() } while !done
+                let grandparent = parent.deletingLastPathComponent()
+                repeat { step() } while (
+                    !done
+                )
+                let third = grandparent.deletingLastPathComponent()
                 // while true { url.deleteLastPathComponent() }
                 log("while walking { deletingLastPathComponent }")
                 let text = \"\"\"
@@ -205,7 +236,11 @@ struct PathAncestorWalkFitnessTests {
         var pending: (isRepeat: Bool, parentheses: Int)?
         /// A `repeat` body just closed: the next `while` is its condition.
         var awaitsRepeatCondition = false
-        var repeatConditionLine: Int?
+        /// The depths at that `while`, kept until its condition ends. The
+        /// condition may wrap over several lines, and nothing closes it the
+        /// way a brace closes a body.
+        var repeatCondition: (parentheses: Int, braces: Int)?
+        var previousCode = ""
         var inMultilineString = false
 
         for (index, rawLine) in lines.enumerated() {
@@ -216,7 +251,15 @@ struct PathAncestorWalkFitnessTests {
                 if !inMultilineString { outside += text }
             }
             let line = Self.code(in: outside)
-            if repeatConditionLine != index { repeatConditionLine = nil }
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            // A blank or comment-only line neither ends nor continues it.
+            if !trimmed.isEmpty {
+                if let start = repeatCondition, parentheses <= start.parentheses, braces <= start.braces,
+                   !Self.continuesExpression(from: previousCode, to: trimmed) {
+                    repeatCondition = nil
+                }
+                previousCode = trimmed
+            }
 
             let range = NSRange(line.startIndex..., in: line)
             for match in token.matches(in: line, range: range) {
@@ -224,7 +267,7 @@ struct PathAncestorWalkFitnessTests {
                 switch text {
                 case "while" where awaitsRepeatCondition:
                     awaitsRepeatCondition = false
-                    repeatConditionLine = index
+                    repeatCondition = (parentheses, braces)
                 case "while", "repeat":
                     pending = (text == "repeat", parentheses)
                 case "(":
@@ -244,7 +287,7 @@ struct PathAncestorWalkFitnessTests {
                     }
                     braces -= 1
                 default:
-                    guard !loops.isEmpty || pending != nil || repeatConditionLine == index else { continue }
+                    guard !loops.isEmpty || pending != nil || repeatCondition != nil else { continue }
                     let depth = indent(rawLine)
                     let declaration = (0...index).reversed().first {
                         indent(lines[$0]) < depth && lines[$0].range(of: #"\bfunc\s+\w+"#, options: .regularExpression) != nil
@@ -256,6 +299,16 @@ struct PathAncestorWalkFitnessTests {
             }
         }
         return sites
+    }
+
+    /// Whether an expression that reached the end of `previous` goes on in
+    /// `next`: the first ends in an operator, a comma or an opening bracket,
+    /// or the second starts with one. When in doubt it answers yes, so a
+    /// line too many is read as part of a condition, never a line too few.
+    private static func continuesExpression(from previous: String, to next: String) -> Bool {
+        let trailing: Set<Character> = ["&", "|", ",", "(", "[", "=", "<", ">", "+", "-", "*", "/", "?", ":", "."]
+        let leading: Set<Character> = ["&", "|", ",", ")", "]", "=", "<", ">", "+", "-", "*", "/", "?", ":", "."]
+        return previous.last.map(trailing.contains) == true || next.first.map(leading.contains) == true
     }
 
     /// One line with its `//` comment and the contents of its string
