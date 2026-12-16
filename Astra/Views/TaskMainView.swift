@@ -106,6 +106,9 @@ struct TaskMainView: View {
     /// non-lazy transcript. Read it in `body` only through a
     /// `TaskComposerTextReader`; see `TaskComposerDraft`.
     @State var composerDraft = TaskComposerDraft()
+    /// A plain reference, not observed here: only the quote button redraws
+    /// when the selection changes.
+    @State private var conversationSelection = ConversationSelection()
     // Read by `runtimeEligibilityPreviewRequest` in RuntimeEligibilityPreviewModifier.swift.
     @State var attachedFiles: [String] = []
     @State private var isDragOver = false
@@ -1464,6 +1467,26 @@ struct TaskMainView: View {
 
             Section {
                 Button {
+                    ChatCopyButton.write(TaskConversationMarkdown.conversation(
+                        title: task.title,
+                        snapshot: currentThreadSnapshot,
+                        omitsEarlierMessages: threadViewModel.hasEarlierHistory,
+                        omitsNewerMessages: threadViewModel.hasNewerHistory
+                    ))
+                } label: {
+                    Label("Copy Conversation", systemImage: "doc.on.doc")
+                }
+
+                Button {
+                    if let run = currentThreadSnapshot.sortedRuns.last {
+                        ChatCopyButton.write(copiedTurn(run))
+                    }
+                } label: {
+                    Label("Copy Last Turn", systemImage: "text.bubble")
+                }
+                .disabled(currentThreadSnapshot.sortedRuns.isEmpty)
+
+                Button {
                     showContextPreview = true
                 } label: {
                     Label("Context Preview", systemImage: "doc.text.magnifyingglass")
@@ -1549,6 +1572,31 @@ struct TaskMainView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .coordinateSpace(name: "task-chat-scroll")
+                .environment(\.conversationSelection, conversationSelection)
+                .overlay(alignment: .bottomTrailing) {
+                    ConversationQuoteChip(selection: conversationSelection)
+                        .padding(.trailing, 18)
+                        .padding(.bottom, 10)
+                }
+                .onAppear {
+                    // The closure holds the draft and the reply's focus, not
+                    // this view: the view's state holds the selection, and a
+                    // closure in it that held the view would keep the task's
+                    // whole thread alive after the task is closed.
+                    conversationSelection.isReplyAvailable = task.status != .running
+                    let draft = composerDraft
+                    let replyFocus = $isComposerFocused
+                    conversationSelection.onQuote = { selection in
+                        guard let quoted = ConversationQuote.draft(adding: selection, to: draft.text) else { return }
+                        draft.text = quoted
+                        replyFocus.wrappedValue = true
+                    }
+                }
+                .onDisappear {
+                    conversationSelection.onQuote = nil
+                }
+                // The reply is closed to typing during a run.
+                .onChange(of: task.status) { conversationSelection.isReplyAvailable = task.status != .running }
                 .overlay(alignment: .bottom) {
                     newActivityPill(proxy: proxy)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -1922,7 +1970,8 @@ struct TaskMainView: View {
         VStack(alignment: .trailing, spacing: 4) {
             ChatTranscriptUserBubble(
                 attributedText: MarkdownTextView.markdownAttributed(text),
-                style: .task
+                style: .task,
+                copyText: text
             )
 
             if let lifecycle, lifecycle.isVisible {
@@ -2150,16 +2199,14 @@ struct TaskMainView: View {
             if showResponseActions || showsFooterSummary {
                 HStack(spacing: 12) {
                     if showResponseActions {
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(copyText, forType: .string)
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                                .font(Stanford.ui(12))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Stanford.coolGrey.opacity(0.7))
-                        .help("Copy")
+                        ChatCopyButton(
+                            text: copyText,
+                            help: "Copy answer",
+                            alternate: timeline.isEmpty ? nil : (
+                                title: "Copy Whole Turn",
+                                text: { copiedTurn(run) }
+                            )
+                        )
 
                         if visibleFileChangeCount > 0 {
                             Button {
@@ -4320,6 +4367,14 @@ struct TaskMainView: View {
             NSEvent.removeMonitor(monitor)
             pasteMonitor = nil
         }
+    }
+
+    private func copiedTurn(_ run: TaskRunSnapshot) -> String {
+        TaskConversationMarkdown.turn(
+            for: run,
+            in: currentThreadSnapshot,
+            standaloneWithEarlierHistory: threadViewModel.hasEarlierHistory
+        )
     }
 
     private func pursueSuggestedNextStep(_ suggestion: String) {
