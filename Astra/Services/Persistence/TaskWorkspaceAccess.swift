@@ -399,16 +399,26 @@ public struct TaskWorkspaceAccess {
     /// than the repository's. A stale or malformed `.git` doesn't count, or
     /// it would exempt part of the source checkout from protection.
     private func crossesGitRoot(_ path: String, below repository: String) -> Bool {
+        Self.crossesGitRoot(path, below: repository, fileExists: fileSystem.fileExists(atPath:))
+    }
+
+    /// The folders it reads are `path` and those above it that are longer
+    /// than `repository`. Each folder above is shorter than the last, so
+    /// the length still decides where to stop; the list itself ends at `/`,
+    /// which an empty `repository` never let the earlier walk do.
+    static func crossesGitRoot(
+        _ path: String,
+        below repository: String,
+        fileExists: (String) -> Bool
+    ) -> Bool {
         let sourceCommon = GitCheckoutLayout.commonDirectory(for: repository).map(Self.resolvedIdentity)
-        var current = path
-        while current.count > repository.count {
-            if fileSystem.fileExists(atPath: (current as NSString).appendingPathComponent(".git")),
+        for current in FilePathForm.ancestors(of: path).prefix(while: { $0.count > repository.count }) {
+            if fileExists((current as NSString).appendingPathComponent(".git")),
                let common = GitCheckoutLayout.commonDirectory(for: current),
                GitCheckoutLayout.commonDirectory(ofGitDirectory: common) != nil,
                Self.resolvedIdentity(common) != sourceCommon {
                 return true
             }
-            current = (current as NSString).deletingLastPathComponent
         }
         return false
     }

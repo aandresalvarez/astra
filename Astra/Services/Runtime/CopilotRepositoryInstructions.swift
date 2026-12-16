@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ASTRACore
 
 enum CopilotRepositoryInstructionMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case guidance
@@ -55,19 +56,14 @@ struct CopilotRepositoryInstructions: Sendable {
     static func load(workspacePath: String, mode: CopilotRepositoryInstructionMode) -> Self {
         let manager = FileManager.default
         let workspace = URL(fileURLWithPath: workspacePath).standardizedFileURL.resolvingSymlinksInPath()
-        var root = workspace
-        var cursor = workspace
-        while cursor.path != "/" {
-            if manager.fileExists(atPath: cursor.appendingPathComponent(".git").path) {
-                root = cursor
-                break
-            }
-            cursor.deleteLastPathComponent()
-        }
+        // The nearest folder holding `.git`; the filesystem root is never one.
+        let root = FilePathForm.ancestors(of: workspace.path).dropLast()
+            .first { manager.fileExists(atPath: $0 + "/.git") }
+            .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? workspace
         guard mode == .guidance else { return Self(mode: mode, root: root.path, files: []) }
 
         var candidates: [URL] = []
-        cursor = root
+        var cursor = root
         // Include instruction files along the working directory's ancestry,
         // without scanning source trees or following references outside the repo.
         let ancestors = workspace.path.dropFirst(root.path.count).split(separator: "/")

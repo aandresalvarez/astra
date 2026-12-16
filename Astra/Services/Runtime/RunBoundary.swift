@@ -224,17 +224,17 @@ struct RunBoundary: Equatable, Sendable {
     static func standardizedAbsolutePath(_ path: String) -> String {
         guard !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
         let standardized = URL(fileURLWithPath: path).standardizedFileURL
-        var existingAncestor = standardized
+        var existingAncestor = standardized.path
         var missingComponents: [String] = []
         let fileManager = FileManager.default
 
-        while !fileManager.fileExists(atPath: existingAncestor.path),
-              existingAncestor.path != "/" {
-            missingComponents.insert(existingAncestor.lastPathComponent, at: 0)
-            existingAncestor.deleteLastPathComponent()
+        for ancestor in FilePathForm.ancestors(of: standardized.path) {
+            existingAncestor = ancestor
+            if ancestor == "/" || fileManager.fileExists(atPath: ancestor) { break }
+            missingComponents.insert((ancestor as NSString).lastPathComponent, at: 0)
         }
 
-        var resolved = existingAncestor
+        var resolved = URL(fileURLWithPath: existingAncestor)
             .resolvingSymlinksInPath()
             .standardizedFileURL
         for component in missingComponents {

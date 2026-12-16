@@ -40,8 +40,8 @@ public enum WorkspaceGeneratedStateExcluder {
     }
 
     private static func gitRepository(containing workspaceURL: URL, fileManager: FileManager) -> GitRepository? {
-        var current = workspaceURL.standardizedFileURL
-        while true {
+        for path in FilePathForm.ancestors(of: workspaceURL.standardizedFileURL.path) {
+            let current = URL(fileURLWithPath: path, isDirectory: true)
             let dotGit = current.appendingPathComponent(".git")
             var isDirectory: ObjCBool = false
             if fileManager.fileExists(atPath: dotGit.path, isDirectory: &isDirectory) {
@@ -56,11 +56,8 @@ public enum WorkspaceGeneratedStateExcluder {
                     return GitRepository(root: current, gitDirectory: gitDirectory)
                 }
             }
-
-            let parent = current.deletingLastPathComponent().standardizedFileURL
-            guard parent.path != current.path else { return nil }
-            current = parent
         }
+        return nil
     }
 
     private static func generatedStatePattern(workspaceURL: URL, repositoryRoot: URL) -> String {

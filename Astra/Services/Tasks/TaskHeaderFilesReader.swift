@@ -93,14 +93,8 @@ enum TaskHeaderFilesReader {
         for path in discovered {
             try Task.checkCancellation()
             let identity = Facts.pathIdentity(path)
-            var ancestor = identity
-            while !ancestor.isEmpty {
-                if roots.contains(ancestor) {
-                    provided.insert(identity)
-                    break
-                }
-                guard ancestor != "/" else { break }
-                ancestor = (ancestor as NSString).deletingLastPathComponent
+            if FilePathForm.ancestors(of: identity).contains(where: roots.contains) {
+                provided.insert(identity)
             }
         }
         return provided

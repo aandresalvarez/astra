@@ -1,4 +1,5 @@
 import Foundation
+import ASTRACore
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -409,15 +410,13 @@ public final class WorkspaceManagedJobStore {
             return TrustedCreationAnchor(url: astraAnchor, allowsSymlinkedDirectory: true)
         }
 
-        var current = directory.standardizedFileURL
-        while !fileManager.fileExists(atPath: current.path) {
-            let parent = current.deletingLastPathComponent()
-            guard parent.path != current.path else {
-                return TrustedCreationAnchor(url: current, allowsSymlinkedDirectory: false)
-            }
-            current = parent
-        }
-        return TrustedCreationAnchor(url: current, allowsSymlinkedDirectory: false)
+        // The nearest folder that exists, the directory itself included.
+        let existing = FilePathForm.ancestors(of: directory.standardizedFileURL.path)
+            .first { fileManager.fileExists(atPath: $0) } ?? "/"
+        return TrustedCreationAnchor(
+            url: URL(fileURLWithPath: existing, isDirectory: true),
+            allowsSymlinkedDirectory: false
+        )
     }
 
     private func astraTasksAnchor(for directory: URL) -> URL? {
@@ -486,17 +485,17 @@ public final class WorkspaceManagedJobStore {
 
     private func isTrustedDirectoryChain(from root: URL, to directory: URL) -> Bool {
         let rootPath = root.standardizedFileURL.path
-        var current = directory.standardizedFileURL
 
-        while current.path != rootPath {
-            guard WorkspaceManagedJobPathContainment.isDescendant(current.path, of: rootPath),
-                  isTrustedDirectory(current) else {
+        for path in FilePathForm.ancestors(of: directory.standardizedFileURL.path) {
+            if path == rootPath {
+                return isTrustedDirectory(root)
+            }
+            guard WorkspaceManagedJobPathContainment.isDescendant(path, of: rootPath),
+                  isTrustedDirectory(URL(fileURLWithPath: path, isDirectory: true)) else {
                 return false
             }
-            current.deleteLastPathComponent()
         }
-
-        return isTrustedDirectory(root)
+        return false
     }
 
     private func sameFile(_ lhs: stat, _ rhs: stat) -> Bool {
