@@ -34,4 +34,39 @@ public enum FilePathForm {
         }
         return !(componentIsDots && componentLength <= 2)
     }
+
+    /// `path` and each folder above it, nearest first and ending at `/`;
+    /// empty for a path that is not absolute.
+    ///
+    /// The list comes from the path's own components, so it is finite
+    /// whatever Foundation answers for the parent of `/`. That answer
+    /// depends on the macOS version: `URL.deletingLastPathComponent()` gives
+    /// `/` on current macOS and `/..` on macOS 15, where a walk that stops
+    /// once a folder's parent is the folder itself never ends. Use this
+    /// instead of such a walk.
+    ///
+    /// Lexical: empty components and a trailing slash are dropped, `.` and
+    /// `..` are kept as written, so pass a standardized path.
+    ///
+    /// Components are cut at slash bytes, as the filesystem cuts them. A
+    /// `Character` split would miss the slash before a folder whose name
+    /// starts with a combining mark, which Swift reads as one character with
+    /// that slash, and skip the folder above it.
+    public static func ancestors(of path: String) -> [String] {
+        let slash = UInt8(ascii: "/")
+        guard path.utf8.first == slash else { return [] }
+        // Each end is the byte count of the path up to and including one
+        // component: the slash that opens it is kept, repeated ones are not.
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(path.utf8.count)
+        var ends: [Int] = []
+        for component in path.utf8.split(separator: slash, omittingEmptySubsequences: true) {
+            bytes.append(slash)
+            bytes.append(contentsOf: component)
+            ends.append(bytes.count)
+        }
+        var ancestors = ends.reversed().map { String(decoding: bytes[..<$0], as: UTF8.self) }
+        ancestors.append("/")
+        return ancestors
+    }
 }
