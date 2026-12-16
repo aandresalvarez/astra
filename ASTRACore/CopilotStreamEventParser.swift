@@ -198,7 +198,10 @@ public enum CopilotStreamEventParser {
         // Ephemeral per-model-call bookends. A failed call arrives as
         // `model.call_failure` above, so these carry nothing the run's outcome
         // needs; left unhandled they were logged as unknown provider shapes at
-        // warning level on every run.
+        // warning level on every run. `model.call_final_result` also carries
+        // the call's result code (`"result": "success"`), which the text
+        // fallback below recorded as an update of the agent's after every tool
+        // call and after the answer.
         if normalized == "model.call_start" || normalized == "model.call_finished" || normalized == "model.call_final_result" {
             return [.control(type: normalized)]
         }
@@ -414,11 +417,28 @@ public enum CopilotStreamEventParser {
             return events.isEmpty ? [.unknown(provider: "copilot", type: type, raw: raw)] : session + events
         }
 
-        if let text = textValue(in: object), !text.isEmpty {
+        // A frame this parser has no case for is the agent's text only when
+        // it can be the agent speaking. Every frame of another namespace that
+        // reached this point with a text-like field was Copilot's own
+        // bookkeeping, stored as an update of the agent's: the result code of
+        // `model.call_final_result`, the model-facing text of
+        // `instruction.update` and `system.notification`. Each has its case
+        // above now; this keeps the next one a diagnostic.
+        if speaksForTheAgent(normalized), let text = textValue(in: object), !text.isEmpty {
             return [.text(text: text)]
         }
 
         return [.unknown(provider: "copilot", type: type, raw: raw)]
+    }
+
+    /// Whether a frame type without a case of its own may carry the agent's
+    /// words. Copilot names who a frame speaks for before the dot: the agent
+    /// is `assistant.`, or `agent.` in older shapes. A type without a
+    /// namespace is an older or ACP shape and is read as before.
+    private static func speaksForTheAgent(_ normalizedType: String) -> Bool {
+        !normalizedType.contains(".")
+            || normalizedType.hasPrefix("assistant.")
+            || normalizedType.hasPrefix("agent.")
     }
 
     /// `kind.type` values that report a background job ending. The job's own

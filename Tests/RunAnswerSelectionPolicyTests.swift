@@ -132,6 +132,103 @@ struct RunAnswerSelectionPolicyTests {
         #expect(RunAnswerSelectionPolicy.legacySelection([Self.event("agent.response", "Direct answer")]) == nil)
     }
 
+    /// Stored Copilot runs of October 2026 hold a `success` row after every
+    /// tool call and after the answer: the result code of a model call, which
+    /// the parser took for agent text. No record lists such a row.
+    @Test("A stored model-call result code is not a message of a keyed run")
+    func storedModelCallResultCodeIsNotAMessage() {
+        let narration = UUID(), afterTool = UUID(), answer = UUID(), afterAnswer = UUID()
+        let events = [
+            Self.event("agent.response", "Checking the folder.", id: narration),
+            Self.event("tool.use", "Using tool: bash: ls"),
+            Self.event("agent.response", "success", id: afterTool),
+            Self.event("tool.result", "notes.md"),
+            Self.event("agent.response", "The folder holds one file, notes.md.", id: answer),
+            Self.event("agent.response", "success\n", id: afterAnswer),
+            Self.record("copilot:m1", [narration]),
+            Self.record("copilot:m2", [answer])
+        ]
+        let selection = RunAnswerSelectionPolicy.select(events)
+        #expect(selection?.answer == [[answer]])
+        #expect(selection?.messages == [[narration], [answer]])
+
+        // A failed last call left its code after a tool result: the answer is
+        // still the message before that work, never the code.
+        let failedCall = UUID()
+        let interrupted = Array(events.prefix(5)) + [
+            Self.event("tool.use", "Using tool: bash: cat notes.md"),
+            Self.event("tool.result", "Three notes."),
+            Self.event("agent.response", "http_4xx", id: failedCall),
+            Self.record("copilot:m1", [narration]),
+            Self.record("copilot:m2", [answer])
+        ]
+        #expect(RunAnswerSelectionPolicy.select(interrupted)?.answer == [[answer]])
+    }
+
+    @Test("An agent that answers with the same word is still the answer")
+    func theAgentsOwnOneWordAnswerIsKept() {
+        let said = UUID()
+        let keyed = [
+            Self.event("tool.use", "Using tool: bash: make test"),
+            Self.event("tool.result", "ok"),
+            Self.event("agent.response", "success", id: said),
+            Self.record("copilot:m1", [said])
+        ]
+        #expect(RunAnswerSelectionPolicy.select(keyed)?.answer == [[said]])
+
+        // A run recorded before messages were keyed has no record to tell the
+        // two apart, and none holds the code: its rows are read as they are.
+        let legacy = Array(keyed.dropLast())
+        #expect(RunAnswerSelectionPolicy.legacySelection(legacy)?.answer == [[said]])
+    }
+
+    /// OpenCode, for one, keys a text part only when the part has an id, so a
+    /// keyed run of another provider can hold a real message no record lists.
+    @Test("Another provider's unlisted one-word answer is kept", arguments: ["opencode", "claude", "codex"])
+    func anotherProvidersUnlistedAnswerIsKept(provider: String) {
+        let narration = UUID(), answer = UUID()
+        let events = [
+            Self.event("agent.response", "Running the check.", id: narration),
+            Self.event("tool.use", "Using tool: bash: make check"),
+            Self.event("tool.result", "ok"),
+            Self.event("agent.response", "success", id: answer),
+            Self.record("\(provider):m1", [narration])
+        ]
+        let selection = RunAnswerSelectionPolicy.select(events)
+        #expect(selection?.answer == [[answer]])
+        #expect(selection?.messages == [[narration], [answer]])
+    }
+
+    @MainActor
+    @Test("A stored answer does not end with the result code that followed it")
+    func storedAnswerDoesNotEndWithAResultCode() throws {
+        let task = AgentTask(title: "T", goal: "G")
+        let run = TaskRun(task: task)
+        run.status = .completed
+        run.completedAt = Date(timeIntervalSince1970: 100)
+        var clock = 0.0
+        func add(_ type: String, _ payload: String) -> TaskEvent {
+            let event = TaskEvent(task: task, type: type, payload: payload, run: run)
+            event.timestamp = Date(timeIntervalSince1970: clock)
+            clock += 1
+            return event
+        }
+        let use = add("tool.use", "Using tool: bash: ls")
+        let afterTool = add("agent.response", "success")
+        let result = add("tool.result", "notes.md")
+        let answer = add("agent.response", "The folder holds one file, notes.md.")
+        let afterAnswer = add("agent.response", "success")
+        let record = add("agent.message", TaskEvent.payloadString(AssistantMessageRecord(key: "copilot:m1", rows: [answer.id], subagent: false)))
+        let snapshot = TaskThreadSnapshot(
+            goal: "G", createdAt: Date(), events: [use, afterTool, result, answer, afterAnswer, record], runs: [run]
+        )
+        let presentation = snapshot.outputPresentation(for: TaskRunSnapshot(input: TaskRunSnapshotInput(run: run)))
+
+        #expect(presentation.displayText == "The folder holds one file, notes.md.")
+        #expect(presentation.fullText == "The folder holds one file, notes.md.")
+        #expect(!presentation.hasMoreThanDisplayText)
+    }
+
     // MARK: - Presentation
 
     @Test("A keyed answer joins its messages with a paragraph break and no sentence repair")

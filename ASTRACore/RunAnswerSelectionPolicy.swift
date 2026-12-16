@@ -111,6 +111,11 @@ extension RunAnswerSelectionPolicy {
     /// The answer of one run, from its events in order. `nil` for a run
     /// recorded before messages were keyed (it has no `agent.message`
     /// records); `legacySelection` reads those.
+    ///
+    /// A row no record lists is a message of its own, except in a Copilot run
+    /// when its whole text is a model-call result code
+    /// (`isModelCallResultCode`): that row is not a message, so it is neither
+    /// the answer nor part of the full response.
     public static func select(_ events: [Event]) -> Selection? {
         let records = events.compactMap { event -> AssistantMessageRecord? in
             guard event.type == messageRecordType, let data = event.payload.data(using: .utf8) else { return nil }
@@ -138,6 +143,9 @@ extension RunAnswerSelectionPolicy {
             for row in record.rows { messageOfRow[row] = index }
         }
 
+        // Message keys carry their provider: `copilot:<message id>`.
+        let isCopilotRun = records.contains { $0.key.hasPrefix("copilot:") }
+
         // Group the rows that are present (compaction may have removed some)
         // into messages, noting where each message starts. A row no record
         // lists is a message of its own.
@@ -155,6 +163,10 @@ extension RunAnswerSelectionPolicy {
                 if let listed = messageOfRow[event.id] {
                     message = listed
                 } else {
+                    // Copilot's own words are listed in a record even when
+                    // they are this short; its result code is not. Another
+                    // provider may leave a real message unlisted.
+                    if isCopilotRun, isModelCallResultCode(event.payload) { continue }
                     message = unlisted
                     unlisted += 1
                 }
@@ -189,6 +201,19 @@ extension RunAnswerSelectionPolicy {
         let anchor = order[..<firstPosition].last { $0.kind == .work }?.eventID
         return Selection(answer: answer.compactMap { rowsByMessage[$0] }, anchor: anchor, messages: allMessages)
     }
+
+    /// Whether a row's whole text is the result code Copilot reports after a
+    /// model call (`model.call_final_result`). Runs of Copilot CLI 1.0.91 to
+    /// 1.0.98 recorded before the parser named that frame stored the code as
+    /// an update of the agent's: after every tool call, and after the answer,
+    /// where it became the answer's last paragraph. Those rows stay stored;
+    /// the selection reads past them.
+    public static func isModelCallResultCode(_ text: String) -> Bool {
+        modelCallResultCodes.contains(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// The codes found in stored runs.
+    private static let modelCallResultCodes: Set<String> = ["success", "http_4xx"]
 
     /// `agent.message`, the record a keyed run writes per message.
     public static let messageRecordType = "agent.message"
