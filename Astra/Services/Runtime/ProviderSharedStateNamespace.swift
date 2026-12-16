@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ASTRACore
 
 /// Test helpers inherit the run UUID. Every physical fixture profile selects
 /// its own coordination directory, including when a caller supplies an override.
@@ -66,21 +67,24 @@ enum ProviderSharedStateNamespace {
     private static func physicalParent(of url: URL) throws -> URL {
         // A directory is opened by its actual spelling. Provider key folding
         // and the HFS+ Unicode policy apply only to provider settings.
-        var parent = url.deletingLastPathComponent()
         var missing: [String] = []
-        while true {
-            if let physical = realpath(parent.path, nil) {
+        for parent in FilePathForm.ancestors(of: url.deletingLastPathComponent().path) {
+            if let physical = realpath(parent, nil) {
                 defer { free(physical) }
                 var result = URL(fileURLWithPath: String(cString: physical), isDirectory: true)
                 for component in missing.reversed() { result.appendPathComponent(component, isDirectory: true) }
                 return result.appendingPathComponent(url.lastPathComponent, isDirectory: true)
             }
+            // `errno` is read before anything else can set it.
             var info = stat()
-            guard errno == ENOENT, lstat(parent.path, &info) != 0, errno == ENOENT,
-                  !["", "/", ".", ".."].contains(parent.lastPathComponent) else { throw RuntimeExecutionOwnerStore.Failure.unsafePath }
-            missing.append(parent.lastPathComponent)
-            parent.deleteLastPathComponent()
+            guard errno == ENOENT, lstat(parent, &info) != 0, errno == ENOENT else {
+                throw RuntimeExecutionOwnerStore.Failure.unsafePath
+            }
+            let name = (parent as NSString).lastPathComponent
+            guard !["", "/", ".", ".."].contains(name) else { throw RuntimeExecutionOwnerStore.Failure.unsafePath }
+            missing.append(name)
         }
+        throw RuntimeExecutionOwnerStore.Failure.unsafePath
     }
 
     private struct Location {

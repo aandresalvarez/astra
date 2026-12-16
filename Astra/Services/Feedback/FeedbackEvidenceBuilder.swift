@@ -674,20 +674,34 @@ struct FeedbackEvidenceBuilder {
         _ artifacts: [FeedbackEvidenceArtifactV1],
         in packageDirectory: URL
     ) throws {
-        var directories: Set<URL> = []
+        var directories: Set<String> = []
         for artifact in artifacts {
             let artifactURL = packageDirectory.appendingPathComponent(artifact.relativePath)
             try fileManager.setAttributes([.posixPermissions: 0o400], ofItemAtPath: artifactURL.path)
+            directories.formUnion(
+                try Self.artifactDirectories(of: artifactURL.path, inPackage: packageDirectory.path)
+            )
+        }
+        for directory in directories.sorted(by: { $0.count > $1.count }) {
+            try fileManager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory)
+        }
+    }
 
-            var directory = artifactURL.deletingLastPathComponent()
-            while directory != packageDirectory {
-                directories.insert(directory)
-                directory.deleteLastPathComponent()
-            }
+    /// The folders between an artifact and its package folder, deepest
+    /// first, with neither end included.
+    ///
+    /// Compared as paths. Two URLs for one folder are unequal when only one
+    /// of them was built as a directory, so a walk that waited for the
+    /// artifact's folder to equal the package URL never ended for a package
+    /// URL written without its trailing slash. An artifact that is not
+    /// inside the package is refused instead of walked to `/`.
+    static func artifactDirectories(of artifactPath: String, inPackage packagePath: String) throws -> [String] {
+        let above = FilePathForm.ancestors(of: artifactPath).dropFirst()
+        guard let package = FilePathForm.ancestors(of: packagePath).first,
+              let end = above.firstIndex(of: package) else {
+            throw FeedbackEvidenceBuildError.unsafeDestination(artifactPath)
         }
-        for directory in directories.sorted(by: { $0.path.count > $1.path.count }) {
-            try fileManager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
-        }
+        return Array(above[..<end])
     }
 
     private func removeConstructionPackage(at url: URL) {

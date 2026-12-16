@@ -130,17 +130,13 @@ struct CapabilityPackageSourceExporter {
             candidate.deleteLastPathComponent()
         }
 
-        for _ in 0...parentSearchDepthLimit {
-            if hasCapabilityLibraryRoot(candidate, fileManager: fileManager) {
-                return candidate
+        for path in FilePathForm.ancestors(of: candidate.path).prefix(parentSearchDepthLimit + 1) {
+            let folder = URL(fileURLWithPath: path, isDirectory: true)
+            if hasCapabilityLibraryRoot(folder, fileManager: fileManager) {
+                return folder
                     .appendingPathComponent("capabilities", isDirectory: true)
                     .appendingPathComponent("local", isDirectory: true)
             }
-            let parent = candidate.deletingLastPathComponent()
-            if parent.path == candidate.path {
-                return nil
-            }
-            candidate = parent
         }
         return nil
     }
