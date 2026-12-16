@@ -161,6 +161,50 @@ struct PathAncestorWalkFitnessTests {
                 }
             }
             """) == ["d", "e", "f", "g"])
+        // Delimiters that only look like code: a string opener in a comment
+        // before the walk, a closing brace in a block comment, in a string
+        // after an interpolation, and in a raw string.
+        #expect(functions(#"""
+            // A multi-line literal opens with """.
+            func h() {
+                while true { url.deleteLastPathComponent() }
+            }
+            func i() {
+                while current != stop {
+                    /* } */
+                    current = current.deletingLastPathComponent()
+                }
+            }
+            func j() {
+                while current != stop {
+                    log("at \(name(of: "x")) }")
+                    log(#"raw " quote }"#)
+                    current = current.deletingLastPathComponent()
+                }
+            }
+            """#) == ["h", "i", "j"])
+        // A walk inside a block comment is not code, nested or over lines,
+        // and the lines after a comment keep their numbers.
+        #expect(functions("""
+            /* while true { url.deleteLastPathComponent() } */
+            /* outer /* inner */ while true { url.deleteLastPathComponent() } */
+            func k() {
+                /*
+                 while true {
+                     url.deleteLastPathComponent()
+                 }
+                 */
+                let parent = url.deletingLastPathComponent()
+            }
+            """).isEmpty)
+        #expect(Self.parentCallsInOpenEndedLoops(in: """
+            /*
+             a comment over three lines
+             */
+            func l() {
+                while true { url.deleteLastPathComponent() }
+            }
+            """) == [Site(line: 5, function: "l")])
         // A loop nested in a `for`, and a call nested below the loop.
         #expect(functions("""
             func roots() {
@@ -215,13 +259,13 @@ struct PathAncestorWalkFitnessTests {
     /// Calls of `deletingLastPathComponent` or `deleteLastPathComponent`
     /// inside the condition or the body of a `while` or `repeat` loop.
     ///
-    /// Brace counting over the code with comments and string contents
-    /// removed. A loop body opens at the first `{` that is not inside
-    /// parentheses, so a closure passed in the condition does not count as
-    /// the body. The enclosing function is the nearest less-indented `func`,
-    /// which this codebase's formatting makes reliable.
+    /// Brace counting over what `code(in:)` leaves: the source without its
+    /// comments and string contents. A loop body opens at the first `{` that
+    /// is not inside parentheses, so a closure passed in the condition does
+    /// not count as the body. The enclosing function is the nearest
+    /// less-indented `func`, which this codebase's formatting makes reliable.
     static func parentCallsInOpenEndedLoops(in source: String) -> [Site] {
-        let lines = source.components(separatedBy: "\n")
+        let lines = code(in: source).components(separatedBy: "\n")
         func indent(_ line: String) -> Int { line.prefix { $0 == " " }.count }
         let token = try! NSRegularExpression(
             pattern: #"\b(?:while|repeat)\b|[{}()]|\b(?:deletingLastPathComponent|deleteLastPathComponent)\b"#
@@ -241,16 +285,8 @@ struct PathAncestorWalkFitnessTests {
         /// way a brace closes a body.
         var repeatCondition: (parentheses: Int, braces: Int)?
         var previousCode = ""
-        var inMultilineString = false
 
-        for (index, rawLine) in lines.enumerated() {
-            // Keep only what is outside a multi-line string literal.
-            var outside = ""
-            for (part, text) in rawLine.components(separatedBy: "\"\"\"").enumerated() {
-                if part > 0 { inMultilineString.toggle() }
-                if !inMultilineString { outside += text }
-            }
-            let line = Self.code(in: outside)
+        for (index, line) in lines.enumerated() {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             // A blank or comment-only line neither ends nor continues it.
             if !trimmed.isEmpty {
@@ -288,7 +324,7 @@ struct PathAncestorWalkFitnessTests {
                     braces -= 1
                 default:
                     guard !loops.isEmpty || pending != nil || repeatCondition != nil else { continue }
-                    let depth = indent(rawLine)
+                    let depth = indent(line)
                     let declaration = (0...index).reversed().first {
                         indent(lines[$0]) < depth && lines[$0].range(of: #"\bfunc\s+\w+"#, options: .regularExpression) != nil
                     }.map { lines[$0] } ?? ""
@@ -311,34 +347,105 @@ struct PathAncestorWalkFitnessTests {
         return previous.last.map(trailing.contains) == true || next.first.map(leading.contains) == true
     }
 
-    /// One line with its `//` comment and the contents of its string
-    /// literals removed.
-    private static func code(in line: String) -> String {
-        var result = ""
-        var inString = false
-        var skipNext = false
-        var previous: Character?
-        for character in line {
-            defer { previous = character }
-            if skipNext {
-                skipNext = false
-                continue
-            }
-            if inString {
-                if character == "\\" { skipNext = true } else if character == "\"" { inString = false }
-                continue
-            }
-            if character == "\"" {
-                inString = true
-                continue
-            }
-            if character == "/", previous == "/" {
-                result.removeLast()
-                break
-            }
-            result.append(character)
+    /// The source with its comments and the text of its string literals
+    /// removed and every line break kept, so line numbers still match.
+    ///
+    /// One pass that keeps the state a compiler's lexer keeps: block
+    /// comments nest, a string may span lines or be raw, and what sits
+    /// inside an interpolation is code again. Stripping one line at a time
+    /// cannot tell a delimiter inside a comment from a real one.
+    static func code(in source: String) -> String {
+        enum Context {
+            /// The top level, or the inside of `\( )` with its open parentheses.
+            case code(parentheses: Int)
+            case string(multiline: Bool, hashes: Int)
         }
-        return result
+        let text = Array(source.unicodeScalars)
+        func at(_ position: Int) -> Unicode.Scalar? { position < text.count ? text[position] : nil }
+        func hashes(_ count: Int, at position: Int) -> Bool {
+            (0..<count).allSatisfy { at(position + $0) == "#" }
+        }
+
+        var output = String.UnicodeScalarView()
+        var contexts: [Context] = [.code(parentheses: 0)]
+        var index = 0
+        while index < text.count {
+            let scalar = text[index]
+            switch contexts[contexts.count - 1] {
+            case .code(let parentheses):
+                if scalar == "/", at(index + 1) == "/" {
+                    while index < text.count, text[index] != "\n" { index += 1 }
+                    continue
+                }
+                if scalar == "/", at(index + 1) == "*" {
+                    var depth = 1
+                    index += 2
+                    while index < text.count, depth > 0 {
+                        if text[index] == "/", at(index + 1) == "*" {
+                            depth += 1
+                            index += 2
+                        } else if text[index] == "*", at(index + 1) == "/" {
+                            depth -= 1
+                            index += 2
+                        } else {
+                            if text[index] == "\n" { output.append("\n") }
+                            index += 1
+                        }
+                    }
+                    output.append(" ")
+                    continue
+                }
+                // A string opens with a quote, after `#`s when it is raw.
+                var opening = 0
+                while at(index + opening) == "#" { opening += 1 }
+                if at(index + opening) == "\"" {
+                    let multiline = at(index + opening + 1) == "\"" && at(index + opening + 2) == "\""
+                    contexts.append(.string(multiline: multiline, hashes: opening))
+                    index += opening + (multiline ? 3 : 1)
+                    output.append(" ")
+                    continue
+                }
+                if contexts.count > 1 {
+                    if scalar == "(" {
+                        contexts[contexts.count - 1] = .code(parentheses: parentheses + 1)
+                    } else if scalar == ")" {
+                        if parentheses == 1 {
+                            contexts.removeLast()
+                            index += 1
+                            continue
+                        }
+                        contexts[contexts.count - 1] = .code(parentheses: parentheses - 1)
+                    }
+                }
+                output.append(scalar)
+                index += 1
+            case .string(let multiline, let count):
+                if scalar == "\n" {
+                    output.append("\n")
+                    index += 1
+                    // A one-line string cannot cross a line: if this pass
+                    // misread one, it loses that line and not the file.
+                    if !multiline { contexts.removeLast() }
+                } else if scalar == "\\", hashes(count, at: index + 1) {
+                    let escaped = index + 1 + count
+                    if at(escaped) == "(" {
+                        contexts.append(.code(parentheses: 1))
+                        index = escaped + 1
+                    } else {
+                        // An escaped line break is still a line break.
+                        index = at(escaped) == "\n" ? escaped : escaped + 1
+                    }
+                } else if scalar == "\"",
+                          !multiline || (at(index + 1) == "\"" && at(index + 2) == "\""),
+                          hashes(count, at: index + (multiline ? 3 : 1)) {
+                    contexts.removeLast()
+                    index += (multiline ? 3 : 1) + count
+                } else {
+                    index += 1
+                }
+            }
+        }
+        return String(output)
     }
 
     private func repositoryRoot() -> URL {
