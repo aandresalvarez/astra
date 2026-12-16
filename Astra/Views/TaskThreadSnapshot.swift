@@ -632,8 +632,9 @@ struct TaskRunOutputPresentation: Hashable, Sendable {
     }
 
     /// The answer of a run whose answer is too large to draw, for a copy: the
-    /// messages the initializer's rule chose, whole, as they would read in the
-    /// thread. Built only when the reader asks for the copy.
+    /// messages the initializer's rule chose, whole and normalized as for the
+    /// thread, with no line standing in for any of it. Built only when the
+    /// reader asks for the copy.
     static func answerPastDrawingLimit(run: TaskRunSnapshot, events: [TaskEventSnapshot]) -> String {
         let transcript = events.map { RunAnswerSelectionPolicy.Event(id: $0.id, type: $0.type, payload: $0.payload) }
         let keyed = RunAnswerSelectionPolicy.select(transcript)
@@ -647,9 +648,9 @@ struct TaskRunOutputPresentation: Hashable, Sendable {
         let messages = (selection?.answer ?? []).map { rows in rows.compactMap { rowsByID[$0] } }.filter { !$0.isEmpty }
         let chosen = keyed != nil
             ? TaskRunAnswerPresentationPolicy.presentation(messages: messages.map { $0.map(\.payload).joined() }).answerText
-            : TaskRunAnswerPresentationPolicy.presentation(normalizedText: joinResponsePayloads(messages.flatMap { $0 })).answerText
+            : TaskRunAnswerPresentationPolicy.textForCopy(normalizedText: joinResponsePayloads(messages.flatMap { $0 }))
         guard chosen.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return chosen }
-        return TaskRunAnswerPresentationPolicy.presentation(rawText: run.output).answerText
+        return TaskRunAnswerPresentationPolicy.textForCopy(rawText: run.output)
     }
 
     private static func progressMessages(from events: [TaskEventSnapshot]) -> [TaskRunProgressMessage] {

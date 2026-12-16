@@ -319,11 +319,19 @@ struct ConversationErgonomicsTests {
     @Test("An answer too large to draw is copied whole, not as the notice shown in its place")
     func oversizedAnswerIsCopiedWhole() {
         let report = (1...12_000).map { "Line \($0) of the report." }.joined(separator: "\n")
+        // Paragraphs the display rule reads as a progress log, and shows one line for.
+        let log = (1...6_000).map { "Good progress on part \($0). Still building the table." }.joined(separator: "\n\n")
         #expect(report.utf8.count > 262_144)
+        #expect(log.utf8.count > 262_144)
         let notice = "very large"
 
         /// `keyed` nil: a run with no recorded messages, only its raw output.
-        func check(keyed: Bool?, sourceLocation: SourceLocation = #_sourceLocation) {
+        func check(
+            keyed: Bool?,
+            _ report: String,
+            holds parts: [String],
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) {
             let task = AgentTask(title: "T", goal: "G")
             let run = TaskRun(task: task)
             run.status = .completed
@@ -358,16 +366,23 @@ struct ConversationErgonomicsTests {
                 TaskConversationMarkdown.answer(for: runSnapshot, in: snapshot),
                 TaskConversationMarkdown.turn(for: runSnapshot, in: snapshot)
             ] {
-                #expect(copied.hasPrefix("Line 1 of the report."), sourceLocation: sourceLocation)
-                #expect(copied.hasSuffix("Line 12000 of the report."), sourceLocation: sourceLocation)
-                #expect(copied.contains("Line 6000 of the report."), sourceLocation: sourceLocation)
+                #expect(copied.hasPrefix(parts[0]), sourceLocation: sourceLocation)
+                #expect(copied.contains(parts[1]), sourceLocation: sourceLocation)
+                #expect(copied.hasSuffix(parts[2]), sourceLocation: sourceLocation)
                 #expect(!copied.contains(notice), sourceLocation: sourceLocation)
+                #expect(!copied.contains("Open Diagnostics"), sourceLocation: sourceLocation)
             }
         }
 
-        check(keyed: true)
-        check(keyed: false)
-        check(keyed: nil)
+        let lines = ["Line 1 of the report.", "Line 6000 of the report.", "Line 12000 of the report."]
+        check(keyed: true, report, holds: lines)
+        check(keyed: false, report, holds: lines)
+        check(keyed: nil, report, holds: lines)
+        // An older run's text and a raw output go through the rule that
+        // shortens a progress log for display; a copy keeps the log.
+        let paragraphs = ["Good progress on part 1.", "Good progress on part 3000.", "on part 6000. Still building the table."]
+        check(keyed: false, log, holds: paragraphs)
+        check(keyed: nil, log, holds: paragraphs)
     }
 
     @Test("An answer that fits is not marked, and copies as it is shown")

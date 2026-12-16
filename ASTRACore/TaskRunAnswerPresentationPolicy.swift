@@ -45,7 +45,23 @@ public enum TaskRunAnswerPresentationPolicy {
         return TaskRunAnswerPresentation(answerText: text, progressMessages: [], rawText: joined)
     }
 
-    private static func presentation(rawText: String, visible: String) -> TaskRunAnswerPresentation {
+    /// For a copy of an answer the thread could not draw: chosen and
+    /// normalized as for display, but a long progress log is kept whole. The
+    /// line shown in its place points to Diagnostics; a copy has only its text.
+    public static func textForCopy(rawText: String) -> String {
+        presentation(rawText: rawText, visible: normalizedVisibleText(rawText), compactsLongProgress: false).answerText
+    }
+
+    /// `textForCopy(rawText:)` for text `joinedResponsePayloads` already normalized.
+    public static func textForCopy(normalizedText: String) -> String {
+        presentation(rawText: normalizedText, visible: normalizedText, compactsLongProgress: false).answerText
+    }
+
+    private static func presentation(
+        rawText: String,
+        visible: String,
+        compactsLongProgress: Bool = true
+    ) -> TaskRunAnswerPresentation {
         let raw = rawText
         guard !visible.isEmpty else {
             return TaskRunAnswerPresentation(answerText: "", progressMessages: [], rawText: raw)
@@ -61,7 +77,7 @@ public enum TaskRunAnswerPresentationPolicy {
 
         let deduped = dedupeAdjacentSegments(in: visible)
         let progressSegments = segments(in: deduped).filter(isProgressSegment)
-        if deduped.count > longRawOutputThreshold, progressSegments.count >= 3 {
+        if compactsLongProgress, deduped.count > longRawOutputThreshold, progressSegments.count >= 3 {
             return TaskRunAnswerPresentation(
                 answerText: compactLongProgressAnswer(from: deduped),
                 progressMessages: Array(progressSegments.prefix(12)),
