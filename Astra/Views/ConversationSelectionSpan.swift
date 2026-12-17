@@ -14,6 +14,9 @@ enum ConversationSelectionSpan {
         var table: UUID
         var row: Int
         var column: Int
+        /// The rendered message the table is in. Two messages with the same
+        /// text share their parsed blocks, and so the table's own identity.
+        var message: UUID?
     }
 
     /// One text. `frame` is in a space every placement shares, y growing downward.
@@ -76,7 +79,7 @@ enum ConversationSelectionSpan {
     /// between the cells of a row and a line break between rows, the form a
     /// spreadsheet pastes into columns; a blank line between anything else.
     static func separator(_ first: Placement, _ second: Placement) -> String {
-        if let a = first.cell, let b = second.cell, a.table == b.table {
+        if let a = first.cell, let b = second.cell, a.table == b.table, a.message == b.message {
             return a.row == b.row ? "\t" : "\n"
         }
         return "\n\n"
@@ -87,17 +90,18 @@ enum ConversationSelectionSpan {
     private static func bands(of placements: [Placement]) -> [ClosedRange<CGFloat>] {
         struct Row: Hashable {
             let table: UUID
+            let message: UUID?
             let row: Int
         }
         var rows: [Row: ClosedRange<CGFloat>] = [:]
         for placement in placements {
             guard let cell = placement.cell else { continue }
-            let key = Row(table: cell.table, row: cell.row)
+            let key = Row(table: cell.table, message: cell.message, row: cell.row)
             let own = placement.frame.minY...placement.frame.maxY
             rows[key] = rows[key].map { min($0.lowerBound, own.lowerBound)...max($0.upperBound, own.upperBound) } ?? own
         }
         return placements.map { placement in
-            placement.cell.flatMap { rows[Row(table: $0.table, row: $0.row)] }
+            placement.cell.flatMap { rows[Row(table: $0.table, message: $0.message, row: $0.row)] }
                 ?? placement.frame.minY...placement.frame.maxY
         }
     }

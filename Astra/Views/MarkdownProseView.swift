@@ -279,6 +279,9 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
     private var isTrackingMouse = false
     private var dragPointer: NSPoint?
     private var dragGranularity = NSSelectionGranularity.selectByCharacter
+    /// What the press itself selected: the place a drag began, or the word or
+    /// paragraph a double or triple click took.
+    private var dragAnchorRange: NSRange?
     private var isReplacingText = false
     private var prose: NSAttributedString?
     private var measuredSizes: [CGFloat: CGSize] = [:]
@@ -340,13 +343,16 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
         if selection.length > 0, selection.upperBound <= storage.length {
             setSelectedRange(selection)
         }
+        // As part of a selection that began elsewhere, the text that holds it
+        // tells. Asked before the part is cut to the new text: a text that
+        // lost all of its part is no longer covered, and what the quote
+        // button would insert has changed all the same.
+        let holder = selectionObserver?.reach.covers(self) == true ? selectionObserver?.reach.anchor : nil
         if let reach = reachRange, reach.upperBound > storage.length {
             reachRange = reach.location < storage.length
                 ? NSRange(location: reach.location, length: storage.length - reach.location) : nil
         }
         isReplacingText = false
-        // As part of a selection that began elsewhere, the text that holds it tells.
-        let holder = selectionObserver?.reach.covers(self) == true ? selectionObserver?.reach.anchor : nil
         if selection.length > 0 || holder != nil {
             DispatchQueue.main.async { [weak self, weak holder] in
                 guard let self, let changed = holder ?? (selection.length > 0 ? self : nil) else { return }
@@ -423,9 +429,16 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
         guard length > 0, let layoutManager, let textContainer, let string = textStorage?.string as NSString? else { return 0 }
         let local = convert(point, from: nil)
         let origin = textContainerOrigin
+        // A cell is as tall as its text and its row as tall as the tallest
+        // cell: level with a neighbour's second line the pointer is under
+        // this text, where the layout answers with the text's end. The
+        // nearest line is meant, and the place along it.
+        let lines = layoutManager.usedRect(for: textContainer)
+        var y = local.y - origin.y
+        if lines.height > 1 { y = min(max(y, lines.minY + 0.5), lines.maxY - 0.5) }
         var fraction: CGFloat = 0
         let index = layoutManager.characterIndex(
-            for: NSPoint(x: local.x - origin.x, y: local.y - origin.y),
+            for: NSPoint(x: local.x - origin.x, y: y),
             in: textContainer,
             fractionOfDistanceBetweenInsertionPoints: &fraction
         )
@@ -449,6 +462,11 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
         guard selectionObserver != nil else { return super.mouseDown(with: event) }
         dragPointer = event.locationInWindow
         dragGranularity = .selectByCharacter
+        // A shift-click extends what is selected: its other end is AppKit's to keep.
+        dragAnchorRange = event.modifierFlags.contains(.shift) ? nil : super.selectionRange(
+            forProposedRange: NSRange(location: characterIndex(atWindowPoint: event.locationInWindow), length: 0),
+            granularity: Self.granularity(forClickCount: event.clickCount)
+        )
         isTrackingMouse = true
         defer { isTrackingMouse = false }
         super.mouseDown(with: event)
@@ -477,16 +495,33 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
             // Past this text, the selection runs to its end (or from its
             // start). AppKit stops at the edge of the line the pointer is
             // level with, which in a table row is not the end of the cell.
-            let own = ranges[0].rangeValue
-            let length = textStorage?.length ?? 0
-            ranges = [NSValue(range: step.anchorSide == .after
-                ? NSRange(location: own.location, length: max(0, length - own.location))
-                : NSRange(location: 0, length: NSMaxRange(own)))]
+            ranges = [NSValue(range: Self.rangePastText(
+                from: dragAnchorRange ?? ranges[0].rangeValue,
+                side: step.anchorSide,
+                length: textStorage?.length ?? 0
+            ))]
         }
         let unchanged = ranges == selectedRanges
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         // The delegate hears only when this view's own range changed.
         if unchanged, step.changed { selectionObserver?.selectionChanged(in: self) }
+    }
+
+    static func granularity(forClickCount clicks: Int) -> NSSelectionGranularity {
+        clicks >= 3 ? .selectByParagraph : clicks == 2 ? .selectByWord : .selectByCharacter
+    }
+
+    /// This text's own selection once the pointer has left it for a later
+    /// text (`.after`) or an earlier one (`.before`): from where the drag
+    /// began to the text's end, or from its start. AppKit's own proposal
+    /// cannot be used for that end: level with another line of this text, it
+    /// runs from that line, which may lie on the far side of the beginning.
+    static func rangePastText(from anchor: NSRange, side: ConversationSelectionSpan.Side, length: Int) -> NSRange {
+        let start = min(max(anchor.location, 0), length)
+        let end = min(max(NSMaxRange(anchor), 0), length)
+        return side == .after
+            ? NSRange(location: start, length: length - start)
+            : NSRange(location: 0, length: end)
     }
 
     /// Where the pointer is in the drag being tracked. A timer event, which

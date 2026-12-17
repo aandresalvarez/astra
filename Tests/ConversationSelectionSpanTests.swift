@@ -128,6 +128,75 @@ struct ConversationSelectionSpanTests {
         #expect(Span.separator(cell(1, 2), cell(0, 0, in: UUID())) == "\n\n", "another table is another block")
     }
 
+    @Test("Two messages with the same text keep their tables apart")
+    func sameTableInTwoMessagesIsTwoTables() {
+        // The parse of a text is cached: both messages have the same block ids.
+        let table = UUID()
+        func cell(_ row: Int, _ column: Int, message: UUID, top: CGFloat) -> Span.Placement {
+            Span.Placement(
+                frame: CGRect(x: CGFloat(column) * 120, y: top + CGFloat(row) * 30, width: 100, height: 16),
+                cell: Span.Cell(table: table, row: row, column: column, message: message)
+            )
+        }
+        let first = UUID(), second = UUID()
+        let above = Span.Placement(frame: CGRect(x: 0, y: 0, width: 400, height: 40))
+        let texts = [
+            above,
+            cell(0, 0, message: first, top: 100), cell(0, 1, message: first, top: 100),
+            cell(1, 0, message: first, top: 100), cell(1, 1, message: first, top: 100),
+            cell(0, 0, message: second, top: 400), cell(0, 1, message: second, top: 400),
+            cell(1, 0, message: second, top: 400), cell(1, 1, message: second, top: 400)
+        ]
+
+        // Into the first row of the first message's table: the second message's is below the pointer.
+        let cover = Span.cover(anchor: 0, pointer: CGPoint(x: 150, y: 108), placements: texts)
+        #expect(cover.reaches == [.none, .whole, .upToPointer, .none, .none, .none, .none, .none, .none])
+        #expect(cover.order == Array(texts.indices))
+        #expect(Span.separator(texts[4], texts[5]) == "\n\n", "the same table in another message is another block")
+        #expect(Span.separator(texts[1], texts[2]) == "\t")
+    }
+
+    @Test("Past its text, the selection runs from where the drag began, not from the line the pointer is level with")
+    func ownSelectionPastTheTextKeepsTheDragsBeginning() {
+        typealias View = MarkdownProseTextView
+        // Begun at 30 in a wrapped cell of 40; the pointer went on to a later text.
+        #expect(View.rangePastText(from: NSRange(location: 30, length: 0), side: .after, length: 40) == NSRange(location: 30, length: 10))
+        // And to an earlier one.
+        #expect(View.rangePastText(from: NSRange(location: 30, length: 0), side: .before, length: 40) == NSRange(location: 0, length: 30))
+        // A double click took a word: it stays whole either way.
+        #expect(View.rangePastText(from: NSRange(location: 12, length: 5), side: .after, length: 40) == NSRange(location: 12, length: 28))
+        #expect(View.rangePastText(from: NSRange(location: 12, length: 5), side: .before, length: 40) == NSRange(location: 0, length: 17))
+        // A text that shrank under the drag.
+        #expect(View.rangePastText(from: NSRange(location: 30, length: 4), side: .after, length: 20) == NSRange(location: 20, length: 0))
+        #expect(View.rangePastText(from: NSRange(location: 30, length: 4), side: .before, length: 20) == NSRange(location: 0, length: 20))
+
+        #expect(View.granularity(forClickCount: 1) == .selectByCharacter)
+        #expect(View.granularity(forClickCount: 2) == .selectByWord)
+        #expect(View.granularity(forClickCount: 3) == .selectByParagraph)
+    }
+
+    @Test("A covered text that loses its whole part still refreshes what the quote button holds")
+    func shrinkingCoveredTextRefreshesTheSelection() async throws {
+        let page = Page()
+        let first = page.text("First answer.", y: 0)
+        let second = page.text("A longer text that will shrink.", y: 60)
+        let third = page.text("The last text.", y: 120)
+
+        // A drag upward from the last text into the middle of the second.
+        third.setSelectedRange(NSRange(location: 0, length: 8))
+        page.selection.reach.extend(from: third, toWindowPoint: page.pointer(in: second, at: 19))
+        page.selection.selectionChanged(in: third)
+        #expect(second.reachRange == NSRange(location: 19, length: 12))
+        #expect(first.reachRange == nil)
+        #expect(page.selection.selectedText == "will shrink.\n\nThe last")
+
+        // The second text is replaced by one that ends before its part began.
+        second.setProse(Page.prose("A longer text."))
+        #expect(second.reachRange == nil)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(page.selection.selectedText == "The last", "the quote button no longer holds the removed text")
+    }
+
     // MARK: - What the texts show and what a copy writes
 
     @Test("A selection runs from one message into the next, over the grey line between them")
@@ -186,6 +255,26 @@ struct ConversationSelectionSpanTests {
         let last = page.pointer(in: second, at: 15)
         page.selection.reach.extend(from: first, toWindowPoint: NSPoint(x: last.x + 250, y: last.y))
         #expect(second.reachRange == NSRange(location: 0, length: 16))
+    }
+
+    @Test("In a row made tall by a wrapped cell, the pointer under a short cell's text still picks a place along it")
+    func pointerUnderAShortCellPicksAPlaceAlongIt() throws {
+        let page = Page()
+        let table = UUID()
+        let above = page.text("First answer.", y: 0)
+        let key = page.text("STAR-12262", x: 0, y: 100, width: 80, cell: .init(table: table, row: 0, column: 0))
+        // Two lines: the row is as tall as this cell.
+        let summary = page.text("alpha beta gamma delta", x: 120, y: 100, width: 90, cell: .init(table: table, row: 0, column: 1))
+        #expect(summary.frame.height > key.frame.height * 1.5)
+        above.setSelectedRange(NSRange(location: 6, length: 7))
+
+        // Level with the summary's second line, under the key's fifth character.
+        let alongKey = page.pointer(in: key, at: 5)
+        let underKey = NSPoint(x: alongKey.x, y: page.point(x: 0, y: summary.frame.maxY - 4).y)
+        page.selection.reach.extend(from: above, toWindowPoint: underKey)
+        #expect(key.reachRange == NSRange(location: 0, length: 5))
+        #expect(summary.reachRange == nil)
+        #expect(page.copy(from: above) == "answer.\n\nSTAR-")
     }
 
     @Test("In a window that is not key the carried-on selection is grey, as the text view's own is")

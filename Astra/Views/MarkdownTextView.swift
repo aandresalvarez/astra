@@ -23,6 +23,9 @@ struct MarkdownTextView: View, Equatable {
     let isSelectable: Bool
     @State private var renderDocument: RenderDocument
     @State private var skippedSuggestionIDs: Set<UUID> = []
+    /// Tells this message's tables from those of another message with the
+    /// same text, whose parsed blocks, and block ids, it shares.
+    @State private var selectionScope = UUID()
     private var renderSegments: [RenderSegment] {
         renderDocument.segments(
             selectable: isSelectable,
@@ -645,7 +648,7 @@ struct MarkdownTextView: View, Equatable {
                 },
                 linkColor: Stanford.lagunitaNSColor,
                 message: text,
-                cell: ConversationSelectionSpan.Cell(table: texts.table, row: rowIndex, column: column),
+                cell: ConversationSelectionSpan.Cell(table: texts.table, row: rowIndex, column: column, message: selectionScope),
                 copyOffers: texts.copyOffers
             )
             if let statusColor {
