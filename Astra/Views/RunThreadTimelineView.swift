@@ -55,7 +55,8 @@ struct RunThreadTimelineView: View, Equatable {
 }
 
 /// One of the agent's messages on the way, with a copy button that shows
-/// while the pointer is over the message. The button has its own room beside
+/// while the pointer is over the message or the keyboard is on the button.
+/// The button has its own room beside
 /// the text, so it never covers the end of a line or takes a click meant to
 /// select there.
 private struct RunNarrationRow: View {
@@ -68,10 +69,8 @@ private struct RunNarrationRow: View {
             MarkdownTextView(text: text, maxContentWidth: Stanford.chatParagraphMaxWidth, isSelectable: isSelectable)
                 .equatable()
                 .frame(maxWidth: .infinity, alignment: .leading)
-            ChatCopyButton(text: text, help: "Copy message")
+            ChatCopyButton(text: text, help: "Copy message", showsWhile: isHovering)
                 .frame(width: 18)
-                .opacity(isHovering ? 1 : 0)
-                .allowsHitTesting(isHovering)
         }
         .onHover { isHovering = $0 }
     }
