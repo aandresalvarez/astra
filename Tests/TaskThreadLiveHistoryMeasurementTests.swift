@@ -101,6 +101,7 @@ private struct LiveHistoryMeasurementTranscript: View {
         case .agentResponse(let run): run.output
         case .externalAction(let record): record.contextLine
         case .agentCommands(let activity): activity.contextLine
+        case .systemNotes(let group): group.notes.map(\.text).joined(separator: "\n")
         }
     }
 }
