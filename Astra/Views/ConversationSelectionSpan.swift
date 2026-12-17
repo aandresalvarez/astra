@@ -149,6 +149,34 @@ final class ConversationSelectionReach {
         let placement: ConversationSelectionSpan.Placement
     }
 
+    /// The anchor redraws its selection when its window gains or loses key;
+    /// the texts the selection runs into are told here.
+    private var keyStateWatch: KeyStateWatch?
+
+    private final class KeyStateWatch {
+        private var tokens: [NSObjectProtocol] = []
+
+        init(window: NSWindow, onChange: @escaping @MainActor () -> Void) {
+            tokens = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { _ in
+                    MainActor.assumeIsolated { onChange() }
+                }
+            }
+        }
+
+        deinit {
+            tokens.forEach(NotificationCenter.default.removeObserver)
+        }
+    }
+
+    private func watchKeyState(of window: NSWindow?) {
+        keyStateWatch = window.map { KeyStateWatch(window: $0) { [weak self] in self?.redisplayParts() } }
+    }
+
+    private func redisplayParts() {
+        for part in parts where part.view !== anchor { part.view?.needsDisplay = true }
+    }
+
     func add(_ view: MarkdownProseTextView) {
         texts.add(view)
     }
@@ -185,6 +213,7 @@ final class ConversationSelectionReach {
         if self.anchor !== anchor {
             clear()
             self.anchor = anchor
+            watchKeyState(of: anchor.window)
         }
         guard let window = anchor.window else { return (.inside, false) }
         let views = texts.allObjects.filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
@@ -229,6 +258,7 @@ final class ConversationSelectionReach {
         for part in parts where part.view !== anchor { part.view?.setReach(nil) }
         parts.removeAll(keepingCapacity: true)
         anchor = nil
+        watchKeyState(of: nil)
     }
 
     /// The whole selection as a copy writes it: the anchor's own selected

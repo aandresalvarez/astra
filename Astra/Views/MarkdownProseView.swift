@@ -414,8 +414,32 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
         return true
     }
 
+    /// The insertion point nearest a window point, read from this text's own
+    /// layout. `characterIndexForInsertion(at:)` first asks the window which
+    /// view is under the point, a walk through the whole conversation, and
+    /// AppKit already pays for one such walk on every step of a drag.
     private func characterIndex(atWindowPoint point: NSPoint) -> Int {
-        min(max(characterIndexForInsertion(at: convert(point, from: nil)), 0), textStorage?.length ?? 0)
+        let length = textStorage?.length ?? 0
+        guard length > 0, let layoutManager, let textContainer, let string = textStorage?.string as NSString? else { return 0 }
+        let local = convert(point, from: nil)
+        let origin = textContainerOrigin
+        var fraction: CGFloat = 0
+        let index = layoutManager.characterIndex(
+            for: NSPoint(x: local.x - origin.x, y: local.y - origin.y),
+            in: textContainer,
+            fractionOfDistanceBetweenInsertionPoints: &fraction
+        )
+        guard index < length else { return length }
+        // Past the end of a line the nearest character is its line break:
+        // the insertion point is before the break, not on the next line.
+        let isLineBreak = [0x0A, 0x0D, 0x2028, 0x2029].contains(string.character(at: index))
+        return min(index + (fraction > 0.5 && !isLineBreak ? 1 : 0), length)
+    }
+
+    /// The fill of the part of a selection that began in another text. A
+    /// window that is not key shows its selection in grey, and so does this.
+    static func reachFillColor(isKeyWindow: Bool) -> NSColor {
+        isKeyWindow ? Stanford.textSelectionNSColor : .unemphasizedSelectedTextBackgroundColor
     }
 
     /// AppKit tracks a drag inside `mouseDown` and reports every step of it
@@ -480,7 +504,7 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
         if let range = reachRange, range.length > 0, let layoutManager, let textContainer {
             let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let origin = textContainerOrigin
-            Stanford.textSelectionNSColor.setFill()
+            Self.reachFillColor(isKeyWindow: window?.isKeyWindow == true).setFill()
             layoutManager.enumerateEnclosingRects(
                 forGlyphRange: glyphs, withinSelectedGlyphRange: glyphs, in: textContainer
             ) { rect, _ in

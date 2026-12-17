@@ -162,6 +162,38 @@ struct ConversationSelectionSpanTests {
         #expect(first.selectedPlainText == "answer.\nSecond paragraph.")
     }
 
+    @Test("A pointer beside a line reaches that line's end, and one between characters the nearer side")
+    func pointerPositionIsReadFromTheTextsOwnLayout() throws {
+        let page = Page()
+        let first = page.text("First answer.", y: 0)
+        let second = page.text("alpha beta\ngamma", y: 60)
+        first.setSelectedRange(NSRange(location: 6, length: 7))
+
+        // Far to the right of the first line: up to its end, before the line break.
+        let lineEnd = page.pointer(in: second, at: 9)
+        page.selection.reach.extend(from: first, toWindowPoint: NSPoint(x: lineEnd.x + 250, y: lineEnd.y))
+        #expect(second.reachRange == NSRange(location: 0, length: 10))
+        #expect(page.copy(from: first) == "answer.\n\nalpha beta")
+
+        // In the trailing half of a character the insertion point is after it.
+        let leading = page.pointer(in: second, at: 2)
+        let next = page.pointer(in: second, at: 3)
+        let trailingHalf = NSPoint(x: leading.x + (next.x - leading.x) * 0.8, y: leading.y)
+        page.selection.reach.extend(from: first, toWindowPoint: trailingHalf)
+        #expect(second.reachRange == NSRange(location: 0, length: 3))
+
+        // Below the last line, past its end: the whole text.
+        let last = page.pointer(in: second, at: 15)
+        page.selection.reach.extend(from: first, toWindowPoint: NSPoint(x: last.x + 250, y: last.y))
+        #expect(second.reachRange == NSRange(location: 0, length: 16))
+    }
+
+    @Test("In a window that is not key the carried-on selection is grey, as the text view's own is")
+    func reachFillFollowsTheWindowsKeyState() {
+        #expect(MarkdownProseTextView.reachFillColor(isKeyWindow: true) == Stanford.textSelectionNSColor)
+        #expect(MarkdownProseTextView.reachFillColor(isKeyWindow: false) == NSColor.unemphasizedSelectedTextBackgroundColor)
+    }
+
     @Test("A drag upward joins the texts in reading order")
     func upwardSelectionIsCopiedInReadingOrder() {
         let page = Page()
