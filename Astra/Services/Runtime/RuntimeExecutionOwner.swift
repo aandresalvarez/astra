@@ -554,7 +554,7 @@ final class RuntimeExecutionOwner {
         let unresolved = record.resourcesReleased != true && record.providerProcess != nil
         let acceptsInstruction = task.isLive && RuntimeCompletedUserTurnContinuation.hasSettledTurn(record, task: task, context: context)
         let message = acceptsInstruction
-            ? "This execution ended. You can send a new instruction in this task. Your work and history are preserved. Earlier tool effects remain unverified, so ASTRA keeps this task's resource reservations; automatic recovery stays blocked."
+            ? RuntimeExecutionOwnerNotice.endedWithReservation
             : "The provider exited, but ASTRA cannot confirm that its execution and tools stopped. Its resources remain reserved; new work and recovery must wait. The result, context and remaining limits are preserved."
         try? save(unresolved ? message : nil)
     }

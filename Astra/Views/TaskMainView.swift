@@ -1286,7 +1286,7 @@ struct TaskMainView: View {
                 return "Planning assistant: \(text)"
             case .scheduleResult(let text, _):
                 return "Routine result: \(text)"
-            case .systemInfo, .externalAction, .agentCommands:
+            case .systemInfo, .systemNotes, .externalAction, .agentCommands:
                 return item.systemContextLine
             case .recapResult(let text, _):
                 return "Recap: \(text)"
@@ -1328,7 +1328,7 @@ struct TaskMainView: View {
                 if includePlanningAndSystem {
                     lines.append("Routine result: \(text)")
                 }
-            case .systemInfo, .externalAction, .agentCommands, .systemError:
+            case .systemInfo, .systemNotes, .externalAction, .agentCommands, .systemError:
                 if includePlanningAndSystem, let line = item.systemContextLine {
                     lines.append(line)
                 }
@@ -1741,6 +1741,7 @@ struct TaskMainView: View {
             scheduleResultBubble(text: text, timestamp: timestamp)
         case .systemInfo(let text, let timestamp, let count):
             systemInfoBubble(text: text, timestamp: timestamp, count: count)
+        case .systemNotes(let group): TaskSystemNoteGroupRow(group: group)
         case .recapResult(let text, let timestamp):
             recapBubble(text: text, timestamp: timestamp)
         case .externalAction(let record):
@@ -4994,7 +4995,7 @@ struct TaskMainView: View {
                     return (role: "user", content: text)
                 case .planAssistantMessage(let text, _):
                     return (role: "assistant", content: text)
-                case .userMessage, .agentResponse, .scheduleResult, .systemInfo, .recapResult, .externalAction, .agentCommands, .systemError:
+                case .userMessage, .agentResponse, .scheduleResult, .systemInfo, .systemNotes, .recapResult, .externalAction, .agentCommands, .systemError:
                     return nil
                 }
             })
@@ -5016,7 +5017,7 @@ struct TaskMainView: View {
                     ? currentThreadSnapshot.protocolState(for: run).completionSummary
                     : run.output
                 return response.map { (role: "assistant", content: String($0.prefix(2000))) }
-            case .scheduleResult, .systemInfo, .recapResult, .externalAction, .agentCommands, .systemError:
+            case .scheduleResult, .systemInfo, .systemNotes, .recapResult, .externalAction, .agentCommands, .systemError:
                 return nil
             }
         })

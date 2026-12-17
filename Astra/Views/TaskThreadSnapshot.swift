@@ -16,6 +16,8 @@ enum TaskConversationItem: Identifiable, Sendable {
     /// `count` > 1 means adjacent identical notices were coalesced into one
     /// row (e.g. the same permission approved several times in a run).
     case systemInfo(text: String, timestamp: Date, count: Int)
+    /// The notes of a stretch the user has since answered, as one line.
+    case systemNotes(TaskSystemNoteGroup)
     case recapResult(text: String, timestamp: Date)
     /// Something ASTRA did outside the machine, read from its receipt.
     case externalAction(ExternalActionRecord)
@@ -35,6 +37,7 @@ enum TaskConversationItem: Identifiable, Sendable {
         case .planAssistantMessage(_, let timestamp): return "plan-assistant-\(timestamp.timeIntervalSince1970)"
         case .scheduleResult(_, let timestamp): return "schedule-\(timestamp.timeIntervalSince1970)"
         case .systemInfo(_, let timestamp, _): return "system-\(timestamp.timeIntervalSince1970)"
+        case .systemNotes(let group): return "system-notes-\(group.timestamp.timeIntervalSince1970)"
         case .recapResult(_, let timestamp): return "recap-\(timestamp.timeIntervalSince1970)"
         case .externalAction(let record): return "external-\(record.id.uuidString)"
         case .agentCommands(let activity): return "commands-\(activity.id)"
@@ -46,6 +49,7 @@ enum TaskConversationItem: Identifiable, Sendable {
     var systemContextLine: String? {
         switch self {
         case .systemInfo(let text, _, _): "System: \(text)"
+        case .systemNotes(let group): group.notes.map { "System: \($0.text)" }.joined(separator: "\n\n")
         case .externalAction(let record): "System: \(record.contextLine)"
         case .agentCommands(let activity): "System: \(activity.contextLine)"
         default: nil
@@ -1207,7 +1211,8 @@ struct TaskThreadSnapshot: Sendable {
                 }
             case "system.info":
                 if isVisibleSystemInfo(event.payload) {
-                    items.append(.systemInfo(text: event.payload, timestamp: event.timestamp, count: 1))
+                    let text = TaskSystemNotePolicy.displayText(for: event.payload)
+                    items.append(.systemInfo(text: text, timestamp: event.timestamp, count: 1))
                 }
             case "recap.result":
                 items.append(.recapResult(text: event.payload, timestamp: event.timestamp))
@@ -1224,7 +1229,8 @@ struct TaskThreadSnapshot: Sendable {
         }
 
         try cancellationCheck()
-        return TaskConversationItem.groupingAgentCommands(coalescedSystemTimelineItems(items))
+        let notes = TaskSystemNotePolicy.applying(to: coalescedSystemTimelineItems(items))
+        return TaskConversationItem.groupingAgentCommands(notes)
     }
 
     /// One live approval narrates itself twice (the channel's "Live permission
@@ -1310,7 +1316,7 @@ struct TaskThreadSnapshot: Sendable {
         let normalized = payload
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
-        guard !normalized.isEmpty else { return false }
+        guard !normalized.isEmpty, !TaskSystemNotePolicy.isRetired(payload) else { return false }
 
         let hiddenLifecycleMarkers = [
             "started working on:",
@@ -1573,6 +1579,8 @@ struct TaskThreadTranscriptMetrics: Equatable, Sendable {
                 text = activity.contextLine
             case .systemError(_, let value, _, _):
                 text = value
+            case .systemNotes(let group):
+                text = group.notes.map(\.text).joined(separator: "\n")
             }
             let scan = try Self.scan(text, cancellationCheck: cancellationCheck)
             textBytes += scan.bytes

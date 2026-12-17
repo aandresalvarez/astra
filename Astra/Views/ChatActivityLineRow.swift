@@ -12,6 +12,8 @@ struct ChatActivityLineContent: Equatable {
         var count = 1
         var failed = false
         var url: URL?
+        /// A sentence or more, shown whole on as many lines as it needs.
+        var wraps = false
     }
 
     var symbolName = "terminal"
@@ -105,29 +107,10 @@ struct ChatActivityLineRow: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(content.entries) { entry in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if let verb = entry.verb {
-                        Text(verb)
-                            .foregroundStyle(Stanford.coolGrey)
-                    }
-                    Text(entry.label)
-                        .font(entry.isCode ? .system(size: 11, design: .monospaced) : Stanford.chatMeta(12))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if entry.count > 1 {
-                        Text("×\(entry.count)")
-                            .foregroundStyle(Stanford.coolGrey)
-                    }
-                    if entry.failed {
-                        Text("failed")
-                            .foregroundStyle(Stanford.errorRed)
-                    }
-                    if let url = entry.url {
-                        Link(url.host ?? url.absoluteString, destination: url)
-                            .foregroundStyle(Stanford.link)
-                            .help(url.absoluteString)
-                    }
+                if entry.wraps {
+                    wrappedEntry(entry)
+                } else {
+                    compactEntry(entry)
                 }
             }
             if content.omittedCount > 0 {
@@ -144,5 +127,44 @@ struct ChatActivityLineRow: View {
         // Under the summary's text: the icon column plus its spacing.
         .padding(.leading, 21)
         .accessibilityIdentifier("\(identifier)Details")
+    }
+
+    private func compactEntry(_ entry: ChatActivityLineContent.Entry) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let verb = entry.verb {
+                Text(verb)
+                    .foregroundStyle(Stanford.coolGrey)
+            }
+            Text(entry.label)
+                .font(entry.isCode ? .system(size: 11, design: .monospaced) : Stanford.chatMeta(12))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if entry.count > 1 {
+                Text("×\(entry.count)")
+                    .foregroundStyle(Stanford.coolGrey)
+            }
+            if entry.failed {
+                Text("failed")
+                    .foregroundStyle(Stanford.errorRed)
+            }
+            if let url = entry.url {
+                Link(url.host ?? url.absoluteString, destination: url)
+                    .foregroundStyle(Stanford.link)
+                    .help(url.absoluteString)
+            }
+        }
+    }
+
+    /// One `Text` and no stack: the text is selectable, and a stack aligned
+    /// on baselines around a selectable text live-locks the layout engine
+    /// (see `timelineEventRow` in TaskMainView).
+    private func wrappedEntry(_ entry: ChatActivityLineContent.Entry) -> some View {
+        let repeats = entry.count > 1 ? Text("  ×\(entry.count)") : Text("")
+        return Text("\(Text(MarkdownTextView.markdownAttributed(entry.label)))\(repeats)")
+            .foregroundStyle(Stanford.coolGrey)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .tint(Stanford.link)
     }
 }

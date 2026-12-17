@@ -1071,8 +1071,8 @@ struct AgentRuntimeLaunchPreflightTests {
         #expect(run.stopReason.isEmpty)
     }
 
-    @Test("Remote workspace preflight records SSH diagnostic event")
-    func remoteWorkspacePreflightRecordsSSHDiagnosticEvent() throws {
+    @Test("Remote workspace preflight records SSH diagnostics and writes no conversation note")
+    func remoteWorkspacePreflightRecordsSSHDiagnosticsOutsideTheConversation() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("astra-remote-preflight-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1111,12 +1111,13 @@ struct AgentRuntimeLaunchPreflightTests {
         #expect(result.auditFields["ssh_config_alias_count"] == "1")
         #expect(result.auditFields["provider_path_access_expected"] == "true")
 
+        #expect(result.auditFields["ssh_connection_names"]?.contains("alvaro-pcornet-backup") == true)
+        #expect(result.detail == "alvaro-pcornet-backup")
+
+        // The check passed: it is diagnostic context for the log. A note in
+        // the conversation would repeat on every turn of the task.
         let events = try context.fetch(FetchDescriptor<TaskEvent>())
-        let infoEvent = try #require(events.first { $0.type == TaskEventTypes.System.info.rawValue })
-        #expect(infoEvent.payload.contains("Remote workspace preflight"))
-        #expect(infoEvent.payload.contains("alvaro-pcornet-backup"))
-        #expect(infoEvent.payload.contains("gcloud auth list"))
-        #expect(infoEvent.payload.contains("VM is running"))
+        #expect(events.isEmpty)
     }
 
     @Test("Remote workspace preflight is silent for local-only workspaces")
