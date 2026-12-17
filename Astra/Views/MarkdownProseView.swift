@@ -446,7 +446,9 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
         // Past the end of a line the nearest character is its line break:
         // the insertion point is before the break, not on the next line.
         let isLineBreak = [0x0A, 0x0D, 0x2028, 0x2029].contains(string.character(at: index))
-        return min(index + (fraction > 0.5 && !isLineBreak ? 1 : 0), length)
+        // A whole character, never half of an emoji's pair.
+        let character = string.rangeOfComposedCharacterSequence(at: index)
+        return min(fraction > 0.5 && !isLineBreak ? NSMaxRange(character) : character.location, length)
     }
 
     /// The fill of the part of a selection that began in another text. A
@@ -613,6 +615,18 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
 
     /// A click selects in it; Tab passes over it, as it does over text.
     override var canBecomeKeyView: Bool { false }
+
+    /// Select All is this text alone. When a selection that runs on into
+    /// other texts already covers the whole of this one, the range does not
+    /// change and nothing else would end the parts in the others.
+    override func selectAll(_ sender: Any?) {
+        guard let observer = selectionObserver, observer.reach.anchor === self else {
+            return super.selectAll(sender)
+        }
+        observer.reach.clear()
+        super.selectAll(sender)
+        observer.selectionChanged(in: self)
+    }
 
     /// A selection belongs to the text the reader is working in: starting one
     /// in another answer ends this one.

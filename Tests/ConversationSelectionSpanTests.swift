@@ -257,6 +257,42 @@ struct ConversationSelectionSpanTests {
         #expect(second.reachRange == NSRange(location: 0, length: 16))
     }
 
+    @Test("A pointer in the trailing half of an emoji takes the whole character, never half of its pair")
+    func pointerNeverSplitsACharacter() throws {
+        let page = Page()
+        let first = page.text("First answer.", y: 0)
+        let second = page.text("ab\u{1F6AB}cd", y: 60)
+        first.setSelectedRange(NSRange(location: 6, length: 7))
+
+        let leading = page.pointer(in: second, at: 2)
+        let next = page.pointer(in: second, at: 4)
+        #expect(next.x > leading.x)
+        page.selection.reach.extend(from: first, toWindowPoint: NSPoint(x: leading.x + (next.x - leading.x) * 0.8, y: leading.y))
+        #expect(second.reachRange == NSRange(location: 0, length: 4))
+        #expect(page.copy(from: first) == "answer.\n\nab\u{1F6AB}")
+
+        page.selection.reach.extend(from: first, toWindowPoint: NSPoint(x: leading.x + (next.x - leading.x) * 0.2, y: leading.y))
+        #expect(second.reachRange == NSRange(location: 0, length: 2))
+    }
+
+    @Test("Select All in a text whose whole is already selected ends the parts in the other texts")
+    func selectAllEndsTheCarriedParts() throws {
+        let page = Page()
+        let first = page.text("First answer.", y: 0)
+        let second = page.text("Second answer.", y: 60)
+        first.setSelectedRange(NSRange(location: 0, length: 13))
+        page.selection.reach.extend(from: first, toWindowPoint: page.pointer(in: second, at: 6))
+        page.selection.selectionChanged(in: first)
+        #expect(second.reachRange == NSRange(location: 0, length: 6))
+        #expect(page.selection.selectedText == "First answer.\n\nSecond")
+
+        first.selectAll(nil)
+        #expect(second.reachRange == nil)
+        #expect(first.selectedRange() == NSRange(location: 0, length: 13))
+        #expect(page.selection.selectedText == "First answer.")
+        #expect(page.copy(from: first) == "First answer.")
+    }
+
     @Test("In a row made tall by a wrapped cell, the pointer under a short cell's text still picks a place along it")
     func pointerUnderAShortCellPicksAPlaceAlongIt() throws {
         let page = Page()
