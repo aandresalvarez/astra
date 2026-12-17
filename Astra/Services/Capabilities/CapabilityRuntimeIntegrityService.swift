@@ -709,13 +709,20 @@ enum CapabilityRuntimeIntegrityService {
         let taskTokens = searchTokens(taskText)
         guard !taskTokens.isEmpty else { return false }
 
+        // Only text that says what the package is about counts. A skill's
+        // `behaviorInstructions` is long prose written for the agent ("then",
+        // "line", "second", "not"), so reading it made any ordinary turn look
+        // like it was about the package, and a package that is enabled but not
+        // connected then failed a launch that never asked for it. The launch
+        // scope picks skills by name and description too
+        // (`TaskCapabilityResolver.matchesSkill`).
         let packageText = [
             package.id,
             package.name,
             package.description,
             package.category,
             package.tags.joined(separator: " "),
-            package.skills.map { "\($0.name) \($0.description) \($0.behaviorInstructions)" }.joined(separator: " "),
+            package.skills.map { "\($0.name) \($0.description)" }.joined(separator: " "),
             package.connectors.map { "\($0.name) \($0.serviceType) \($0.description) \($0.baseURL)" }.joined(separator: " "),
             package.localTools.map { "\($0.name) \($0.command) \($0.description)" }.joined(separator: " "),
             package.mcpServers.map { "\($0.id) \($0.displayName) \($0.command ?? "") \($0.url?.absoluteString ?? "")" }.joined(separator: " "),
@@ -828,6 +835,8 @@ enum CapabilityRuntimeIntegrityService {
         "reply",
         "resource",
         "resources",
+        // "run cat on the file" is not a request for Cloud Run (tag `cloud-run`).
+        "run",
         "scaffold",
         "search",
         "service",
@@ -853,7 +862,9 @@ enum CapabilityRuntimeIntegrityService {
         "work",
         "workflow",
         "workspace",
-        "write"
+        "write",
+        // "Can you ..." is not a request for Jira ("... for you to approve").
+        "you"
     ]
 
     private static func issue(

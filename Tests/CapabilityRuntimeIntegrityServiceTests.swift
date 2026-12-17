@@ -78,6 +78,143 @@ struct CapabilityRuntimeIntegrityServiceTests {
         #expect(!issues.contains { $0.source == .enabledPackage && $0.resourceKind == .skill })
     }
 
+    /// A follow-up that never named Google Cloud failed at launch with
+    /// `capability_runtime_resources_missing` in a workspace where the package
+    /// was enabled but not connected, while the task's first turn had passed.
+    /// The follow-up said "run" and "line"; the package's `cloud-run` tag and
+    /// its skill instructions say them too.
+    @Test("an ordinary follow-up does not trip an enabled package that is not connected")
+    func ordinaryFollowUpDoesNotTripUnconnectedEnabledPackage() throws {
+        let container = try makeRuntimeIntegrityContainer()
+        let context = container.mainContext
+        let package = try #require(PluginCatalog.builtInPackages.first { $0.id == "gcloud-workflow" })
+
+        let workspace = Workspace(name: "GCloud Not Connected", primaryPath: "/tmp/gcloud-not-connected")
+        workspace.testEnabledCapabilityIDs = [package.id]
+        context.insert(workspace)
+        let firstTurn = "Create a file named notes.txt in this workspace containing the single word ok, then reply with done."
+        let task = AgentTask(title: "Create a file named notes.txt", goal: firstTurn, workspace: workspace)
+        context.insert(task)
+        try context.save()
+
+        func launchIssues(_ turn: String) -> [CapabilityRuntimeIntegrityIssue] {
+            CapabilityRuntimeIntegrityService.issues(
+                for: task,
+                packages: [package],
+                checkExecutables: false,
+                scope: .providerLaunch(contextText: turn)
+            )
+        }
+
+        #expect(launchIssues(firstTurn).isEmpty)
+
+        let followUp = "Append a second line with the word again to notes.txt in the workspace root, run cat on it, then reply with done."
+        let followUpIssues = launchIssues(followUp)
+        #expect(followUpIssues.isEmpty, "\(followUpIssues.map(\.message))")
+
+        // A turn that does ask for the package is still stopped.
+        #expect(launchIssues("List my BigQuery datasets").contains {
+            $0.source == .enabledPackage && $0.resourceKind == .connector
+        })
+    }
+
+    /// The Jira package says it proposes changes "for you to approve".
+    @Test("addressing the agent as \"you\" does not trip an enabled package that is not connected")
+    func addressingTheAgentDoesNotTripUnconnectedEnabledPackage() throws {
+        let container = try makeRuntimeIntegrityContainer()
+        let context = container.mainContext
+        let package = try #require(PluginCatalog.builtInPackages.first { $0.id == "jira-workflow" })
+
+        let workspace = Workspace(name: "Jira Not Connected", primaryPath: "/tmp/jira-not-connected")
+        workspace.testEnabledCapabilityIDs = [package.id]
+        context.insert(workspace)
+        let turn = "Can you rename notes.txt to ideas.txt?"
+        let task = AgentTask(title: "Rename a file", goal: turn, workspace: workspace)
+        context.insert(task)
+        try context.save()
+
+        let issues = CapabilityRuntimeIntegrityService.issues(
+            for: task,
+            packages: [package],
+            checkExecutables: false,
+            scope: .providerLaunch(contextText: turn)
+        )
+        #expect(issues.isEmpty, "\(issues.map(\.message))")
+    }
+
+    @Test("package intent reads what a skill is about, not its instructions to the agent")
+    func packageIntentIgnoresSkillInstructions() throws {
+        let container = try makeRuntimeIntegrityContainer()
+        let context = container.mainContext
+
+        func package(skillDescription: String, instructions: String) -> PluginPackage {
+            PluginPackage(
+                id: "runtime-intent-ledger",
+                name: "Ledger",
+                icon: "book",
+                description: "Bookkeeping",
+                author: "Tests",
+                category: "Tests",
+                tags: [],
+                version: "1.0.0",
+                skills: [PluginSkill(
+                    name: "Ledger Agent",
+                    icon: "book",
+                    description: skillDescription,
+                    allowedTools: [],
+                    disallowedTools: [],
+                    customTools: [],
+                    behaviorInstructions: instructions,
+                    environmentKeys: [],
+                    environmentValues: []
+                )],
+                connectors: [PluginConnector(
+                    name: "Ledger",
+                    serviceType: "ledger",
+                    icon: "book",
+                    description: "Bookkeeping account",
+                    baseURL: "https://ledger.example.com",
+                    authMethod: "bearer",
+                    credentialHints: [.init(key: "LEDGER_TOKEN", hint: "token")],
+                    configHints: [],
+                    notes: ""
+                )],
+                localTools: [],
+                templates: [],
+                governance: .builtInApproved()
+            )
+        }
+
+        let workspace = Workspace(name: "Ledger Not Connected", primaryPath: "/tmp/ledger-not-connected")
+        workspace.testEnabledCapabilityIDs = ["runtime-intent-ledger"]
+        context.insert(workspace)
+        let turn = "Paint a zebra mural"
+        let task = AgentTask(title: "Mural", goal: turn, workspace: workspace)
+        context.insert(task)
+        try context.save()
+
+        func launchIssues(_ package: PluginPackage) -> [CapabilityRuntimeIntegrityIssue] {
+            CapabilityRuntimeIntegrityService.issues(
+                for: task,
+                packages: [package],
+                checkExecutables: false,
+                scope: .providerLaunch(contextText: turn)
+            )
+        }
+
+        let instructionsOnly = launchIssues(package(
+            skillDescription: "Reconcile invoices",
+            instructions: "Never paint over a zebra crossing. Then reconcile each mural invoice."
+        ))
+        #expect(instructionsOnly.isEmpty, "\(instructionsOnly.map(\.message))")
+
+        let described = launchIssues(package(
+            skillDescription: "Reconcile zebra invoices",
+            instructions: "Reconcile each invoice."
+        ))
+        #expect(described.contains { $0.source == .enabledPackage && $0.resourceKind == .connector })
+    }
+
     @Test("runtime integrity accepts enabled shared Jira when stale local Jira credentials are missing")
     func runtimeIntegrityUsesUsableSharedConnectorOverStaleLocalMatch() throws {
         let container = try makeRuntimeIntegrityContainer()
