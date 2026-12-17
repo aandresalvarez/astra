@@ -69,7 +69,7 @@ extension MarkdownTextView {
         func previous(_ index: Int) -> MarkdownBlock? { index > 0 ? blocks[index - 1] : nil }
         func blockSegment(_ index: Int) -> RenderSegment {
             RenderSegment(
-                id: blocks[index].id.uuidString,
+                id: blockSegmentID(blocks[index], at: index),
                 content: .block(blocks[index]),
                 spacingBefore: topSpacing(for: blocks[index], previous: previous(index))
             )
@@ -123,6 +123,17 @@ extension MarkdownTextView {
         }
         endRun()
         return segments
+    }
+
+    /// A code block and a table are known by their place, as a run of prose
+    /// is. A block's own id is new with every parse, so a live answer would
+    /// otherwise make their text views again, one per cell, each time it grows.
+    private static func blockSegmentID(_ block: MarkdownBlock, at index: Int) -> String {
+        switch block.kind {
+        case .codeBlock: "code-\(index)"
+        case .table: "table-\(index)"
+        default: block.id.uuidString
+        }
     }
 
     private static func proseKind(_ kind: BlockKind) -> MarkdownProseBlock.Kind? {

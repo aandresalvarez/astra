@@ -172,6 +172,28 @@ enum MarkdownProseComposer {
         return result
     }
 
+    /// Text that is not part of the running prose, set the same way: a table
+    /// cell, with its inline marks, or a code block.
+    static func text(
+        _ content: AttributedString,
+        font: NSFont,
+        color: NSColor? = nil,
+        alignment: NSTextAlignment = .left,
+        lineSpacing: CGFloat = 0,
+        isOneLine: Bool = false,
+        style: MarkdownProseStyle
+    ) -> NSAttributedString {
+        let result = NSMutableAttributedString(attributedString: inline(content, font: font, style: style))
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.alignment = alignment
+        paragraphStyle.lineSpacing = lineSpacing
+        if isOneLine { paragraphStyle.lineBreakMode = .byTruncatingTail }
+        let whole = NSRange(location: 0, length: result.length)
+        result.addAttribute(.paragraphStyle, value: paragraphStyle, range: whole)
+        if let color { result.addAttribute(.foregroundColor, value: color, range: whole) }
+        return result
+    }
+
     private static func withTraits(_ font: NSFont, bold: Bool, italic: Bool) -> NSFont {
         guard bold || italic else { return font }
         var converted = font
@@ -199,12 +221,18 @@ enum MarkdownProseComposer {
 /// Running text of an answer as one text view, so a selection can cross
 /// paragraphs, headings and list items. Separate SwiftUI `Text`s each keep
 /// their own selection, which is why a reader could copy one paragraph at a
-/// time.
+/// time. A code block and a table cell are each one of these too, and a
+/// selection that begins in one runs on into the others of its conversation
+/// (`ConversationSelectionReach`).
 struct MarkdownProseView: NSViewRepresentable {
     let prose: NSAttributedString
     let linkColor: NSColor
     /// The whole message this text is part of, for "Copy Message".
     var message: String?
+    /// Set for a table cell, so a selection crosses a table row by row.
+    var cell: ConversationSelectionSpan.Cell?
+    /// More to copy from the text's menu: the whole table a cell is in.
+    var copyOffers: [MarkdownProseCopyOffer] = []
 
     func makeNSView(context: Context) -> MarkdownProseTextView {
         MarkdownProseTextView.make()
@@ -219,6 +247,8 @@ struct MarkdownProseView: NSViewRepresentable {
         view.openLink = { openURL($0) }
         view.linkTextAttributes = [.foregroundColor: linkColor, .cursor: NSCursor.pointingHand]
         view.message = message
+        view.selectionCell = cell
+        view.copyOffers = copyOffers
         view.selectionObserver = context.environment.conversationSelection
         view.setProse(prose)
     }
@@ -232,8 +262,23 @@ struct MarkdownProseView: NSViewRepresentable {
 final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
     var openLink: ((URL) -> Void)?
     var message: String?
-    /// Told when the selection changes, so the conversation can offer to quote it.
-    weak var selectionObserver: ConversationSelection?
+    var copyOffers: [MarkdownProseCopyOffer] = []
+    var selectionCell: ConversationSelectionSpan.Cell?
+    /// Told when the selection changes, so the conversation can offer to quote
+    /// it. Its texts are the ones a selection that begins here can run into.
+    weak var selectionObserver: ConversationSelection? {
+        didSet {
+            guard oldValue !== selectionObserver else { return }
+            oldValue?.reach.remove(self)
+            selectionObserver?.reach.add(self)
+        }
+    }
+    /// The part of a selection that began in another text. Drawn like a
+    /// selection; this view's own selection stays empty.
+    private(set) var reachRange: NSRange?
+    private var isTrackingMouse = false
+    private var dragPointer: NSPoint?
+    private var dragGranularity = NSSelectionGranularity.selectByCharacter
     private var isReplacingText = false
     private var prose: NSAttributedString?
     private var measuredSizes: [CGFloat: CGSize] = [:]
@@ -295,20 +340,186 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
         if selection.length > 0, selection.upperBound <= storage.length {
             setSelectedRange(selection)
         }
+        if let reach = reachRange, reach.upperBound > storage.length {
+            reachRange = reach.location < storage.length
+                ? NSRange(location: reach.location, length: storage.length - reach.location) : nil
+        }
         isReplacingText = false
-        if selection.length > 0 {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.selectionObserver?.selectionChanged(in: self)
+        // As part of a selection that began elsewhere, the text that holds it tells.
+        let holder = selectionObserver?.reach.covers(self) == true ? selectionObserver?.reach.anchor : nil
+        if selection.length > 0 || holder != nil {
+            DispatchQueue.main.async { [weak self, weak holder] in
+                guard let self, let changed = holder ?? (selection.length > 0 ? self : nil) else { return }
+                self.selectionObserver?.selectionChanged(in: changed)
             }
         }
     }
 
-    /// The selection as it would be copied.
+    /// The selection as it would be copied: this text's own, with the parts
+    /// in other texts when the selection began here and runs on into them.
     var selectedPlainText: String {
-        let range = selectedRange()
+        let own = plainText(in: selectedRange())
+        guard let reach = selectionObserver?.reach, reach.anchor === self else { return own }
+        return reach.text(anchorText: own)
+    }
+
+    /// The part of this text a selection that began elsewhere covers.
+    var reachPlainText: String {
+        reachRange.map(plainText(in:)) ?? ""
+    }
+
+    private func plainText(in range: NSRange) -> String {
         guard range.length > 0, let storage = textStorage, range.upperBound <= storage.length else { return "" }
         return MarkdownProseComposer.plainText(of: storage.attributedSubstring(from: range))
+    }
+
+    private var extendsIntoOtherTexts: Bool {
+        selectionObserver?.reach.extends(from: self) == true
+    }
+
+    // MARK: - A selection across texts
+
+    /// Shows `reach` of this text as part of a selection that began in
+    /// another. Returns whether what is shown changed.
+    @discardableResult
+    func setReach(
+        _ reach: ConversationSelectionSpan.Reach?,
+        windowPoint: NSPoint = .zero,
+        granularity: NSSelectionGranularity = .selectByCharacter
+    ) -> Bool {
+        let length = textStorage?.length ?? 0
+        var range: NSRange?
+        switch reach {
+        case nil, .some(.none):
+            range = nil
+        case .whole:
+            // A cell with no text still holds its place in the row.
+            range = length > 0 || selectionCell != nil ? NSRange(location: 0, length: length) : nil
+        case .upToPointer:
+            let end = NSMaxRange(selectionRange(
+                forProposedRange: NSRange(location: characterIndex(atWindowPoint: windowPoint), length: 0),
+                granularity: granularity
+            ))
+            range = end > 0 ? NSRange(location: 0, length: min(end, length)) : nil
+        case .fromPointer:
+            let start = selectionRange(
+                forProposedRange: NSRange(location: characterIndex(atWindowPoint: windowPoint), length: 0),
+                granularity: granularity
+            ).location
+            range = start < length ? NSRange(location: start, length: length - start) : nil
+        }
+        guard range != reachRange else { return false }
+        reachRange = range
+        needsDisplay = true
+        return true
+    }
+
+    private func characterIndex(atWindowPoint point: NSPoint) -> Int {
+        min(max(characterIndexForInsertion(at: convert(point, from: nil)), 0), textStorage?.length ?? 0)
+    }
+
+    /// AppKit tracks a drag inside `mouseDown` and reports every step of it
+    /// through `setSelectedRanges`, also once the pointer has left this view.
+    /// That is where the selection is carried on into the other texts.
+    override func mouseDown(with event: NSEvent) {
+        guard selectionObserver != nil else { return super.mouseDown(with: event) }
+        dragPointer = event.locationInWindow
+        dragGranularity = .selectByCharacter
+        isTrackingMouse = true
+        defer { isTrackingMouse = false }
+        super.mouseDown(with: event)
+    }
+
+    override func selectionRange(forProposedRange proposedCharRange: NSRange, granularity: NSSelectionGranularity) -> NSRange {
+        // A double click selects by word and a triple click by paragraph;
+        // the other texts follow the same rule.
+        if isTrackingMouse { dragGranularity = granularity }
+        return super.selectionRange(forProposedRange: proposedCharRange, granularity: granularity)
+    }
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        guard let reach = selectionObserver?.reach, !isReplacingText else {
+            return super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        }
+        guard isTrackingMouse else {
+            // The selection moved some other way (the keyboard, Select All,
+            // giving up focus): what a drag reached no longer belongs to it.
+            if reach.anchor === self, ranges != selectedRanges { reach.clear() }
+            return super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        }
+        let step = reach.extend(from: self, toWindowPoint: currentDragPointer(), granularity: dragGranularity)
+        var ranges = ranges
+        if ranges.count == 1, step.anchorSide != .inside {
+            // Past this text, the selection runs to its end (or from its
+            // start). AppKit stops at the edge of the line the pointer is
+            // level with, which in a table row is not the end of the cell.
+            let own = ranges[0].rangeValue
+            let length = textStorage?.length ?? 0
+            ranges = [NSValue(range: step.anchorSide == .after
+                ? NSRange(location: own.location, length: max(0, length - own.location))
+                : NSRange(location: 0, length: NSMaxRange(own)))]
+        }
+        let unchanged = ranges == selectedRanges
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        // The delegate hears only when this view's own range changed.
+        if unchanged, step.changed { selectionObserver?.selectionChanged(in: self) }
+    }
+
+    /// Where the pointer is in the drag being tracked. A timer event, which
+    /// AppKit sends while it scrolls during a drag, carries no position: the
+    /// pointer is where the last mouse event left it.
+    private func currentDragPointer() -> NSPoint {
+        if let event = NSApplication.shared.currentEvent, event.windowNumber == window?.windowNumber,
+           [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type) {
+            dragPointer = event.locationInWindow
+        }
+        return dragPointer ?? window?.mouseLocationOutsideOfEventStream ?? .zero
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if let range = reachRange, range.length > 0, let layoutManager, let textContainer {
+            let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let origin = textContainerOrigin
+            Stanford.textSelectionNSColor.setFill()
+            layoutManager.enumerateEnclosingRects(
+                forGlyphRange: glyphs, withinSelectedGlyphRange: glyphs, in: textContainer
+            ) { rect, _ in
+                rect.offsetBy(dx: origin.x, dy: origin.y).fill(using: .sourceOver)
+            }
+        }
+        super.draw(dirtyRect)
+    }
+
+    /// A right click makes the text under it first responder, which ends the
+    /// selection in the text the drag began in. On a text that selection
+    /// covers, the menu acts on the selection and leaves it in place.
+    override func rightMouseDown(with event: NSEvent) {
+        guard let observer = selectionObserver, observer.reach.covers(self) else {
+            return super.rightMouseDown(with: event)
+        }
+        let menu = NSMenu()
+        menu.addItem(menuItem("Copy", #selector(copySelectionAcrossTexts(_:))))
+        addMessageItems(to: menu, at: 1, quotes: observer.canQuote)
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    @objc private func copySelectionAcrossTexts(_ sender: Any?) {
+        let text = selectionObserver?.reach.anchor?.selectedPlainText ?? ""
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    override func copy(_ sender: Any?) {
+        // With the drag begun at this text's very end, its own selection is
+        // empty and AppKit would copy nothing.
+        guard extendsIntoOtherTexts, selectedRange().length == 0 else { return super.copy(sender) }
+        copySelectionAcrossTexts(sender)
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(NSText.copy(_:)), extendsIntoOtherTexts { return true }
+        return super.validateUserInterfaceItem(item)
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -348,8 +559,14 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
     /// in another answer ends this one.
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned, selectedRange().length > 0 {
+        guard resigned else { return resigned }
+        if selectedRange().length > 0 {
             setSelectedRange(NSRange(location: selectedRange().location, length: 0))
+        }
+        if let observer = selectionObserver, observer.reach.anchor === self {
+            // Its own selection may have been empty: the drag began at its end.
+            observer.reach.clear()
+            observer.selectionChanged(in: self)
         }
         return resigned
     }
@@ -361,26 +578,57 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
         return true
     }
 
-    /// The text menu, with the whole message one click away: a selection
-    /// stops at a table or a code block, and the message does not.
+    /// The text menu, with the whole message one click away.
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event)
-        guard let menu, let message, !message.isEmpty else { return menu }
-        let item = NSMenuItem(title: "Copy Message", action: #selector(copyMessage(_:)), keyEquivalent: "")
-        item.target = self
+        guard let menu else { return menu }
         let copyIndex = menu.indexOfItem(withTarget: nil, andAction: #selector(NSText.copy(_:)))
-        menu.insertItem(item, at: copyIndex >= 0 ? copyIndex + 1 : 0)
-        if selectionObserver?.onQuote != nil, selectionObserver?.isReplyAvailable == true, !selectedPlainText.isEmpty {
-            let quote = NSMenuItem(title: "Quote in Reply", action: #selector(quoteSelection(_:)), keyEquivalent: "")
-            quote.target = self
-            menu.insertItem(quote, at: (copyIndex >= 0 ? copyIndex + 1 : 0) + 1)
-        }
+        addMessageItems(
+            to: menu,
+            at: copyIndex >= 0 ? copyIndex + 1 : 0,
+            quotes: selectionObserver?.onQuote != nil && selectionObserver?.isReplyAvailable == true
+                && !selectedPlainText.isEmpty
+        )
         return menu
     }
 
+    private func menuItem(_ title: String, _ action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    private func addMessageItems(to menu: NSMenu, at index: Int, quotes: Bool) {
+        var index = index
+        if let message, !message.isEmpty {
+            menu.insertItem(menuItem("Copy Message", #selector(copyMessage(_:))), at: index)
+            index += 1
+        }
+        if quotes {
+            menu.insertItem(menuItem("Quote in Reply", #selector(quoteSelection(_:))), at: index)
+            index += 1
+        }
+        for (offer, copyOffer) in copyOffers.enumerated() {
+            let item = menuItem(copyOffer.title, #selector(copyOffered(_:)))
+            item.tag = offer
+            menu.insertItem(item, at: index)
+            index += 1
+        }
+    }
+
+    @objc private func copyOffered(_ sender: NSMenuItem) {
+        guard copyOffers.indices.contains(sender.tag) else { return }
+        let text = copyOffers[sender.tag].text()
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
     @objc private func quoteSelection(_ sender: Any?) {
-        selectionObserver?.selectionChanged(in: self)
-        selectionObserver?.quoteSelection()
+        // The selection may have begun in another text: that one holds it.
+        guard let observer = selectionObserver else { return }
+        observer.selectionChanged(in: observer.reach.covers(self) ? observer.reach.anchor ?? self : self)
+        observer.quoteSelection()
     }
 
     @objc private func copyMessage(_ sender: Any?) {
@@ -392,13 +640,20 @@ final class MarkdownProseTextView: NSTextView, NSTextViewDelegate {
     // Plain text only: rich text would carry the chat's colours into a
     // document, where light text on a white page cannot be read.
     override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
-        selectedRange().length > 0 ? [.string] : []
+        selectedRange().length > 0 || extendsIntoOtherTexts ? [.string] : []
     }
 
     override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        guard type == .string, let storage = textStorage else { return false }
-        let range = selectedRange()
-        guard range.length > 0 else { return false }
-        return pboard.setString(MarkdownProseComposer.plainText(of: storage.attributedSubstring(from: range)), forType: .string)
+        guard type == .string else { return false }
+        let text = selectedPlainText
+        guard !text.isEmpty else { return false }
+        return pboard.setString(text, forType: .string)
     }
+}
+
+/// Something more a text's menu can copy.
+struct MarkdownProseCopyOffer {
+    let title: String
+    /// Made when the reader asks for it.
+    let text: () -> String
 }

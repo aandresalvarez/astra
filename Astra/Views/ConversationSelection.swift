@@ -14,6 +14,9 @@ final class ConversationSelection: ObservableObject {
     /// given the selection up, by the time the reader clicks.
     private(set) var selectedText = ""
     private weak var source: MarkdownProseTextView?
+    /// The texts of this conversation, and the part of a selection that runs
+    /// on from the text it began in into others.
+    let reach = ConversationSelectionReach()
     /// Puts a quote of the text into the reply. Whoever sets it keeps it
     /// free of anything that holds this object, and clears it when done.
     var onQuote: (@MainActor (String) -> Void)?
@@ -36,7 +39,14 @@ final class ConversationSelection: ObservableObject {
 
     /// The view left the conversation: its selection went with it.
     func viewRemoved(_ view: MarkdownProseTextView) {
-        if source === view { clear() }
+        let wasCovered = reach.covers(view)
+        reach.remove(view)
+        if source === view {
+            clear()
+        } else if wasCovered, let anchor = reach.anchor {
+            // The selection lost one of its parts.
+            selectionChanged(in: anchor)
+        }
     }
 
     func quoteSelection() {
