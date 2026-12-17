@@ -736,7 +736,13 @@ enum CapabilityRuntimeIntegrityService {
 
     private static func searchTokens(_ text: String) -> Set<String> {
         var tokens = Set<String>()
-        for token in normalizedSearchText(text).split(separator: " ").map(String.init) {
+        let normalized = normalizedSearchText(text)
+        // A product name made only of generic words still names the product.
+        let padded = " \(normalized) "
+        for phrase in intentPhrases where padded.contains(" \(phrase) ") {
+            tokens.insert(phrase)
+        }
+        for token in normalized.split(separator: " ").map(String.init) {
             guard token.count >= 3, !genericIntentTokens.contains(token) else { continue }
             tokens.insert(token)
             if token.count > 4, token.hasSuffix("s") {
@@ -777,6 +783,14 @@ enum CapabilityRuntimeIntegrityService {
             || !package.browserAdapters.isEmpty
             || HostControlPlaneMCPProjection.packageUsesHostControlRuntime(package)
     }
+
+    /// Names whose words are all in `genericIntentTokens`, so the single-word
+    /// match cannot see them: "run cat on the file" is not a request for Cloud
+    /// Run, but "list Cloud Run services" is (tag `cloud-run`). Written the way
+    /// `normalizedSearchText` leaves them.
+    private static let intentPhrases: [String] = [
+        "cloud run"
+    ]
 
     private static let genericIntentTokens: Set<String> = [
         "agent",
@@ -835,7 +849,8 @@ enum CapabilityRuntimeIntegrityService {
         "reply",
         "resource",
         "resources",
-        // "run cat on the file" is not a request for Cloud Run (tag `cloud-run`).
+        // "run cat on the file" is not a request for Cloud Run (tag `cloud-run`);
+        // the product name is matched whole through `intentPhrases`.
         "run",
         "scaffold",
         "search",

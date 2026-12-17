@@ -116,6 +116,11 @@ struct CapabilityRuntimeIntegrityServiceTests {
         #expect(launchIssues("List my BigQuery datasets").contains {
             $0.source == .enabledPackage && $0.resourceKind == .connector
         })
+        // "run" alone is ordinary wording, but "Cloud Run" names a service of
+        // the package.
+        #expect(launchIssues("List Cloud Run services").contains {
+            $0.source == .enabledPackage && $0.resourceKind == .connector
+        })
     }
 
     /// The Jira package says it proposes changes "for you to approve".
