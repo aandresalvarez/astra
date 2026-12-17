@@ -206,5 +206,21 @@ struct MarkdownLinkifierInlineCodeTests {
         ])
         // An opening run with no partner opens nothing.
         #expect(MarkdownLinkifier.inlineCodeSpans(in: "a ` b `` c") == [])
+        // An escaped backtick is a literal one; an escaped backslash escapes nothing.
+        #expect(MarkdownLinkifier.inlineCodeSpans(in: #"a \` b `c`"#) == [NSRange(location: 7, length: 3)])
+        #expect(MarkdownLinkifier.inlineCodeSpans(in: #"a \\`b` c"#) == [NSRange(location: 4, length: 3)])
+        // Inside a span a backslash is literal and does not keep it open.
+        #expect(MarkdownLinkifier.inlineCodeSpans(in: #"`a\` b"#) == [NSRange(location: 0, length: 4)])
+    }
+
+    @Test("An escaped backtick before inline code does not expose the address in it")
+    func escapedBacktickBeforeInlineCode() {
+        MarkdownLinkifier.clearCacheForTests()
+        let attributed = MarkdownLinkifier.markdownAttributed(#"Use \` with care: `"# + address + "` today.")
+        let plain = String(attributed.characters)
+
+        #expect(plain == "Use ` with care: \(address) today.")
+        #expect(!plain.contains("]("))
+        #expect(!plain.contains("%60"))
     }
 }

@@ -146,11 +146,25 @@ enum MarkdownLinkifier {
     }
 
     /// The inline code spans of `text`, in UTF-16 offsets: a run of backticks
-    /// up to the next run of the same length, as CommonMark pairs them.
+    /// up to the next run of the same length, as CommonMark pairs them. A
+    /// backtick after an odd number of backslashes is a literal one and opens
+    /// nothing; inside a span a backslash is literal, so it never stops a
+    /// closing run.
     static func inlineCodeSpans(in text: String) -> [NSRange] {
         let units = Array(text.utf16)
         let backtick = UInt16(UInt8(ascii: "`"))
         guard units.contains(backtick) else { return [] }
+        let backslash = UInt16(UInt8(ascii: "\\"))
+
+        func isEscaped(_ position: Int) -> Bool {
+            var slashes = 0
+            var cursor = position - 1
+            while cursor >= 0, units[cursor] == backslash {
+                slashes += 1
+                cursor -= 1
+            }
+            return !slashes.isMultiple(of: 2)
+        }
 
         func runEnd(from start: Int) -> Int {
             var end = start
@@ -163,7 +177,7 @@ enum MarkdownLinkifier {
         var unclosedLengths: Set<Int> = []
         var index = 0
         while index < units.count {
-            guard units[index] == backtick else { index += 1; continue }
+            guard units[index] == backtick, !isEscaped(index) else { index += 1; continue }
             let openEnd = runEnd(from: index)
             let length = openEnd - index
             var closeEnd: Int?
