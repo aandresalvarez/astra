@@ -167,7 +167,7 @@ extension TaskConversationMarkdown {
                 return .agent(text)
             case .agentResponse(let run):
                 return .agent(turn(for: run, in: snapshot))
-            case .scheduleResult, .systemInfo, .externalAction, .agentCommands, .systemError:
+            case .scheduleResult, .systemInfo, .systemNotes, .externalAction, .agentCommands, .systemError:
                 return nil
             }
         }

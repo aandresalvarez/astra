@@ -77,6 +77,8 @@ enum RuntimeLaunchPresentation {
         return preparation.state == .waitingForResource ? "Waiting for resource" : "Preparing"
     }
 
+    static let briefPreparationSeconds = 5
+
     static func durationLabel(run: TaskRunSnapshot, events: [TaskEventSnapshot], now: Date,
                               format: (Int) -> String) -> String? {
         guard run.status == .running || run.completedAt != nil else { return nil }
@@ -90,7 +92,8 @@ enum RuntimeLaunchPresentation {
             let execution = format(max(0, Int(end.timeIntervalSince(started))))
             let preparation = max(0, Int(started.timeIntervalSince(run.startedAt)))
             let label = run.status == .running ? "Running for \(execution)" : "Ran for \(execution)"
-            return preparation > 0 ? label + " · preparation " + format(preparation) : label
+            // A few seconds of preparation is every launch; only a wait is news.
+            return preparation >= briefPreparationSeconds ? label + " · preparation " + format(preparation) : label
         }
         if let preparation = preparation(for: run, events: events) {
             return preparation.message + " · " + elapsed

@@ -621,17 +621,8 @@ enum AgentRuntimeLaunchPreflight {
             fieldMaxLength: 240
         )
 
-        modelContext.insert(TaskEvent(
-            task: task,
-            eventType: TaskEventTypes.System.info,
-            payload: remoteWorkspacePreflightMessage(
-                connectionNames: names,
-                aliasNames: aliasNames,
-                runtime: runtime
-            ),
-            run: run
-        ))
-        WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
+        // A check that passed is diagnostic context: it goes to the log above,
+        // not into the conversation, where it would repeat on every turn.
 
         return AgentRuntimeLaunchPreflightResult(
             status: .remoteWorkspacePreflightPassed,
@@ -1446,24 +1437,6 @@ enum AgentRuntimeLaunchPreflight {
         let alias = connection.configAlias.trimmingCharacters(in: .whitespacesAndNewlines)
         if !alias.isEmpty { return alias }
         return connection.host.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func remoteWorkspacePreflightMessage(
-        connectionNames: [String],
-        aliasNames: [String],
-        runtime: AgentRuntimeID
-    ) -> String {
-        let connectionSummary = connectionNames.isEmpty
-            ? "an SSH connection"
-            : connectionNames.joined(separator: ", ")
-        let aliasSummary = aliasNames.isEmpty
-            ? "No SSH config alias is recorded."
-            : "SSH aliases: \(aliasNames.joined(separator: ", "))."
-        return """
-        Remote workspace preflight: \(connectionSummary) is configured for this workspace. \(aliasSummary)
-
-        ASTRA will launch \(runtime.rawValue) with SSH-aware filesystem access when the provider supports it so local SSH config, SSH keys, and gcloud/IAP ProxyCommand inputs remain reachable. If the remote still cannot connect, check that the VM is running and that `gcloud auth list` and `ssh <alias> "echo connected"` work in Terminal.
-        """
     }
 
     private static func dockerImagePreflightFailure(

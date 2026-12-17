@@ -113,6 +113,7 @@ enum MarkdownLinkifier {
             range: NSRange(location: 0, length: (text as NSString).length)
         )
         guard !matches.isEmpty else { return text }
+        let codeSpans = inlineCodeSpans(in: text)
 
         var output = ""
         var cursor = text.startIndex
@@ -122,7 +123,11 @@ enum MarkdownLinkifier {
             guard range.lowerBound >= cursor else { continue }
 
             let raw = String(text[range])
-            guard raw.count >= 58, !isAlreadyMarkdownDestination(in: text, range: range) else {
+            // An address inside inline code stays code. Rewritten as a link it
+            // takes the closing backtick into its target, and the reader sees
+            // the raw `[title](target)` instead of either.
+            let inCode = codeSpans.contains { NSIntersectionRange($0, match.range).length > 0 }
+            guard raw.count >= 58, !inCode, !isAlreadyMarkdownDestination(in: text, range: range) else {
                 output.append(contentsOf: text[cursor..<range.upperBound])
                 cursor = range.upperBound
                 continue
@@ -138,6 +143,62 @@ enum MarkdownLinkifier {
         }
         output.append(contentsOf: text[cursor...])
         return output
+    }
+
+    /// The inline code spans of `text`, in UTF-16 offsets: a run of backticks
+    /// up to the next run of the same length, as CommonMark pairs them. A
+    /// backtick after an odd number of backslashes is a literal one and opens
+    /// nothing; inside a span a backslash is literal, so it never stops a
+    /// closing run.
+    static func inlineCodeSpans(in text: String) -> [NSRange] {
+        let units = Array(text.utf16)
+        let backtick = UInt16(UInt8(ascii: "`"))
+        guard units.contains(backtick) else { return [] }
+        let backslash = UInt16(UInt8(ascii: "\\"))
+
+        func isEscaped(_ position: Int) -> Bool {
+            var slashes = 0
+            var cursor = position - 1
+            while cursor >= 0, units[cursor] == backslash {
+                slashes += 1
+                cursor -= 1
+            }
+            return !slashes.isMultiple(of: 2)
+        }
+
+        func runEnd(from start: Int) -> Int {
+            var end = start
+            while end < units.count, units[end] == backtick { end += 1 }
+            return end
+        }
+
+        var spans: [NSRange] = []
+        // A length with no closing run from here has none further on either.
+        var unclosedLengths: Set<Int> = []
+        var index = 0
+        while index < units.count {
+            guard units[index] == backtick, !isEscaped(index) else { index += 1; continue }
+            let openEnd = runEnd(from: index)
+            let length = openEnd - index
+            var closeEnd: Int?
+            if !unclosedLengths.contains(length) {
+                var search = openEnd
+                while search < units.count {
+                    guard units[search] == backtick else { search += 1; continue }
+                    let end = runEnd(from: search)
+                    if end - search == length { closeEnd = end; break }
+                    search = end
+                }
+                if closeEnd == nil { unclosedLengths.insert(length) }
+            }
+            if let closeEnd {
+                spans.append(NSRange(location: index, length: closeEnd - index))
+                index = closeEnd
+            } else {
+                index = openEnd
+            }
+        }
+        return spans
     }
 
     private static func isAlreadyMarkdownDestination(in text: String, range: Range<String.Index>) -> Bool {
