@@ -720,6 +720,10 @@ final class WorkspaceDockerViewModel: ObservableObject {
         guard !isPreparingImage else { return "ASTRA is still getting another image ready. Try again when it finishes." }
         isPreparingImage = true
         defer { isPreparingImage = false }
+        // The task on screen can change during a long download. Only the one
+        // the person was looking at when they asked follows the new image.
+        let askedTask = selectedTask
+        let askedTaskWasStored = askedTask?.modelContext != nil
         let requested = reference.trimmingCharacters(in: .whitespacesAndNewlines)
         AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
             "result": "named_image_prepare_started",
@@ -759,11 +763,12 @@ final class WorkspaceDockerViewModel: ObservableObject {
                 "downloaded": summary.downloaded ? "true" : "false"
             ])
             errorMessage = nil
-            if selectedTask == nil {
-                selectedEnvironment = environment
-            } else if canChangeActiveEnvironment {
-                persist(environment)
+            if let askedTask, !askedTask.isDeleted, (askedTask.modelContext != nil) == askedTaskWasStored,
+               askedTask.status == .draft, askedTask.executionEnvironmentSnapshotJSON != json {
+                askedTask.executionEnvironmentSnapshotJSON = json
+                askedTask.updatedAt = Date()
             }
+            syncSelectedEnvironment()
             await refresh()
             if selectedTask != nil, !canChangeActiveEnvironment {
                 statusMessage = "New tasks will run in \(summary.image)"

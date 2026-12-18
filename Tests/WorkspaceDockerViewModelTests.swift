@@ -220,6 +220,38 @@ struct WorkspaceDockerViewModelTests {
     }
 
     @MainActor
+    @Test("Opening another draft during the download leaves that draft's environment alone")
+    func namedImageFollowsTheDraftThatAsked() async throws {
+        let root = try makeTempDir("docker-viewmodel-named-image-navigation")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let preparer = RecordingImagePreparer(result: .success(
+            DockerImagePreparationSummary(image: "python:3.12", imageID: "sha256:py", downloaded: true)
+        ))
+        let viewModel = WorkspaceDockerViewModel(
+            imageInventory: RecoveryImageInventory(result: .success([])), imagePreparer: preparer
+        )
+        let workspace = Workspace(name: "Plain", primaryPath: root)
+        let asked = AgentTask(title: "Asked", goal: "Asked", workspace: workspace)
+        let opened = AgentTask(title: "Opened", goal: "Opened", workspace: workspace)
+        asked.status = .draft
+        opened.status = .draft
+        let own = ExecutionEnvironmentStore.encode(WorkspaceExecutionEnvironment(
+            id: "image:node:22", kind: .dockerImage, displayName: "node:22", image: "node:22"
+        ))
+        opened.executionEnvironmentSnapshotJSON = own
+        viewModel.setWorkspaceForTesting(workspace, selectedTask: asked)
+        await preparer.whilePreparing { viewModel.setWorkspaceForTesting(workspace, selectedTask: opened) }
+
+        let failure = await viewModel.useImage(named: "python:3.12")
+
+        #expect(failure == nil)
+        #expect(opened.executionEnvironmentSnapshotJSON == own)
+        #expect(viewModel.selectedEnvironment.image == "node:22")
+        #expect(ExecutionEnvironmentStore.decode(asked.executionEnvironmentSnapshotJSON).image == "python:3.12")
+        #expect(ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON).image == "python:3.12")
+    }
+
+    @MainActor
     @Test("A named image Docker no longer has stays visible but cannot be picked")
     func removedNamedImageIsNotSelectable() async throws {
         let root = try makeTempDir("docker-viewmodel-named-image-removed")
@@ -277,10 +309,13 @@ private func recoveryThreadIsMain() -> Bool { Thread.isMainThread }
 private actor RecordingImagePreparer: DockerImagePreparing {
     private let result: Result<DockerImagePreparationSummary, DockerImagePreparationError>
     private var images: [String] = []
+    private var duringPreparation: (@MainActor @Sendable () -> Void)?
 
     init(result: Result<DockerImagePreparationSummary, DockerImagePreparationError>) {
         self.result = result
     }
+
+    func whilePreparing(_ action: @escaping @MainActor @Sendable () -> Void) { duringPreparation = action }
 
     func requestedImages() -> [String] { images }
 
@@ -288,6 +323,7 @@ private actor RecordingImagePreparer: DockerImagePreparing {
         _ image: String
     ) async -> Result<DockerImagePreparationSummary, DockerImagePreparationError> {
         images.append(image)
+        await duringPreparation?()
         return result
     }
 }
