@@ -211,6 +211,35 @@ struct DockerLocalContextTests {
         #expect(!DockerExecutionPlanner.isDockerSocketMount(rawPath: path + ".md"))
     }
 
+    @Test("A socket is refused as a mount by what it is: its name, or a link to it, changes nothing")
+    func anySocketIsRefused() throws {
+        // A Unix socket's path has to stay short.
+        let root = URL(fileURLWithPath: "/tmp/astra-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let socketPath = root.appendingPathComponent("engine.sock").path
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer { close(descriptor) }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: socketPath.utf8) }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        try #require(bound == 0)
+        let alias = root.appendingPathComponent("alias").path
+        try FileManager.default.createSymbolicLink(atPath: alias, withDestinationPath: socketPath)
+        let file = root.appendingPathComponent("engine.txt")
+        try Data().write(to: file)
+
+        #expect(DockerExecutionPlanner.isDockerSocketMount(rawPath: socketPath))
+        #expect(DockerExecutionPlanner.isDockerSocketMount(rawPath: alias))
+        #expect(!DockerExecutionPlanner.isDockerSocketMount(rawPath: file.path))
+        #expect(!DockerExecutionPlanner.isDockerSocketMount(rawPath: root.path))
+    }
+
     @Test("Names are compared the way Docker lists them")
     func imageNamesMatchDockersListing() {
         #expect(DockerImageReference.canonicalName(for: "docker.io/library/python:3.12") == "python:3.12")

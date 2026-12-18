@@ -512,7 +512,10 @@ enum DockerExecutionPlanner {
         let canonical = canonicalPath ?? ExecutionSandbox.canonicalize(rawPath) ?? raw
         // Every local runtime puts its socket in a folder of its own
         // (`~/.colima/…`, `~/.orbstack/run`, `~/.rd`, Podman's machine folder),
-        // so the file's name decides, not a list of folders.
+        // so the file's name decides, not a list of folders. A daemon can
+        // listen at any other name too, so no socket is mounted at all.
+        var info = stat()
+        if stat(canonical, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK { return true }
         return [raw, canonical].contains { path in
             let name = (path as NSString).lastPathComponent.lowercased()
             return name.hasSuffix("docker.sock")
