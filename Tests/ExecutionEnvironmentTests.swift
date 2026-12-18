@@ -471,7 +471,7 @@ struct ExecutionEnvironmentTests {
         #expect(availability.imageID == "sha256:abc")
         let calls = await runner.recordedCalls()
         #expect(calls.map(\.args) == [
-            ["context", "show"],
+            DockerContextProbe.arguments,
             ["image", "inspect", "--format", "{{.Id}}", "astra/test:latest"]
         ])
         #expect(calls.map(\.path) == ["/usr/local/bin/docker", "/usr/local/bin/docker"])
@@ -496,7 +496,7 @@ struct ExecutionEnvironmentTests {
         #expect(availability.failure == .missingImage("astra/missing:latest"))
         let calls = await runner.recordedCalls()
         #expect(calls.map(\.args) == [
-            ["context", "show"],
+            DockerContextProbe.arguments,
             ["image", "inspect", "--format", "{{.Id}}", "astra/missing:latest"]
         ])
     }
@@ -1282,7 +1282,7 @@ struct ExecutionEnvironmentTests {
         #expect(summary.image == "astra-demo:latest")
         let calls = await runner.recordedCalls()
         #expect(calls.map(\.args) == [
-            ["context", "show"],
+            DockerContextProbe.arguments,
             ["build", "-t", "astra-demo:latest", "-f", "/tmp/demo/Dockerfile", "/tmp/demo"]
         ])
         #expect(calls.map(\.path) == ["/usr/local/bin/docker", "/usr/local/bin/docker"])

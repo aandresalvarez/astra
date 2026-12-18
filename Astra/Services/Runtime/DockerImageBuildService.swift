@@ -53,27 +53,45 @@ actor DockerImageBuildLock {
     static let shared = DockerImageBuildLock()
 
     private var heldImages: Set<String> = []
-    private var waiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var waiters: [String: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)]] = [:]
 
-    func withLock<T: Sendable>(image: String, operation: @Sendable () async -> T) async -> T {
-        await acquire(image)
+    /// Nil when the caller was cancelled while it waited for its turn. The
+    /// work ahead of it can take half an hour, and nothing was started.
+    func withLock<T: Sendable>(image: String, operation: @Sendable () async -> T) async -> T? {
+        guard await acquire(image) else { return nil }
         let result = await operation()
         release(image)
         return result
     }
 
-    private func acquire(_ image: String) async {
-        if heldImages.insert(image).inserted { return }
-        await withCheckedContinuation { continuation in
-            waiters[image, default: []].append(continuation)
+    private func acquire(_ image: String) async -> Bool {
+        if heldImages.insert(image).inserted { return true }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { return continuation.resume(returning: false) }
+                waiters[image, default: []].append((id, continuation))
+            }
+        } onCancel: {
+            Task { await self.stopWaiting(id, for: image) }
         }
     }
+
+    /// Does nothing when the lock was already handed to that waiter.
+    private func stopWaiting(_ id: UUID, for image: String) {
+        guard let index = waiters[image]?.firstIndex(where: { $0.id == id }) else { return }
+        waiters[image]?.remove(at: index).continuation.resume(returning: false)
+    }
+
+    #if DEBUG
+    func waiterCountForTesting(image: String) -> Int { waiters[image]?.count ?? 0 }
+    #endif
 
     private func release(_ image: String) {
         if var imageWaiters = waiters[image], !imageWaiters.isEmpty {
             let next = imageWaiters.removeFirst()
             waiters[image] = imageWaiters
-            next.resume()
+            next.continuation.resume(returning: true)
         } else {
             heldImages.remove(image)
             waiters[image] = nil
@@ -112,7 +130,7 @@ struct DockerImageBuildService: DockerImageBuilding {
         let lockImage = DockerImageReference.canonicalName(for: request.image)
         return await DockerImageBuildLock.shared.withLock(image: lockImage) {
             await buildImageWithoutLock(request)
-        }
+        } ?? .failure(.cancelled)
     }
 
     private func buildImageWithoutLock(_ request: DockerImageBuildRequest) async -> Result<DockerImageBuildSummary, DockerImageBuildError> {
@@ -121,23 +139,13 @@ struct DockerImageBuildService: DockerImageBuilding {
             return .failure(.cliMissing)
         }
 
-        let contextResult = await runner.run(
-            path: dockerRuntime.executablePath,
-            args: ["context", "show"],
-            timeout: 3,
-            environment: dockerRuntime.environment
-        )
-        guard contextResult.isSuccess else {
+        switch await DockerContextProbe.resolve(runner: runner, dockerRuntime: dockerRuntime) {
+        case .local:
+            break
+        case .remote(let detail):
+            return .failure(.unsafeRemoteContext(detail))
+        case .failed(let contextResult):
             return .failure(Self.error(from: contextResult))
-        }
-        let context = contextResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        let readiness = DockerReadinessService.evaluate(
-            dockerStatus: .healthy(path: "docker", version: ""),
-            dockerContext: context,
-            dockerHost: dockerRuntime.environment["DOCKER_HOST"]
-        )
-        guard readiness.state != .unsafeRemoteContext else {
-            return .failure(.unsafeRemoteContext(readiness.issue ?? "Docker is using a remote context."))
         }
 
         let result = await runner.run(

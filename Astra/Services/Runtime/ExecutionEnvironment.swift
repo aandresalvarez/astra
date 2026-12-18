@@ -138,6 +138,7 @@ enum DockerReadinessService {
         dockerStatus: HealthStatus,
         dockerContext: String?,
         dockerHost: String?,
+        dockerEndpoint: String? = nil,
         composeVersion: String? = nil,
         requiresCompose: Bool = false,
         allowRemoteContext: Bool = false
@@ -155,13 +156,13 @@ enum DockerReadinessService {
         let host = clean(dockerHost)
         let context = clean(dockerContext)
         if !allowRemoteContext,
-           isRemoteContext(context: context, dockerHost: host) {
+           isRemoteContext(context: context, dockerHost: host, endpoint: clean(dockerEndpoint)) {
             return DockerRuntimeReadiness(
                 state: .unsafeRemoteContext,
                 dockerPath: path,
                 version: version,
                 contextName: context,
-                issue: "ASTRA container execution requires an explicit approval before using a remote Docker context."
+                issue: "ASTRA runs containers only on a Docker that lives on this Mac. The current Docker connection points to another machine."
             )
         }
 
@@ -185,12 +186,15 @@ enum DockerReadinessService {
         )
     }
 
-    private static func isRemoteContext(context: String?, dockerHost: String?) -> Bool {
-        if let host = dockerHost?.lowercased(),
-           !host.isEmpty,
-           !host.hasPrefix("unix://"),
-           !host.hasPrefix("npipe://") {
+    /// The endpoint decides: a socket on this Mac is local whatever its
+    /// context is called. The two names Docker itself gives a local daemon
+    /// are trusted only when the CLI reported no endpoint at all.
+    private static func isRemoteContext(context: String?, dockerHost: String?, endpoint: String?) -> Bool {
+        if let host = dockerHost, !host.isEmpty, !DockerContextProbe.isLocalEndpoint(host) {
             return true
+        }
+        if let endpoint {
+            return !DockerContextProbe.isLocalEndpoint(endpoint)
         }
         if let context = context?.lowercased(),
            !context.isEmpty,
@@ -506,10 +510,16 @@ enum DockerExecutionPlanner {
     static func isDockerSocketMount(rawPath: String, canonicalPath: String? = nil) -> Bool {
         let raw = WorkspacePathPresentation.standardizedPath(rawPath)
         let canonical = canonicalPath ?? ExecutionSandbox.canonicalize(rawPath) ?? raw
+        // Every local runtime puts its socket in a folder of its own
+        // (`~/.colima/…`, `~/.orbstack/run`, `~/.rd`, Podman's machine folder),
+        // so the file's name decides, not a list of folders. A daemon can
+        // listen at any other name too, so no socket is mounted at all.
+        var info = stat()
+        if stat(canonical, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK { return true }
         return [raw, canonical].contains { path in
-            path == "/var/run/docker.sock"
-                || path == "/private/var/run/docker.sock"
-                || path.hasSuffix("/.docker/run/docker.sock")
+            let name = (path as NSString).lastPathComponent.lowercased()
+            return name.hasSuffix("docker.sock")
+                || (name.hasPrefix("podman") && name.hasSuffix(".sock"))
         }
     }
 
@@ -1196,7 +1206,8 @@ enum DockerWorkspaceMCPProjection {
         currentDirectory: String,
         runID: UUID?,
         workspaceAccess: TaskExecutionResourceAccess = .exclusive,
-        dockerRuntime: DockerRuntimeResolution = DockerRuntimeResolver.resolve() ?? .environmentLookup
+        dockerRuntime: DockerRuntimeResolution = DockerRuntimeResolver.resolve() ?? .environmentLookup,
+        localDockerEndpoint: String? = nil
     ) -> [String: String] {
         guard isEnabled(for: environment),
               let image = environment.image,
@@ -1233,6 +1244,15 @@ enum DockerWorkspaceMCPProjection {
         ]
         if let dockerConfigDirectory = taskScopedDockerConfigDirectory(task: task, runID: runID) {
             variables["DOCKER_CONFIG"] = dockerConfigDirectory
+        }
+        // The tool's Docker client config is empty, so on its own it would use
+        // the default socket path. Naming the endpoint the launch check found
+        // keeps it on the same daemon when that path belongs to another one,
+        // or to none (Colima, Rancher Desktop and Podman may not create it).
+        // The key is ASTRA's own, so a capability's `DOCKER_HOST` cannot stand
+        // in for the endpoint that was checked.
+        if let localDockerEndpoint, DockerContextProbe.isLocalEndpoint(localDockerEndpoint) {
+            variables[dockerEndpointEnvironmentKey] = localDockerEndpoint
         }
         return variables
     }
@@ -1318,8 +1338,11 @@ enum DockerWorkspaceMCPProjection {
         "ASTRA_WORKSPACE_RUN_ID",
         "ASTRA_WORKSPACE_JOB_ROOT_HOST",
         "ASTRA_WORKSPACE_JOB_ROOT_CONTAINER",
-        "DOCKER_CONFIG"
+        "DOCKER_CONFIG",
+        dockerEndpointEnvironmentKey
     ]
+
+    static let dockerEndpointEnvironmentKey = "ASTRA_WORKSPACE_DOCKER_HOST"
 
     private struct MountPayload: Codable {
         var hostPath: String

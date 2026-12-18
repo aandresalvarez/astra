@@ -307,10 +307,11 @@ struct CodexCLIRuntimeAdapter: AgentRuntimeAdapter {
             taskEnvironment: taskEnv,
             workspaceAccess: context.launchResourcePlan?.workspaceAccess ?? .exclusive,
             runtimeRequirements: context.runtimeRequirements,
-            sshRoute: context.executionPolicy.remoteSSHRoute
+            sshRoute: context.executionPolicy.remoteSSHRoute,
+            localDockerEndpoint: context.executionPolicy.localDockerEndpoint
         )
         let launchTaskEnv = taskEnv
-            .merging(mcpProjection.workspaceExecutorEnvironment) { current, _ in current }
+            .merging(mcpProjection.workspaceExecutorEnvironment) { _, projected in projected }
             .merging(mcpProjection.hostControlEnvironment) { current, _ in current }
         let plan = CodexCLIRuntime.buildCommand(
             executablePath: executable,

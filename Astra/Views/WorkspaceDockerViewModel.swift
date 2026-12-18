@@ -28,15 +28,34 @@ final class WorkspaceDockerViewModel: ObservableObject {
     @Published var selectedEnvironment: WorkspaceExecutionEnvironment = .host
     @Published var isRefreshing = false
     @Published var isBuildingImage = false
+    @Published private(set) var isPreparingImage = false
+    /// What the image composer shows, by workspace. It lives here because the
+    /// composer goes away when its box is collapsed and the download does not.
+    @Published private(set) var imageRequests: [UUID: ImageRequest] = [:]
+    @Published private(set) var imageComposerWorkspaceID: UUID?
     @Published private(set) var imageInventoryError: DockerImageInventoryError?
     @Published var errorMessage: String?
     @Published var statusMessage: String?
 
+    enum ImageRequest: Equatable {
+        case preparing(String)
+        case failed(image: String, reason: String)
+
+        var image: String {
+            switch self {
+            case .preparing(let image), .failed(let image, _): image
+            }
+        }
+        var isPreparing: Bool { if case .preparing = self { true } else { false } }
+    }
+
+    private var imageRequestTasks: [UUID: Task<Void, Never>] = [:]
     private var workspace: Workspace?
     private var selectedTask: AgentTask?
     private let imageInventory: any DockerImageInventoryListing
     private let imageReadiness: any DockerImageReadinessChecking
     private let imageBuilder: any DockerImageBuilding
+    private let imagePreparer: any DockerImagePreparing
     private let fileManager: FileManager
     private let homeDirectoryPath: String
 
@@ -48,6 +67,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         self.imageInventory = DockerImageInventoryService()
         self.imageReadiness = DockerImageReadinessService()
         self.imageBuilder = imageBuilder
+        self.imagePreparer = DockerImagePreparationService()
         self.fileManager = fileManager
         self.homeDirectoryPath = WorkspacePathPresentation.standardizedPath(homeDirectoryPath)
     }
@@ -60,12 +80,14 @@ final class WorkspaceDockerViewModel: ObservableObject {
         imageInventory: any DockerImageInventoryListing,
         imageReadiness: any DockerImageReadinessChecking = ListedImageReadinessChecker(),
         imageBuilder: any DockerImageBuilding = DockerImageBuildService(),
+        imagePreparer: any DockerImagePreparing = DockerImagePreparationService(),
         fileManager: FileManager = .default,
         homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) {
         self.imageInventory = imageInventory
         self.imageReadiness = imageReadiness
         self.imageBuilder = imageBuilder
+        self.imagePreparer = imagePreparer
         self.fileManager = fileManager
         self.homeDirectoryPath = WorkspacePathPresentation.standardizedPath(homeDirectoryPath)
     }
@@ -101,6 +123,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         case .success(let images):
             imageInventoryError = nil
             let discoveredImages = imageCandidates(for: workspace, images: images)
+                + namedImageCandidates()
             next.append(contentsOf: await Self.validateImageCandidates(
                 discoveredImages,
                 readiness: imageReadiness
@@ -703,6 +726,104 @@ final class WorkspaceDockerViewModel: ObservableObject {
         }
     }
 
+    func openImageComposer(for workspace: Workspace) { imageComposerWorkspaceID = workspace.id }
+
+    func showsImageComposer(for workspace: Workspace) -> Bool {
+        imageComposerWorkspaceID == workspace.id || imageRequests[workspace.id]?.isPreparing == true
+    }
+
+    /// Starts `useImage` for the composer, which follows `imageRequests` and
+    /// can be closed and opened again meanwhile.
+    func requestImage(named reference: String, for workspace: Workspace) {
+        let id = workspace.id
+        let image = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !image.isEmpty, self.workspace === workspace, imageRequests[id]?.isPreparing != true else { return }
+        imageRequests[id] = .preparing(image)
+        imageRequestTasks[id] = Task {
+            let reason = await useImage(named: image)
+            // Cancelled: the composer is closed, or shows a newer request.
+            guard !Task.isCancelled else { return }
+            imageRequestTasks[id] = nil
+            imageRequests[id] = reason.map { .failed(image: image, reason: $0) }
+            if reason == nil, imageComposerWorkspaceID == id { imageComposerWorkspaceID = nil }
+        }
+    }
+
+    /// Only the person stops a download; hiding the composer does not.
+    func cancelImageRequest(for workspace: Workspace) {
+        imageRequestTasks.removeValue(forKey: workspace.id)?.cancel()
+        imageRequests[workspace.id] = nil
+        if imageComposerWorkspaceID == workspace.id { imageComposerWorkspaceID = nil }
+    }
+
+    /// `Run in a container…`: makes the image a person named this workspace's
+    /// environment. Returns the reason when it could not, for the row that asked.
+    ///
+    /// The workspace default always changes, because that is what the Environment
+    /// box describes for new work. A draft task follows it; a task that already
+    /// ran keeps the environment it is pinned to.
+    func useImage(named reference: String) async -> String? {
+        guard let workspace else { return "Open a workspace first." }
+        guard !isPreparingImage else { return "ASTRA is still getting another image ready. Try again when it finishes." }
+        isPreparingImage = true
+        defer { isPreparingImage = false }
+        // The task on screen can change during a long download. Only the one
+        // the person was looking at when they asked follows the new image.
+        let askedTask = selectedTask
+        let askedTaskWasStored = askedTask?.modelContext != nil
+        let requested = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+        AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
+            "result": "named_image_prepare_started",
+            "image": requested
+        ], level: .info)
+
+        switch await imagePreparer.prepareImage(requested) {
+        case .failure(let error):
+            let detail = error.localizedDescription
+            AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
+                "result": "named_image_prepare_failed",
+                "image": requested,
+                "detail": detail
+            ], level: .error)
+            return detail
+        case .success(let summary):
+            // The person may have cancelled, or closed or swapped the workspace,
+            // during a long download. The image stays; nothing else changes.
+            guard !Task.isCancelled, self.workspace === workspace else { return nil }
+            let environment = WorkspaceExecutionEnvironment(
+                id: "image:\(summary.image)",
+                kind: .dockerImage,
+                displayName: summary.image,
+                sourcePath: workspace.primaryPath,
+                image: summary.image,
+                imageDigest: summary.imageID
+            )
+            let json = ExecutionEnvironmentStore.encode(environment)
+            if workspace.activeExecutionEnvironmentJSON != json {
+                workspace.activeExecutionEnvironmentJSON = json
+                workspace.updatedAt = Date()
+            }
+            AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
+                "result": "named_image_selected",
+                "environment": environment.kind.rawValue,
+                "environment_id": environment.id,
+                "downloaded": summary.downloaded ? "true" : "false"
+            ])
+            errorMessage = nil
+            if let askedTask, !askedTask.isDeleted, (askedTask.modelContext != nil) == askedTaskWasStored,
+               askedTask.status == .draft, askedTask.executionEnvironmentSnapshotJSON != json {
+                askedTask.executionEnvironmentSnapshotJSON = json
+                askedTask.updatedAt = Date()
+            }
+            syncSelectedEnvironment()
+            await refresh()
+            if selectedTask != nil, !canChangeActiveEnvironment {
+                statusMessage = "New tasks will run in \(summary.image)"
+            }
+            return nil
+        }
+    }
+
     func subtitle(for candidate: DockerWorkspaceCandidate) -> String {
         switch candidate.environment.kind {
         case .dockerImage:
@@ -848,6 +969,17 @@ final class WorkspaceDockerViewModel: ObservableObject {
                     )
                 }
         }
+    }
+
+    /// An image a person named is offered again for as long as the workspace or
+    /// the selected task points at it. The folder-name match above only finds
+    /// images ASTRA built itself, and the image list leaves out untagged ones,
+    /// so the exact-reference check after this decides whether it can be used.
+    private func namedImageCandidates() -> [DockerWorkspaceCandidate] {
+        [workspaceDefaultEnvironment, selectedEnvironment]
+            .compactMap { $0 }
+            .filter { $0.kind == .dockerImage && $0.image?.isEmpty == false }
+            .map { DockerWorkspaceCandidate(environment: $0, isRunnable: true, issue: nil) }
     }
 
     nonisolated static let maxConcurrentReadinessChecks = 4

@@ -306,8 +306,9 @@ rebuild splits sections into their own files rather than editing in place.
    tinted `Refresh` beside a Docker daemon that is not answering. The
    `repositoryShowsDetails` toggle retired. `PanelLayoutGeometry` reads the
    rail's width tokens: 300 minimum, 340 default, 380 automatic maximum, 420
-   drag maximum. `Run in a container…` stays out of the add menus: the
-   picker row is the way to change where tasks run.
+   drag maximum. `Run in a container…` stayed out of the add menus at this
+   step. It joined them later, as one inline field for an image name
+   (`docs/specs/2026-12-18-project-container-environments.md`, PR 1).
 4. **Outputs box.** *(implemented on this branch, stacked on PR 3)* A fourth,
    task-scoped box, last in the order: the files the selected task produced,
    read off the main actor by `TaskHeaderFilesReader` (the task header's
