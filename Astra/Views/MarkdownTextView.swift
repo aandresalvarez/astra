@@ -23,6 +23,9 @@ struct MarkdownTextView: View, Equatable {
     let isSelectable: Bool
     @State private var renderDocument: RenderDocument
     @State private var skippedSuggestionIDs: Set<UUID> = []
+    /// Tells this message's tables from those of another message with the
+    /// same text, whose parsed blocks, and block ids, it shares.
+    @State private var selectionScope = UUID()
     private var renderSegments: [RenderSegment] {
         renderDocument.segments(
             selectable: isSelectable,
@@ -91,10 +94,10 @@ struct MarkdownTextView: View, Equatable {
     private func markdownBlockView(_ block: MarkdownBlock, suggestedNextActions: [SuggestedNextAction] = []) -> some View {
         switch block.kind {
         case .codeBlock(let lang):
-            codeBlockView(lang: lang, code: block.content)
+            codeBlockView(lang: lang, code: block.content, id: block.id)
 
         case .table:
-            tableView(block.content)
+            tableView(block.content, id: block.id)
 
         case .divider:
             Divider()
@@ -116,17 +119,30 @@ struct MarkdownTextView: View, Equatable {
                 // overlay's layout metrics on every pass and live-locks the main
                 // thread in an infinite layout loop the moment a markdown list
                 // renders. Aligning to `.top` removes the baseline query.
-                HStack(alignment: .top, spacing: 8) {
-                    Text(marker)
-                        .font(Stanford.chatBody(depth == 0 ? 15 : 13))
-                        .foregroundStyle(Stanford.coolGrey.opacity(0.72))
-                        .frame(width: 24, alignment: .trailing)
-                        .padding(.leading, CGFloat(depth) * 18)
-                    Text(Self.markdownAttributed(block.content))
-                        .font(Stanford.chatBody())
-                        .foregroundStyle(Stanford.readingText)
-                        .markdownTextSelection(isSelectable)
-                        .lineSpacing(Stanford.chatCompactLineSpacing)
+                //
+                // A selectable item is drawn here only when it carries
+                // controls. Its text is a text view like the items around it,
+                // so a selection runs through it.
+                if isSelectable {
+                    MarkdownProseView(
+                        prose: renderDocument.blockProse(BlockProseKey(block: block.id)) {
+                            Self.blockProse(block.content, kind: .listItem(depth: depth, marker: marker))
+                        },
+                        linkColor: Stanford.lagunitaNSColor,
+                        message: text
+                    )
+                } else {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(marker)
+                            .font(Stanford.chatBody(depth == 0 ? 15 : 13))
+                            .foregroundStyle(Stanford.coolGrey.opacity(0.72))
+                            .frame(width: 24, alignment: .trailing)
+                            .padding(.leading, CGFloat(depth) * 18)
+                        Text(Self.markdownAttributed(block.content))
+                            .font(Stanford.chatBody())
+                            .foregroundStyle(Stanford.readingText)
+                            .lineSpacing(Stanford.chatCompactLineSpacing)
+                    }
                 }
 
                 if let suggestedNextStep = suggestedNextActions.first,
@@ -187,14 +203,24 @@ struct MarkdownTextView: View, Equatable {
                 // Preserved line breaks (sentence-per-line narration, markdown
                 // hard breaks) survive only in the whitespace-preserving inline
                 // mode; `.normalized` folds "\n" back into a space.
-                Text(Self.markdownAttributed(
-                    block.content,
-                    whitespaceMode: block.content.contains("\n") ? .preserving : .normalized
-                ))
-                    .font(Stanford.chatBody())
-                    .foregroundStyle(Stanford.readingText)
-                    .markdownTextSelection(isSelectable)
-                    .lineSpacing(Stanford.chatBodyLineSpacing)
+                if isSelectable {
+                    // Here only because it carries controls: see the list item.
+                    MarkdownProseView(
+                        prose: renderDocument.blockProse(BlockProseKey(block: block.id)) {
+                            Self.blockProse(block.content, kind: .text)
+                        },
+                        linkColor: Stanford.lagunitaNSColor,
+                        message: text
+                    )
+                } else {
+                    Text(Self.markdownAttributed(
+                        block.content,
+                        whitespaceMode: block.content.contains("\n") ? .preserving : .normalized
+                    ))
+                        .font(Stanford.chatBody())
+                        .foregroundStyle(Stanford.readingText)
+                        .lineSpacing(Stanford.chatBodyLineSpacing)
+                }
 
                 if !suggestedNextActions.isEmpty,
                    let onSuggestedNextStep,
@@ -361,6 +387,7 @@ struct MarkdownTextView: View, Equatable {
         let blocks: [MarkdownBlock]
         let suggestions: [UUID: [SuggestedNextAction]]
         private var segmentCache: (key: SegmentKey, segments: [RenderSegment])?
+        private var blockProseCache: (scale: Double, texts: [BlockProseKey: NSAttributedString]) = (0, [:])
 
         private struct SegmentKey: Equatable {
             let selectable: Bool
@@ -392,6 +419,18 @@ struct MarkdownTextView: View, Equatable {
             )
             segmentCache = (key, segments)
             return segments
+        }
+
+        /// A code block's text, or a table cell's, as its text view sets it.
+        /// Kept for the same reason as the segments.
+        @MainActor
+        func blockProse(_ key: BlockProseKey, _ make: () -> NSAttributedString) -> NSAttributedString {
+            let scale = Stanford.uiScale
+            if blockProseCache.scale != scale { blockProseCache = (scale, [:]) }
+            if let kept = blockProseCache.texts[key] { return kept }
+            let made = make()
+            blockProseCache.texts[key] = made
+            return made
         }
     }
 
@@ -429,7 +468,7 @@ struct MarkdownTextView: View, Equatable {
 
     // MARK: - Code Block
 
-    private func codeBlockView(lang: String, code: String) -> some View {
+    private func codeBlockView(lang: String, code: String, id: UUID) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 if !lang.isEmpty {
@@ -452,13 +491,25 @@ struct MarkdownTextView: View, Equatable {
             .padding(.bottom, 2)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(code)
-                    .font(Stanford.chatRaw())
-                    .foregroundStyle(Stanford.readingText)
-                    .markdownTextSelection(isSelectable)
-                    .lineSpacing(3)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                Group {
+                    if isSelectable {
+                        // A text view, like the prose around it: a selection
+                        // that begins in either runs on through the other.
+                        MarkdownProseView(
+                            prose: renderDocument.blockProse(BlockProseKey(block: id)) { Self.codeProse(code) },
+                            linkColor: Stanford.lagunitaNSColor,
+                            message: text
+                        )
+                        .fixedSize()
+                    } else {
+                        Text(code)
+                            .font(Stanford.chatRaw())
+                            .foregroundStyle(Stanford.readingText)
+                            .lineSpacing(3)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -468,8 +519,17 @@ struct MarkdownTextView: View, Equatable {
 
     // MARK: - Table Rendering
 
-    private func tableView(_ raw: String) -> some View {
+    private func tableView(_ raw: String, id: UUID) -> some View {
         let table = Self.parseTable(raw)
+        // Each cell a text view, so a selection crosses the table cell by
+        // cell and runs on into the text around it. A very large table keeps
+        // plain texts, selected one cell at a time: a text view per cell
+        // would cost more than it gives.
+        let cellTexts = isSelectable && table.rows.count * table.columnCount <= Self.selectableTableCellLimit
+            ? TableCellTexts(table: id, copyOffers: [
+                MarkdownProseCopyOffer(title: "Copy Table") { Self.tabSeparatedText(rows: table.rows) },
+                MarkdownProseCopyOffer(title: "Copy Table as Markdown") { raw }
+            ]) : nil
         let columnWidths = Self.tableColumnWidths(table.rows, columnCount: table.columnCount)
         let numericColumns = Self.numericTableColumns(table.rows, columnCount: table.columnCount)
         let tableWidth = Self.tableRenderedWidth(columnWidths, columnCount: table.columnCount)
@@ -478,10 +538,9 @@ struct MarkdownTextView: View, Equatable {
         // column, so a table that fits is drawn at its natural width (no empty
         // border, no scrollbar) and only a genuinely wider one falls back to
         // the horizontal scroller with its trailing fade cue.
-        return tableBody(table, columnWidths: columnWidths, numericColumns: numericColumns, tableWidth: tableWidth)
-            // A table is cells, so a drag selects one cell at a time. The
-            // menu copies all of it: tab-separated for a spreadsheet, or as
-            // the agent wrote it.
+        return tableBody(table, columnWidths: columnWidths, numericColumns: numericColumns, tableWidth: tableWidth, cellTexts: cellTexts)
+            // The menu copies all of it: tab-separated for a spreadsheet, or
+            // as the agent wrote it. A cell's own text menu offers the same.
             .contextMenu {
                 Button("Copy Table") { ChatCopyButton.write(Self.tabSeparatedText(rows: table.rows)) }
                 Button("Copy Table as Markdown") { ChatCopyButton.write(raw) }
@@ -492,17 +551,18 @@ struct MarkdownTextView: View, Equatable {
         _ table: MarkdownTable,
         columnWidths: [CGFloat],
         numericColumns: Set<Int>,
-        tableWidth: CGFloat
+        tableWidth: CGFloat,
+        cellTexts: TableCellTexts?
     ) -> some View {
         ViewThatFits(in: .horizontal) {
-            tableGrid(table, columnWidths: columnWidths, numericColumns: numericColumns, tableWidth: tableWidth)
+            tableGrid(table, columnWidths: columnWidths, numericColumns: numericColumns, tableWidth: tableWidth, cellTexts: cellTexts)
                 .frame(width: tableWidth, alignment: .leading)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Stanford.borderSubtle, lineWidth: 1))
 
             ZStack(alignment: .trailing) {
                 ScrollView(.horizontal, showsIndicators: true) {
-                    tableGrid(table, columnWidths: columnWidths, numericColumns: numericColumns, tableWidth: tableWidth)
+                    tableGrid(table, columnWidths: columnWidths, numericColumns: numericColumns, tableWidth: tableWidth, cellTexts: cellTexts)
                         .padding(.bottom, 8)
                 }
                 .scrollIndicators(.visible)
@@ -529,7 +589,8 @@ struct MarkdownTextView: View, Equatable {
         _ table: MarkdownTable,
         columnWidths: [CGFloat],
         numericColumns: Set<Int>,
-        tableWidth: CGFloat
+        tableWidth: CGFloat,
+        cellTexts: TableCellTexts?
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIdx, cells in
@@ -538,7 +599,7 @@ struct MarkdownTextView: View, Equatable {
                         let cell = colIdx < cells.count ? cells[colIdx] : ""
                         let alignment = numericColumns.contains(colIdx) ? MarkdownTableAlignment.trailing : table.alignment(for: colIdx)
 
-                        tableCellView(cell, rowIndex: rowIdx, alignment: alignment)
+                        tableCellView(cell, rowIndex: rowIdx, column: colIdx, alignment: alignment, texts: cellTexts)
                             .frame(width: columnWidths[colIdx], alignment: alignment.frameAlignment)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
@@ -574,9 +635,35 @@ struct MarkdownTextView: View, Equatable {
     private func tableCellView(
         _ cell: String,
         rowIndex: Int,
-        alignment: MarkdownTableAlignment
+        column: Int,
+        alignment: MarkdownTableAlignment,
+        texts: TableCellTexts?
     ) -> some View {
-        if rowIndex > 0, let statusColor = Self.tableStatusStyle(for: cell) {
+        if let texts {
+            let statusColor = rowIndex > 0 ? Self.tableStatusStyle(for: cell) : nil
+            let face = Self.tableCellFace(cell, rowIndex: rowIndex, statusColor: statusColor)
+            let textView = MarkdownProseView(
+                prose: renderDocument.blockProse(BlockProseKey(block: texts.table, row: rowIndex, column: column)) {
+                    Self.cellProse(cell, face: face, alignment: alignment.nsTextAlignment)
+                },
+                linkColor: Stanford.lagunitaNSColor,
+                message: text,
+                cell: ConversationSelectionSpan.Cell(table: texts.table, row: rowIndex, column: column, message: selectionScope),
+                copyOffers: texts.copyOffers
+            )
+            if let statusColor {
+                textView
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(statusColor.opacity(0.10))
+                    .clipShape(Capsule())
+                    .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
+            } else {
+                textView
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
+            }
+        } else if rowIndex > 0, let statusColor = Self.tableStatusStyle(for: cell) {
             Text(cell)
                 .font(Stanford.caption(11).weight(.semibold))
                 .foregroundStyle(statusColor)
@@ -608,6 +695,12 @@ struct MarkdownTextView: View, Equatable {
         }
     }
 
+    private static func tableCellFace(_ cell: String, rowIndex: Int, statusColor: Color?) -> TableCellFace {
+        if let statusColor { return .status(statusColor) }
+        if rowIndex == 0 { return .header }
+        return isNumericTableCell(cell) ? .numeric : .body
+    }
+
     private enum MarkdownTableAlignment {
         case leading
         case center
@@ -626,6 +719,14 @@ struct MarkdownTextView: View, Equatable {
             case .leading: .leading
             case .center: .center
             case .trailing: .trailing
+            }
+        }
+
+        var nsTextAlignment: NSTextAlignment {
+            switch self {
+            case .leading: .left
+            case .center: .center
+            case .trailing: .right
             }
         }
     }
