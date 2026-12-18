@@ -1,0 +1,158 @@
+import Foundation
+import Testing
+import ASTRAModels
+import ASTRACore
+@testable import ASTRA
+
+/// The workspace tool is the provider's child, so a provider that kills it
+/// leaves the container running. ASTRA stops it after the provider ends.
+@Suite("Workspace container stop", .serialized)
+@MainActor
+struct DockerWorkspaceContainerStopTests {
+    /// A `docker` that writes what it was asked, and through which daemon.
+    private struct FakeDocker {
+        let root: URL
+        var docker: URL { root.appendingPathComponent("docker") }
+        var log: URL { root.appendingPathComponent("log") }
+
+        init(stop: String = "exit 0") throws {
+            root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-container-stop-\(UUID())")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let script = "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$*\" \"$DOCKER_HOST\" \"${DOCKER_CONTEXT-unset}\" >> '\(log.path)'\n\(stop)\n"
+            try script.write(to: docker, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: docker.path)
+        }
+
+        var runtime: DockerRuntimeResolution {
+            DockerRuntimeResolver.resolution(executablePath: docker.path, environment: ["PATH": "/usr/bin:/bin"])
+        }
+
+        func lines() -> [String] {
+            ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+
+        func remove() { try? FileManager.default.removeItem(at: root) }
+    }
+
+    private nonisolated static let container = WorkspaceExecutionEnvironment(
+        id: "image:test", kind: .dockerImage, displayName: "Test", image: "test:1"
+    )
+
+    private func runProvider(
+        _ docker: FakeDocker,
+        executable: String = "/usr/bin/true",
+        environment: WorkspaceExecutionEnvironment = container,
+        runID: UUID = UUID()
+    ) async -> (task: AgentTask, result: AgentProcessResult) {
+        let plan = AgentRuntimeProcessLaunchPlan(
+            runtime: .claudeCode, executablePath: executable, arguments: [],
+            currentDirectory: docker.root.path, environment: [:], browserShimDirectory: nil,
+            providerVersion: nil, parsesJSONLines: false, executionEnvironment: environment
+        )
+        let task = AgentTask(title: "Container stop", goal: "Synthetic")
+        var policy = AgentRuntimeExecutionPolicy.default
+        policy.localDockerEndpoint = "unix:///tmp/checked.sock"
+        let runtime = docker.runtime
+        let runner = AgentRuntimeProcessRunner(
+            sandboxSettingsProvider: { _ in ExecutionSandboxSettings(enforcement: .off) },
+            dockerRuntimeProvider: { runtime }
+        )
+        let result = await runner.runRuntimeProcess(
+            adapter: StopFixtureAdapter(plan: plan), prompt: "Synthetic", task: task,
+            workspacePath: docker.root.path, executablePath: executable, homeDirectory: docker.root.path,
+            permissionPolicy: .restricted, executionPolicy: policy, timeoutSeconds: 20, runID: runID,
+            onLine: { _, _ in }
+        )
+        return (task, result)
+    }
+
+    @Test("A finished container run stops its own container, on the daemon the launch checked")
+    func finishedRunStopsItsContainer() async throws {
+        let docker = try FakeDocker()
+        defer { docker.remove() }
+        let runID = UUID()
+
+        let (task, result) = await runProvider(docker, runID: runID)
+
+        #expect(result.exitCode == 0)
+        let name = DockerWorkspaceMCPProjection.containerName(taskID: task.id, runID: runID)
+        #expect(docker.lines() == ["stop --time 5 \(name)|unix:///tmp/checked.sock|"])
+    }
+
+    @Test("A host run asks Docker nothing")
+    func hostRunAsksNothing() async throws {
+        let docker = try FakeDocker()
+        defer { docker.remove() }
+
+        _ = await runProvider(docker, environment: .host)
+
+        #expect(docker.lines().isEmpty)
+    }
+
+    @Test("A provider that never launched has no container to stop")
+    func failedLaunchAsksNothing() async throws {
+        let docker = try FakeDocker()
+        defer { docker.remove() }
+
+        let (_, result) = await runProvider(docker, executable: "/nonexistent/provider")
+
+        #expect(result.exitCode != 0)
+        #expect(docker.lines().isEmpty)
+    }
+
+    @Test("Only Docker's own answer counts as stopped or not running")
+    func outcomes() async throws {
+        let cases: [(String, DockerWorkspaceContainerStop.Outcome)] = [
+            ("exit 0", .stopped),
+            ("echo 'Error response from daemon: No such container: astra-x' >&2; exit 1", .notRunning),
+            ("echo 'Cannot connect to the Docker daemon' >&2; exit 1", .unconfirmed)
+        ]
+        for (script, expected) in cases {
+            let docker = try FakeDocker(stop: script)
+            defer { docker.remove() }
+            let outcome = await DockerWorkspaceContainerStop()
+                .stop(containerName: "astra-x", dockerRuntime: docker.runtime, localEndpoint: nil)
+            #expect(outcome == expected)
+        }
+    }
+
+    @Test("A cancelled run still stops its container")
+    func cancelledRunStillStops() async throws {
+        let docker = try FakeDocker()
+        defer { docker.remove() }
+        let runtime = docker.runtime
+
+        let outcome = await Task { () -> DockerWorkspaceContainerStop.Outcome in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await DockerWorkspaceContainerStop()
+                .stop(containerName: "astra-x", dockerRuntime: runtime, localEndpoint: nil)
+        }.value
+
+        #expect(outcome == .stopped)
+        #expect(docker.lines().count == 1)
+    }
+
+    @Test("A remote endpoint is never used")
+    func remoteEndpointIsIgnored() async throws {
+        let docker = try FakeDocker()
+        defer { docker.remove() }
+
+        _ = await DockerWorkspaceContainerStop()
+            .stop(containerName: "astra-x", dockerRuntime: docker.runtime, localEndpoint: "tcp://192.0.2.1:2375")
+
+        #expect(docker.lines().allSatisfy { !$0.contains("192.0.2.1") })
+    }
+}
+
+private struct StopFixtureAdapter: AgentRuntimeProcessLaunchPlanning, AgentRuntimeProcessEventParsing {
+    let plan: AgentRuntimeProcessLaunchPlan
+    var id: AgentRuntimeID { .claudeCode }
+    let descriptor = AgentRuntimeDescriptor(
+        id: .claudeCode, displayName: "Fixture", executableName: "fixture", installHint: "", authHint: "",
+        defaultModels: ["fixture"], supportsAstraRunProtocol: false
+    )
+    let providerRuntimeMessages = ProviderRuntimeMessages.claudeCode
+    func makeProcessLaunchPlan(context: AgentRuntimeProcessLaunchContext) -> AgentRuntimeProcessLaunchPlan { plan }
+    func parseProcessEvents(line: String, parsesJSONLines: Bool) -> [ParsedEvent] { [] }
+    func blockingProcessPermissionMessage(line: String, parsesJSONLines: Bool) -> String? { nil }
+}

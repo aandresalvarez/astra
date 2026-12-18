@@ -305,6 +305,26 @@ Not covered by PR 1, and stated so the next increments pick it up:
 - Switching back to Host forgets the named image, because the workspace stores one environment.
   PR 5 gives the box one row that remembers it.
 
+### PR 1b. A second message in a container task
+
+Found by running PR 1 in the app; it predates PR 1. When a run that used a tool ends, ASTRA frees
+the workspace only once it can show that nothing the run started is still working. On the host it
+asks the Mac's process table. For a container it never asks anything: `AgentRuntimeProcessRunner`
+observes survivors only when the environment is the host, and `RuntimeReservationRelease` holds
+every container run. So a container task accepts one message. After it, the task shows `Recovery
+blocked`, `Check again` cannot help, and every other task in that workspace waits until a person
+opens `Review workspace` and presses `Start now`.
+
+- PR 1 already stops the run's container by name once its provider ends
+  (`DockerWorkspaceContainerStop`). Its answer is only logged today; it becomes part of the receipt.
+- "Gone" from Docker plus a clean process table on the Mac is the same proof a host run gives. No
+  answer from Docker holds the reservation, as today, and `Check again` asks again.
+- Runs already held are released by the same question, since their container has a known name.
+
+Validation: evidence tests for gone, still running, and no answer; a two-message container task in
+the dev app on Claude, Codex and Copilot. This comes before PR 2: without it no container task can
+continue, whatever image it uses.
+
 ### PR 2. Read the definition; build the right image at the right path
 
 - A `ContainerDefinitionResolver` that applies the source order for the dev container (image and

@@ -30,12 +30,14 @@ enum DockerImagePreparationError: LocalizedError, Equatable, Sendable {
         case .unsafeRemoteContext(let detail):
             return detail
         case .downloadFailed(let image, let detail):
+            // Registries give the same answer for a wrong name and a private
+            // image, in a sentence that says little. Both fixes fit in one line.
             let lower = detail.lowercased()
-            let needsSignIn = lower.contains("denied") || lower.contains("unauthorized") || lower.contains("authentication")
-            let hint = needsSignIn
-                ? " If the image is private, sign in with `docker login` in Terminal and try again."
-                : ""
-            return "Docker could not download \(image): \(detail)\(hint)"
+            if lower.contains("denied") || lower.contains("unauthorized") || lower.contains("authentication") {
+                return "Docker could not download \(image). Check the name. If the image is private, "
+                    + "sign in with `docker login` in Terminal and try again."
+            }
+            return "Docker could not download \(image): \(detail)"
         case .noShell(let image):
             return "The image \(image) has no shell (sh). ASTRA runs project commands through a shell, so choose an image that includes one."
         case .checkFailed(let image, let detail):

@@ -44,6 +44,9 @@ They are task/run launch inputs, not view-local toggles.
   ASTRA's project directories. The one thing an image must have is `sh`; a
   missing shell is reported in those words, when the image is named and when a
   command first needs the container.
+- A workspace container lives as long as its run, with any job started in it.
+  The tool stops it when its input closes, and ASTRA stops it by name once the
+  provider has ended, because a provider may kill the tool before it can.
 - An image a person names (`Run in a container…`) goes through
   `DockerImagePreparationService`: reference check, download when this Mac
   does not have it, shell check. Only then is it saved as the workspace's
