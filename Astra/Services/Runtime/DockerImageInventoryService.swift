@@ -12,16 +12,25 @@ struct DockerImageReference: Identifiable, Equatable, Sendable {
         tag.isEmpty || tag == "<none>" ? repository : "\(repository):\(tag)"
     }
 
+    /// The name `docker image ls` uses: Docker Hub's own prefixes are left out
+    /// and a missing tag is `latest`.
     static func canonicalName(for image: String) -> String {
         guard !image.contains("@") else { return image }
-        let lastPathComponent = image.split(separator: "/").last.map(String.init) ?? image
-        return lastPathComponent.contains(":") ? image : "\(image):latest"
+        var name = image
+        for prefix in ["docker.io/", "index.docker.io/"] where name.hasPrefix(prefix) {
+            name = String(name.dropFirst(prefix.count))
+        }
+        if name.hasPrefix("library/") { name = String(name.dropFirst("library/".count)) }
+        let lastPathComponent = name.split(separator: "/").last.map(String.init) ?? name
+        return lastPathComponent.contains(":") ? name : "\(name):latest"
     }
 }
 
 struct DockerImageAvailability: Equatable, Sendable {
     var image: String
     var imageID: String?
+    /// The local Docker endpoint the image was found on.
+    var localDockerEndpoint: String? = nil
 }
 
 enum DockerImageInventoryError: LocalizedError, Equatable, Sendable {
@@ -87,6 +96,8 @@ struct DockerImageReadiness: Equatable, Sendable {
     var state: DockerImageReadinessState
     var imageID: String?
     var detail: String
+    /// Set when the image is ready: the local Docker endpoint it was found on.
+    var localDockerEndpoint: String? = nil
 
     var isRunnable: Bool { state == .ready }
 }
@@ -117,7 +128,8 @@ struct DockerImageReadinessService: DockerImageReadinessChecking {
                 image: image,
                 state: .ready,
                 imageID: summary.imageID,
-                detail: "Docker can resolve this image reference."
+                detail: "Docker can resolve this image reference.",
+                localDockerEndpoint: summary.localDockerEndpoint
             )
         case .failure(.missingImage):
             return await diagnoseMissingReference(image)
@@ -276,30 +288,21 @@ struct DockerImageInventoryService: DockerImageInventoryListing, DockerImageAvai
             return .failure(.cliMissing)
         }
 
-        let contextResult = await runner.run(
-            path: dockerRuntime.executablePath,
-            args: ["context", "show"],
-            timeout: 3,
-            environment: dockerRuntime.environment
-        )
-        guard contextResult.isSuccess else {
+        let context: DockerContextSnapshot
+        switch await DockerContextProbe.resolve(runner: runner, dockerRuntime: dockerRuntime) {
+        case .local(let snapshot):
+            context = snapshot
+        case .remote(let detail):
+            return .failure(.unsafeRemoteContext(detail))
+        case .failed(let contextResult):
             return .failure(.unavailable(Self.failureDetail(contextResult)))
-        }
-        let context = contextResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        let readiness = DockerReadinessService.evaluate(
-            dockerStatus: .healthy(path: "docker", version: ""),
-            dockerContext: context,
-            dockerHost: dockerRuntime.environment["DOCKER_HOST"]
-        )
-        guard readiness.state != .unsafeRemoteContext else {
-            return .failure(.unsafeRemoteContext(readiness.issue ?? "Docker is using a remote context."))
         }
 
         let result = await runner.run(
             path: dockerRuntime.executablePath,
             args: ["image", "ls", "--format", "{{.Repository}}\t{{.Tag}}\t{{.ID}}"],
             timeout: 5,
-            environment: dockerRuntime.environment
+            environment: context.pinning(dockerRuntime).environment
         )
         guard result.isSuccess else {
             let detail = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -321,18 +324,19 @@ struct DockerImageInventoryService: DockerImageInventoryListing, DockerImageAvai
             return .failure(.cliMissing)
         }
 
+        let context: DockerContextSnapshot
         switch await localDockerContext(dockerRuntime: dockerRuntime) {
         case .failure(let error):
             return .failure(error)
-        case .success:
-            break
+        case .success(let snapshot):
+            context = snapshot
         }
 
         let result = await runner.run(
             path: dockerRuntime.executablePath,
             args: ["image", "inspect", "--format", "{{.Id}}", image],
             timeout: 5,
-            environment: dockerRuntime.environment
+            environment: context.pinning(dockerRuntime).environment
         )
         guard result.isSuccess else {
             return .failure(Self.availabilityError(for: image, result: result))
@@ -341,7 +345,8 @@ struct DockerImageInventoryService: DockerImageInventoryListing, DockerImageAvai
         let imageID = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         return .success(DockerImageAvailability(
             image: image,
-            imageID: imageID.isEmpty ? nil : imageID
+            imageID: imageID.isEmpty ? nil : imageID,
+            localDockerEndpoint: context.localEndpoint
         ))
     }
 
@@ -364,26 +369,17 @@ struct DockerImageInventoryService: DockerImageInventoryListing, DockerImageAvai
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    private func localDockerContext(dockerRuntime: DockerRuntimeResolution) async -> Result<Void, DockerImageAvailabilityError> {
-        let contextResult = await runner.run(
-            path: dockerRuntime.executablePath,
-            args: ["context", "show"],
-            timeout: 3,
-            environment: dockerRuntime.environment
-        )
-        guard contextResult.isSuccess else {
+    private func localDockerContext(
+        dockerRuntime: DockerRuntimeResolution
+    ) async -> Result<DockerContextSnapshot, DockerImageAvailabilityError> {
+        switch await DockerContextProbe.resolve(runner: runner, dockerRuntime: dockerRuntime) {
+        case .local(let snapshot):
+            return .success(snapshot)
+        case .remote(let detail):
+            return .failure(.unsafeRemoteContext(detail))
+        case .failed(let contextResult):
             return .failure(.unavailable(Self.failureDetail(contextResult)))
         }
-        let context = contextResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        let readiness = DockerReadinessService.evaluate(
-            dockerStatus: .healthy(path: "docker", version: ""),
-            dockerContext: context,
-            dockerHost: dockerRuntime.environment["DOCKER_HOST"]
-        )
-        guard readiness.state != .unsafeRemoteContext else {
-            return .failure(.unsafeRemoteContext(readiness.issue ?? "Docker is using a remote context."))
-        }
-        return .success(())
     }
 
     private static func availabilityError(

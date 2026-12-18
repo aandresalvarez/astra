@@ -1049,7 +1049,8 @@ struct AgentRuntimeLaunchPreflightTests {
             image: "astra/loaded:latest",
             state: .ready,
             imageID: "sha256:abc",
-            detail: "ready"
+            detail: "ready",
+            localDockerEndpoint: "unix:///Users/me/.colima/default/docker.sock"
         ))
 
         let result = await AgentRuntimeLaunchPreflight.preflightDockerImageBeforeLaunchResult(
@@ -1065,6 +1066,8 @@ struct AgentRuntimeLaunchPreflightTests {
         #expect(result.auditFields["result"] == "image_available")
         #expect(result.auditFields["container_image"] == "astra/loaded:latest")
         #expect(result.auditFields["container_image_id"] == "sha256:abc")
+        #expect(result.localDockerEndpoint == "unix:///Users/me/.colima/default/docker.sock")
+        #expect(result.auditFields["docker_endpoint"] == "reported_local_socket")
         #expect(await checker.checkedImages() == ["astra/loaded:latest"])
         #expect(task.status == .running)
         #expect(run.status == .running)

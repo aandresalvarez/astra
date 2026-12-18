@@ -418,6 +418,50 @@ struct NewTaskWorktreeIsolationTests {
         #expect(!plan.hostWritablePaths.contains(repository.path))
     }
 
+    @Test("F15: a task's own worktree takes the path the repository's container definition names")
+    func dockerDefinitionOfTheSourceFollowsTheWorktree() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let source = try fixture.repository("App")
+        let store = try Fixture.container()
+        let workspace = Workspace(name: "App", primaryPath: source.path)
+        store.mainContext.insert(workspace)
+        let task = AgentTask(title: "Update", goal: "Update files", workspace: workspace)
+        let path = try await prepare(task, source, context: store.mainContext, fixture: fixture)
+        let environment = WorkspaceExecutionEnvironment(
+            id: "devcontainer:test", kind: .devcontainer, displayName: "Test", sourcePath: source.path,
+            image: "alpine:3.20", containerWorkingDirectory: "/srv/app"
+        )
+        let mounts = DockerExecutionPlanner.mountPlan(currentDirectory: path, environment: environment, task: task)
+
+        #expect(mounts.first { $0.containerPath == "/srv/app" }?.hostPath == path)
+        #expect(ExecutionEnvironmentPathMapper(mounts: mounts).containerPath(forHostPath: path) == "/srv/app")
+        #expect(!mounts.contains { $0.hostPath == source.path && $0.access == .readWrite })
+    }
+
+    @Test("A worktree of a repository inside the definition's folder never shares a path with its source")
+    func dockerDefinitionAboveTheSourceKeepsOneMountPerPath() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let source = try fixture.repository("App")
+        let parent = source.deletingLastPathComponent()
+        let store = try Fixture.container()
+        let workspace = Workspace(name: "App", primaryPath: source.path, additionalPaths: [parent.path])
+        store.mainContext.insert(workspace)
+        let task = AgentTask(title: "Update", goal: "Update files", workspace: workspace)
+        let path = try await prepare(task, source, context: store.mainContext, fixture: fixture)
+        let environment = WorkspaceExecutionEnvironment(
+            id: "devcontainer:test", kind: .devcontainer, displayName: "Test", sourcePath: parent.path,
+            image: "alpine:3.20", containerWorkingDirectory: "/srv/all"
+        )
+        let mounts = DockerExecutionPlanner.mountPlan(currentDirectory: path, environment: environment, task: task)
+
+        #expect(Set(mounts.map(\.containerPath)).count == mounts.count, "\(mounts.map(\.containerPath))")
+        #expect(mounts.first { $0.containerPath == "/srv/all/App" }?.hostPath == path)
+        #expect(!mounts.contains { $0.hostPath == source.path && $0.access == .readWrite })
+        #expect(!mounts.contains { $0.hostPath == parent.path && $0.access == .readWrite })
+    }
+
     @Test("An unrelated saved mount at the container's working directory moves aside for the worktree")
     func dockerRelocatesUnrelatedWorkdirMount() async throws {
         let fixture = try Fixture()

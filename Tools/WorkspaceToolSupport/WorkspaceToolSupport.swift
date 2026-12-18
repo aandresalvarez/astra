@@ -25,11 +25,18 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
     public var runID: String
     public var mounts: [WorkspaceDockerMount]
     public var containerEnvironment: [String: String]
+    /// Variables the project's own container definition declares. They reach
+    /// the container only, never the Docker client this tool runs.
+    public var projectEnvironment: [String: String]
     public var jobRootHostPath: String
     public var jobRootContainerPath: String
     public var dockerClientConfigPath: String
     public var diagnosticsHostPath: String
     public var subagentParentID: String?
+    /// The local Docker endpoint ASTRA checked before the launch, if it named one.
+    public var dockerHost: String?
+    /// True when ASTRA chose the container `PATH`, so the image's own is merged in.
+    public var usesDefaultContainerPATH: Bool
 
     public init(
         dockerExecutable: String,
@@ -41,11 +48,13 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         runID: String,
         mounts: [WorkspaceDockerMount],
         containerEnvironment: [String: String] = [:],
+        projectEnvironment: [String: String] = [:],
         jobRootHostPath: String? = nil,
         jobRootContainerPath: String? = nil,
         dockerClientConfigPath: String? = nil,
         diagnosticsHostPath: String? = nil,
-        subagentParentID: String? = nil
+        subagentParentID: String? = nil,
+        dockerHost: String? = nil
     ) {
         self.dockerExecutable = dockerExecutable
         self.image = image
@@ -56,10 +65,13 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         self.runID = runID
         self.mounts = mounts
         var normalizedEnvironment = Self.normalizedContainerEnvironment(containerEnvironment)
-        if normalizedEnvironment["PATH"] == nil {
+        self.usesDefaultContainerPATH = normalizedEnvironment["PATH"] == nil
+        if usesDefaultContainerPATH {
             normalizedEnvironment["PATH"] = Self.defaultContainerPATH(mounts: mounts)
         }
+        self.dockerHost = Self.clean(dockerHost)
         self.containerEnvironment = normalizedEnvironment
+        self.projectEnvironment = projectEnvironment.filter { Self.cleanEnvironmentKey($0.key) == $0.key }
         self.jobRootHostPath = Self.clean(jobRootHostPath) ?? Self.defaultJobRootHostPath(taskID: taskID, mounts: mounts)
         self.jobRootContainerPath = Self.clean(jobRootContainerPath) ?? Self.defaultJobRootContainerPath(taskID: taskID, mounts: mounts)
         self.dockerClientConfigPath = Self.clean(dockerClientConfigPath)
@@ -100,12 +112,15 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
             runID: runID,
             mounts: mounts,
             containerEnvironment: decodedContainerEnvironment,
+            projectEnvironment: clean(env["ASTRA_WORKSPACE_DOCKER_PROJECT_ENV"])
+                .flatMap { try? JSONDecoder().decode([String: String].self, from: Data($0.utf8)) } ?? [:],
             jobRootHostPath: clean(env["ASTRA_WORKSPACE_JOB_ROOT_HOST"]),
             jobRootContainerPath: clean(env["ASTRA_WORKSPACE_JOB_ROOT_CONTAINER"]),
             dockerClientConfigPath: clean(env["DOCKER_CONFIG"]),
             diagnosticsHostPath: clean(env["ASTRA_WORKSPACE_DIAGNOSTICS_HOST"]),
             subagentParentID: clean(env["ASTRA_WORKSPACE_SUBAGENT_PARENT_ID"])
-                ?? clean(env["ASTRA_SUBAGENT_PARENT_ID"])
+                ?? clean(env["ASTRA_SUBAGENT_PARENT_ID"]),
+            dockerHost: DockerWorkspaceContainerStart.localEndpoint(in: env)
         )
     }
 
@@ -122,7 +137,9 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         for mount in mounts.sorted(by: { $0.hostPath.count > $1.hostPath.count }) {
             let hostPath = normalizedMountPath(mount.hostPath)
             let containerPath = normalizedMountPath(mount.containerPath)
-            guard hostPath.count > 1, !containerPath.isEmpty, command.contains(hostPath) else {
+            guard hostPath.count > 1, !containerPath.isEmpty, command.contains(hostPath),
+                  // The container has a folder of its own there, which is the one meant.
+                  !mounts.contains(where: { normalizedMountPath($0.containerPath) == hostPath }) else {
                 continue
             }
             let replacement = replacingMountedHostPath(
@@ -309,12 +326,15 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         let pattern = #"(?:^|[\s'"`=:(])(/(?:Users|Volumes|Library|Applications|private/var|var/folders)/[^\s'"`;&|)]*)"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let range = NSRange(command.startIndex..<command.endIndex, in: command)
-        guard let match = regex.firstMatch(in: command, range: range),
-              match.numberOfRanges > 1,
-              let pathRange = Range(match.range(at: 1), in: command) else {
-            return nil
-        }
-        return String(command[pathRange])
+        return regex.matches(in: command, range: range)
+            .compactMap { Range($0.range(at: 1), in: command).map { String(command[$0]) } }
+            .first { path in
+                // A project can mount its checkout at a path that looks like the Mac's.
+                !mounts.contains {
+                    let root = normalizedMountPath($0.containerPath)
+                    return path == root || path.hasPrefix(root + "/")
+                }
+            }
     }
 
     private func firstHostControlPlaneCommand(in command: String) -> WorkspaceControlPlaneCommand? {
@@ -2552,14 +2572,58 @@ public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
                 workingDirectory: configuration.workdir
             )
         }
-        var result = runDockerCommand(
+        var result = explainingContainerFailure(runDockerCommand(
             arguments: ["exec", "-i", "--workdir", configuration.workdir, configuration.containerName, "sh", "-c", pathResolution.command],
             commandLabel: command,
             timeoutSeconds: timeoutSeconds
-        )
+        ))
         result.routedCommand = pathResolution.command
         result.workingDirectory = configuration.workdir
         return result
+    }
+
+    /// A command that never ran, because the container is gone or its image has
+    /// no shell, says why. A command that ran keeps its own output.
+    public func explainingContainerFailure(_ result: WorkspaceCommandResult) -> WorkspaceCommandResult {
+        // The command's own output can use Docker's words, so each reason is
+        // confirmed with Docker before it replaces what the command printed.
+        if result.exitCode != 0, DockerWorkspaceContainerStart.reportsRefusedShell(result.stderr) {
+            let probe = probeShell()
+            if probe.exitCode != 0, let noShell = DockerWorkspaceContainerStart.failureMessage(
+                stderr: probe.stderr, image: configuration.image
+            ) {
+                var explained = result
+                explained.stderr = noShell
+                return explained
+            }
+        }
+        guard result.exitCode != 0,
+              DockerWorkspaceContainerStart.reportsContainerGone(result.stderr) else { return result }
+        let state = runDockerCommand(
+            arguments: ["inspect", "-f", "{{.State.Running}}", configuration.containerName],
+            commandLabel: "docker inspect",
+            timeoutSeconds: 10
+        )
+        // Only a definite answer counts. When Docker is slow or fails, the
+        // command's output stands and `cleanup` still stops the container.
+        guard DockerWorkspaceContainerStart.confirmsContainerGone(
+            exitCode: state.exitCode, stdout: state.stdout, stderr: state.stderr
+        ) else { return result }
+        containerStarted = false
+        let probe = probeShell()
+        var explained = result
+        explained.stderr = DockerWorkspaceContainerStart.containerGoneMessage(
+            probeStderr: probe.stderr, probeSucceeded: probe.exitCode == 0, image: configuration.image
+        )
+        return explained
+    }
+
+    private func probeShell() -> WorkspaceCommandResult {
+        runDockerCommand(
+            arguments: DockerWorkspaceContainerStart.shellProbeArguments(image: configuration.image),
+            commandLabel: "docker run",
+            timeoutSeconds: 30
+        )
     }
 
     public func cleanup() {
@@ -2583,28 +2647,20 @@ public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
 
         _ = runDockerCommand(arguments: ["rm", "-f", configuration.containerName], commandLabel: "docker rm", timeoutSeconds: 10)
 
-        var args = [
-            "run", "--rm", "-d",
-            "--name", configuration.containerName,
-            "--label", "com.coral.astra.workspace_executor=true",
-            "--label", "com.coral.astra.task=\(configuration.taskID)",
-            "--label", "com.coral.astra.run=\(configuration.runID)",
-            "--workdir", configuration.workdir,
-            "--network", configuration.network
-        ]
-        for mount in configuration.mounts {
-            args += ["--volume", "\(mount.hostPath):\(mount.containerPath):\(mount.access)"]
-        }
-        for key in configuration.containerEnvironment.keys.sorted() {
-            if key == "PATH", let value = configuration.containerEnvironment[key] {
-                args += ["--env", "\(key)=\(value)"]
-            } else {
-                args += ["--env", key]
+        // Only a `PATH` ASTRA chose is merged; one the launch set is used as is.
+        let imageEnvironment = configuration.usesDefaultContainerPATH ? runDockerCommand(
+            arguments: DockerWorkspaceContainerStart.imageEnvironmentArguments + [configuration.image],
+            commandLabel: "docker image inspect",
+            timeoutSeconds: 5
+        ) : nil
+        let args = DockerWorkspaceContainerStart.arguments(
+            configuration: configuration,
+            imagePATH: imageEnvironment.flatMap {
+                $0.exitCode == 0 ? DockerWorkspaceContainerStart.imagePATH(fromEnvironmentLines: $0.stdout) : nil
             }
-        }
-        args += [configuration.image, "sh", "-c", "while :; do sleep 3600; done"]
+        )
 
-        let result = runDockerCommand(
+        var result = runDockerCommand(
             arguments: args,
             commandLabel: "docker run",
             timeoutSeconds: 30,
@@ -2612,6 +2668,10 @@ public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
         )
         if result.exitCode == 0 {
             containerStarted = true
+        } else if let message = DockerWorkspaceContainerStart.failureMessage(
+            stderr: result.stderr, image: configuration.image
+        ) {
+            result.stderr = message
         }
         return result
     }
@@ -2668,6 +2728,10 @@ extension DockerWorkspaceCommandExecutor {
         }
         prepareDockerClientConfigDirectory()
         dockerEnvironment["DOCKER_CONFIG"] = configuration.dockerClientConfigPath
+        // Always set, so an inherited value never decides which Docker is used.
+        // Docker reads an empty value as unset.
+        dockerEnvironment["DOCKER_HOST"] = configuration.dockerHost ?? ""
+        dockerEnvironment["DOCKER_CONTEXT"] = ""
         return dockerEnvironment
     }
 

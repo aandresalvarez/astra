@@ -4,7 +4,38 @@ import ASTRACore
 struct DockerImageBuildRequest: Equatable, Sendable {
     var image: String
     var dockerfilePath: String
+    /// The build context.
     var sourcePath: String
+    /// The stage to build. `nil` builds the last one.
+    var target: String? = nil
+    var buildArguments: [String: String] = [:]
+
+    var dockerArguments: [String] {
+        var arguments = ["build", "-t", image, "-f", dockerfilePath]
+        if let target { arguments += ["--target", target] }
+        for key in buildArguments.keys.sorted() {
+            arguments += ["--build-arg", "\(key)=\(buildArguments[key] ?? "")"]
+        }
+        return arguments + [sourcePath]
+    }
+}
+
+extension DockerImageBuildRequest {
+    /// The build a project's definition asks for, or `nil` when the
+    /// environment runs an image as it is.
+    init?(environment: WorkspaceExecutionEnvironment) {
+        guard environment.isProjectDefinition,
+              let image = environment.image,
+              let dockerfilePath = environment.dockerfilePath,
+              let contextPath = environment.buildContextPath ?? environment.sourcePath else { return nil }
+        self.init(
+            image: image,
+            dockerfilePath: dockerfilePath,
+            sourcePath: contextPath,
+            target: environment.buildTarget,
+            buildArguments: environment.buildArguments ?? [:]
+        )
+    }
 }
 
 struct DockerImageBuildSummary: Equatable, Sendable {
@@ -53,27 +84,45 @@ actor DockerImageBuildLock {
     static let shared = DockerImageBuildLock()
 
     private var heldImages: Set<String> = []
-    private var waiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var waiters: [String: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)]] = [:]
 
-    func withLock<T: Sendable>(image: String, operation: @Sendable () async -> T) async -> T {
-        await acquire(image)
+    /// Nil when the caller was cancelled while it waited for its turn. The
+    /// work ahead of it can take half an hour, and nothing was started.
+    func withLock<T: Sendable>(image: String, operation: @Sendable () async -> T) async -> T? {
+        guard await acquire(image) else { return nil }
         let result = await operation()
         release(image)
         return result
     }
 
-    private func acquire(_ image: String) async {
-        if heldImages.insert(image).inserted { return }
-        await withCheckedContinuation { continuation in
-            waiters[image, default: []].append(continuation)
+    private func acquire(_ image: String) async -> Bool {
+        if heldImages.insert(image).inserted { return true }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { return continuation.resume(returning: false) }
+                waiters[image, default: []].append((id, continuation))
+            }
+        } onCancel: {
+            Task { await self.stopWaiting(id, for: image) }
         }
     }
+
+    /// Does nothing when the lock was already handed to that waiter.
+    private func stopWaiting(_ id: UUID, for image: String) {
+        guard let index = waiters[image]?.firstIndex(where: { $0.id == id }) else { return }
+        waiters[image]?.remove(at: index).continuation.resume(returning: false)
+    }
+
+    #if DEBUG
+    func waiterCountForTesting(image: String) -> Int { waiters[image]?.count ?? 0 }
+    #endif
 
     private func release(_ image: String) {
         if var imageWaiters = waiters[image], !imageWaiters.isEmpty {
             let next = imageWaiters.removeFirst()
             waiters[image] = imageWaiters
-            next.resume()
+            next.continuation.resume(returning: true)
         } else {
             heldImages.remove(image)
             waiters[image] = nil
@@ -112,7 +161,7 @@ struct DockerImageBuildService: DockerImageBuilding {
         let lockImage = DockerImageReference.canonicalName(for: request.image)
         return await DockerImageBuildLock.shared.withLock(image: lockImage) {
             await buildImageWithoutLock(request)
-        }
+        } ?? .failure(.cancelled)
     }
 
     private func buildImageWithoutLock(_ request: DockerImageBuildRequest) async -> Result<DockerImageBuildSummary, DockerImageBuildError> {
@@ -121,30 +170,21 @@ struct DockerImageBuildService: DockerImageBuilding {
             return .failure(.cliMissing)
         }
 
-        let contextResult = await runner.run(
-            path: dockerRuntime.executablePath,
-            args: ["context", "show"],
-            timeout: 3,
-            environment: dockerRuntime.environment
-        )
-        guard contextResult.isSuccess else {
+        let context: DockerContextSnapshot
+        switch await DockerContextProbe.resolve(runner: runner, dockerRuntime: dockerRuntime) {
+        case .local(let snapshot):
+            context = snapshot
+        case .remote(let detail):
+            return .failure(.unsafeRemoteContext(detail))
+        case .failed(let contextResult):
             return .failure(Self.error(from: contextResult))
-        }
-        let context = contextResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        let readiness = DockerReadinessService.evaluate(
-            dockerStatus: .healthy(path: "docker", version: ""),
-            dockerContext: context,
-            dockerHost: dockerRuntime.environment["DOCKER_HOST"]
-        )
-        guard readiness.state != .unsafeRemoteContext else {
-            return .failure(.unsafeRemoteContext(readiness.issue ?? "Docker is using a remote context."))
         }
 
         let result = await runner.run(
             path: dockerRuntime.executablePath,
-            args: ["build", "-t", request.image, "-f", request.dockerfilePath, request.sourcePath],
+            args: request.dockerArguments,
             timeout: timeout,
-            environment: dockerRuntime.environment
+            environment: context.pinning(dockerRuntime).environment
         )
         guard result.isSuccess else {
             return .failure(Self.error(from: result))
@@ -161,12 +201,22 @@ struct DockerImageBuildService: DockerImageBuilding {
         case .launchFailed:
             return .launchFailed(shortDetail(result.launchError ?? "Launch failed."))
         case .exited:
-            let detail = shortDetail(result.stderr.isEmpty ? result.stdout : result.stderr)
+            let output = result.stderr.isEmpty ? result.stdout : result.stderr
+            let detail = buildErrorLine(output) ?? shortDetail(output)
             if looksLikeDockerUnavailable(detail) {
                 return .unavailable(detail)
             }
             return .failed(detail.isEmpty ? "Docker exited with code \(result.exitCode ?? -1)." : detail)
         }
+    }
+
+    /// BuildKit prints its progress first and the reason on a line of its own,
+    /// for example a stage that does not exist.
+    private static func buildErrorLine(_ text: String) -> String? {
+        text.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .last { $0.hasPrefix("ERROR: ") }
+            .map { String($0.dropFirst("ERROR: ".count)) }
     }
 
     private static func shortDetail(_ text: String) -> String {

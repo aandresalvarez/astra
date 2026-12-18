@@ -1350,7 +1350,8 @@ struct ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
         let workspaceExecutorEnvironment = DockerWorkspaceMCPProjection.environmentVariables(
             task: context.task, environment: executionEnvironment,
             currentDirectory: context.workspacePath, runID: context.runID,
-            workspaceAccess: context.launchResourcePlan?.workspaceAccess ?? .exclusive
+            workspaceAccess: context.launchResourcePlan?.workspaceAccess ?? .exclusive,
+            localDockerEndpoint: context.executionPolicy.localDockerEndpoint
         )
         let explicitMCPEnvironment = taskEnv
             .merging(workspaceExecutorEnvironment) { current, _ in current }
@@ -1947,7 +1948,8 @@ struct CopilotCLIRuntimeAdapter: AgentRuntimeAdapter {
             capabilities: capabilities,
             workspaceAccess: context.launchResourcePlan?.workspaceAccess ?? .exclusive,
             runtimeRequirements: context.runtimeRequirements,
-            sshRoute: context.executionPolicy.remoteSSHRoute
+            sshRoute: context.executionPolicy.remoteSSHRoute,
+            localDockerEndpoint: context.executionPolicy.localDockerEndpoint
         )
         let hostControlTools = HostControlPlaneRuntimeLaunchGuard.requiredTools(from: mcpProjection.hostControlEnvironment)
         // The attached list above includes offered routes. Shell denial follows
