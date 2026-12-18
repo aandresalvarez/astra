@@ -664,7 +664,7 @@ struct WorkspaceToolSupportTests {
         #expect(logLines.contains("inspect -f {{.State.Running}} astra-test"))
         #expect(logLines.contains("rm -f astra-test"))
         let runLine = try #require(logLines.first { $0.hasPrefix("run --rm -d --name astra-test") })
-        #expect(runLine.hasSuffix("astra/workspace:latest sh -c while :; do sleep 3600; done"))
+        #expect(runLine.hasSuffix("--init --entrypoint sh astra/workspace:latest -c while :; do sleep 3600 || exit 1; done"))
         #expect(logLines.contains { $0.contains("--volume \(root.path):/workspace:rw") })
         #expect(logLines.contains { $0.contains("--volume \(root.appendingPathComponent("gcloud").path):/root/.config/gcloud:ro") })
         #expect(runLine.contains("--env CLOUDSDK_CONFIG"))

@@ -28,10 +28,33 @@ They are task/run launch inputs, not view-local toggles.
   projections instead of inheriting host secrets.
 - UI settings are defaults. The launch preflight and runtime manifest are the
   audit trail for what a particular task actually used.
+- Docker must live on this Mac, and which product provides it does not matter.
+  `DockerContextProbe` asks the CLI for the endpoint in use (after
+  `DOCKER_HOST` and `DOCKER_CONTEXT`) and accepts a local socket whatever the
+  context is called; an endpoint on another machine is refused. The launch
+  check hands that endpoint to the workspace tool as
+  `ASTRA_WORKSPACE_DOCKER_HOST`, through
+  `AgentRuntimeExecutionPolicy.localDockerEndpoint`, so the tool reaches the
+  daemon that was checked even when the default socket path is someone else's.
+  The tool uses only a local socket: an inherited or capability-supplied
+  `DOCKER_HOST` for another machine is ignored.
+- The workspace container starts the same way for any image
+  (`DockerWorkspaceContainerStart`): the image's entry point is replaced by a
+  shell, an init process owns PID 1, and the image's own `PATH` is kept behind
+  ASTRA's project directories. The one thing an image must have is `sh`; a
+  missing shell is reported in those words, when the image is named and when a
+  command first needs the container.
+- An image a person names (`Run in a container…`) goes through
+  `DockerImagePreparationService`: reference check, download when this Mac
+  does not have it, shell check. Only then is it saved as the workspace's
+  environment.
 
 ## Related Files
 
 - `Astra/Services/Runtime/ExecutionEnvironment.swift`
+- `Astra/Services/Runtime/DockerLocalContext.swift`
+- `Astra/Services/Runtime/DockerImagePreparationService.swift`
+- `Tools/WorkspaceToolSupport/DockerWorkspaceContainerStart.swift`
 - `Astra/Services/Runtime/TaskLaunchResourceResolver.swift`
 - `Astra/Services/Runtime/AgentRuntimeLaunchPreflight.swift`
 - `Astra/Services/Runtime/AgentRuntimeProcessRunner.swift`

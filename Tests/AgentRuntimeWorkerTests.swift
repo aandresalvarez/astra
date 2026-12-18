@@ -183,7 +183,7 @@ struct ProviderLaunchCapabilityScopeTests {
             .appendingPathComponent("Runtime")
             .appendingPathComponent("AgentRuntimeWorker.swift")
         let workerSource = try String(contentsOf: workerURL, encoding: .utf8)
-        let dockerPreflight = "AgentRuntimeLaunchPreflight.preflightDockerImageBeforeLaunch("
+        let dockerPreflight = "AgentRuntimeLaunchPreflight.preflightDockerImageBeforeLaunchResult("
         let credentialPreflight = "AgentRuntimeLaunchPreflight.preflightCredentialProjectionBeforeLaunch("
         let providerLaunch = "processRunner.runRuntimeProcess"
         let dockerRange = try #require(workerSource.range(of: dockerPreflight))

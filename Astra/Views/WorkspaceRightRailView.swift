@@ -103,6 +103,7 @@ struct WorkspaceRightRailView: View {
     @State private var sshConnections: [SSHConnection] = []
     @State private var newMemoryText = ""
     @State private var isMemoryComposerVisible = false
+    @State private var isContainerImageComposerVisible = false
     @State private var draftWorkspaceInstructions = ""
     @State private var draftWorkspaceInstructionsWorkspaceID: UUID?
     @State private var didRecentlySaveWorkspaceInstructions = false
@@ -353,6 +354,7 @@ struct WorkspaceRightRailView: View {
             checkDockerEnvironments()
         }
         .onChange(of: workspace.id) {
+            isContainerImageComposerVisible = false
             syncInstructionDraftFromWorkspace()
         }
         .onChange(of: workspace.instructions) { oldValue, newValue in
@@ -640,6 +642,13 @@ struct WorkspaceRightRailView: View {
             }
         }
 
+        if isContainerImageComposerVisible {
+            RailContainerImageComposer(viewModel: dockerViewModel) { isContainerImageComposerVisible = false }
+                .padding(.leading, Self.detailLeadingPadding)
+                .padding(.trailing, 4)
+                .padding(.bottom, 8)
+        }
+
         if showsDockerEnvironment {
             WorkspaceDockerSectionView(
                 viewModel: dockerViewModel,
@@ -882,8 +891,6 @@ struct WorkspaceRightRailView: View {
         addHandler(for: action)?()
     }
 
-    /// `runInContainer` has no handler until the Environment box absorbs the
-    /// Container card, so it is left out of every menu.
     private func addHandler(for action: Rail.AddAction) -> (() -> Void)? {
         switch action {
         case .addCapability:
@@ -900,7 +907,10 @@ struct WorkspaceRightRailView: View {
         case .connectServer:
             return onNewSSHConnection
         case .runInContainer:
-            return nil
+            return {
+                collapsedBoxes.remove(.environment)
+                isContainerImageComposerVisible = true
+            }
         }
     }
 

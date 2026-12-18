@@ -125,6 +125,119 @@ struct WorkspaceDockerViewModelTests {
         #expect(viewModel.dockerIssueTitle == "Docker image is not runnable")
     }
 
+    @MainActor
+    @Test("Naming an image makes it the workspace's environment and keeps it selectable")
+    func namedImageBecomesTheWorkspaceEnvironment() async throws {
+        let root = try makeTempDir("docker-viewmodel-named-image")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let preparer = RecordingImagePreparer(result: .success(
+            DockerImagePreparationSummary(image: "python:3.12", imageID: "sha256:py", downloaded: true)
+        ))
+        // No Dockerfile, and the image is not named after the folder: nothing
+        // but the person's choice connects it to this workspace.
+        let viewModel = WorkspaceDockerViewModel(
+            imageInventory: RecoveryImageInventory(result: .success([
+                DockerImageReference(repository: "python", tag: "3.12", imageID: "sha256:py"),
+                DockerImageReference(repository: "unrelated", tag: "latest", imageID: "sha256:other")
+            ])),
+            imageReadiness: RecoveryFixedReadiness(readiness: DockerImageReadiness(
+                image: "python:3.12", state: .ready, imageID: "sha256:py", detail: "ready"
+            )),
+            imagePreparer: preparer
+        )
+        let workspace = Workspace(name: "Plain", primaryPath: root)
+        viewModel.setWorkspaceForTesting(workspace)
+
+        let failure = await viewModel.useImage(named: "  python:3.12 ")
+
+        #expect(failure == nil)
+        #expect(await preparer.requestedImages() == ["python:3.12"])
+        let saved = ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON)
+        #expect(saved.kind == .dockerImage)
+        #expect(saved.image == "python:3.12")
+        #expect(saved.imageDigest == "sha256:py")
+        #expect(saved.workspaceCommandsRunInsideContainer)
+        #expect(!saved.providerRunsInsideContainer)
+        #expect(viewModel.selectedEnvironment.id == saved.id)
+        #expect(!viewModel.isPreparingImage)
+        #expect(viewModel.environmentOptions.map(\.environment.image) == [nil, "python:3.12"])
+        let option = try #require(viewModel.environmentOptions.last)
+        #expect(option.isEnabled)
+        #expect(option.isSelected)
+    }
+
+    @MainActor
+    @Test("An image that cannot be used changes nothing and returns the reason")
+    func unusableNamedImageChangesNothing() async throws {
+        let root = try makeTempDir("docker-viewmodel-named-image-failed")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let viewModel = WorkspaceDockerViewModel(
+            imageInventory: RecoveryImageInventory(result: .success([])),
+            imagePreparer: RecordingImagePreparer(result: .failure(.noShell("gcr.io/distroless/static")))
+        )
+        let workspace = Workspace(name: "Plain", primaryPath: root)
+        viewModel.setWorkspaceForTesting(workspace)
+
+        let failure = await viewModel.useImage(named: "gcr.io/distroless/static")
+
+        #expect(failure?.contains("no shell") == true)
+        #expect(workspace.activeExecutionEnvironmentJSON == nil)
+        #expect(viewModel.selectedEnvironment.isHost)
+        #expect(viewModel.environmentOptions.map(\.title) == ["Host"])
+        #expect(!viewModel.isPreparingImage)
+    }
+
+    @MainActor
+    @Test("A task that already ran keeps its environment when the workspace gets a named image")
+    func namedImageLeavesAPinnedTaskAlone() async throws {
+        let root = try makeTempDir("docker-viewmodel-named-image-pinned")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let viewModel = WorkspaceDockerViewModel(
+            imageInventory: RecoveryImageInventory(result: .success([
+                DockerImageReference(repository: "python", tag: "3.12", imageID: "sha256:py")
+            ])),
+            imageReadiness: RecoveryFixedReadiness(readiness: DockerImageReadiness(
+                image: "python:3.12", state: .ready, imageID: "sha256:py", detail: "ready"
+            )),
+            imagePreparer: RecordingImagePreparer(result: .success(
+                DockerImagePreparationSummary(image: "python:3.12", imageID: "sha256:py", downloaded: false)
+            ))
+        )
+        let workspace = Workspace(name: "Plain", primaryPath: root)
+        let task = AgentTask(title: "Done", goal: "Done", workspace: workspace)
+        task.status = .completed
+        let pinned = ExecutionEnvironmentStore.encodeSnapshot(.host)
+        task.executionEnvironmentSnapshotJSON = pinned
+        viewModel.setWorkspaceForTesting(workspace, selectedTask: task)
+
+        let failure = await viewModel.useImage(named: "python:3.12")
+
+        #expect(failure == nil)
+        #expect(ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON).image == "python:3.12")
+        #expect(task.executionEnvironmentSnapshotJSON == pinned)
+        #expect(viewModel.selectedEnvironment.isHost)
+        #expect(viewModel.statusMessage == "New tasks will run in python:3.12")
+    }
+
+    @MainActor
+    @Test("A named image Docker no longer has stays visible but cannot be picked")
+    func removedNamedImageIsNotSelectable() async throws {
+        let root = try makeTempDir("docker-viewmodel-named-image-removed")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let viewModel = WorkspaceDockerViewModel(imageInventory: RecoveryImageInventory(result: .success([])))
+        let workspace = Workspace(name: "Plain", primaryPath: root)
+        workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(WorkspaceExecutionEnvironment(
+            id: "image:python:3.12", kind: .dockerImage, displayName: "python:3.12", image: "python:3.12"
+        ))
+        viewModel.setWorkspaceForTesting(workspace)
+
+        await viewModel.refresh()
+
+        #expect(viewModel.runnableCandidates.isEmpty)
+        let option = try #require(viewModel.environmentOptions.first { $0.environment.image == "python:3.12" })
+        #expect(!option.isEnabled)
+    }
+
     private func makeTempDir(_ name: String) throws -> String {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
@@ -160,3 +273,21 @@ private actor RecoveryThreadRecordingReadiness: DockerImageReadinessChecking {
 }
 
 private func recoveryThreadIsMain() -> Bool { Thread.isMainThread }
+
+private actor RecordingImagePreparer: DockerImagePreparing {
+    private let result: Result<DockerImagePreparationSummary, DockerImagePreparationError>
+    private var images: [String] = []
+
+    init(result: Result<DockerImagePreparationSummary, DockerImagePreparationError>) {
+        self.result = result
+    }
+
+    func requestedImages() -> [String] { images }
+
+    func prepareImage(
+        _ image: String
+    ) async -> Result<DockerImagePreparationSummary, DockerImagePreparationError> {
+        images.append(image)
+        return result
+    }
+}

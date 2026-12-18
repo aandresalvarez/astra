@@ -121,23 +121,13 @@ struct DockerImageBuildService: DockerImageBuilding {
             return .failure(.cliMissing)
         }
 
-        let contextResult = await runner.run(
-            path: dockerRuntime.executablePath,
-            args: ["context", "show"],
-            timeout: 3,
-            environment: dockerRuntime.environment
-        )
-        guard contextResult.isSuccess else {
+        switch await DockerContextProbe.resolve(runner: runner, dockerRuntime: dockerRuntime) {
+        case .local:
+            break
+        case .remote(let detail):
+            return .failure(.unsafeRemoteContext(detail))
+        case .failed(let contextResult):
             return .failure(Self.error(from: contextResult))
-        }
-        let context = contextResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        let readiness = DockerReadinessService.evaluate(
-            dockerStatus: .healthy(path: "docker", version: ""),
-            dockerContext: context,
-            dockerHost: dockerRuntime.environment["DOCKER_HOST"]
-        )
-        guard readiness.state != .unsafeRemoteContext else {
-            return .failure(.unsafeRemoteContext(readiness.issue ?? "Docker is using a remote context."))
         }
 
         let result = await runner.run(
