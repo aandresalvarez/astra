@@ -92,6 +92,25 @@ struct RuntimeRecoveryLocalSurvivorTests {
         #expect(!remote.toolsStopped && remote.localSurvivors?.clean == true && !remote.permitsReplacement)
     }
 
+    @Test("A container run proves its tools stopped only with both answers, the Mac's and Docker's")
+    func containerNeedsBothAnswers() async throws {
+        let process = try await Self.finished("/bin/sh", ["-c", "/bin/ls / >/dev/null; exit 0"])
+        let pending = try #require(process.stopProof(executionID: UUID(), toolsStopped: false, remoteWorkExcluded: true,
+            observingLocalSurvivors: true, containerName: "astra-x"))
+        #expect(pending.localSurvivors?.clean == true && !pending.containerEnded && !pending.permitsReplacement)
+        // Asking this Mac again changes nothing while Docker has not answered.
+        #expect(!pending.observing(try #require(pending.localSurvivors)).toolsStopped)
+        let ended = pending.endingContainer(at: Date())
+        #expect(ended.containerEnded && ended.permitsReplacement && ended.container?.name == "astra-x")
+        #expect(try JSONDecoder().decode(RuntimeExecutionStopProof.self, from: JSONEncoder().encode(ended)).permitsReplacement)
+        // Docker alone says nothing about this Mac, nor about another machine.
+        let unobserved = try #require(process.stopProof(executionID: UUID(), toolsStopped: false, remoteWorkExcluded: true, containerName: "astra-x"))
+        #expect(unobserved.endingContainer(at: Date()).containerEnded && !unobserved.endingContainer(at: Date()).toolsStopped)
+        let remote = try #require(process.stopProof(executionID: UUID(), toolsStopped: false, remoteWorkExcluded: false,
+            observingLocalSurvivors: true, containerName: "astra-x"))
+        #expect(!remote.endingContainer(at: Date()).toolsStopped)
+    }
+
     @Test("A daemon outside the process group is found, named, and scoped to its own launch")
     func daemonSurvives() async throws {
         let process = try await Self.finished("/usr/bin/perl", ["-e", Self.daemon])

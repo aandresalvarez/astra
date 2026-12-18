@@ -35,6 +35,9 @@ public struct WorkspaceManagedJobRecord: Codable, Equatable, Sendable {
     public var heartbeatPath: String
     public var resultPath: String
     public var message: String?
+    /// The container the job runs in. It ends with the run that started the
+    /// job, and the record outlives both. Nil in records of older builds.
+    public var containerName: String?
 
     public init(
         jobID: String,
@@ -820,6 +823,7 @@ public final class DockerWorkspaceJobManager: WorkspaceJobManaging {
                 runtime: "docker"
             )
             record.status = .running
+            record.containerName = configuration.containerName
             record.startedAt = Date()
             record.updatedAt = record.startedAt ?? record.updatedAt
             try store.save(record)
@@ -853,10 +857,29 @@ public final class DockerWorkspaceJobManager: WorkspaceJobManaging {
 
     public func status(jobID: String) -> WorkspaceManagedJobRecord {
         do {
-            return try store.load(jobID: jobID)
+            let record = try store.load(jobID: jobID)
+            guard !record.isTerminal, endedWithAnEarlierRun(record) else { return record }
+            return try store.mark(jobID: record.jobID, status: .failed, message: Self.endedWithRunMessage)
         } catch {
             return failedSynthetic(command: "", jobID: jobID, message: error.localizedDescription)
         }
+    }
+
+    static let endedWithRunMessage = "This job did not finish: its container ended with the run that started it. Start it again if it is still needed."
+
+    /// A job cannot write its own result when its container ends under it, so
+    /// a later run of the task would read it as running for good. Docker says
+    /// whether the container is gone; without an answer the record stands.
+    private func endedWithAnEarlierRun(_ record: WorkspaceManagedJobRecord) -> Bool {
+        guard let name = record.containerName, name.hasPrefix("astra-"), name != configuration.containerName else { return false }
+        let state = executor.runDockerCommand(
+            arguments: ["inspect", "-f", "{{.State.Running}}", name],
+            commandLabel: "docker inspect",
+            timeoutSeconds: 10
+        )
+        return DockerWorkspaceContainerStart.confirmsContainerGone(
+            exitCode: state.exitCode, stdout: state.stdout, stderr: state.stderr
+        )
     }
 
     public func tail(jobID: String, stream: String, lines: Int) -> WorkspaceManagedJobTail {

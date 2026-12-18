@@ -173,7 +173,10 @@ enum RuntimeCompletedUserTurnContinuation {
               !task.runs.contains(where: { $0.status == .running && !ignored.contains($0.id) }),
               let snapshot = run.executionEnvironmentSnapshotJSON,
               let environment = try? JSONDecoder().decode(WorkspaceExecutionEnvironment.self, from: Data(snapshot.utf8)),
-              environment.isHost else { return false }
+              // The provider's own process is on this Mac, which is what the
+              // proof above speaks for. A container its commands used is one
+              // more tool effect this does not certify: the reservation keeps it.
+              !environment.providerRunsInsideContainer else { return false }
         // Imported event JSON cannot authorize a continuation. Every retained
         // receipt must still be readable from the protected journal.
         return (try? (journal ?? RuntimeExecutionOwner.store(in: context)).retainedReceipts(of: saved)) != nil

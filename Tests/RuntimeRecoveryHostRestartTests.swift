@@ -141,7 +141,7 @@ struct RuntimeRecoveryHostRestartTests {
         #expect(current.canReplace == (shape == "unspent" || shape == "spentAndCancelled"))
     }
 
-    @Test("Every earlier execution of the owner is asked too; only one a restart cannot answer holds",
+    @Test("Every earlier execution of the owner is asked too, and a restart answers each",
           arguments: ["clean", "remote", "cancelled", "container"])
     func history(fault: String) throws {
         let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
@@ -170,11 +170,10 @@ struct RuntimeRecoveryHostRestartTests {
         let current = try #require(try RuntimeExecutionOwner.existing(task: task, context: h.context))
         // A cancelled earlier execution, and one whose tools ran with an SSH
         // route open, are as gone as any other after a restart. The reservation
-        // ends; the stop proof is upgraded only for the clean one. A container
-        // keeps its own processes across the host's exit record.
-        #expect((current.resourcesReleased == true) == (fault != "container"))
+        // ends; the stop proof is upgraded only for the clean one. So is a
+        // container: ASTRA starts none that comes back by itself.
+        #expect(current.resourcesReleased == true)
         #expect(current.canReplace == (fault == "clean"))
-        if fault == "container" { #expect(current == last) }
     }
 
     /// What a restart does answer (a failed or cancelled turn, an open

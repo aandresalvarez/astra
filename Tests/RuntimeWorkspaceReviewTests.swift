@@ -252,6 +252,7 @@ struct RuntimeWorkspaceReviewTests {
         #expect(review.holders.first?.blockers == expected && review.canStart)
         let dialog = RuntimeWorkspaceReviewWording.dialog(review)
         #expect(dialog.canStart && dialog.title.hasPrefix("Start in ") && dialog.title.hasSuffix(" now?"))
+        #expect(dialog.message.components(separatedBy: "Restarting the Mac").count <= 2)
         try start(h, review, b, request, now: now)
         let released = try #require(try RuntimeExecutionOwner.existing(task: a, context: h.context))
         #expect(released.resourcesReleased == true && released.stopProof == original.stopProof && !released.canReplace)
@@ -544,7 +545,7 @@ struct RuntimeWorkspaceReviewTests {
             #expect(released.reservationRelease?.named == ["lost_run", "process:python3:\(me.pid)"])
         default:
             #expect(found == [.lostRun, .container] && review.canStart)
-            #expect(RuntimeWorkspaceReviewWording.dialog(review).message.contains("ran in a container that ASTRA cannot look inside"))
+            #expect(RuntimeWorkspaceReviewWording.dialog(review).message.contains("ran in a container that ASTRA could not confirm stopped"))
         }
         // The rule itself still stops at the last run: it has no decision to disclose.
         let journal = try store.acquire(taskID: a.id, taskOwnerID: a.persistentModelID).recordURL
@@ -1150,7 +1151,7 @@ struct RuntimeWorkspaceReviewTests {
             ([.survivors([me]), .survivors(more)], "“Export report” ended but left python3 (process \(me.process.pid)), helper0 (process 200), helper1 (process 201) and 2 more running in reports. This starts when those stop, or you can start it now."),
             ([.sshJobs(["11111111-aaaa"])], "Waiting for you: “Export report” has an SSH job that has not ended: “Nightly export” on build-host."),
             ([.sshJobs(["11111111-aaaa", "22222222-bbbb", "33333333-cccc"])], "Waiting for you: “Export report” has 3 SSH jobs that have not ended: “Nightly export” on build-host, 22222222 and 1 more."),
-            ([.container, .lostRun], "Waiting for you: “Export report” ran in a container that ASTRA cannot look inside."),
+            ([.container, .lostRun], "Waiting for you: “Export report” ran in a container that ASTRA could not confirm stopped."),
             ([.settlementUnconfirmed, .lostRun], "Waiting for you: ASTRA lost track of a run of “Export report” and cannot confirm its commands ended."),
             ([.processTableUnreadable], "Waiting for you: ASTRA cannot confirm that “Export report” has stopped using reports.")
         ]

@@ -88,7 +88,7 @@ final class AgentRuntimeProcessRunner {
     let homeAccessCancellation = RuntimeHomeAccessCancellationGate()
     private let sandboxSettingsProvider: SandboxSettingsProvider
     private let gitCredentialContextProvider: GitCredentialContextProvider
-    private let dockerRuntimeProvider: DockerRuntimeProvider
+    let dockerRuntimeProvider: DockerRuntimeProvider
     private let hostControlBrokerSessionManager: any HostControlBrokerSessionManaging
 
     init(
@@ -884,14 +884,10 @@ final class AgentRuntimeProcessRunner {
             nativeSessionID: nativeContinuationSessionID,
             reportedUsageBaseline: executionPolicy.providerSessionUsageBaseline,
             estimatedInputTokens: Self.estimatedLaunchInputTokens(prompt: prompt, runtime: adapter.id),
+            localDockerEndpoint: executionPolicy.localDockerEndpoint,
             onInteractiveAsk: onInteractiveAsk,
             onLine: onLine
         )
-        // Before this returns: a retry of the same run reuses the name.
-        if result.executionStopProof != nil {
-            await stopWorkspaceContainer(environment: plan.executionEnvironment, taskID: task.id, runID: runID,
-                localEndpoint: executionPolicy.localDockerEndpoint, dockerRuntime: dockerRuntimeProvider())
-        }
         await releaseWriterIfStopped(writerLease)
         return result
     }
@@ -921,6 +917,7 @@ final class AgentRuntimeProcessRunner {
         nativeSessionID: String?,
         reportedUsageBaseline: ProviderSessionUsageBaseline,
         estimatedInputTokens: Int,
+        localDockerEndpoint: String?,
         onInteractiveAsk: ((AgentInteractiveAskRequest) async -> InteractiveAskOutcome)? = nil,
         onLine: @escaping (String, Bool) -> Void
     ) async -> AgentProcessResult {
@@ -1000,6 +997,8 @@ final class AgentRuntimeProcessRunner {
                 hasResumed = true
                 resumeLock.unlock()
                 Task { @MainActor in
+                    // The receipt says whether the container is gone, and a retry of this run reuses its name.
+                    let result = await self.endingWorkspaceContainer(result, taskID: taskID, localEndpoint: localDockerEndpoint)
                     owner?.stopped(proof: result.executionStopProof, turns: result.executionTurnsSpent ?? 1,
                         tokens: result.executionTokensSpent ?? 0, seconds: result.executionSecondsSpent ?? 0)
                     continuation.resume(returning: result)
@@ -1258,8 +1257,8 @@ final class AgentRuntimeProcessRunner {
                     remoteWorkExcluded: !processEvidence.managedBrokerActivity && (remoteWorkExcluded ||
                         (!plan.executionEnvironment.providerRunsInsideContainer && processEvidence.toolsStopped)),
                     managedSSHOnly: processEvidence.managedSSHOnly,
-                    observingLocalSurvivors: plan.executionEnvironment.isHost
-                        && processEvidence.localObservationCanSettle)
+                    observingLocalSurvivors: !plan.executionEnvironment.providerRunsInsideContainer && processEvidence.localObservationCanSettle,
+                    containerName: DockerWorkspaceMCPProjection.containerName(for: plan.executionEnvironment, taskID: taskID, runID: runID))
                 let stopProof = processResult.executionStopProof
                 let cleanupUncertainty = processEvidence.cleanupUncertainty
                     + (stopProof?.localSurvivors?.survivors.map { "local_survivor:\($0.name)" } ?? [])

@@ -53,20 +53,34 @@ struct DockerWorkspaceContainerStop: Sendable {
 }
 
 extension AgentRuntimeProcessRunner {
-    func stopWorkspaceContainer(
-        environment: WorkspaceExecutionEnvironment,
-        taskID: UUID,
-        runID: UUID?,
-        localEndpoint: String?,
-        dockerRuntime: DockerRuntimeResolution?
-    ) async {
-        guard DockerWorkspaceMCPProjection.isEnabled(for: environment),
-              let dockerRuntime, !dockerRuntime.usesEnvironmentLookup else { return }
-        let name = DockerWorkspaceMCPProjection.containerName(taskID: taskID, runID: runID)
-        let outcome = await DockerWorkspaceContainerStop()
-            .stop(containerName: name, dockerRuntime: dockerRuntime, localEndpoint: localEndpoint)
+    /// Stops the container the proof names and records Docker's answer in it,
+    /// so that the receipt can end the run's reservation. No answer changes
+    /// nothing: the reservation then holds the container as unconfirmed.
+    func endingWorkspaceContainer(_ result: AgentProcessResult, taskID: UUID, localEndpoint: String?) async -> AgentProcessResult {
+        guard var proof = result.executionStopProof, let name = proof.container?.name,
+              let dockerRuntime = dockerRuntimeProvider(), !dockerRuntime.usesEnvironmentLookup else { return result }
+        func stop() async -> DockerWorkspaceContainerStop.Outcome {
+            await DockerWorkspaceContainerStop()
+                .stop(containerName: name, dockerRuntime: dockerRuntime, localEndpoint: localEndpoint)
+        }
+        var outcome = await stop()
+        // The tool can outlast the provider, and one that still has a command
+        // to run would start the container again. So Docker's answer counts
+        // only when it comes after a look at this Mac that finds nothing left.
+        if let earlier = proof.localSurvivors, !earlier.clean {
+            let current = await Task.detached { RuntimeExecutionLocalSurvivors.observeSettled(earlier.launch, polls: 40) }.value
+            proof = proof.observing(current)
+            outcome = current.clean ? await stop() : .unconfirmed
+        }
         AppLogger.audit(.runtimeStreamDebug, category: "Worker", taskID: taskID, fields: [
             "event": "workspace_container_stop", "result": outcome.rawValue, "container_name": name
         ], level: outcome == .unconfirmed ? .warning : .debug)
+        // "Not there" from a daemon other than the one the launch used says nothing.
+        if outcome != .unconfirmed, let localEndpoint, DockerContextProbe.isLocalEndpoint(localEndpoint) {
+            proof = proof.endingContainer(at: Date())
+        }
+        var ended = result
+        ended.executionStopProof = proof
+        return ended
     }
 }
