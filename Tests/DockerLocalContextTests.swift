@@ -123,6 +123,8 @@ struct DockerLocalContextTests {
 
         #expect(availability.imageID == "sha256:abc")
         #expect(availability.localDockerEndpoint == endpoint)
+        // Asked of the daemon that was checked, even if the context changes in between.
+        #expect(await runner.recordedHosts() == [nil, endpoint])
         #expect(await runner.recordedArguments() == [
             DockerContextProbe.arguments,
             ["image", "inspect", "--format", "{{.Id}}", "python:3.12"]
@@ -209,15 +211,11 @@ struct DockerLocalContextTests {
         #expect(!DockerExecutionPlanner.isDockerSocketMount(rawPath: path + ".md"))
     }
 
-    @Test("Names and IDs are compared the way Docker lists them")
-    func imageNamesAndIDsMatchDockersListing() {
+    @Test("Names are compared the way Docker lists them")
+    func imageNamesMatchDockersListing() {
         #expect(DockerImageReference.canonicalName(for: "docker.io/library/python:3.12") == "python:3.12")
         #expect(DockerImageReference.canonicalName(for: "docker.io/org/tool") == "org/tool:latest")
         #expect(DockerImageReference.canonicalName(for: "ghcr.io/org/tool:1") == "ghcr.io/org/tool:1")
-        #expect(DockerImageReference.isSameImageID("sha256:0123456789abcdef0123", "0123456789ab"))
-        #expect(!DockerImageReference.isSameImageID("sha256:0123456789abcdef0123", "ffffffffffff"))
-        #expect(!DockerImageReference.isSameImageID("sha256:", ""))
-        #expect(!DockerImageReference.isSameImageID(nil, nil))
     }
 
     @Test("Every provider with the container tool launches it on the checked endpoint")
@@ -314,12 +312,14 @@ struct DockerLocalContextTests {
 private actor ScriptedDockerRunner: BinaryRunner {
     private var results: [RunResult]
     private var arguments: [[String]] = []
+    private var hosts: [String?] = []
 
     init(results: [RunResult]) {
         self.results = results
     }
 
     func recordedArguments() -> [[String]] { arguments }
+    func recordedHosts() -> [String?] { hosts }
 
     nonisolated func run(
         path: String,
@@ -327,11 +327,12 @@ private actor ScriptedDockerRunner: BinaryRunner {
         timeout: TimeInterval,
         environment: [String: String]?
     ) async -> RunResult {
-        await next(args)
+        await next(args, host: environment?["DOCKER_HOST"])
     }
 
-    private func next(_ args: [String]) -> RunResult {
+    private func next(_ args: [String], host: String?) -> RunResult {
         arguments.append(args)
+        hosts.append(host)
         guard !results.isEmpty else {
             return .exited(code: 127, stdout: "", stderr: "no docker runner result configured")
         }

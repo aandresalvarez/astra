@@ -3,7 +3,7 @@
 # image, and that the tool reaches the Docker endpoint ASTRA hands it.
 #
 # Fixtures (docs/specs/2026-12-18-project-container-environments.md):
-#   F1 a public image used as is            F5 a minimal shell, and no shell at all
+#   F1 a public image used as is            F5 a minimal shell, no `sleep`, and no shell
 #   F4 an entry point that is an application F6 a non-root default user
 # plus an image that keeps its tools outside the standard PATH directories.
 #
@@ -148,6 +148,14 @@ run_in "$F5N" 'echo unreachable'
 expect "F5 no shell" "has no shell"
 refuse "F5 no shell" "OCI runtime"
 echo "ok  F5 no shell is reported"
+
+# F5c: a shell and no `sleep`. The container must stay up all the same.
+build_fixture nosleep 'FROM alpine:3.20
+RUN rm -f /bin/sleep'
+F5S="$FIXTURE"
+run_in "$F5S" '! command -v sleep && echo no-sleep-ok'
+expect "F5 no sleep" "no-sleep-ok"
+echo "ok  F5 an image without sleep stays up"
 
 # F6: the image's default user is not root.
 build_fixture nonroot 'FROM alpine:3.20

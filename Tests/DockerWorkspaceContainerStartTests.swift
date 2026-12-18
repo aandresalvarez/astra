@@ -35,7 +35,8 @@ struct DockerWorkspaceContainerStartTests {
     func startReplacesEntryPointAndUsesInit() {
         let arguments = DockerWorkspaceContainerStart.arguments(configuration: configuration(), imagePATH: nil)
 
-        #expect(Array(arguments.prefix(3)) == ["run", "--rm", "-d"])
+        // `-i` keeps the input open that an image without `sleep` waits on.
+        #expect(Array(arguments.prefix(4)) == ["run", "--rm", "-d", "-i"])
         #expect(Array(arguments.suffix(6)) == [
             "--init", "--entrypoint", "sh", "golang:1.23", "-c", DockerWorkspaceContainerStart.keepAliveScript
         ])
@@ -126,7 +127,7 @@ struct DockerWorkspaceContainerStartTests {
         #expect(result.exitCode == 0)
         let log = try fixture.logLines()
         #expect(log.contains("image inspect --format {{range .Config.Env}}{{println .}}{{end}} golang:1.23"))
-        let run = try #require(log.first { $0.hasPrefix("run --rm -d --name astra-test") })
+        let run = try #require(log.first { $0.hasPrefix("run --rm -d -i --name astra-test") })
         #expect(run.hasSuffix("--init --entrypoint sh golang:1.23 -c \(DockerWorkspaceContainerStart.keepAliveScript)"))
         #expect(run.contains(":/go/bin:/usr/local/go/bin:"))
         #expect(log.contains("exec -i --workdir /workspace astra-test sh -c go version"))
@@ -208,15 +209,34 @@ extension DockerWorkspaceContainerStartTests {
         #expect(log.contains("stop astra-test"))
     }
 
-    @Test("A shell the container runtime could not find is reported from the command too")
-    func refusedCommandNamesTheMissingShell() {
+    @Test("A shell the container runtime could not find is recognized in the command's output")
+    func refusedShellIsRecognized() {
         let docker = #"OCI runtime exec failed: exec failed: unable to start container process: exec: "sh": executable file not found in $PATH"#
         let crun = "Error: crun: executable file `sh` not found in $PATH: No such file or directory: OCI runtime attempted to invoke a command that was not found"
-        #expect(DockerWorkspaceContainerStart.refusedCommandMessage(stderr: docker, image: "x")?.contains("no shell") == true)
-        #expect(DockerWorkspaceContainerStart.refusedCommandMessage(stderr: crun, image: "x")?.contains("no shell") == true)
-        #expect(DockerWorkspaceContainerStart.refusedCommandMessage(
-            stderr: #"exec: "sh": executable file not found in $PATH"#, image: "x"
-        ) == nil)
+        #expect(DockerWorkspaceContainerStart.reportsRefusedShell(docker))
+        #expect(DockerWorkspaceContainerStart.reportsRefusedShell(crun))
+        #expect(!DockerWorkspaceContainerStart.reportsRefusedShell(#"exec: "sh": executable file not found in $PATH"#))
+    }
+
+    @Test("Docker confirms a missing shell before it replaces what the command printed", arguments: [true, false])
+    func refusedShellIsConfirmed(imageHasShell: Bool) throws {
+        let refusal = #"OCI runtime exec failed: exec: "sh": executable file not found in $PATH"#
+        let fixture = try FakeDocker(
+            runBehavior: "echo container-id; exit 0",
+            execBehavior: "echo '\(refusal)' >&2; echo '3 tests failed' >&2; exit 1",
+            probeBehavior: imageHasShell ? "exit 0" : "echo 'docker: \(refusal)' >&2; exit 127"
+        )
+        defer { fixture.remove() }
+        let executor = DockerWorkspaceCommandExecutor(configuration: configuration(
+            docker: fixture.docker.path,
+            dockerClientConfigPath: fixture.root.appendingPathComponent("docker-client").path
+        ))
+
+        let result = executor.run(command: "node check.js", timeoutSeconds: 5)
+
+        #expect(result.exitCode == 1)
+        #expect(result.stderr.contains("3 tests failed") == imageHasShell)
+        #expect(result.stderr.contains("has no shell") == !imageHasShell)
     }
 
     /// What real Docker does with an init process at PID 1: the detached start
@@ -268,7 +288,7 @@ extension DockerWorkspaceContainerStartTests {
         #expect(lost.stderr.contains("next command"))
         #expect(!lost.stderr.contains("no shell"))
         #expect(retried.exitCode == 0)
-        let starts = try fixture.logLines().filter { $0.hasPrefix("run --rm -d ") }
+        let starts = try fixture.logLines().filter { $0.hasPrefix("run --rm -d -i ") }
         #expect(starts.count == 2)
     }
 

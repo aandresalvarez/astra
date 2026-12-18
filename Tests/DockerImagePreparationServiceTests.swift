@@ -195,6 +195,34 @@ struct DockerImagePreparationServiceTests {
         let slow = PreparationDockerRunner(results: [Self.localContext, Self.notLoaded, .timedOut(stdout: "", stderr: "")])
         #expect(await service(slow).prepareImage("python:3.12") == .failure(.timedOut("python:3.12")))
     }
+
+    @Test("Cancelling while another operation holds the image returns at once, runs nothing, and leaves the lock usable")
+    func cancelledWaitStartsNothing() async {
+        let image = "astra-lock-test:\(UUID().uuidString.lowercased())"
+        let key = DockerImageReference.canonicalName(for: image)
+        let lock = DockerImageBuildLock.shared
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let (held, isHeld) = AsyncStream<Void>.makeStream()
+        let holder = Task {
+            await lock.withLock(image: key) {
+                isHeld.finish()
+                for await _ in gate {}
+            }
+        }
+        for await _ in held {}
+        let runner = PreparationDockerRunner(results: [])
+        let service = service(runner)
+        let waiting = Task { await service.prepareImage(image) }
+        while await lock.waiterCountForTesting(image: key) == 0 { await Task.yield() }
+
+        waiting.cancel()
+
+        #expect(await waiting.value == .failure(.cancelled))
+        #expect(await runner.recordedCalls().isEmpty)
+        open.finish()
+        _ = await holder.value
+        #expect(await lock.withLock(image: key) { true } == true)
+    }
 }
 
 private actor PreparationDockerRunner: BinaryRunner {
