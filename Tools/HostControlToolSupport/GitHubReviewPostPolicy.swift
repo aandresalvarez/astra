@@ -19,6 +19,24 @@ public enum GitHubReviewHostControlOperations {
         return lower == "github_review.json"
             || lower.range(of: #"^pr[0-9]+_review(?:_[a-z0-9-]+)?\.json$"#, options: .regularExpression) != nil
     }
+
+    /// What a review file must be called, for every refusal of one that is not.
+    public static let reviewFileNameRule = "the name of the review file in the task folder, for example "
+        + "pr12_review.json or pr12_review_2.json, with no separator between pr and the number. "
+        + "It is a file name, not a path."
+
+    /// The tool arguments for `--post-review NAME`, or what is wrong with the
+    /// call. "Invalid arguments" alone left an agent that had written
+    /// `pr_12_review.json` guessing at options until it gave up on the review.
+    public static func arguments(
+        fromCLI words: [String]
+    ) -> Result<[String: String], GitHubChangeHostControlOperations.InvalidArguments> {
+        guard words.count == 2, words[0] == postReviewOption, isReviewFileName(words[1]) else {
+            let given = words.count == 2 ? " '\(words[1])' is not one." : ""
+            return .failure(.init(message: "github \(postReviewOption) takes one argument: \(reviewFileNameRule)\(given)"))
+        }
+        return .success(["operation": postReview, reviewFileKey: words[1]])
+    }
 }
 
 /// Reads the review file a request names and asks ASTRA to post it. Reaches no
@@ -132,8 +150,7 @@ enum GitHubReviewPostPolicy {
               GitHubReviewHostControlOperations.isReviewFileName(name) else {
             return .error(
                 code: -32602,
-                message: "github post_review needs \(fileKey): the name of the review file in the task folder, "
-                    + "for example pr12_review.json or pr12_review_2.json. It is a file name, not a path."
+                message: "github post_review needs \(fileKey): \(GitHubReviewHostControlOperations.reviewFileNameRule)"
             )
         }
         guard !configuration.taskFolder.isEmpty else {

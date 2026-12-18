@@ -86,6 +86,12 @@ private struct GitHubReviewUnresolvedTargetRecord: Codable {
     let reason: String
 }
 
+/// The user approved the result with nothing posted for this request.
+private struct GitHubReviewWaivedRequestRecord: Codable {
+    let requestEventID: UUID?
+    let requestDigest: String
+}
+
 enum GitHubReviewPublicationEventTypes {
     static let dispatched = "github.review.dispatched"
     static let receipt = "github.review.receipt"
@@ -95,6 +101,7 @@ enum GitHubReviewPublicationEventTypes {
     static let targetUnresolved = "github.review.target-unresolved"
     static let receiptRecovery = "github.review.receipt-recovery"
     static let requested = "github.review.requested"
+    static let waived = "github.review.waived"
 }
 
 private enum GitHubReviewTargetResolver {
@@ -285,11 +292,60 @@ enum GitHubReviewPublicationRequirement {
         var identity: String { "\(eventID?.uuidString ?? "goal"):\(text)" }
     }
 
+    /// Whether the task still owes the user a post on the pull request. A
+    /// review ASTRA posted answers the request, and so does a comment or a
+    /// thread reply it posted there: "post the comments" names no API, and the
+    /// agent may make either. The user's approval of the result settles it too.
     static func isPending(task: AgentTask) -> Bool {
-        isOpen(task: task, answeredBy: [
+        guard let request = postingRequest(task: task) else { return false }
+        return isOpen(request, task: task, answeredBy: [
             GitHubReviewPublicationEventTypes.receipt,
             GitHubReviewPublicationEventTypes.receiptRecovery
-        ])
+        ]) && !isAnsweredByComment(request, task: task) && !isWaived(request, task: task)
+    }
+
+    private static func isAnsweredByComment(_ request: PostingRequest, task: AgentTask) -> Bool {
+        guard let target = target(of: request, task: task) else { return false }
+        return TaskHistoryRead.records(for: task, ofTypes: [GitHubChangeEventTypes.receipt]).contains { event in
+            guard request.timestamp.map({ event.timestamp >= $0 }) ?? true,
+                  let receipt = GitHubChangeService.decoded(event),
+                  let change = GitHubChangeRequest.Change(rawValue: receipt.change),
+                  change == .comment || change == .threadReply else {
+                return false
+            }
+            return receipt.number == target.number
+                && receipt.repository.caseInsensitiveCompare(target.repository) == .orderedSame
+        }
+    }
+
+    private static func isWaived(_ request: PostingRequest, task: AgentTask) -> Bool {
+        TaskHistoryRead.records(for: task, ofTypes: [GitHubReviewPublicationEventTypes.waived]).contains { event in
+            guard let record = try? JSONDecoder().decode(
+                GitHubReviewWaivedRequestRecord.self, from: Data(event.payload.utf8)
+            ) else { return false }
+            return record.requestEventID == request.eventID && record.requestDigest == requestDigest(request.text)
+        }
+    }
+
+    /// Settles a request nothing was posted for, because the user approved the
+    /// result as it stands: without it the same old message would stop every
+    /// later turn. A request whose pull request is not resolved yet counts, as
+    /// a later turn would resolve it. Returns whether there was one.
+    @MainActor
+    static func waiveIfUnanswered(task: AgentTask, run: TaskRun?, modelContext: ModelContext) -> Bool {
+        guard let request = postingRequest(task: task),
+              isPending(task: task)
+                || (needsOriginTargetBinding(task: task) && !isWaived(request, task: task)) else { return false }
+        modelContext.insert(TaskEvent.structuredPayloadEvent(
+            task: task,
+            type: GitHubReviewPublicationEventTypes.waived,
+            payload: GitHubReviewWaivedRequestRecord(
+                requestEventID: request.eventID,
+                requestDigest: requestDigest(request.text)
+            ),
+            run: run
+        ))
+        return true
     }
 
     /// Whether no post has even been attempted for the open request — what
@@ -298,17 +354,22 @@ enum GitHubReviewPublicationRequirement {
     /// too: under the same request a second file could be a second review.
     /// Ask keeps `isPending`, where the user decides each post in the sheet.
     static func isOpenForUnreviewedPost(task: AgentTask) -> Bool {
-        isOpen(task: task, answeredBy: [
+        guard let request = postingRequest(task: task) else { return false }
+        return isOpen(request, task: task, answeredBy: [
             GitHubReviewPublicationEventTypes.receipt,
             GitHubReviewPublicationEventTypes.receiptRecovery,
             GitHubReviewPublicationEventTypes.dispatched
         ])
     }
 
-    private static func isOpen(task: AgentTask, answeredBy answering: Set<String>) -> Bool {
-        guard let request = postingRequest(task: task) else { return false }
-        guard let target = GitHubReviewTargetResolver.durableTarget(task: task, request: request.text)
-                ?? boundTarget(task: task, request: request) else {
+    private static func target(of request: PostingRequest, task: AgentTask) -> GitHubReviewTargetResolver.Target? {
+        GitHubReviewTargetResolver.durableTarget(task: task, request: request.text)
+            ?? boundTarget(task: task, request: request)
+    }
+
+    /// Whether no review event in `answering` answers the request.
+    private static func isOpen(_ request: PostingRequest, task: AgentTask, answeredBy answering: Set<String>) -> Bool {
+        guard let target = target(of: request, task: task) else {
             return hasUnresolvedTarget(task: task, request: request)
         }
         return !task.events.contains { event in
@@ -1113,7 +1174,11 @@ final class GitHubReviewPublicationService {
         SwiftDataTaskRollbackPreparation.prepare(task)
         let priorState = TaskStateMachine.ExternalOutcomeReceiptSnapshot(task: task, run: run)
         do {
+            // A task held for this post finishes with it, also when a comment
+            // already answered the request. One held only for a proposed pull
+            // request is left to that.
             let completesRequestedReview = GitHubReviewPublicationRequirement.isPending(task: task)
+                || run.map { TaskExternalOutcomeRequirementResolver.pendingGitHubPullRequest(task: task, run: $0) == nil } == true
             modelContext.insert(TaskEvent.structuredPayloadEvent(
                 task: task,
                 type: GitHubReviewPublicationEventTypes.receipt,

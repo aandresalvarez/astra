@@ -1,4 +1,5 @@
 import Foundation
+import HostControlToolSupport
 import SwiftData
 import Testing
 import ASTRAModels
@@ -395,8 +396,8 @@ struct GitHubReviewPublicationTests {
         #expect(fixture.task.events.contains { $0.type == GitHubReviewPublicationEventTypes.targetUnresolved })
     }
 
-    @Test("manual approval resolves an origin target before completing a paused task")
-    func manualApprovalBindsOriginTarget() async throws {
+    @Test("manual approval settles a shorthand request before its target is resolved")
+    func manualApprovalSettlesUnboundRequest() async throws {
         let fixture = try makeFixture(goal: "Review the changes")
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let run = TaskRun(task: fixture.task)
@@ -411,17 +412,60 @@ struct GitHubReviewPublicationTests {
         ))
         try fixture.context.save()
 
-        let coordinator = TaskLifecycleCoordinator(
+        let coordinator = TaskLifecycleCoordinator(modelContext: fixture.context, taskQueue: TaskQueue())
+        #expect(coordinator.approveTask(fixture.task) == nil)
+        #expect(fixture.task.status == .completed)
+        #expect(fixture.task.events.contains { $0.type == GitHubReviewPublicationEventTypes.waived })
+
+        // A later turn resolves the same message's pull request, and the
+        // approval still stands.
+        let next = TaskRun(task: fixture.task)
+        fixture.context.insert(next)
+        let completed = await TaskSuccessfulCompletionService.apply(
+            task: fixture.task,
+            run: next,
             modelContext: fixture.context,
-            taskQueue: TaskQueue(),
+            successPayload: "Done",
+            permissionPolicy: .autonomous,
             reviewOriginURL: { _ in "https://github.com/example/repo" }
         )
-        let approval = try #require(coordinator.approveTask(fixture.task))
-        await approval.value
-        #expect(fixture.task.status == .pendingUser)
-        #expect(GitHubReviewPublicationRequirement.isPending(task: fixture.task))
+        #expect(completed)
         #expect(fixture.task.events.contains { $0.type == GitHubReviewPublicationEventTypes.targetBound })
-        #expect(!fixture.task.events.contains { $0.type == TaskEventTypes.Task.approved.rawValue })
+        #expect(!GitHubReviewPublicationRequirement.isPending(task: fixture.task))
+    }
+
+    /// Tasks stopped before comments counted are still held with one posted.
+    @Test("posting the review finishes a held task whose request a comment already answered")
+    func reviewFinishesHeldTaskWithAnEarlierComment() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let run = TaskRun(task: fixture.task)
+        run.recordCompletionBlocked(stopReason: .externalOutcomePending)
+        fixture.task.status = .pendingUser
+        fixture.context.insert(run)
+        fixture.context.insert(TaskEvent(
+            task: fixture.task,
+            eventType: TaskEventTypes.Conversation.userMessage,
+            payload: "Post the review comments",
+            run: run
+        ))
+        fixture.context.insert(TaskEvent.structuredPayloadEvent(
+            task: fixture.task,
+            type: GitHubChangeEventTypes.receipt,
+            payload: GitHubChangeRecord(request: .init(
+                change: .comment, repository: "example/repo", number: 12,
+                text: .init(fileName: "c.md", contentDigest: String(repeating: "a", count: 64))
+            )),
+            run: run
+        ))
+        try fixture.context.save()
+        #expect(!GitHubReviewPublicationRequirement.isPending(task: fixture.task))
+
+        let service = GitHubReviewPublicationService(modelContext: fixture.context, cli: FakeCLI())
+        let proposal = try await service.prepare(task: fixture.task, filePath: fixture.file.path)
+        _ = try await service.publish(task: fixture.task, proposal: proposal)
+        #expect(fixture.task.status == .completed)
+        #expect(run.typedStopReason == .completed)
     }
 
     @Test("a separate external receipt rechecks an origin-backed review")

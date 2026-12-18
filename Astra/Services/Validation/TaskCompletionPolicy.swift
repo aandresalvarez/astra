@@ -142,7 +142,7 @@ enum TaskCompletionPolicy {
                 gate: .requiredExternalOutcome,
                 stopReason: .externalOutcomePending,
                 userVisibleMessage: GitHubReviewPublicationRequirement.unresolvedTargetMessage(task: task)
-                    ?? "The review text is ready. Review and post the GitHub comments to finish this task.",
+                    ?? "You asked for comments on GitHub, and ASTRA did not confirm posting any. Check the pull request, then post them or finish the task without them.",
                 auditFields: ["outcome_kind": "github_pull_request_review", "run_id": run.id.uuidString]
             )
         }
