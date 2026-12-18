@@ -366,14 +366,12 @@ private enum AstraHostControlBrokerCLI {
         case "github" where remaining.first == GitHubReviewHostControlOperations.postReviewOption:
             // A request for ASTRA to post a review file, not a gh command. Only
             // the file's name travels; the broker reads it from the task folder.
-            guard remaining.count == 2,
-                  GitHubReviewHostControlOperations.isReviewFileName(remaining[1]) else {
-                throw HostControlBrokerCLIError.invalidArguments
+            switch GitHubReviewHostControlOperations.arguments(fromCLI: remaining) {
+            case .success(let arguments):
+                return Invocation(tool: tool, arguments: arguments)
+            case .failure(let invalid):
+                throw HostControlBrokerCLIError.invalidRequest(invalid.message)
             }
-            return Invocation(tool: tool, arguments: [
-                "operation": GitHubReviewHostControlOperations.postReview,
-                GitHubReviewHostControlOperations.reviewFileKey: remaining[1]
-            ])
         case "github" where remaining.first == GitHubChangeHostControlOperations.operationOption:
             // A request for ASTRA to make one GitHub change, not a gh command.
             // The broker's own rule decides what a well-formed one is.
@@ -573,7 +571,7 @@ private enum AstraHostControlBrokerCLI {
       astra-host-control jira --operation propose-issue|propose-comment|propose-update|propose-transition [--alias NAME] --arguments-file NAME.json
       astra-host-control redcap --operation status|project|metadata|user|record|report [--alias NAME] [--fields A,B] [--forms A,B] [--records 1,2] [--report-id N] [--raw-or-label raw|label]
       astra-host-control ssh --alias NAME
-      astra-host-control github --post-review NAME.json
+      astra-host-control github --post-review pr<NUMBER>_review.json
       astra-host-control github --operation post-comment --repository OWNER/REPO --number N --text-file NAME.md
       astra-host-control github --operation reply-to-thread --repository OWNER/REPO --number N --thread-id ID --text-file NAME.md
       astra-host-control github --operation resolve-thread --repository OWNER/REPO --number N --thread-id ID
@@ -605,12 +603,15 @@ private enum AstraHostControlBrokerCLI {
 
 private enum HostControlBrokerCLIError: LocalizedError {
     case invalidArguments
+    case invalidRequest(String)
     case unsupportedTool(String)
 
     var errorDescription: String? {
         switch self {
         case .invalidArguments:
             "Invalid ASTRA host-control command arguments."
+        case .invalidRequest(let message):
+            "Invalid ASTRA host-control command arguments: \(message)"
         case .unsupportedTool(let tool):
             "Unsupported ASTRA host-control tool '\(tool)'."
         }

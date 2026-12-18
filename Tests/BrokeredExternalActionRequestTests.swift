@@ -284,6 +284,21 @@ struct BrokeredExternalActionRequestTests {
         }
     }
 
+    @Test("A refused review file name says what the name must be")
+    func reviewFileNameRefusalIsActionable() throws {
+        let accepted = try GitHubReviewHostControlOperations
+            .arguments(fromCLI: ["--post-review", "pr1334_review.json"]).get()
+        #expect(accepted == ["operation": "post_review", "review_file": "pr1334_review.json"])
+
+        for words in [["--post-review", "pr_1334_review.json"], ["--post-review"], ["--post-review", "pr1_review.json", "x"]] {
+            guard case .failure(let refusal) = GitHubReviewHostControlOperations.arguments(fromCLI: words) else {
+                Issue.record("\(words) was accepted")
+                continue
+            }
+            #expect(refusal.message.contains("pr12_review.json"), "\(words)")
+        }
+    }
+
     // MARK: - Fixtures
 
     private var commentArguments: [String: Any] {

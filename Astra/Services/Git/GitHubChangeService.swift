@@ -315,7 +315,7 @@ final class GitHubChangeService {
         return Set(latest.filter { $0.value != GitHubChangeEventTypes.rejected }.keys)
     }
 
-    static func decoded(_ event: TaskEventRecord) -> GitHubChangeRecord? {
+    nonisolated static func decoded(_ event: TaskEventRecord) -> GitHubChangeRecord? {
         try? event.decodePayload(as: GitHubChangeRecord.self, decoder: TaskEventPayloadCodec.makeDecoder()).get()
     }
 

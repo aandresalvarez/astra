@@ -8,7 +8,6 @@ import ASTRAPersistence
 final class TaskLifecycleCoordinator {
     let modelContext: ModelContext
     let taskQueue: TaskQueue
-    private let reviewOriginURL: (String) async -> String?
     private let worktreeCleanupStore: TaskWorktreeCleanupStore
     private let workspaceDeletionCleanupStore: WorkspaceDeletionCleanupStore
     private let persistWorkspaceChange: @MainActor (Workspace?, ModelContext) -> Bool
@@ -18,9 +17,6 @@ final class TaskLifecycleCoordinator {
     init(
         modelContext: ModelContext,
         taskQueue: TaskQueue,
-        reviewOriginURL: @escaping (String) async -> String? = { path in
-            await GitService.shared.getRemoteOriginURL(at: path)
-        },
         worktreeCleanupStore: TaskWorktreeCleanupStore = TaskWorktreeCleanupStore(),
         workspaceDeletionCleanupStore: WorkspaceDeletionCleanupStore? = nil,
         persistWorkspaceChange: @escaping @MainActor (Workspace?, ModelContext) -> Bool = { workspace, context in
@@ -29,7 +25,6 @@ final class TaskLifecycleCoordinator {
     ) {
         self.modelContext = modelContext
         self.taskQueue = taskQueue
-        self.reviewOriginURL = reviewOriginURL
         self.worktreeCleanupStore = worktreeCleanupStore
         self.workspaceDeletionCleanupStore = workspaceDeletionCleanupStore ?? WorkspaceDeletionCleanupStore(for: modelContext)
         self.persistWorkspaceChange = persistWorkspaceChange
@@ -569,25 +564,17 @@ final class TaskLifecycleCoordinator {
         }
 
         let latestRun = task.runs.max(by: { $0.startedAt < $1.startedAt })
-        if let latestRun, GitHubReviewPublicationRequirement.needsOriginTargetBinding(task: task) {
-            let expectedStatus = task.status
-            return Task { @MainActor in
-                await GitHubReviewPublicationRequirement.bindOriginTargetIfNeeded(
-                    task: task, run: latestRun, modelContext: self.modelContext,
-                    originURL: self.reviewOriginURL
-                )
-                guard task.status == expectedStatus else { return }
-                self.finishApprovalAfterReviewTargetResolution(task, latestRun: latestRun)
-            }
-        }
-        finishApprovalAfterReviewTargetResolution(task, latestRun: latestRun)
+        finishApproval(task, latestRun: latestRun)
         return nil
     }
 
-    private func finishApprovalAfterReviewTargetResolution(_ task: AgentTask, latestRun: TaskRun?) {
+    /// A proposed pull request still waits for its own review, which the dock
+    /// offers instead of this approval. Comments the user asked for and did not
+    /// get do not: checking for them again here refused the approval and left
+    /// another error, with nothing on screen that could satisfy it.
+    private func finishApproval(_ task: AgentTask, latestRun: TaskRun?) {
         if let latestRun,
-           TaskExternalOutcomeRequirementResolver.pendingGitHubPullRequest(task: task, run: latestRun) != nil
-            || GitHubReviewPublicationRequirement.isPending(task: task) {
+           TaskExternalOutcomeRequirementResolver.pendingGitHubPullRequest(task: task, run: latestRun) != nil {
             let decision = TaskCompletionPolicy.decideSuccessfulCompletion(
                 task: task,
                 run: latestRun
@@ -623,16 +610,27 @@ final class TaskLifecycleCoordinator {
         }
 
         let recordedValidationOverride = recordValidationOverrideIfNeeded(for: task)
+        let waivedGitHubPost = GitHubReviewPublicationRequirement.waiveIfUnanswered(
+            task: task, run: latestRun, modelContext: modelContext
+        )
         AppLogger.audit(.taskApproved, category: "UI", taskID: task.id, fields: [
-            "approval_type": recordedValidationOverride ? "validation_override" : "completion"
+            "approval_type": recordedValidationOverride ? "validation_override" : "completion",
+            "waived_github_post": String(waivedGitHubPost)
         ])
+        // The run did its work; only the post it was held for was missing, and
+        // the approval settles that.
+        if let latestRun, latestRun.typedStopReason == .externalOutcomePending {
+            latestRun.recordExternalOutcomeCompleted()
+        }
         TaskStateMachine.completeFromUserApproval(task, modelContext: modelContext)
         let event = TaskEvent(
             task: task,
             eventType: TaskEventTypes.Task.approved,
             payload: recordedValidationOverride
                 ? "Task approved by user despite a failed required validation contract."
-                : "Task approved by user."
+                : waivedGitHubPost
+                    ? "Task approved by user without posting to GitHub."
+                    : "Task approved by user."
         )
         modelContext.insert(event)
         WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
