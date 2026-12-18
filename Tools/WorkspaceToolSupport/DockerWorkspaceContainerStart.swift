@@ -15,8 +15,10 @@ import Foundation
 ///   of it, so tools the image installs outside the standard directories
 ///   (`/usr/local/go/bin`, `/opt/conda/bin`, ...) are still found.
 enum DockerWorkspaceContainerStart {
-    /// `exit` stops an image without `sleep` from spinning in the loop.
-    static let keepAliveScript = "while :; do sleep 3600 || exit 1; done"
+    /// An image without `sleep` waits on its standard input instead, which
+    /// `-i` keeps open and nobody writes to. `read` is part of every `sh`.
+    /// `exit` keeps the loop from spinning should that ever end.
+    static let keepAliveScript = "while :; do sleep 3600 || read -r _ || exit 1; done"
 
     static let systemDirectories = [
         "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"
@@ -26,7 +28,7 @@ enum DockerWorkspaceContainerStart {
 
     static func arguments(configuration: WorkspaceToolConfiguration, imagePATH: String?) -> [String] {
         var args = [
-            "run", "--rm", "-d",
+            "run", "--rm", "-d", "-i",
             "--name", configuration.containerName,
             "--label", "com.coral.astra.workspace_executor=true",
             "--label", "com.coral.astra.task=\(configuration.taskID)",
@@ -119,11 +121,10 @@ enum DockerWorkspaceContainerStart {
     }
 
     /// `docker exec` can reach a shell-less container before its init process
-    /// has given up. The container runtime names itself in that refusal, which
-    /// tells it apart from a command that printed something similar.
-    static func refusedCommandMessage(stderr: String, image: String) -> String? {
-        guard stderr.lowercased().contains("oci runtime") else { return nil }
-        return failureMessage(stderr: stderr, image: image)
+    /// has given up. A cheap first filter only: a command can print the same
+    /// refusal, so the caller confirms with `shellProbeArguments`.
+    static func reportsRefusedShell(_ stderr: String) -> Bool {
+        stderr.lowercased().contains("oci runtime") && failureMessage(stderr: stderr, image: "") != nil
     }
 
     /// The Docker the tool may talk to: the endpoint ASTRA checked, or an

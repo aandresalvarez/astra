@@ -103,7 +103,6 @@ struct WorkspaceRightRailView: View {
     @State private var sshConnections: [SSHConnection] = []
     @State private var newMemoryText = ""
     @State private var isMemoryComposerVisible = false
-    @State private var isContainerImageComposerVisible = false
     @State private var draftWorkspaceInstructions = ""
     @State private var draftWorkspaceInstructionsWorkspaceID: UUID?
     @State private var didRecentlySaveWorkspaceInstructions = false
@@ -354,7 +353,6 @@ struct WorkspaceRightRailView: View {
             checkDockerEnvironments()
         }
         .onChange(of: workspace.id) {
-            isContainerImageComposerVisible = false
             syncInstructionDraftFromWorkspace()
         }
         .onChange(of: workspace.instructions) { oldValue, newValue in
@@ -642,8 +640,9 @@ struct WorkspaceRightRailView: View {
             }
         }
 
-        if isContainerImageComposerVisible {
-            RailContainerImageComposer(viewModel: dockerViewModel) { isContainerImageComposerVisible = false }
+        if dockerViewModel.showsImageComposer(for: workspace) {
+            RailContainerImageComposer(viewModel: dockerViewModel, workspace: workspace)
+                .id(workspace.id)
                 .padding(.leading, Self.detailLeadingPadding)
                 .padding(.trailing, 4)
                 .padding(.bottom, 8)
@@ -909,7 +908,7 @@ struct WorkspaceRightRailView: View {
         case .runInContainer:
             return {
                 collapsedBoxes.remove(.environment)
-                isContainerImageComposerVisible = true
+                dockerViewModel.openImageComposer(for: workspace)
             }
         }
     }

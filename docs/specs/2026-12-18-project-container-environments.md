@@ -241,7 +241,7 @@ few lines each and live in its script; the ones with project files go in
 | F2 | One-stage `Dockerfile` | The simplest build |
 | F3 | Two-stage `Dockerfile`; only the first stage holds a marker | Stage selection |
 | F4 | Image whose entry point is an application | Entry point override |
-| F5 | Image with a minimal shell (Alpine) and one with none | Shell handling and the "no shell" report |
+| F5 | Image with a minimal shell (Alpine), one without `sleep`, and one with no shell | Shell handling, the keep-alive, and the "no shell" report |
 | F6 | Image with a non-root default user | File ownership in the mounted checkout |
 | F7 | Dev container: image only | The smallest definition |
 | F8 | Dev container: Dockerfile build with a stage, a workspace path, a named volume, variables, create and start commands | The full definition path |

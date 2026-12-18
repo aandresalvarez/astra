@@ -2585,16 +2585,20 @@ public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
     /// A command that never ran, because the container is gone or its image has
     /// no shell, says why. A command that ran keeps its own output.
     public func explainingContainerFailure(_ result: WorkspaceCommandResult) -> WorkspaceCommandResult {
-        if result.exitCode != 0, let noShell = DockerWorkspaceContainerStart.refusedCommandMessage(
-            stderr: result.stderr, image: configuration.image
-        ) {
-            var explained = result
-            explained.stderr = noShell
-            return explained
+        // The command's own output can use Docker's words, so each reason is
+        // confirmed with Docker before it replaces what the command printed.
+        if result.exitCode != 0, DockerWorkspaceContainerStart.reportsRefusedShell(result.stderr) {
+            let probe = probeShell()
+            if probe.exitCode != 0, let noShell = DockerWorkspaceContainerStart.failureMessage(
+                stderr: probe.stderr, image: configuration.image
+            ) {
+                var explained = result
+                explained.stderr = noShell
+                return explained
+            }
         }
         guard result.exitCode != 0,
               DockerWorkspaceContainerStart.reportsContainerGone(result.stderr) else { return result }
-        // The command's own output can use the same words, so ask Docker.
         let state = runDockerCommand(
             arguments: ["inspect", "-f", "{{.State.Running}}", configuration.containerName],
             commandLabel: "docker inspect",
@@ -2606,16 +2610,20 @@ public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
             exitCode: state.exitCode, stdout: state.stdout, stderr: state.stderr
         ) else { return result }
         containerStarted = false
-        let probe = runDockerCommand(
-            arguments: DockerWorkspaceContainerStart.shellProbeArguments(image: configuration.image),
-            commandLabel: "docker run",
-            timeoutSeconds: 30
-        )
+        let probe = probeShell()
         var explained = result
         explained.stderr = DockerWorkspaceContainerStart.containerGoneMessage(
             probeStderr: probe.stderr, probeSucceeded: probe.exitCode == 0, image: configuration.image
         )
         return explained
+    }
+
+    private func probeShell() -> WorkspaceCommandResult {
+        runDockerCommand(
+            arguments: DockerWorkspaceContainerStart.shellProbeArguments(image: configuration.image),
+            commandLabel: "docker run",
+            timeoutSeconds: 30
+        )
     }
 
     public func cleanup() {

@@ -21,6 +21,17 @@ struct DockerContextSnapshot: Equatable, Sendable {
         guard let endpoint, DockerContextProbe.isLocalEndpoint(endpoint) else { return nil }
         return endpoint
     }
+
+    /// The CLI for the commands that follow this check. Someone can switch
+    /// contexts between two of them, so they name the daemon that was checked
+    /// instead of whichever is current by then.
+    func pinning(_ runtime: DockerRuntimeResolution) -> DockerRuntimeResolution {
+        guard let localEndpoint else { return runtime }
+        return DockerRuntimeResolution(
+            executablePath: runtime.executablePath,
+            environment: runtime.environment.merging(["DOCKER_HOST": localEndpoint, "DOCKER_CONTEXT": ""]) { $1 }
+        )
+    }
 }
 
 enum DockerContextProbeOutcome: Equatable, Sendable {

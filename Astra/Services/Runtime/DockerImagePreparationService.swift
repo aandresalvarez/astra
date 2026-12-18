@@ -95,7 +95,7 @@ struct DockerImagePreparationService: DockerImagePreparing {
         // must not race to decide what that tag points at.
         return await DockerImageBuildLock.shared.withLock(image: DockerImageReference.canonicalName(for: reference)) {
             await prepareWithoutLock(reference)
-        }
+        } ?? .failure(.cancelled)
     }
 
     static func shellCheckArguments(image: String) -> [String] {
@@ -105,12 +105,12 @@ struct DockerImagePreparationService: DockerImagePreparing {
     private func prepareWithoutLock(
         _ image: String
     ) async -> Result<DockerImagePreparationSummary, DockerImagePreparationError> {
-        guard let dockerRuntime = resolveDockerRuntime(environmentProvider()) else {
+        guard var dockerRuntime = resolveDockerRuntime(environmentProvider()) else {
             return .failure(.cliMissing)
         }
         switch await DockerContextProbe.resolve(runner: runner, dockerRuntime: dockerRuntime) {
-        case .local:
-            break
+        case .local(let context):
+            dockerRuntime = context.pinning(dockerRuntime)
         case .remote(let detail):
             return .failure(.unsafeRemoteContext(detail))
         case .failed(let result) where result.outcome == .timedOut:

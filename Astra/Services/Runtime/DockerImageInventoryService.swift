@@ -24,17 +24,6 @@ struct DockerImageReference: Identifiable, Equatable, Sendable {
         let lastPathComponent = name.split(separator: "/").last.map(String.init) ?? name
         return lastPathComponent.contains(":") ? name : "\(name):latest"
     }
-
-    /// `docker image ls` shortens IDs and `docker image inspect` does not.
-    static func isSameImageID(_ first: String?, _ second: String?) -> Bool {
-        func digits(_ value: String?) -> String {
-            let value = value ?? ""
-            return value.hasPrefix("sha256:") ? String(value.dropFirst("sha256:".count)) : value
-        }
-        let (a, b) = (digits(first), digits(second))
-        guard min(a.count, b.count) >= 12 else { return false }
-        return a.hasPrefix(b) || b.hasPrefix(a)
-    }
 }
 
 struct DockerImageAvailability: Equatable, Sendable {
@@ -299,9 +288,10 @@ struct DockerImageInventoryService: DockerImageInventoryListing, DockerImageAvai
             return .failure(.cliMissing)
         }
 
+        let context: DockerContextSnapshot
         switch await DockerContextProbe.resolve(runner: runner, dockerRuntime: dockerRuntime) {
-        case .local:
-            break
+        case .local(let snapshot):
+            context = snapshot
         case .remote(let detail):
             return .failure(.unsafeRemoteContext(detail))
         case .failed(let contextResult):
@@ -312,7 +302,7 @@ struct DockerImageInventoryService: DockerImageInventoryListing, DockerImageAvai
             path: dockerRuntime.executablePath,
             args: ["image", "ls", "--format", "{{.Repository}}\t{{.Tag}}\t{{.ID}}"],
             timeout: 5,
-            environment: dockerRuntime.environment
+            environment: context.pinning(dockerRuntime).environment
         )
         guard result.isSuccess else {
             let detail = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -346,7 +336,7 @@ struct DockerImageInventoryService: DockerImageInventoryListing, DockerImageAvai
             path: dockerRuntime.executablePath,
             args: ["image", "inspect", "--format", "{{.Id}}", image],
             timeout: 5,
-            environment: dockerRuntime.environment
+            environment: context.pinning(dockerRuntime).environment
         )
         guard result.isSuccess else {
             return .failure(Self.availabilityError(for: image, result: result))

@@ -45,8 +45,10 @@ struct DockerImageWorkspacePathService: DockerImageWorkspacePathResolving {
 
     func workspacePath(inImage image: String) async -> String? {
         guard DockerExecutionPlanner.isSafeDockerImageReference(image),
-              let dockerRuntime = resolveDockerRuntime(environmentProvider()),
-              case .local = await DockerContextProbe.resolve(runner: runner, dockerRuntime: dockerRuntime) else { return nil }
+              let resolved = resolveDockerRuntime(environmentProvider()),
+              case .local(let context) = await DockerContextProbe.resolve(runner: runner, dockerRuntime: resolved)
+        else { return nil }
+        let dockerRuntime = context.pinning(resolved)
         let inspected = await runner.run(
             path: dockerRuntime.executablePath,
             args: ["image", "inspect", "--format", "{{.Id}}\t{{.Config.WorkingDir}}", image],

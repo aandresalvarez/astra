@@ -29,10 +29,27 @@ final class WorkspaceDockerViewModel: ObservableObject {
     @Published var isRefreshing = false
     @Published var isBuildingImage = false
     @Published private(set) var isPreparingImage = false
+    /// What the image composer shows, by workspace. It lives here because the
+    /// composer goes away when its box is collapsed and the download does not.
+    @Published private(set) var imageRequests: [UUID: ImageRequest] = [:]
+    @Published private(set) var imageComposerWorkspaceID: UUID?
     @Published private(set) var imageInventoryError: DockerImageInventoryError?
     @Published var errorMessage: String?
     @Published var statusMessage: String?
 
+    enum ImageRequest: Equatable {
+        case preparing(String)
+        case failed(image: String, reason: String)
+
+        var image: String {
+            switch self {
+            case .preparing(let image), .failed(let image, _): image
+            }
+        }
+        var isPreparing: Bool { if case .preparing = self { true } else { false } }
+    }
+
+    private var imageRequestTasks: [UUID: Task<Void, Never>] = [:]
     private var workspace: Workspace?
     private var selectedTask: AgentTask?
     private let imageInventory: any DockerImageInventoryListing
@@ -116,7 +133,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
                 discovered, images: images, readiness: imageReadiness, workspacePathResolver: workspacePathResolver
             )
             let discoveredImages = imageCandidates(for: workspace, images: images)
-                + namedImageCandidates(images: images)
+                + namedImageCandidates()
             next.append(contentsOf: await Self.validateImageCandidates(
                 discoveredImages,
                 readiness: imageReadiness
@@ -804,6 +821,36 @@ final class WorkspaceDockerViewModel: ObservableObject {
         Set(discovered.filter(\.environment.isProjectDefinition).map(\.id))
     }
 
+    func openImageComposer(for workspace: Workspace) { imageComposerWorkspaceID = workspace.id }
+
+    func showsImageComposer(for workspace: Workspace) -> Bool {
+        imageComposerWorkspaceID == workspace.id || imageRequests[workspace.id]?.isPreparing == true
+    }
+
+    /// Starts `useImage` for the composer, which follows `imageRequests` and
+    /// can be closed and opened again meanwhile.
+    func requestImage(named reference: String, for workspace: Workspace) {
+        let id = workspace.id
+        let image = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !image.isEmpty, self.workspace === workspace, imageRequests[id]?.isPreparing != true else { return }
+        imageRequests[id] = .preparing(image)
+        imageRequestTasks[id] = Task {
+            let reason = await useImage(named: image)
+            // Cancelled: the composer is closed, or shows a newer request.
+            guard !Task.isCancelled else { return }
+            imageRequestTasks[id] = nil
+            imageRequests[id] = reason.map { .failed(image: image, reason: $0) }
+            if reason == nil, imageComposerWorkspaceID == id { imageComposerWorkspaceID = nil }
+        }
+    }
+
+    /// Only the person stops a download; hiding the composer does not.
+    func cancelImageRequest(for workspace: Workspace) {
+        imageRequestTasks.removeValue(forKey: workspace.id)?.cancel()
+        imageRequests[workspace.id] = nil
+        if imageComposerWorkspaceID == workspace.id { imageComposerWorkspaceID = nil }
+    }
+
     /// `Run in a container…`: makes the image a person named this workspace's
     /// environment. Returns the reason when it could not, for the row that asked.
     ///
@@ -1022,19 +1069,13 @@ final class WorkspaceDockerViewModel: ObservableObject {
     }
 
     /// An image a person named is offered again for as long as the workspace or
-    /// the selected task points at it and Docker still has it. The folder-name
-    /// match above only finds images ASTRA built itself.
-    private func namedImageCandidates(images: [DockerImageReference]) -> [DockerWorkspaceCandidate] {
-        let loaded = Set(images.map { DockerImageReference.canonicalName(for: $0.name) })
-        return [workspaceDefaultEnvironment, selectedEnvironment]
+    /// the selected task points at it. The folder-name match above only finds
+    /// images ASTRA built itself, and the image list leaves out untagged ones,
+    /// so the exact-reference check after this decides whether it can be used.
+    private func namedImageCandidates() -> [DockerWorkspaceCandidate] {
+        [workspaceDefaultEnvironment, selectedEnvironment]
             .compactMap { $0 }
-            .filter { environment in
-                guard environment.kind == .dockerImage || environment.isProjectDefinition,
-                      let image = environment.image else { return false }
-                // A digest reference has no tag to match, so its image ID decides.
-                return loaded.contains(DockerImageReference.canonicalName(for: image))
-                    || images.contains { DockerImageReference.isSameImageID($0.imageID, environment.imageDigest) }
-            }
+            .filter { ($0.kind == .dockerImage || $0.isProjectDefinition) && $0.image?.isEmpty == false }
             .map { DockerWorkspaceCandidate(environment: $0, isRunnable: true, issue: nil) }
     }
 
