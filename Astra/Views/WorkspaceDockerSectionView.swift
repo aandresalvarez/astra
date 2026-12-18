@@ -38,7 +38,7 @@ struct WorkspaceDockerSectionView: View {
                 credentialProjectionRow
             }
 
-            if viewModel.buildRequest != nil {
+            if viewModel.setupImage != nil {
                 buildActionRow
             }
 
@@ -127,8 +127,8 @@ struct WorkspaceDockerSectionView: View {
     /// The image is a fact; building it is the verb beside it.
     private var buildActionRow: some View {
         HStack(spacing: 6) {
-            rowLine(icon: "hammer", key: viewModel.setupActionTitle, value: viewModel.buildRequest?.image)
-            if viewModel.isBuildingImage {
+            rowLine(icon: "hammer", key: viewModel.setupActionTitle, value: viewModel.setupImage)
+            if viewModel.isPreparingSetupImage {
                 ProgressView()
                     .controlSize(.mini)
                     .padding(.trailing, 6)
@@ -136,7 +136,7 @@ struct WorkspaceDockerSectionView: View {
                 Button {
                     Task { await viewModel.buildWorkspaceImage() }
                 } label: {
-                    Text("Build")
+                    Text(viewModel.setupVerb)
                         .font(Stanford.caption(Layout.rowValueFontSize).weight(.medium))
                         .foregroundStyle(Stanford.lagunita)
                         .fixedSize(horizontal: true, vertical: false)
@@ -167,7 +167,7 @@ struct WorkspaceDockerSectionView: View {
     private func detectedSummaryRow(_ title: String) -> some View {
         let value = title.hasPrefix("Detected ") ? String(title.dropFirst("Detected ".count)) : title
         return rowLine(icon: "shippingbox", key: "Detected", value: value)
-            .help("Only loaded Docker images can run workspace commands right now.")
+            .help(viewModel.detectedHelp)
     }
 
     private func rowLine(icon: String, key: String, value: String? = nil) -> some View {

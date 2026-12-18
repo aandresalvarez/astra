@@ -25,6 +25,9 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
     public var runID: String
     public var mounts: [WorkspaceDockerMount]
     public var containerEnvironment: [String: String]
+    /// Variables the project's own container definition declares. They reach
+    /// the container only, never the Docker client this tool runs.
+    public var projectEnvironment: [String: String]
     public var jobRootHostPath: String
     public var jobRootContainerPath: String
     public var dockerClientConfigPath: String
@@ -45,6 +48,7 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         runID: String,
         mounts: [WorkspaceDockerMount],
         containerEnvironment: [String: String] = [:],
+        projectEnvironment: [String: String] = [:],
         jobRootHostPath: String? = nil,
         jobRootContainerPath: String? = nil,
         dockerClientConfigPath: String? = nil,
@@ -67,6 +71,7 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         }
         self.dockerHost = Self.clean(dockerHost)
         self.containerEnvironment = normalizedEnvironment
+        self.projectEnvironment = projectEnvironment.filter { Self.cleanEnvironmentKey($0.key) == $0.key }
         self.jobRootHostPath = Self.clean(jobRootHostPath) ?? Self.defaultJobRootHostPath(taskID: taskID, mounts: mounts)
         self.jobRootContainerPath = Self.clean(jobRootContainerPath) ?? Self.defaultJobRootContainerPath(taskID: taskID, mounts: mounts)
         self.dockerClientConfigPath = Self.clean(dockerClientConfigPath)
@@ -107,6 +112,8 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
             runID: runID,
             mounts: mounts,
             containerEnvironment: decodedContainerEnvironment,
+            projectEnvironment: clean(env["ASTRA_WORKSPACE_DOCKER_PROJECT_ENV"])
+                .flatMap { try? JSONDecoder().decode([String: String].self, from: Data($0.utf8)) } ?? [:],
             jobRootHostPath: clean(env["ASTRA_WORKSPACE_JOB_ROOT_HOST"]),
             jobRootContainerPath: clean(env["ASTRA_WORKSPACE_JOB_ROOT_CONTAINER"]),
             dockerClientConfigPath: clean(env["DOCKER_CONFIG"]),
@@ -130,7 +137,9 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         for mount in mounts.sorted(by: { $0.hostPath.count > $1.hostPath.count }) {
             let hostPath = normalizedMountPath(mount.hostPath)
             let containerPath = normalizedMountPath(mount.containerPath)
-            guard hostPath.count > 1, !containerPath.isEmpty, command.contains(hostPath) else {
+            guard hostPath.count > 1, !containerPath.isEmpty, command.contains(hostPath),
+                  // The container has a folder of its own there, which is the one meant.
+                  !mounts.contains(where: { normalizedMountPath($0.containerPath) == hostPath }) else {
                 continue
             }
             let replacement = replacingMountedHostPath(
@@ -317,12 +326,15 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         let pattern = #"(?:^|[\s'"`=:(])(/(?:Users|Volumes|Library|Applications|private/var|var/folders)/[^\s'"`;&|)]*)"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let range = NSRange(command.startIndex..<command.endIndex, in: command)
-        guard let match = regex.firstMatch(in: command, range: range),
-              match.numberOfRanges > 1,
-              let pathRange = Range(match.range(at: 1), in: command) else {
-            return nil
-        }
-        return String(command[pathRange])
+        return regex.matches(in: command, range: range)
+            .compactMap { Range($0.range(at: 1), in: command).map { String(command[$0]) } }
+            .first { path in
+                // A project can mount its checkout at a path that looks like the Mac's.
+                !mounts.contains {
+                    let root = normalizedMountPath($0.containerPath)
+                    return path == root || path.hasPrefix(root + "/")
+                }
+            }
     }
 
     private func firstHostControlPlaneCommand(in command: String) -> WorkspaceControlPlaneCommand? {

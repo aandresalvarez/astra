@@ -1,0 +1,31 @@
+// Everything a definition can say that stays inside the boundary.
+{
+  "name": "Fixture",
+  "build": {
+    "dockerfile": "../docker/Dockerfile",
+    "context": "..",
+    "target": "development",
+    "args": {
+      "GREETING": "hello // not a comment",
+      "FOLDER": "${localWorkspaceFolderBasename}",
+    },
+  },
+  "workspaceFolder": "/srv/fixture",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/srv/fixture,type=bind,consistency=cached",
+  "mounts": [
+    "source=fixture-packages,target=${containerWorkspaceFolder}/.venv,type=volume",
+    { "type": "volume", "source": "fixture-cache", "target": "/var/cache/fixture" },
+  ],
+  "containerEnv": {
+    "PROJECT_HOME": "${containerWorkspaceFolder}",
+    "MODE": "development",
+  },
+  "remoteEnv": {
+    "PROJECT_BIN": "${containerEnv:PROJECT_HOME}/bin",
+    "REGION": "${localEnv:FIXTURE_REGION:us}",
+  },
+  "remoteUser": "dev",
+  /* Runs once. */
+  "postCreateCommand": "echo created > .venv/created && echo \"${SHELL_VARIABLE}\"",
+  "postStartCommand": ["sh", "-c", "echo started"],
+}

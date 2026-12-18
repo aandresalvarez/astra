@@ -37,10 +37,18 @@ enum DockerWorkspaceContainerStart {
         for mount in configuration.mounts {
             args += ["--volume", "\(mount.hostPath):\(mount.containerPath):\(mount.access)"]
         }
+        // What ASTRA sets wins, so a project cannot point the credential
+        // variables somewhere else.
+        let project = configuration.projectEnvironment.filter {
+            $0.key != "PATH" && configuration.containerEnvironment[$0.key] == nil
+        }
+        for key in project.keys.sorted() {
+            args += ["--env", "\(key)=\(project[key] ?? "")"]
+        }
         for key in configuration.containerEnvironment.keys.sorted() {
             if key == "PATH", let value = configuration.containerEnvironment[key] {
                 let path = configuration.usesDefaultContainerPATH
-                    ? mergedPATH(astraPATH: value, imagePATH: imagePATH)
+                    ? mergedPATH(astraPATH: value, imagePATH: configuration.projectEnvironment["PATH"] ?? imagePATH)
                     : value
                 args += ["--env", "\(key)=\(path)"]
             } else {

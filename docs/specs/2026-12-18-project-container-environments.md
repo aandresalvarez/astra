@@ -1,7 +1,7 @@
 # Project container environments
 
-Status: written 2026-12-18. PR 1 is built in the PR that adds this file; the other increments are
-not. The four recommendations in "Decisions for the owner" are the basis for the work. Each
+Status: written 2026-12-18. PR 1 is built in the PR that adds this file, and PR 2 in the one after
+it; the other increments are not. The four recommendations in "Decisions for the owner" are the basis for the work. Each
 increment is its own PR.
 
 This plan is for any project that uses Docker, not for one repository. A production workspace is
@@ -342,7 +342,23 @@ continue, whatever image it uses.
 
 Validation: resolver tests on F2, F3, F7, F8, F9, F14. Planner tests for the build request and the
 mount, including F15. A decoding test: a July snapshot (`docker_image`, `/workspace`, no new
-fields) plans exactly as before. Matrix rows F2, F3, F7, F8 (image and path only), F9.
+fields) plans exactly as before. Matrix rows F2, F3, F7, F8 (image and path only), F9. The matrix
+is `Tests/ContainerProjectMatrixTests.swift`, run by `script/docker_project_definition_smoke.sh`.
+
+Not covered by PR 2, and stated so the next increments pick it up:
+
+- Named volumes are recorded and not mounted, and setup commands are recorded and not run. The
+  prompt names both, so the agent does not take installed packages for granted. PR 3.
+- The user a dev container names is recorded and not passed to Docker, so commands run as the
+  image's own user. PR 3 owns the container and has to decide this together with who owns the
+  files it writes.
+- Dev container features are reported as left out; the tools they add are missing.
+- `${containerEnv:NAME}` is replaced only for variables the definition itself sets. A value the
+  image sets (`${containerEnv:PATH}:/more`) needs the running container: PR 3.
+- An image a person names still mounts the checkout at `/workspace`.
+- A setting that mounts a subfolder of the workspace somewhere else is reported, not applied.
+- The fingerprint covers the definition file and the Dockerfile. A change only in a file the build
+  copies, such as a lock file, is not noticed; `Build another image` rebuilds the same tag.
 
 ### PR 3. ASTRA owns the environment's lifetime
 

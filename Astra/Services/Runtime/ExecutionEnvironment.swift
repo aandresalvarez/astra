@@ -29,26 +29,14 @@ enum DockerWorkspaceDiscoveryService {
         for descriptor in WorkspacePathPresentation.descriptors(primaryPath: primaryPath, additionalPaths: additionalPaths) {
             let root = descriptor.path
             guard directoryExists(root, fileManager: fileManager) else { continue }
-            let dockerfile = firstExisting(
-                ["Dockerfile", "Containerfile"].map { (root as NSString).appendingPathComponent($0) },
-                fileManager: fileManager
-            )
-            if let dockerfile {
-                let id = "dockerfile:\(dockerfile)"
-                results.append(DockerWorkspaceCandidate(
-                    environment: WorkspaceExecutionEnvironment(
-                        id: id,
-                        kind: .dockerfile,
-                        displayName: "\(descriptor.title) Dockerfile",
-                        sourcePath: root,
-                        image: generatedImageName(for: root),
-                        dockerfilePath: dockerfile,
-                        runtimeExecutablePath: nil,
-                        configFingerprint: fileFingerprint(at: dockerfile, fileManager: fileManager)
-                    ),
+            results += ContainerDefinitionResolver.definitions(
+                folder: root, title: descriptor.title, fileManager: fileManager
+            ).map {
+                DockerWorkspaceCandidate(
+                    environment: $0.environment,
                     isRunnable: false,
-                    issue: "Dockerfile discovery is inert until an image has been built or loaded."
-                ))
+                    issue: $0.issue ?? "Its image is not on this Mac yet."
+                )
             }
 
             let compose = firstExisting(
@@ -69,22 +57,6 @@ enum DockerWorkspaceDiscoveryService {
                     ),
                     isRunnable: false,
                     issue: "Compose discovery is inert until ASTRA validates service volumes, network, and hooks."
-                ))
-            }
-
-            let devcontainer = (root as NSString)
-                .appendingPathComponent(".devcontainer/devcontainer.json")
-            if fileManager.fileExists(atPath: devcontainer) {
-                results.append(DockerWorkspaceCandidate(
-                    environment: WorkspaceExecutionEnvironment(
-                        id: "devcontainer:\(devcontainer)",
-                        kind: .devcontainer,
-                        displayName: "\(descriptor.title) Dev Container",
-                        sourcePath: root,
-                        configFingerprint: fileFingerprint(at: devcontainer, fileManager: fileManager)
-                    ),
-                    isRunnable: false,
-                    issue: "Dev container discovery is inert until ASTRA validates lifecycle hooks and mounts."
                 ))
             }
         }
@@ -111,10 +83,7 @@ enum DockerWorkspaceDiscoveryService {
     }
 
     private static func fileFingerprint(at path: String, fileManager: FileManager) -> String? {
-        guard let attributes = try? fileManager.attributesOfItem(atPath: path) else { return nil }
-        let size = attributes[.size] as? NSNumber
-        let modified = attributes[.modificationDate] as? Date
-        return "\(WorkspacePathPresentation.standardizedPath(path)):\(size?.int64Value ?? 0):\(modified?.timeIntervalSince1970 ?? 0)"
+        fileManager.contents(atPath: path).map { ContainerDefinitionFingerprint.content([$0]) }
     }
 }
 
@@ -214,6 +183,7 @@ enum DockerReadinessService {
 enum DockerExecutionPlanningError: LocalizedError, Equatable {
     case unsupportedEnvironment(String)
     case missingImage(String)
+    case unusableWorkspacePath(String)
     case missingRuntimeExecutable
     case worktreeUnavailable(String)
     case invalidWorktreeBinding
@@ -229,6 +199,8 @@ enum DockerExecutionPlanningError: LocalizedError, Equatable {
             return "Execution environment \(kind) is discovered but not runnable yet."
         case .missingImage(let id):
             return "Docker environment \(id) has no image configured."
+        case .unusableWorkspacePath(let path):
+            return "The project's container definition puts the workspace at \(path), where ASTRA cannot mount it."
         case .missingRuntimeExecutable:
             return "Docker environment must declare the provider executable path inside the image."
         case .worktreeUnavailable(let path):
@@ -310,8 +282,14 @@ enum DockerExecutionPlanner {
         case .invalid:
             return .failure(.invalidWorktreeBinding)
         }
-        guard environment.kind == .dockerImage || environment.kind == .dockerfile else {
+        guard environment.kind == .dockerImage || environment.isProjectDefinition else {
             return .failure(.unsupportedEnvironment(environment.kind.rawValue))
+        }
+        // The path comes from a project file, and the saved copy may have come
+        // from an imported workspace, so it is checked again here.
+        if environment.isProjectDefinition,
+           ContainerWorkspacePath.normalized(environment.containerWorkingDirectory) == nil {
+            return .failure(.unusableWorkspacePath(environment.containerWorkingDirectory))
         }
         guard !environment.privileged else { return .failure(.privilegedDenied) }
         guard environment.networkMode != "host" else { return .failure(.hostNetworkDenied) }
@@ -570,8 +548,13 @@ enum DockerExecutionPlanner {
         // find them back, by relative paths that hold only at the host's own
         // layout, so such a checkout is mounted where it lives, beside its
         // natively mounted Git metadata; the working directory follows it.
-        let checkoutContainerPath = taskAccess.runsInPreparedCheckout && taskAccess.runtimeWorktreeHasSubmoduleRepositories
-            ? WorkspacePathPresentation.standardizedPath(currentDirectory) : environment.containerWorkingDirectory
+        let keepsHostLayout = taskAccess.runsInPreparedCheckout && taskAccess.runtimeWorktreeHasSubmoduleRepositories
+        let definitionLayout = keepsHostLayout ? nil : ContainerDefinitionMountLayout.resolve(
+            environment: environment, currentDirectory: currentDirectory, taskAccess: taskAccess
+        )
+        let checkoutContainerPath = keepsHostLayout
+            ? WorkspacePathPresentation.standardizedPath(currentDirectory)
+            : definitionLayout?.checkoutContainerPath ?? environment.containerWorkingDirectory
         // A bound worktree and a draft retargeted to another verified
         // checkout both mount that checkout at `checkoutContainerPath`, and
         // both keep their source checkouts read-only.
@@ -787,6 +770,16 @@ enum DockerExecutionPlanner {
             .workspace,
             access: workspaceAccess == .shared ? .readOnly : .readWrite
         )
+        // The folder the project's definition describes takes the path the
+        // definition names, also when the task's checkout is another folder.
+        // Its access is final here: the read-only loop below overlays what it
+        // finds under a writable folder, which could land on the checkout.
+        if let layout = definitionLayout, let folder = layout.definitionFolder {
+            append(
+                folder, environment.containerWorkingDirectory, .additionalPath,
+                access: workspaceAccess == .shared || layout.isDefinitionFolderReadOnly ? .readOnly : .readWrite
+            )
+        }
         append(taskAccess.taskFolder, "/astra/task", .taskFolder)
         var index = 1
         for path in AgentRuntimeProcessRunner.runtimeWritablePaths(for: task, workspaceAccess: workspaceAccess) {
@@ -1181,6 +1174,7 @@ enum DockerWorkspaceMCPProjection {
         runID: UUID?
     ) -> MCPRuntimeProjection.ResolvedServer? {
         guard isEnabled(for: environment) else { return nil }
+        let keys = environmentKeys + (environment.containerVariables == nil ? [] : [projectVariablesEnvironmentKey])
         return MCPRuntimeProjection.ResolvedServer(
             packageID: "astra-builtin",
             server: PluginMCPServer(
@@ -1189,11 +1183,11 @@ enum DockerWorkspaceMCPProjection {
                 transport: .stdio,
                 command: astraWorkspaceToolPath(),
                 arguments: [],
-                environmentKeys: environmentKeys,
+                environmentKeys: keys,
                 allowedTools: toolNames,
                 trustLevel: .high
             ),
-            permittedEnvironmentKeys: Set(environmentKeys)
+            permittedEnvironmentKeys: Set(keys)
         )
     }
 
@@ -1241,6 +1235,13 @@ enum DockerWorkspaceMCPProjection {
         ]
         if let dockerConfigDirectory = taskScopedDockerConfigDirectory(task: task, runID: runID) {
             variables["DOCKER_CONFIG"] = dockerConfigDirectory
+        }
+        // Apart from the credential variables above: those are ASTRA's, and
+        // these come from a file in the project. The tool passes them to the
+        // container by value and never sets them on its own Docker client,
+        // where a name such as `DOCKER_CERT_PATH` would mean something.
+        if let project = environment.containerVariables {
+            variables[projectVariablesEnvironmentKey] = containerEnvironmentJSON(project)
         }
         // The tool's Docker client config is empty, so on its own it would use
         // the default socket path. Naming the endpoint the launch check found
@@ -1340,6 +1341,7 @@ enum DockerWorkspaceMCPProjection {
     ]
 
     static let dockerEndpointEnvironmentKey = "ASTRA_WORKSPACE_DOCKER_HOST"
+    static let projectVariablesEnvironmentKey = "ASTRA_WORKSPACE_DOCKER_PROJECT_ENV"
 
     private struct MountPayload: Codable {
         var hostPath: String

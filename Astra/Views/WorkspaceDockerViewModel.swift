@@ -39,6 +39,10 @@ final class WorkspaceDockerViewModel: ObservableObject {
     private let imageReadiness: any DockerImageReadinessChecking
     private let imageBuilder: any DockerImageBuilding
     private let imagePreparer: any DockerImagePreparing
+    private let workspacePathResolver: any DockerImageWorkspacePathResolving
+    /// The definitions the project's files hold now, among `candidates`.
+    private var definedIDs: Set<String> = []
+    private var failedSetupIDs: Set<String> = []
     private let fileManager: FileManager
     private let homeDirectoryPath: String
 
@@ -51,6 +55,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         self.imageReadiness = DockerImageReadinessService()
         self.imageBuilder = imageBuilder
         self.imagePreparer = DockerImagePreparationService()
+        self.workspacePathResolver = DockerImageWorkspacePathService()
         self.fileManager = fileManager
         self.homeDirectoryPath = WorkspacePathPresentation.standardizedPath(homeDirectoryPath)
     }
@@ -64,6 +69,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         imageReadiness: any DockerImageReadinessChecking = ListedImageReadinessChecker(),
         imageBuilder: any DockerImageBuilding = DockerImageBuildService(),
         imagePreparer: any DockerImagePreparing = DockerImagePreparationService(),
+        workspacePathResolver: any DockerImageWorkspacePathResolving = FixedWorkspacePathResolver(),
         fileManager: FileManager = .default,
         homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) {
@@ -71,6 +77,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         self.imageReadiness = imageReadiness
         self.imageBuilder = imageBuilder
         self.imagePreparer = imagePreparer
+        self.workspacePathResolver = workspacePathResolver
         self.fileManager = fileManager
         self.homeDirectoryPath = WorkspacePathPresentation.standardizedPath(homeDirectoryPath)
     }
@@ -96,15 +103,18 @@ final class WorkspaceDockerViewModel: ObservableObject {
         statusMessage = nil
         defer { isRefreshing = false }
 
-        let discovered = DockerWorkspaceDiscoveryService.candidates(
-            primaryPath: workspace.primaryPath,
-            additionalPaths: workspace.additionalPaths
+        let discovered = await Self.discover(
+            primaryPath: workspace.primaryPath, additionalPaths: workspace.additionalPaths
         )
         let loadedImages = await imageInventory.listLoadedImages()
+        guard self.workspace === workspace else { return }
         var next = discovered
         switch loadedImages {
         case .success(let images):
             imageInventoryError = nil
+            next = await Self.preparedDefinitions(
+                discovered, images: images, readiness: imageReadiness, workspacePathResolver: workspacePathResolver
+            )
             let discoveredImages = imageCandidates(for: workspace, images: images)
                 + namedImageCandidates(images: images)
             next.append(contentsOf: await Self.validateImageCandidates(
@@ -115,6 +125,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
             imageInventoryError = error
         }
 
+        definedIDs = Self.definitionIDs(discovered)
         candidates = Self.deduplicated(next)
         syncSelectedEnvironment()
     }
@@ -127,8 +138,17 @@ final class WorkspaceDockerViewModel: ObservableObject {
         candidates.filter(\.isRunnable)
     }
 
-    var dockerfileCandidate: DockerWorkspaceCandidate? {
-        candidates.first { $0.environment.kind == .dockerfile }
+    /// The project definition the setup row acts on: the first one without an
+    /// image on this Mac, else the first one that can be built again. One that
+    /// just failed gives its turn to the next, so it cannot hide the others.
+    ///
+    /// Never a saved copy whose files changed: building it would put the new
+    /// files under the old definition's tag, which pinned tasks still use.
+    var setupCandidate: DockerWorkspaceCandidate? {
+        let definitions = candidates.filter { definedIDs.contains($0.id) && $0.environment.image != nil }
+        return definitions.first { !$0.isRunnable && !failedSetupIDs.contains($0.id) }
+            ?? definitions.first { !$0.isRunnable }
+            ?? definitions.first { DockerImageBuildRequest(environment: $0.environment) != nil }
     }
 
     var environmentOptions: [DockerEnvironmentOption] {
@@ -331,7 +351,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
                 title: "Workspace commands: Docker image",
                 subtitle: "Project shell runs in \(image).",
                 iconSystemName: "shippingbox.fill",
-                help: "workspace_shell and workspace_job_start execute inside the selected Docker image using mounted workspace paths such as /workspace."
+                help: "workspace_shell and workspace_job_start execute inside the selected Docker image, with the workspace mounted at \(selectedEnvironment.containerWorkingDirectory)."
             ),
             DockerRuntimeContractRow(
                 id: "host-capabilities",
@@ -397,36 +417,37 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     var buildCommand: String? {
         guard let request = buildRequest else { return nil }
-        return "docker build -t \(request.image) -f \(shellQuote(request.dockerfilePath)) \(shellQuote(request.sourcePath))"
+        // The image name is already safe and stays readable.
+        return (["docker"] + request.dockerArguments.map {
+            $0 == request.image || $0.hasPrefix("-") || $0 == "build" ? $0 : shellQuote($0)
+        }).joined(separator: " ")
     }
 
     var buildRequest: DockerImageBuildRequest? {
-        guard let candidate = dockerfileCandidate,
-              let dockerfilePath = candidate.environment.dockerfilePath,
-              let sourcePath = candidate.environment.sourcePath,
-              let image = candidate.environment.image else {
-            return nil
-        }
-        return DockerImageBuildRequest(
-            image: imageWithDefaultTag(image),
-            dockerfilePath: dockerfilePath,
-            sourcePath: sourcePath
-        )
+        setupCandidate.flatMap { DockerImageBuildRequest(environment: $0.environment) }
     }
+
+    var setupImage: String? { setupCandidate?.environment.image }
+    var setupVerb: String { buildRequest == nil ? "Download" : "Build" }
+    var isPreparingSetupImage: Bool { isBuildingImage || isPreparingImage }
 
     var setupActionTitle: String {
         if isBuildingImage { return "Building workspace image" }
+        if buildRequest == nil { return isPreparingImage ? "Downloading workspace image" : "Download workspace image" }
         return runnableCandidates.isEmpty ? "Build workspace image" : "Build another image"
     }
 
     var setupActionSubtitle: String {
         guard let request = buildRequest else {
+            if let setupImage { return "Download \(setupImage), the image this project's dev container names." }
             return "Load or build a Docker image that matches this workspace."
         }
         if isBuildingImage {
             return "Docker is building \(request.image)."
         }
-        return "Build \(request.image) from this workspace Dockerfile."
+        return setupCandidate?.environment.kind == .devcontainer
+            ? "Build \(request.image) from this project's dev container."
+            : "Build \(request.image) from this workspace Dockerfile."
     }
 
     var setupActionHelp: String {
@@ -557,7 +578,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     var detectedSummary: String? {
         let names = candidates.filter { candidate in
-            !candidate.isRunnable && candidate.environment.kind != .dockerfile
+            !candidate.isRunnable && candidate.environment.kind != .dockerfile && candidate.environment.image == nil
         }.map { candidate in
             switch candidate.environment.kind {
             case .dockerfile: "Dockerfile"
@@ -570,6 +591,16 @@ final class WorkspaceDockerViewModel: ObservableObject {
         }
         guard !names.isEmpty else { return nil }
         return "Detected \(names.joined(separator: ", "))"
+    }
+
+    /// Why what was detected cannot be used.
+    var detectedHelp: String {
+        let issues = candidates
+            .filter { !$0.isRunnable && $0.environment.isProjectDefinition && $0.environment.image == nil }
+            .compactMap(\.issue)
+        return issues.isEmpty
+            ? "Only loaded Docker images can run workspace commands right now."
+            : issues.joined(separator: "\n")
     }
 
     func isSelected(_ candidate: DockerWorkspaceCandidate) -> Bool {
@@ -660,8 +691,20 @@ final class WorkspaceDockerViewModel: ObservableObject {
     }
 
     func buildWorkspaceImage() async {
-        guard let request = buildRequest, !isBuildingImage else { return }
+        guard let workspace, !isPreparingSetupImage, setupCandidate != nil else { return }
         isBuildingImage = true
+        // Only the task the person was looking at when they asked is moved to
+        // the new image; another can be on screen by the time it is ready.
+        let askedTask = selectedTask
+        // The files may have changed since the rows were drawn, and the tag
+        // says which definition the image holds.
+        await reloadDefinitions(of: workspace)
+        guard self.workspace === workspace, let request = buildRequest else {
+            isBuildingImage = false
+            if self.workspace === workspace { await downloadSetupImage(for: askedTask) }
+            return
+        }
+        let builtID = setupCandidate?.id
         errorMessage = nil
         statusMessage = "Building \(request.image)"
         AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
@@ -678,7 +721,8 @@ final class WorkspaceDockerViewModel: ObservableObject {
                 "image": summary.image
             ], level: .info)
             await refresh()
-            if let candidate = candidates.first(where: { $0.environment.image == summary.image }),
+            guard self.workspace === workspace, selectedTask === askedTask else { return }
+            if let candidate = candidates.first(where: { $0.isRunnable && $0.environment.image == summary.image }),
                canChangeActiveEnvironment {
                 selectCandidate(candidate)
                 statusMessage = "Image built and selected"
@@ -688,6 +732,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
                 statusMessage = "Image built. Select it under Pinned to for the next retry."
             }
         case .failure(let error):
+            if let builtID { failedSetupIDs.insert(builtID) }
             let detail = error.localizedDescription
             errorMessage = detail
             statusMessage = nil
@@ -707,6 +752,56 @@ final class WorkspaceDockerViewModel: ObservableObject {
                 "detail": detail
             ], level: .error)
         }
+    }
+
+    private func downloadSetupImage(for askedTask: AgentTask?) async {
+        guard let workspace, let candidateID = setupCandidate?.id, let image = setupImage else { return }
+        isPreparingImage = true
+        defer { isPreparingImage = false }
+        errorMessage = nil
+        let outcome = await imagePreparer.prepareImage(image)
+        AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
+            "result": (try? outcome.get()) == nil ? "definition_image_prepare_failed" : "definition_image_prepared",
+            "image": image
+        ], level: .info)
+        if case .failure(let error) = outcome {
+            failedSetupIDs.insert(candidateID)
+            errorMessage = error.localizedDescription
+            return
+        }
+        await refresh()
+        guard self.workspace === workspace, selectedTask === askedTask else { return }
+        guard canChangeActiveEnvironment else {
+            statusMessage = "Image ready. Select it under Pinned to for the next retry."
+            return
+        }
+        if let candidate = candidates.first(where: {
+            $0.isRunnable && $0.environment.isProjectDefinition && $0.environment.image == image
+        }) {
+            selectCandidate(candidate)
+            statusMessage = "Image ready and selected"
+        }
+    }
+
+    private func reloadDefinitions(of workspace: Workspace) async {
+        let discovered = await Self.discover(
+            primaryPath: workspace.primaryPath, additionalPaths: workspace.additionalPaths
+        )
+        guard self.workspace === workspace else { return }
+        // A definition that did not change keeps what is known about its image.
+        let known = Dictionary(
+            candidates.filter { definedIDs.contains($0.id) }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        )
+        let images = candidates.filter { candidate in
+            !discovered.contains { $0.id == candidate.id }
+                && (candidate.environment.kind == .dockerImage || candidate.environment.id == selectedEnvironment.id)
+        }
+        definedIDs = Self.definitionIDs(discovered)
+        candidates = discovered.map { known[$0.id] ?? $0 } + images
+    }
+
+    private static func definitionIDs(_ discovered: [DockerWorkspaceCandidate]) -> Set<String> {
+        Set(discovered.filter(\.environment.isProjectDefinition).map(\.id))
     }
 
     /// `Run in a container…`: makes the image a person named this workspace's
@@ -906,7 +1001,9 @@ final class WorkspaceDockerViewModel: ObservableObject {
         .flatMap { descriptor -> [DockerWorkspaceCandidate] in
             let expectedRepository = DockerWorkspaceDiscoveryService.generatedImageName(for: descriptor.path)
             return images
-                .filter { $0.repository == expectedRepository }
+                .filter {
+                    $0.repository == expectedRepository && !ContainerDefinitionFingerprint.isDefinitionTag($0.tag)
+                }
                 .map { image in
                     DockerWorkspaceCandidate(
                         environment: WorkspaceExecutionEnvironment(
@@ -932,12 +1029,48 @@ final class WorkspaceDockerViewModel: ObservableObject {
         return [workspaceDefaultEnvironment, selectedEnvironment]
             .compactMap { $0 }
             .filter { environment in
-                guard environment.kind == .dockerImage, let image = environment.image else { return false }
+                guard environment.kind == .dockerImage || environment.isProjectDefinition,
+                      let image = environment.image else { return false }
                 // A digest reference has no tag to match, so its image ID decides.
                 return loaded.contains(DockerImageReference.canonicalName(for: image))
                     || images.contains { DockerImageReference.isSameImageID($0.imageID, environment.imageDigest) }
             }
             .map { DockerWorkspaceCandidate(environment: $0, isRunnable: true, issue: nil) }
+    }
+
+    /// Reads the project's files, so never on the main actor.
+    private static func discover(
+        primaryPath: String, additionalPaths: [String]
+    ) async -> [DockerWorkspaceCandidate] {
+        await Task.detached(priority: .userInitiated) {
+            DockerWorkspaceDiscoveryService.candidates(primaryPath: primaryPath, additionalPaths: additionalPaths)
+        }.value
+    }
+
+    /// A project definition is runnable once its image is on this Mac. A plain
+    /// Dockerfile's image then also says where the checkout goes.
+    static func preparedDefinitions(
+        _ candidates: [DockerWorkspaceCandidate],
+        images: [DockerImageReference],
+        readiness: any DockerImageReadinessChecking,
+        workspacePathResolver: any DockerImageWorkspacePathResolving
+    ) async -> [DockerWorkspaceCandidate] {
+        let loaded = Set(images.map { DockerImageReference.canonicalName(for: $0.name) })
+        func isLoaded(_ candidate: DockerWorkspaceCandidate) -> Bool {
+            guard candidate.environment.isProjectDefinition, let image = candidate.environment.image else { return false }
+            // A digest has no name to list, so Docker is asked about it.
+            return image.contains("@") || loaded.contains(DockerImageReference.canonicalName(for: image))
+        }
+        let validated = await validateImageCandidates(candidates.filter(isLoaded), readiness: readiness)
+        var ready: [String: DockerWorkspaceCandidate] = [:]
+        for var candidate in validated where candidate.isRunnable {
+            if candidate.environment.kind == .dockerfile, let image = candidate.environment.image {
+                guard let path = await workspacePathResolver.workspacePath(inImage: image) else { continue }
+                candidate.environment.containerWorkingDirectory = path
+            }
+            ready[candidate.id] = candidate
+        }
+        return candidates.map { ready[$0.id] ?? $0 }
     }
 
     nonisolated static let maxConcurrentReadinessChecks = 4
@@ -1008,14 +1141,16 @@ final class WorkspaceDockerViewModel: ObservableObject {
             && run.fileChanges.isEmpty
     }
 
-    private func imageWithDefaultTag(_ image: String) -> String {
-        let name = image.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lastComponent = name.split(separator: "/").last.map(String.init) ?? name
-        return lastComponent.contains(":") ? name : "\(name):latest"
-    }
-
     private func shellQuote(_ value: String) -> String {
         "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
+    }
+
+    /// A saved definition whose files have changed since, shown beside the
+    /// current one of the same name.
+    private func isEarlierVersion(_ environment: WorkspaceExecutionEnvironment) -> Bool {
+        environment.isProjectDefinition && !definedIDs.contains(environment.id) && candidates.contains {
+            definedIDs.contains($0.id) && $0.environment.displayName == environment.displayName
+        }
     }
 
     private func environmentOption(
@@ -1025,7 +1160,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
     ) -> DockerEnvironmentOption {
         DockerEnvironmentOption(
             id: environment.id,
-            title: environment.isHost ? "Host" : environment.displayName,
+            title: environment.isHost ? "Host" : environment.displayName + (isEarlierVersion(environment) ? " (earlier version)" : ""),
             subtitle: subtitleOverride ?? environmentOptionSubtitle(for: environment),
             iconSystemName: environment.isHost ? "desktopcomputer" : "shippingbox.fill",
             help: environmentOptionHelp(for: environment),
@@ -1066,7 +1201,9 @@ final class WorkspaceDockerViewModel: ObservableObject {
         }
         if let image = environment.image {
             if environment.workspaceCommandsRunInsideContainer {
+                let leftOut = (environment.leftOutItems ?? []).map { "\n\($0.item): \($0.reason)" }
                 return "ASTRA will keep the AI provider on macOS and route project shell commands through Docker image \(image)."
+                    + (leftOut.isEmpty ? "" : "\nNot applied from the project's definition:" + leftOut.joined())
             }
             return "ASTRA will launch provider CLIs with docker run using \(image), mount the workspace into the container, and record that environment on the task."
         }
@@ -1132,6 +1269,12 @@ final class WorkspaceDockerViewModel: ObservableObject {
         return fileManager.fileExists(atPath: gcpADCCredentialFilePath, isDirectory: &isDirectory)
             && !isDirectory.boolValue
     }
+}
+
+/// Synthetic inventories have no image to ask.
+struct FixedWorkspacePathResolver: DockerImageWorkspacePathResolving {
+    var path = ContainerWorkspacePath.fallback
+    func workspacePath(inImage image: String) async -> String? { path }
 }
 
 private struct ListedImageReadinessChecker: DockerImageReadinessChecking {

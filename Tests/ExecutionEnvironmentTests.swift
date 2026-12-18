@@ -401,7 +401,7 @@ struct ExecutionEnvironmentTests {
         #expect(boundary.unprotectedContainerPaths(in: mounts).isEmpty)
     }
 
-    @Test("Docker discovery is inert for Dockerfile, compose, and devcontainer markers")
+    @Test("Docker discovery reports a Dockerfile, compose, and devcontainer marker before any image exists")
     func dockerDiscoveryClassifiesMarkers() throws {
         let root = try makeTempDir("docker-discovery")
         defer { try? FileManager.default.removeItem(atPath: root) }
@@ -428,7 +428,7 @@ struct ExecutionEnvironmentTests {
         let dockerfile = try #require(candidates.first { $0.environment.kind == .dockerfile })
         #expect(dockerfile.isRunnable == false)
         #expect(dockerfile.environment.image?.hasPrefix("astra-") == true)
-        #expect(dockerfile.issue?.contains("inert") == true)
+        #expect(dockerfile.issue == "Its image is not on this Mac yet.")
 
         let compose = try #require(candidates.first { $0.environment.kind == .dockerCompose })
         #expect(compose.isRunnable == false)
@@ -436,7 +436,7 @@ struct ExecutionEnvironmentTests {
 
         let devcontainer = try #require(candidates.first { $0.environment.kind == .devcontainer })
         #expect(devcontainer.isRunnable == false)
-        #expect(devcontainer.issue?.contains("inert") == true)
+        #expect(devcontainer.issue?.contains("names no image") == true)
     }
 
     @Test("Docker image inventory parses loaded image references")
@@ -1699,18 +1699,16 @@ struct ExecutionEnvironmentTests {
 
         await viewModel.refresh()
 
-        let expectedRequest = DockerImageBuildRequest(
-            image: "\(repository):latest",
-            dockerfilePath: dockerfile,
-            sourcePath: root
-        )
-        let expectedCommand = "docker build -t \(repository):latest -f '\(dockerfile)' '\(root)'"
+        let image = try definitionImage(in: root)
+        #expect(image.hasPrefix("\(repository):def-"))
+        let expectedRequest = DockerImageBuildRequest(image: image, dockerfilePath: dockerfile, sourcePath: root)
+        let expectedCommand = "docker build -t \(image) -f '\(dockerfile)' '\(root)'"
         #expect(viewModel.runnableCandidates.isEmpty)
         #expect(viewModel.environmentOptions.map(\.title) == ["Host"])
         #expect(viewModel.environmentPickerTitle == "Run new tasks in")
         #expect(viewModel.environmentPickerSubtitle == "Host - providers run directly on macOS")
         #expect(viewModel.setupActionTitle == "Build workspace image")
-        #expect(viewModel.setupActionSubtitle == "Build \(repository):latest from this workspace Dockerfile.")
+        #expect(viewModel.setupActionSubtitle == "Build \(image) from this workspace Dockerfile.")
         #expect(viewModel.setupActionHelp == expectedCommand)
         #expect(viewModel.detectedSummary == nil)
         #expect(viewModel.buildRequest == expectedRequest)
@@ -1767,12 +1765,8 @@ struct ExecutionEnvironmentTests {
         defer { try? FileManager.default.removeItem(atPath: root) }
         let dockerfile = (root as NSString).appendingPathComponent("Dockerfile")
         try "FROM scratch\n".write(toFile: dockerfile, atomically: true, encoding: .utf8)
-        let repository = DockerWorkspaceDiscoveryService.generatedImageName(for: root)
-        let imageName = "\(repository):latest"
-        let inventory = SequencedDockerImageInventory(results: [
-            .success([]),
-            .success([DockerImageReference(repository: repository, tag: "latest", imageID: "sha256:built")])
-        ])
+        let imageName = try definitionImage(in: root)
+        let inventory = SequencedDockerImageInventory(results: [.success([]), .success([try reference(imageName)])])
         let builder = RecordingDockerImageBuilder(result: .success(DockerImageBuildSummary(image: imageName)))
         let workspace = Workspace(name: "Docker", primaryPath: root)
         let viewModel = WorkspaceDockerViewModel(imageInventory: inventory, imageBuilder: builder)
@@ -1785,7 +1779,7 @@ struct ExecutionEnvironmentTests {
         #expect(await builder.recordedRequests() == [
             DockerImageBuildRequest(image: imageName, dockerfilePath: dockerfile, sourcePath: root)
         ])
-        #expect(selected.kind == .dockerImage)
+        #expect(selected.kind == .dockerfile)
         #expect(selected.image == imageName)
         #expect(viewModel.runnableCandidates.map(\.environment.image) == [imageName])
         #expect(viewModel.statusMessage == "Image built and selected")
@@ -1803,12 +1797,8 @@ struct ExecutionEnvironmentTests {
             atomically: true,
             encoding: .utf8
         )
-        let repository = DockerWorkspaceDiscoveryService.generatedImageName(for: root)
-        let imageName = "\(repository):latest"
-        let inventory = SequencedDockerImageInventory(results: [
-            .success([]),
-            .success([DockerImageReference(repository: repository, tag: "latest", imageID: "sha256:built")])
-        ])
+        let imageName = try definitionImage(in: root)
+        let inventory = SequencedDockerImageInventory(results: [.success([]), .success([try reference(imageName)])])
         let builder = RecordingDockerImageBuilder(result: .success(DockerImageBuildSummary(image: imageName)))
         let workspace = Workspace(name: "Docker", primaryPath: root)
         let task = AgentTask(title: "Task", goal: "Run", workspace: workspace)
@@ -1877,7 +1867,7 @@ struct ExecutionEnvironmentTests {
 
         #expect(viewModel.buildCommand == nil)
         #expect(viewModel.runnableCandidates.isEmpty)
-        #expect(viewModel.detectedSummary == "Detected Compose, Dev Container")
+        #expect(viewModel.detectedSummary == "Detected Dev Container, Compose")
     }
 
     @MainActor
@@ -1954,6 +1944,15 @@ struct ExecutionEnvironmentTests {
             .appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url.path
+    }
+
+    private func definitionImage(in folder: String) throws -> String {
+        try #require(ContainerDefinitionResolver.definitions(folder: folder, title: "").first?.environment.image)
+    }
+
+    private func reference(_ image: String) throws -> DockerImageReference {
+        let parts = image.split(separator: ":").map(String.init)
+        return DockerImageReference(repository: try #require(parts.first), tag: try #require(parts.last), imageID: "sha256:built")
     }
 
     private func writeBigQueryDBTProfile(in root: String) throws {
