@@ -381,7 +381,7 @@ Not covered by PR 2, and stated so the next increments pick it up:
   the checkout, the task and a digest of everything it was made from. The service answers "what
   state is this environment in" by inspection.
 - The create commands run in a container of their own, with the checkout and its volumes and
-  nothing of the task's: no output folder, no credentials. Its result is kept as an image
+  nothing of the task's: no output folder, no credentials, no attached files. Its result is kept as an image
   (`astra-setup:<key>`), and the task's container starts from it. An earlier version of this plan
   recorded setup with a marker in a volume; that loses what setup installs outside the volumes,
   which is where most projects install. A failed setup leaves no image, so it runs again.
@@ -403,7 +403,8 @@ Not covered by PR 2, and stated so the next increments pick it up:
   replaced in the setup and start commands and in the variables as well as in the volumes. Text that
   only looks like it, inside a longer name or below another folder, stays.
 - Project code can run in a container before any provider exists. The task's receipt names each such
-  container before that, and drops it when Docker confirms that it is stopped or gone. Until then
+  container and its Docker before that, and drops it when that Docker confirms that it is stopped
+  or gone. The provider does not start while a setup's container is unconfirmed. Until then
   the checkout stays reserved, also after ASTRA quits. A pass at launch, and again while Docker does
   not answer, stops what is left and ends the hold; a restart of the Mac ends it too.
 - A run's end stops the container. Removing it happens when the task is deleted or marked done, when

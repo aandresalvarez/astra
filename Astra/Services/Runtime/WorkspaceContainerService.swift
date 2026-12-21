@@ -129,11 +129,13 @@ private struct Preparation: Sendable {
     /// such a script often ends in something only an editor or an add-on
     /// provides. Whoever is told decides whether it was said before.
     private func runStartCommands(image: Image, isNew: Bool) async throws {
-        do {
-            try await runCommands(specification.startCommands, in: specification.containerName, image: image,
-                                  timeout: WorkspaceContainerService.startCommandTimeout)
-        } catch Problem.setupFailed(let command, let output) {
-            await report(.startFailed(command: command, output: output, isNew: isNew))
+        for command in specification.startCommands {
+            do {
+                try await runCommands([command], in: specification.containerName, image: image,
+                                      timeout: WorkspaceContainerService.startCommandTimeout)
+            } catch Problem.setupFailed(let command, let output) {
+                await report(.startFailed(command: command, output: output, isNew: isNew))
+            }
         }
     }
 
@@ -378,14 +380,18 @@ private struct Preparation: Sendable {
             let commit = try await run(["commit", name, tag], timeout: WorkspaceContainerService.setupTimeout)
             guard commit.isSuccess else { throw Problem.docker(Self.lastLine(commit)) }
         } catch {
-            if await discard(name) { try await hold(name, false) }
-            if isPartial, case Problem.setupFailed = error {
+            let isGone = await discard(name)
+            if isGone { try await hold(name, false) }
+            if isGone, isPartial, case Problem.setupFailed = error {
                 await report(.setupSkipped)
                 return nil
             }
             throw error
         }
-        if await discard(name) { try await hold(name, false) }
+        // What a setup left running can still write to the checkout, and no
+        // provider's stop would cover it.
+        guard await discard(name) else { throw Problem.docker("It did not confirm that the setup's container is gone.") }
+        try await hold(name, false)
         if !isPartial { await removeEarlierSetups(keeping: tag) }
         return try await inspectImage(tag)?.id
     }

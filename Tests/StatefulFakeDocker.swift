@@ -23,6 +23,7 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
     /// Time a build or a setup command takes, so that two can overlap.
     var workTime: Duration = .zero
     var isDown = false
+    var refusesRemoval = false
 
     static func ok(_ text: String = "") -> RunResult { RunResult(outcome: .exited(code: 0), stdout: text, stderr: "") }
     static func failed(_ text: String, code: Int32 = 1) -> RunResult { RunResult(outcome: .exited(code: code), stdout: "", stderr: text) }
@@ -124,6 +125,7 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
             return Self.ok()
         case ("rm", _):
             guard let found = _containers[last] else { return Self.failed("Error: No such container: \(last)") }
+            guard !refusesRemoval else { return Self.failed("removal of container \(last) is already in progress") }
             guard args.contains("-f") || !found.isRunning else { return Self.failed("cannot remove container: container is running") }
             _containers[last] = nil
             return Self.ok()

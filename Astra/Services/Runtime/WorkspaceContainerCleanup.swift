@@ -33,6 +33,15 @@ struct WorkspaceContainerCleanup: Sendable {
               ) else { return nil }
         return context.pinning(docker)
     }
+    var runtime: @Sendable () -> DockerRuntimeResolution? = { DockerRuntimeResolver.resolve() }
+
+    /// The Docker behind one endpoint, whichever one is in use now.
+    func docker(at endpoint: String?) async -> DockerRuntimeResolution? {
+        guard let endpoint else { return await localDocker() }
+        let context = DockerContextSnapshot(name: "", endpoint: endpoint)
+        guard context.localEndpoint != nil, let runtime = runtime() else { return nil }
+        return context.pinning(runtime)
+    }
 
     // MARK: - One task
 

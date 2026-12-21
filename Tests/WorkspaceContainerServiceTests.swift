@@ -315,6 +315,34 @@ struct WorkspaceContainerServiceTests {
         #expect(docker.commands().filter { $0 == "start me" }.count == 2)
     }
 
+    @Test("A start command that fails does not keep the next one from starting")
+    func independentStartCommands() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        docker.onExec = { $0.last == "optional" ? StatefulFakeDocker.failed("not here") : StatefulFakeDocker.ok() }
+        let steps = Steps()
+        #expect(await prepare(try specification(environment(folder, start: ["optional", "serve"]), folder: folder), on: docker, steps: steps) == nil)
+        #expect(docker.commands() == ["optional", "serve"])
+        #expect(steps.all == [.startFailed(command: "optional", output: "not here", isNew: true)])
+    }
+
+    @Test("A setup whose container Docker does not confirm gone stops the launch", arguments: [true, false])
+    func setupContainerStays(isReadOnly: Bool) async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        docker.refusesRemoval = true
+        let folder = try folder()
+        var environment = environment(folder, setup: ["install"])
+        if isReadOnly {
+            environment.mounts[0].access = .readOnly
+            docker.onExec = { _ in StatefulFakeDocker.failed("read-only file system") }
+        }
+        let spec = try specification(environment, folder: folder)
+        #expect(await prepare(spec, on: docker) != nil)
+        #expect(docker.containers[spec.containerName] == nil)
+    }
+
     @Test("What a read-only run could set up never passes for the project's whole setup")
     func readOnlySetupIsKeptApart() async throws {
         let docker = StatefulFakeDocker()
@@ -387,14 +415,20 @@ struct WorkspaceContainerServiceTests {
         var environment = environment(folder, setup: ["install"])
         environment.mounts += [
             .init(hostPath: "/tmp/task", containerPath: "/mnt/astra/task", access: .readWrite, role: .taskFolder),
-            .init(hostPath: "/tmp/gcloud", containerPath: "/root/.config/gcloud", access: .readOnly, role: .credential)
+            .init(hostPath: "/tmp/gcloud", containerPath: "/root/.config/gcloud", access: .readOnly, role: .credential),
+            .init(hostPath: "/tmp/private", containerPath: "/mnt/astra/input-1", access: .readOnly, role: .additionalPath),
+            .init(hostPath: folder + "/kept", containerPath: "/workspace/kept", access: .readOnly, role: .additionalPath),
+            .init(hostPath: "/tmp/repo/.git", containerPath: "/tmp/repo/.git", access: .readOnly, role: .additionalPath)
         ]
         await prepare(try specification(environment, folder: folder), on: docker)
         let creations = docker.calls.filter { $0.first == "create" }.map { $0.joined(separator: " ") }
         #expect(creations.count == 2)
         #expect(creations[0].contains("astra-setup-") && creations[0].contains(":/workspace:rw"))
         #expect(!creations[0].contains("/mnt/astra/task") && !creations[0].contains("gcloud"))
-        #expect(creations[1].contains("/mnt/astra/task") && creations[1].contains("gcloud"))
+        // Another task starts from the result, so what this one attached stays out.
+        #expect(!creations[0].contains("/mnt/astra/input-1"))
+        #expect(creations[0].contains("/workspace/kept:ro") && creations[0].contains("/tmp/repo/.git:ro"))
+        #expect(creations[1].contains("/mnt/astra/task") && creations[1].contains("gcloud") && creations[1].contains("/mnt/astra/input-1"))
     }
 
     @Test("Cancelling during setup stops it and removes its container")

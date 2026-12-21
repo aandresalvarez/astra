@@ -159,15 +159,22 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
     }
 
     /// The container that runs the project's setup. It has what belongs to the
-    /// checkout and nothing of the task's: no output folder, no credentials.
+    /// checkout and nothing of the task's: no output folder, no credentials, no
+    /// attached files. Other tasks start from its result. What ASTRA adds goes
+    /// below a folder of its own, which no definition can know about.
     func forSetup(name: String) -> WorkspaceContainerSpecification {
         var setup = self
+        let roots = [configuration.workdir, setupDirectory]
+        func belongsToCheckout(_ path: String) -> Bool {
+            !path.hasPrefix("/mnt/astra/") || roots.contains { path == $0 || path.hasPrefix($0 + "/") }
+        }
         setup.configuration = WorkspaceToolConfiguration(
             dockerExecutable: configuration.dockerExecutable, image: configuration.image, containerName: name,
             workdir: setupDirectory, network: configuration.network, taskID: "", runID: "",
             mounts: configuration.mounts.filter {
                 $0.role != ExecutionEnvironmentMountRole.taskFolder.rawValue
                     && $0.role != ExecutionEnvironmentMountRole.credential.rawValue
+                    && belongsToCheckout($0.containerPath)
             },
             projectEnvironment: configuration.projectEnvironment
         )

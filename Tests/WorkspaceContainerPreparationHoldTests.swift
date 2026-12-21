@@ -72,6 +72,33 @@ struct WorkspaceContainerPreparationHoldTests {
         #expect(freed.canReplace && !RuntimeResourceOwnership.retainsResources(freed))
     }
 
+    @Test("Only the Docker that has the container can say that it stopped, and an unreadable receipt is asked about again")
+    func originalDocker() async throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let task = h.makeTask(runtime: .claudeCode, goal: "Run", model: "test")
+        try h.context.save()
+        let owner = try #require(RuntimeExecutionOwner.acquire(task: task, context: h.context, maxRunSeconds: 60))
+        try owner.holdPreparation(container: "astra-setup-x", endpoint: "unix:///first.sock", mayRun: true)
+        owner.finish()
+
+        let docker = StatefulFakeDocker()
+        let runtime = docker.runtime
+        var cleanup = WorkspaceContainerCleanup(runner: docker)
+        cleanup.localDocker = { DockerContextSnapshot(name: "", endpoint: "unix:///second.sock").pinning(runtime) }
+        cleanup.runtime = { nil }
+        #expect(await !WorkspaceContainerPreparationRecovery.confirm(in: h.context, cleanup: cleanup))
+        #expect(docker.calls.isEmpty)
+
+        cleanup.runtime = { runtime }
+        let store = RuntimeExecutionOwner.store(in: h.context)
+        let unreadable = store.root.appendingPathComponent(UUID().uuidString + ".json")
+        try Data("{".utf8).write(to: unreadable)
+        #expect(await !WorkspaceContainerPreparationRecovery.confirm(in: h.context, cleanup: cleanup))
+        try FileManager.default.removeItem(at: unreadable)
+        #expect(await WorkspaceContainerPreparationRecovery.confirm(in: h.context, cleanup: cleanup))
+        #expect(docker.environments.map { $0["DOCKER_HOST"] } == ["unix:///first.sock"])
+    }
+
     @Test("The repeated question outlives whoever started it, and ends once Docker answers")
     func outlivesItsStarter() async throws {
         let docker = StatefulFakeDocker()
@@ -90,7 +117,7 @@ struct WorkspaceContainerPreparationHoldTests {
             context.insert(task)
             try context.save()
             let owner = try #require(RuntimeExecutionOwner.acquire(task: task, context: context, maxRunSeconds: 60))
-            try owner.holdPreparation(container: "astra-test", mayRun: true)
+            try owner.holdPreparation(container: "astra-test", endpoint: nil, mayRun: true)
             owner.finish()
             return WorkspaceContainerPreparationRecovery.repeating(in: context, cleanup: cleanup, every: .milliseconds(20))
         }
@@ -110,7 +137,7 @@ struct WorkspaceContainerPreparationHoldTests {
             limits: .init(tokenCeiling: 1000, turnsRemaining: 3, secondsRemaining: 60, tokensSpent: 0, costSpent: 0),
             providerLaunchCount: 0, updatedAt: Date(timeIntervalSinceNow: -60))
         #expect(record.canRecoverPreparation && !RuntimeResourceOwnership.retainsResources(record))
-        record.preparationContainers = ["astra-setup-x"]
+        record.preparationContainers = [.init(name: "astra-setup-x", endpoint: nil)]
         #expect(!record.canRecoverPreparation && RuntimeResourceOwnership.retainsResources(record))
 
         let journal = h.workspaceURL.appendingPathComponent("receipt.json")
@@ -135,7 +162,7 @@ struct WorkspaceContainerPreparationHoldTests {
         let folder = h.workspaceURL.path
         let runner = runner(docker, owner: owner)
         #expect(await prepare(runner, task: task, folder: folder, environment(folder, setup: ["install"])) == nil)
-        #expect(owner.record.preparationContainers == [DockerWorkspaceMCPProjection.containerName(taskID: task.id)])
+        #expect(owner.record.preparationContainers?.map(\.name) == [DockerWorkspaceMCPProjection.containerName(taskID: task.id)])
         owner.didNotLaunch()
         #expect(!owner.record.canReplace)
         try owner.prepareLaunch()

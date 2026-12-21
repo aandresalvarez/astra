@@ -37,17 +37,19 @@ enum WorkspaceContainerPreparationRecovery {
     /// One pass. True when no receipt names a container any more.
     static func confirm(in context: ModelContext, cleanup: WorkspaceContainerCleanup) async -> Bool {
         let store = RuntimeExecutionOwner.store(in: context)
-        // A receipt that cannot be read keeps its hold; asking Docker would not change that.
-        guard let records = try? store.records() else { return true }
+        // A receipt that cannot be read now may be one of these.
+        guard let records = try? store.records() else { return false }
         let held = records.filter { $0.preparationContainers != nil }
         guard !held.isEmpty else { return true }
-        guard let docker = await cleanup.localDocker() else { return false }
         var isDone = true
         for record in held {
             // A preparation at work here answers for itself.
             guard !RuntimeExecutionOwner.isActive(taskID: record.taskID, in: context) else { isDone = false; continue }
             var stopped = true
-            for name in record.preparationContainers ?? [] where await !cleanup.confirmStopped(name, docker: docker) { stopped = false }
+            for container in record.preparationContainers ?? [] {
+                guard let docker = await cleanup.docker(at: container.endpoint),
+                      await cleanup.confirmStopped(container.name, docker: docker) else { stopped = false; continue }
+            }
             do {
                 guard stopped else { isDone = false; continue }
                 try RuntimeReservationRelease.endPreparation(of: record, store: store, context: context)

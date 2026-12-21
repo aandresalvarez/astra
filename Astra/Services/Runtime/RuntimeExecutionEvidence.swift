@@ -131,6 +131,13 @@ struct RuntimeRecoveryLimits: Codable, Equatable, Sendable {
     var tokensRemaining: Int { tokenCeiling == Int.max ? Int.max : max(0, tokenCeiling - tokensSpent) }
 }
 
+/// A container and the Docker it is in. Another Docker does not know it, and
+/// its "no such container" would say nothing.
+struct RuntimePreparationContainer: Codable, Equatable, Sendable {
+    var name: String
+    var endpoint: String?
+}
+
 struct RuntimeExecutionOwnerRecord: Codable, Equatable, Sendable {
     enum State: String, Codable, Sendable {
         case notStarted, preparing, launching, working, waitingForInput, finished, stopped, unverified
@@ -165,7 +172,7 @@ struct RuntimeExecutionOwnerRecord: Codable, Equatable, Sendable {
     /// project's setup and the task's own. A name leaves the list when Docker
     /// confirms that container is stopped or gone, and all of them when a
     /// provider starts, whose stop proof answers from then on.
-    var preparationContainers: [String]? = nil
+    var preparationContainers: [RuntimePreparationContainer]? = nil
     /// Successful launches in the bound run, retained when a fallback clears its current process.
     var providerLaunchCount: Int? = nil
     var resourcesReleased: Bool? = nil

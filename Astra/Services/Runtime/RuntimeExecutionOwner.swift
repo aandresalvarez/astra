@@ -394,11 +394,13 @@ final class RuntimeExecutionOwner {
 
     /// Saved before project code can run in a container, so that neither a
     /// failed cleanup nor a crash frees the checkout while that code may write.
-    func holdPreparation(container: String, mayRun: Bool) throws {
+    func holdPreparation(container: String, endpoint: String?, mayRun: Bool) throws {
         guard isActive else { throw RuntimeExecutionOwnerStore.Failure.busy }
-        var names = Set(record.preparationContainers ?? [])
-        guard mayRun ? names.insert(container).inserted : names.remove(container) != nil else { return }
-        record.preparationContainers = names.isEmpty ? nil : names.sorted()
+        let held = RuntimePreparationContainer(name: container, endpoint: endpoint)
+        var containers = record.preparationContainers ?? []
+        guard containers.contains(held) != mayRun else { return }
+        if mayRun { containers.append(held) } else { containers.removeAll { $0 == held } }
+        record.preparationContainers = containers.isEmpty ? nil : containers
         try save(nil)
     }
 

@@ -107,10 +107,11 @@ extension AgentRuntimeProcessRunner {
         let (steps, stream) = AsyncStream.makeStream(of: WorkspaceContainerService.Step.self)
         let service = workspaceContainerService
         let owner = executionOwner
+        let endpoint = context.executionPolicy.localDockerEndpoint
         let work = Task.detached {
             defer { stream.finish() }
             return await service.prepare(specification, docker: docker, hold: { container, mayRun in
-                try await owner?.holdPreparation(container: container, mayRun: mayRun)
+                try await owner?.holdPreparation(container: container, endpoint: endpoint, mayRun: mayRun)
             }, report: { stream.yield($0) })
         }
         workspaceContainerPreparation = work
@@ -171,10 +172,11 @@ extension AgentRuntimeProcessRunner {
         let runner = workspaceContainerService.runner
         let outcome = await DockerWorkspaceContainerStop(runner: runner)
             .stop(containerName: name, dockerRuntime: runtime, localEndpoint: localEndpoint)
-        if outcome != .unconfirmed { try? executionOwner?.holdPreparation(container: name, mayRun: false) }
+        if outcome != .unconfirmed { try? executionOwner?.holdPreparation(container: name, endpoint: localEndpoint, mayRun: false) }
         var cleanup = WorkspaceContainerCleanup(runner: runner)
         let docker = DockerContextSnapshot(name: "", endpoint: localEndpoint).pinning(runtime)
         cleanup.localDocker = { docker }
+        cleanup.runtime = { runtime }
         executionOwner?.confirmPreparationLater(cleanup)
     }
 }
