@@ -253,6 +253,15 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     public var containerVariables: [String: String]?
     public var setupCommands: [ExecutionEnvironmentSetupCommand]?
     public var leftOutItems: [ExecutionEnvironmentLeftOutItem]?
+    // What a person chose in the Environment box. Optional for the same reason.
+    /// The build stage is the person's choice and not the definition's.
+    public var buildTargetIsChosen: Bool?
+    /// Credentials the person disconnected, by projection ID. A launch does not
+    /// connect them again.
+    public var declinedCredentialIDs: [String]?
+    /// Only in a workspace that is set to Host: the container it used before,
+    /// encoded, so that choosing Container brings back the same one.
+    public var previousContainerJSON: String?
 
     public init(
         version: Int = WorkspaceExecutionEnvironment.currentSchemaVersion,
@@ -439,8 +448,28 @@ public enum ExecutionEnvironmentStore {
         return encodeRaw(environment)
     }
 
+    /// What a task or a run keeps. It never needs the container the workspace
+    /// used before.
     public static func encodeSnapshot(_ environment: WorkspaceExecutionEnvironment?) -> String? {
-        encodeRaw(environment ?? .host)
+        var environment = environment ?? .host
+        environment.previousContainerJSON = nil
+        return encodeRaw(environment)
+    }
+
+    /// A workspace that goes back to Host and remembers its container.
+    public static func encodeHost(remembering container: WorkspaceExecutionEnvironment?) -> String? {
+        guard let container, container.isContainerized else { return nil }
+        var host = WorkspaceExecutionEnvironment.host
+        host.previousContainerJSON = encodeSnapshot(container)
+        return encodeRaw(host)
+    }
+
+    /// The container a workspace uses, or used before it went back to Host.
+    public static func container(in json: String?) -> WorkspaceExecutionEnvironment? {
+        let environment = decode(json)
+        if environment.isContainerized { return environment }
+        let previous = decode(environment.previousContainerJSON)
+        return previous.isContainerized ? previous : nil
     }
 
     private static func encodeRaw(_ environment: WorkspaceExecutionEnvironment) -> String? {

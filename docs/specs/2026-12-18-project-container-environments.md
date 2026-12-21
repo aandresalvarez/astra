@@ -509,6 +509,27 @@ F8: Host, Container, Building, Ready with no other input; quitting Docker shows 
 the button recovers once Docker is back. The PR description counts rows, actions and decisions
 before and after.
 
+How it was built, where the text above left room:
+
+- The state a row shows comes from Docker each time it is asked. What runs ahead of a task is the
+  image only, built or downloaded: it runs no project code in the project's folder, so it needs no
+  place in the task queue. The project's setup runs in each task's own container, and the task
+  says so; beside a connected credential it does not run and the task says that instead. The box
+  claims nothing about setup.
+- A container that is chosen for a task that already ran is prepared then. Looking at such a task
+  prepares nothing.
+- A plain Dockerfile's folder is known only when its image exists. A task sent before that used to
+  need the box to build first; now its launch asks the image before it makes the mounts.
+- The box remembers one container while Host is selected. A definition's earlier version is listed
+  only on a task that is pinned to it.
+- `Retry` is also the fix when Docker is not installed or is on another computer: ASTRA cannot do
+  either for the person, so the row says what is wrong and looks again.
+- Compose files and definitions ASTRA cannot run give the row with Host alone, and the reason
+  inside it. A project that can only run in Compose stays on Host until PR 6.
+
+The box in each state, as the app draws it (names are made up):
+[light](images/2026-12-18-environment-box-light.png), [dark](images/2026-12-18-environment-box-dark.png).
+
 ### PR 6. Compose
 
 - The resolver reads a Compose project through `docker compose config --format json`, which applies

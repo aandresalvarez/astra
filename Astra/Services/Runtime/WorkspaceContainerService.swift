@@ -91,6 +91,40 @@ struct WorkspaceContainerService: Sendable {
     }
 }
 
+// MARK: - Without a task
+
+extension WorkspaceContainerService {
+    /// The image's ID when Docker has it, nil when not. Changes nothing.
+    func imageID(
+        of specification: WorkspaceContainerSpecification, docker: DockerRuntimeResolution
+    ) async -> Result<String?, WorkspaceContainerProblem> {
+        await Self.outcome { try await preparation(specification, docker: docker) { _ in }.inspectImage(specification.configuration.image)?.id }
+    }
+
+    /// Only the image, built or downloaded as a task would get it: before any
+    /// task needs it, or for a launch that has to ask it something first.
+    func obtainImage(
+        of specification: WorkspaceContainerSpecification,
+        docker: DockerRuntimeResolution,
+        report: @escaping @Sendable (Step) async -> Void = { _ in }
+    ) async -> Result<String, WorkspaceContainerProblem> {
+        await Self.outcome { try await preparation(specification, docker: docker, report: report).image().id }
+    }
+
+    private func preparation(
+        _ specification: WorkspaceContainerSpecification, docker: DockerRuntimeResolution,
+        report: @escaping @Sendable (Step) async -> Void
+    ) -> Preparation {
+        Preparation(specification: specification, runner: runner, docker: docker, hold: { _, _ in }, report: report)
+    }
+
+    private static func outcome<Value>(_ work: () async throws -> Value) async -> Result<Value, WorkspaceContainerProblem> {
+        do { return .success(try await work()) }
+        catch let problem as WorkspaceContainerProblem { return .failure(problem) }
+        catch { return .failure(.docker(error.localizedDescription)) }
+    }
+}
+
 private struct Preparation: Sendable {
     typealias Problem = WorkspaceContainerProblem
     typealias Label = WorkspaceContainerSpecification.Label
@@ -101,7 +135,7 @@ private struct Preparation: Sendable {
     let hold: @Sendable (_ container: String, _ mayRun: Bool) async throws -> Void
     let report: @Sendable (WorkspaceContainerService.Step) async -> Void
 
-    private struct Image {
+    struct Image {
         var id: String
         var environment: [String: String]
         var user: String
@@ -140,7 +174,7 @@ private struct Preparation: Sendable {
 
     // MARK: - Image
 
-    private func image() async throws -> Image {
+    func image() async throws -> Image {
         let name = specification.configuration.image
         if let image = try await inspectImage(name) { return image }
         let request = DockerImageBuildRequest(environment: specification.environment)
@@ -182,7 +216,7 @@ private struct Preparation: Sendable {
         return image
     }
 
-    private func inspectImage(_ name: String) async throws -> Image? {
+    func inspectImage(_ name: String) async throws -> Image? {
         let result = try await run(WorkspaceContainerImageDescription.arguments(image: name), timeout: 10)
         guard result.isSuccess else {
             guard DockerImageInventoryService.reportsMissingImage(result.stderr) else { throw Problem.docker(Self.lastLine(result)) }

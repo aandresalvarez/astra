@@ -1,0 +1,116 @@
+import Foundation
+import SwiftData
+import ASTRACore
+import ASTRAModels
+import ASTRAPersistence
+
+/// How the launch of a plain Dockerfile's task asks its image where the
+/// project goes. Tests replace it.
+struct ContainerImagePathSettlement: Sendable {
+    var service = WorkspaceContainerService()
+    var connection = LocalDockerConnection()
+    var paths: any DockerImageWorkspacePathResolving = DockerImageWorkspacePathService()
+
+    enum Outcome: Equatable, Sendable {
+        case found(imageID: String, path: String)
+        case failed(WorkspaceContainerProblem)
+        /// The checks that follow say what is wrong with Docker.
+        case noDocker
+    }
+
+    func settle(
+        _ specification: WorkspaceContainerSpecification,
+        report: @escaping @Sendable (WorkspaceContainerService.Step) async -> Void
+    ) async -> Outcome {
+        guard let docker = try? await connection.connect().get() else { return .noDocker }
+        switch await service.obtainImage(of: specification, docker: docker, report: report) {
+        case .failure(let problem): return .failed(problem)
+        case .success(let imageID):
+            let image = specification.configuration.image
+            switch await paths.workspace(inImage: image) {
+            case .folder(let path): return .found(imageID: imageID, path: path)
+            case .noShell: return .failed(.noShell(DockerImagePreparationError.noShell(image).localizedDescription))
+            case nil: return .failed(.docker("It could not start \(image) to look at it."))
+            }
+        }
+    }
+}
+
+extension AgentRuntimeLaunchPreflight {
+    /// A plain Dockerfile does not say where the project goes; its image does.
+    /// A task can be sent before that image exists, so its first launch gets
+    /// the image and asks, before the mounts and the prompt are made. Nil goes
+    /// on with the launch.
+    static func settleContainerImagePath(
+        task: AgentTask,
+        launchTask: AgentTask?,
+        run: TaskRun,
+        modelContext: ModelContext,
+        phase: RunPhase,
+        isCancelled: @escaping @Sendable () -> Bool,
+        settlement: ContainerImagePathSettlement = .init()
+    ) async -> AgentRuntimeLaunchPreflightResult? {
+        let environment = DockerExecutionPlanner.resolveEnvironment(for: task)
+        guard environment.awaitsImagePath, let workspace = task.workspace,
+              case .success(let request)? = WorkspaceContainerPreparer.request(for: environment, workspace: workspace, task: task)
+        else { return nil }
+        let image = request.specification.configuration.image
+        func record(_ event: WorkspaceContainerPreparationEvent) {
+            modelContext.insert(TaskEvent.structuredPayloadEvent(
+                task: task, eventType: WorkspaceContainerPreparationEvent.eventType, payload: event, run: run
+            ))
+        }
+
+        let started = Date()
+        var announced = false
+        let (steps, stream) = AsyncStream.makeStream(of: WorkspaceContainerService.Step.self)
+        let work = Task.detached {
+            defer { stream.finish() }
+            return await settlement.settle(request.specification) { stream.yield($0) }
+        }
+        // Stopping the task has no hold on this work, so it is asked about.
+        let watch = Task.detached {
+            while !Task.isCancelled {
+                if isCancelled() { return work.cancel() }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+        }
+        let outcome = await withTaskCancellationHandler {
+            for await step in steps {
+                announced = true
+                record(.init(step, image: image))
+            }
+            return await work.value
+        } onCancel: { work.cancel() }
+        watch.cancel()
+        // The launch settles its own cancellation right after this.
+        guard !isCancelled(), !Task.isCancelled, !task.isDeleted, task.status != .cancelled else { return nil }
+
+        let seconds = Int(Date().timeIntervalSince(started).rounded())
+        switch outcome {
+        case .noDocker, .failed(.cancelled): return nil
+        case .found(let imageID, let path):
+            if announced { record(.init(stage: .ready, image: image, seconds: seconds)) }
+            for target in [task, launchTask].compactMap({ $0 }) {
+                var settled = DockerExecutionPlanner.resolveEnvironment(for: target)
+                guard settled.id == environment.id, settled.awaitsImagePath else { continue }
+                settled.containerWorkingDirectory = path
+                settled.imageDigest = imageID
+                target.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(settled)
+            }
+            run.executionEnvironmentSnapshotJSON = task.executionEnvironmentSnapshotJSON
+            WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: workspace, modelContext: modelContext)
+            return nil
+        case .failed(let problem):
+            let message = problem.localizedDescription
+            record(.init(stage: .failed, image: image, seconds: seconds, detail: message))
+            finishPreLaunchFailure(
+                task: task, run: run, modelContext: modelContext, reason: problem.stopReason, payload: message
+            )
+            return AgentRuntimeLaunchPreflightResult(
+                status: .dockerImageAvailabilityFailed, phase: phase, reason: problem.stopReason, detail: message,
+                auditFields: ["container_image": image, "environment_id": environment.id]
+            )
+        }
+    }
+}

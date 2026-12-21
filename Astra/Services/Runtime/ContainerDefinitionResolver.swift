@@ -287,7 +287,7 @@ enum ContainerDefinitionResolver {
         return path == folder || path.hasPrefix(folder + "/")
     }
 
-    private static func isStageName(_ name: String) -> Bool {
+    static func isStageName(_ name: String) -> Bool {
         name.range(of: #"^[A-Za-z0-9][A-Za-z0-9_.-]*$"#, options: .regularExpression) != nil
     }
 
@@ -296,7 +296,7 @@ enum ContainerDefinitionResolver {
         return fileManager.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
     }
 
-    private static func read(_ path: String, fileManager: FileManager) -> Data? {
+    static func read(_ path: String, fileManager: FileManager) -> Data? {
         guard let size = (try? fileManager.attributesOfItem(atPath: (path as NSString).resolvingSymlinksInPath))?[.size] as? NSNumber,
               size.intValue <= maximumFileSize else { return nil }
         return fileManager.contents(atPath: path)

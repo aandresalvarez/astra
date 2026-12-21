@@ -1315,7 +1315,7 @@ enum TaskLaunchResourceResolver {
                 severity: .info,
                 code: "docker_no_credential_projection",
                 message: "Docker environment has no credential projection configured.",
-                repairAction: "Connect credentials in the Container panel if this task needs cloud or private registry access."
+                repairAction: "Open the container row of the Environment box to connect credentials if this task needs them."
             ))
         }
     }
@@ -1538,7 +1538,7 @@ enum TaskLaunchResourceResolver {
                 : "Google Cloud is required, but local Application Default Credentials are not connected to this Docker environment."
             repairAction = readiness == .ready
                 ? nil
-                : "Connect GCP credentials in the Container panel before retrying the task."
+                : "Connect Google Cloud in the container row of the Environment box before retrying the task."
         } else {
             readiness = hostCredentialExists ? .ready : .missing
             failureText = readiness == .ready

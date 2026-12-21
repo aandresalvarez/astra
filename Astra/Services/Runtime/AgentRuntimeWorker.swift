@@ -702,7 +702,7 @@ final class AgentRuntimeWorker {
             task: task,
             run: run,
             modelContext: modelContext,
-            phase: auditPhase
+            phase: auditPhase, launchTask: launchTask, isCancelled: { [stopRequested] in stopRequested.withLock { $0 } }
         )
         guard dockerPreflight.didPass else { return }
         executionPolicy.localDockerEndpoint = dockerPreflight.localDockerEndpoint

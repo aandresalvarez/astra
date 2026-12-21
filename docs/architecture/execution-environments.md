@@ -19,8 +19,13 @@ They are task/run launch inputs, not view-local toggles.
 - `ContainerDefinitionMountLayout` decides which container path the checkout
   and the definition's folder take; `DockerExecutionPlanner.mountPlan` stays
   the one place mounts are made.
-- `WorkspaceDockerViewModel` owns the UI editing flow for Docker settings and
-  writes those settings back through the workspace model.
+- `WorkspaceContainerPreparer` gets a chosen container's image ready before
+  any task needs it, and says how far that is. Docker holds the truth: it asks,
+  and keeps only the work under way and why the last attempt failed.
+- `WorkspaceDockerViewModel` turns the saved choice, the project's definitions
+  and the preparer's state into the Environment box's rows: one row, and at
+  most one more with a problem and its fix (`WorkspaceContainerPresentation`).
+  It writes the choice back to the workspace or the task, and owns nothing else.
 
 ## Invariants
 
@@ -73,8 +78,10 @@ They are task/run launch inputs, not view-local toggles.
   folder, stage, context and arguments it is in the image's tag
   (`astra-<folder>:def-<hash>`). A dev container's ID also covers the values its
   substitutions became, such as `${localEnv:USER}`. A changed definition is a new
-  environment and a new image; a workspace or task that saved the earlier one
-  keeps it until someone moves it. Files the build copies are not in the hash.
+  environment and a new image. The workspace's default and a draft that never
+  ran follow it by themselves, with the stage and credentials the person chose;
+  a task that ran keeps the earlier one until someone moves it. Files the build
+  copies are not in the hash.
 - The checkout is mounted where the project expects it: the path a dev
   container names, or `/workspaces/<folder>`; for a plain Dockerfile, the
   image's working directory when nothing is there
@@ -86,10 +93,27 @@ They are task/run launch inputs, not view-local toggles.
 - The project's variables travel in `ASTRA_WORKSPACE_DOCKER_PROJECT_ENV`, apart
   from ASTRA's own. The tool gives them to the container by value, ASTRA's win,
   and they are never set on the tool's Docker client.
-- Named volumes, setup commands and the container's user are read and saved but
-  not applied yet. The prompt says which volumes and setup are missing.
+- `WorkspaceContainerService` applies the definition's named volumes, setup
+  commands and user when it makes a container. Beside a connected credential
+  the project's setup and start commands do not run; the task says so and the
+  agent is given them. The prompt says which folders are volumes and whether
+  setup ran.
 - The definition fields on `WorkspaceExecutionEnvironment` are optional. An
   environment saved before them decodes, signs and plans as it did.
+- Preparation outside a task is the image only. Building or downloading it
+  runs no project code in the project's folder, so it takes no place in the
+  task queue; the project's setup, when it runs, runs in each task's own
+  container.
+- With Host selected ASTRA runs no Docker command. The workspace remembers the
+  container it used, inside the Host environment, so that it stays one choice
+  away; a task's snapshot never carries it.
+- A plain Dockerfile's folder is known only once its image exists. The box
+  saves it for new tasks; a task sent earlier asks the image first
+  (`AgentRuntimeLaunchPreflight.settleContainerImagePath`), before its mounts
+  are made.
+- Credentials a project needs are connected to its container without a question
+  when this Mac has them. One the person disconnected is remembered as declined
+  and is not connected again.
 - An image a person names (`Run in a container…`) goes through
   `DockerImagePreparationService`: reference check, download when this Mac
   does not have it, shell check. Only then is it saved as the workspace's
@@ -114,4 +138,8 @@ They are task/run launch inputs, not view-local toggles.
 - `Astra/Services/Runtime/AgentRuntimeProcessRunner.swift`
 - `Astra/Models/Workspace.swift`
 - `Astra/Models/AgentTask.swift`
+- `Astra/Services/Runtime/WorkspaceContainerPreparer.swift`
+- `Astra/Services/Runtime/LocalDockerConnection.swift`
+- `Astra/Services/Runtime/ContainerDefinitionIdentity.swift`
 - `Astra/Views/WorkspaceDockerViewModel.swift`
+- `Astra/Views/WorkspaceContainerPresentation.swift`

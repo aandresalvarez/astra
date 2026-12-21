@@ -1,0 +1,243 @@
+import Foundation
+import ASTRACore
+import ASTRAModels
+import ASTRAPersistence
+
+/// Gets a chosen container's image ready before any task needs it, and says
+/// how far that is.
+///
+/// Only the image: building or downloading it runs no project code in the
+/// project's folder. The project's setup runs in each task's own container
+/// when it is made. Docker holds the truth: what is kept here is only the work
+/// under way and why the last attempt failed. A task that starts meanwhile
+/// waits for the same image through `WorkspaceContainerService`, which lets one
+/// of the two build it.
+@MainActor
+final class WorkspaceContainerPreparer: ObservableObject {
+    static let shared = WorkspaceContainerPreparer()
+
+    enum State: Equatable, Sendable {
+        case building
+        case downloading
+        case ready
+        case failed(WorkspaceContainerProblem)
+        case noDocker(DockerTrouble)
+
+        var isWorking: Bool {
+            switch self {
+            case .building, .downloading: true
+            case .ready, .failed, .noDocker: false
+            }
+        }
+    }
+
+    /// One environment in one checkout.
+    struct Key: Hashable, Sendable {
+        var environmentID: String
+        var checkout: String
+    }
+
+    struct Request: Sendable {
+        var environment: WorkspaceExecutionEnvironment
+        var specification: WorkspaceContainerSpecification
+        var key: Key { Key(environmentID: environment.id, checkout: specification.checkoutPath) }
+    }
+
+    /// What a plain Dockerfile's image said about itself.
+    struct ImageAnswer: Equatable, Sendable {
+        var imageID: String
+        var workspacePath: String
+    }
+
+    enum DockerStart: Equatable, Sendable {
+        case idle
+        case starting
+        /// Nothing here could open it, or it did not answer in two minutes.
+        case failed
+    }
+
+    @Published private(set) var states: [Key: State] = [:]
+    @Published private(set) var dockerStart = DockerStart.idle
+    private(set) var answers: [Key: ImageAnswer] = [:]
+
+    private let service: WorkspaceContainerService
+    private let connection: LocalDockerConnection
+    private let paths: any DockerImageWorkspacePathResolving
+    private let starter: DockerStarter
+    private let answerInterval: Duration
+    private var work: [Key: Task<Void, Never>] = [:]
+    private var tokens: [Key: UUID] = [:]
+
+    init(
+        service: WorkspaceContainerService = WorkspaceContainerService(),
+        connection: LocalDockerConnection = LocalDockerConnection(),
+        paths: any DockerImageWorkspacePathResolving = DockerImageWorkspacePathService(),
+        starter: DockerStarter = DockerStarter(),
+        answerInterval: Duration = .seconds(2)
+    ) {
+        self.service = service
+        self.connection = connection
+        self.paths = paths
+        self.starter = starter
+        self.answerInterval = answerInterval
+    }
+
+    // MARK: - Requests
+
+    /// The container this task, or new work in this workspace, would get. The
+    /// same checks as a launch, so that nothing is built for a container that
+    /// may not run.
+    static func request(
+        for environment: WorkspaceExecutionEnvironment, workspace: Workspace, task: AgentTask?
+    ) -> Result<Request, DockerExecutionPlanningError>? {
+        guard environment.isContainerized else { return nil }
+        // Never given anything managed after this, so it stays out of the store.
+        let task = task ?? AgentTask(title: "Container", goal: "Container", workspace: workspace)
+        let directory = TaskWorkspaceAccess(task: task).codeWorkingDirectory
+        guard !directory.isEmpty else { return nil }
+        let mounts = DockerExecutionPlanner.mountPlan(currentDirectory: directory, environment: environment, task: task)
+        if let refusal = DockerExecutionPlanner.refusal(of: environment, mounts: mounts) { return .failure(refusal) }
+        var mounted = environment
+        mounted.mounts = mounts
+        guard let specification = WorkspaceContainerSpecification(
+            environment: mounted, currentDirectory: directory, taskID: task.id
+        ) else { return nil }
+        return .success(Request(environment: environment, specification: specification))
+    }
+
+    // MARK: - Work
+
+    /// Asks Docker, and gets the image when it is missing. A failure stays
+    /// until someone asks again with `retrying`, so opening a workspace does
+    /// not repeat it.
+    func ensure(_ request: Request, retrying: Bool = false) {
+        let key = request.key
+        // One that was stopped is still ending; the next one follows it.
+        guard work[key]?.isCancelled != false else { return }
+        if case .failed = states[key] {
+            guard retrying else { return }
+            states[key] = nil
+        }
+        let previous = work[key]
+        let token = UUID()
+        tokens[key] = token
+        // Cleared by the work itself, so that the next `ensure` after it ends
+        // always starts again.
+        work[key] = Task {
+            await previous?.value
+            await prepare(request)
+            if tokens[key] == token {
+                work[key] = nil
+                tokens[key] = nil
+            }
+        }
+    }
+
+    /// Only asks, for a task that is not going to run now. A failure stays
+    /// until someone asks again with `retrying`.
+    func look(_ request: Request, retrying: Bool = false) {
+        let key = request.key
+        guard work[key] == nil else { return }
+        if case .failed = states[key] {
+            guard retrying else { return }
+            states[key] = nil
+        }
+        Task {
+            let found: State?
+            switch await connection.connect() {
+            case .failure(let error): found = .noDocker(error.trouble)
+            case .success(let docker):
+                if case .success(.some) = await service.imageID(of: request.specification, docker: docker) { found = .ready }
+                else { found = nil }
+            }
+            // Work that started or failed meanwhile knows better.
+            if work[key] == nil, !isFailed(states[key]) { states[key] = found }
+        }
+    }
+
+    /// Opens Docker and waits until it answers. The caller then asks for its
+    /// container again.
+    func startDocker() async {
+        guard dockerStart != .starting else { return }
+        dockerStart = .starting
+        guard await starter.start() else { dockerStart = .failed; return }
+        for _ in 0..<60 {
+            if case .success = await connection.connect() {
+                dockerStart = .idle
+                return
+            }
+            guard (try? await Task.sleep(for: answerInterval)) != nil else { break }
+        }
+        dockerStart = .failed
+    }
+
+    /// Nobody waits for it any more. A task that needs the same image gets it
+    /// itself.
+    func stop(_ key: Key) { work[key]?.cancel() }
+
+    func waitForWork(_ key: Key) async { await work[key]?.value }
+
+    private func isFailed(_ state: State?) -> Bool {
+        if case .failed = state { true } else { false }
+    }
+
+    private func prepare(_ request: Request) async {
+        let key = request.key
+        let docker: DockerRuntimeResolution
+        switch await connection.connect() {
+        case .failure(let error):
+            states[key] = Task.isCancelled ? nil : .noDocker(error.trouble)
+            return
+        case .success(let found): docker = found
+        }
+        // It answers, however it was opened.
+        if dockerStart == .failed { dockerStart = .idle }
+        // Known to be ready since ASTRA opened: only whether it still is.
+        if states[key] == .ready, !request.environment.awaitsImagePath,
+           case .success(.some) = await service.imageID(of: request.specification, docker: docker) { return }
+        switch await attempt(request, docker: docker) {
+        case .success:
+            states[key] = .ready
+        case .failure(.cancelled):
+            states[key] = nil
+        case .failure(let problem):
+            guard !Task.isCancelled else { states[key] = nil; return }
+            // Docker may have gone away in the middle, which is another
+            // problem with another fix.
+            if case .failure(let error) = await connection.connect() { states[key] = .noDocker(error.trouble) }
+            else { states[key] = .failed(problem) }
+            AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
+                "result": "background_preparation_failed", "reason": problem.stopReason, "environment_id": key.environmentID
+            ], level: .error)
+        }
+    }
+
+    private func attempt(
+        _ request: Request, docker: DockerRuntimeResolution
+    ) async -> Result<Void, WorkspaceContainerProblem> {
+        let key = request.key
+        let outcome = await service.obtainImage(of: request.specification, docker: docker) { [weak self] step in
+            await self?.show(step, for: key)
+        }
+        switch outcome {
+        case .failure(let problem): return .failure(problem)
+        case .success(let imageID):
+            guard request.environment.awaitsImagePath else { return .success(()) }
+            let image = request.specification.configuration.image
+            switch await paths.workspace(inImage: image) {
+            case .folder(let path): answers[key] = ImageAnswer(imageID: imageID, workspacePath: path)
+            case .noShell: return .failure(.noShell(DockerImagePreparationError.noShell(image).localizedDescription))
+            case nil: return .failure(.docker("It could not start \(image) to look at it."))
+            }
+            return .success(())
+        }
+    }
+
+    private func show(_ step: WorkspaceContainerService.Step, for key: Key) {
+        switch step {
+        case .building: states[key] = .building
+        case .downloading: states[key] = .downloading
+        default: break
+        }
+    }
+}

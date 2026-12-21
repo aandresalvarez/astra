@@ -18,8 +18,11 @@ struct DockerImageBuildRequest: Equatable, Sendable {
     /// a moved link could take the build outside the workspace folder.
     var matchesItsDefinition: Bool {
         guard let workspaceFolder else { return true }
-        return ContainerDefinitionResolver.definitions(folder: workspaceFolder, title: "")
-            .contains { DockerImageBuildRequest(environment: $0.environment) == self }
+        return ContainerDefinitionResolver.definitions(folder: workspaceFolder, title: "").contains { definition in
+            if DockerImageBuildRequest(environment: definition.environment) == self { return true }
+            // The same build, at a stage the person chose.
+            return definition.environment.choosing(stage: target).flatMap(DockerImageBuildRequest.init(environment:)) == self
+        }
     }
 
     var dockerArguments: [String] {
