@@ -391,12 +391,16 @@ private struct Preparation: Sendable {
         var labels = specification.labels
         labels[Label.setup] = key
         try await hold(name, true)
+        let saved: String
         do {
             try await make(specification.forSetup(name: name), from: image.id, image: image, user: user, labels: labels)
             try await shareWithUser(user ?? image.user, credentials: false, in: name)
             try await runCommands(specification.createCommands, in: name, image: image, timeout: WorkspaceContainerService.setupTimeout)
-            let commit = try await run(["commit", name, tag], timeout: WorkspaceContainerService.setupTimeout)
-            guard commit.isSuccess else { throw Problem.docker(Self.lastLine(commit)) }
+            // Without a name until its container is gone, so no other task
+            // starts from it while the setup can still change the volumes.
+            let commit = try await run(["commit", name], timeout: WorkspaceContainerService.setupTimeout)
+            saved = commit.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard commit.isSuccess, !saved.isEmpty else { throw Problem.docker(Self.lastLine(commit)) }
         } catch {
             let isGone = await discard(name)
             if isGone { try await hold(name, false) }
@@ -410,6 +414,8 @@ private struct Preparation: Sendable {
         // provider's stop would cover it.
         guard await discard(name) else { throw Problem.docker("It did not confirm that the setup's container is gone.") }
         try await hold(name, false)
+        let tagged = try await run(["tag", saved, tag])
+        guard tagged.isSuccess else { throw Problem.docker(Self.lastLine(tagged)) }
         if !isPartial { await removeEarlierSetups(keeping: tag) }
         return try await inspectImage(tag)?.id
     }

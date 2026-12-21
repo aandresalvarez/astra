@@ -187,9 +187,11 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
                 && projectFolders.contains { isInside(Self.path(mount.hostPath), $0) }
         }
         // A workspace keeps its tasks' files below its own folder, which can be
-        // the checkout. Docker would make a missing folder on the Mac.
+        // the checkout, and a credential can be there too. Docker would make a
+        // missing folder on the Mac.
+        let private_ = [ExecutionEnvironmentMountRole.taskFolder.rawValue, ExecutionEnvironmentMountRole.credential.rawValue]
         let taskStorage = (projectFolders.map(WorkspaceFileLayout.taskRoot(for:))
-            + configuration.mounts.filter { $0.role == ExecutionEnvironmentMountRole.taskFolder.rawValue }.map { Self.path($0.hostPath) })
+            + configuration.mounts.filter { private_.contains($0.role) }.map { Self.path($0.hostPath) })
             .filter { fileManager.fileExists(atPath: $0) }
         setup.hiddenPaths = Set(mounts.flatMap { mount in
             let host = Self.path(mount.hostPath)

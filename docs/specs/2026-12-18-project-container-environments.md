@@ -402,6 +402,10 @@ Not covered by PR 2, and stated so the next increments pick it up:
   This is not a wall against a project that means harm. Its own image and setup decide which
   programs exist in the container, and one of them could read a connected credential. Choosing
   Container for a project still means trusting its code with what is connected to it.
+- Known limit: preparation is coordinated within one running copy of ASTRA. Two copies on the same
+  data folder (two development builds side by side) that prepare the same checkout at the same
+  moment can set it up at once. Releasing the checkout and recovering a cut-short preparation are
+  coordinated across copies.
 - Known limit: Docker does not keep the contents of folders an image declares as `VOLUME` when it
   saves a container, so what setup writes there is not in the setup image.
 - `astra-workspace` stops creating and removing containers. It runs commands in the one the service

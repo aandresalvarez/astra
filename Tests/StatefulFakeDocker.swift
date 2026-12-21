@@ -132,8 +132,16 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
         case ("commit", _):
             guard let found = _containers[args[1]] else { return Self.failed("Error: No such container") }
             made += 1
-            if let old = _images[last] { _images["<none>\(made)"] = old }
-            _images[last] = Image(id: "sha256:made\(made)", labels: found.labels)
+            let id = "sha256:made\(made)"
+            let tag = args.count > 2 ? last : "<none>\(made)"
+            if let old = _images[tag] { _images["<none>old\(made)"] = old }
+            _images[tag] = Image(id: id, labels: found.labels)
+            return Self.ok(id + "\n")
+        case ("tag", _):
+            guard let (_, image) = image(args[1]) else { return Self.failed("Error: No such image: \(args[1])") }
+            made += 1
+            if let old = _images[last] { _images["<none>old\(made)"] = old }
+            _images[last] = image
             return Self.ok()
         case ("volume", "inspect"):
             return _volumes[last] == nil ? Self.failed("Error: No such volume: \(last)") : Self.ok(last)

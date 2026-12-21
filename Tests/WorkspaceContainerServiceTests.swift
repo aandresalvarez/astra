@@ -439,6 +439,12 @@ struct WorkspaceContainerServiceTests {
         let setups = docker.calls.indices.filter { docker.calls[$0].first == "create" && docker.calls[$0].contains { $0.hasPrefix("astra-setup-") } }
         let commits = docker.calls.indices.filter { docker.calls[$0].first == "commit" }
         #expect(setups.count == 2 && commits.count == 2)
+        // Named only once its container is gone.
+        for commit in commits {
+            let name = docker.calls[commit][1]
+            let removal = try #require(docker.calls.indices.first { $0 > commit && docker.calls[$0] == ["rm", "-f", "-v", name] })
+            #expect(removal < (try #require(docker.calls.indices.first { $0 > commit && docker.calls[$0].first == "tag" })))
+        }
         #expect(try #require(commits.first) < (try #require(setups.last)))
     }
 
@@ -455,8 +461,10 @@ struct WorkspaceContainerServiceTests {
             .init(hostPath: folder + "/kept", containerPath: "/workspace/kept", access: .readOnly, role: .additionalPath),
             .init(hostPath: "/tmp/repo/.git", containerPath: "/tmp/repo/.git", access: .readOnly, role: .additionalPath),
             // From an imported workspace's own settings.
-            .init(hostPath: "/tmp/keys", containerPath: "/secrets", access: .readWrite, role: .workspace)
+            .init(hostPath: "/tmp/keys", containerPath: "/secrets", access: .readWrite, role: .workspace),
+            .init(hostPath: folder + "/.config/gcloud", containerPath: "/root/.config/gcloud", access: .readOnly, role: .credential)
         ]
+        try FileManager.default.createDirectory(atPath: folder + "/.config/gcloud", withIntermediateDirectories: true)
         // Other tasks of a workspace whose folder is the checkout.
         try FileManager.default.createDirectory(atPath: folder + "/.astra/tasks/other", withIntermediateDirectories: true)
         await prepare(try #require(WorkspaceContainerSpecification(
@@ -465,10 +473,12 @@ struct WorkspaceContainerServiceTests {
         let creations = docker.calls.filter { $0.first == "create" }.map { $0.joined(separator: " ") }
         #expect(creations.count == 2)
         #expect(creations[0].contains("astra-setup-") && creations[0].contains(":/workspace:rw"))
-        #expect(!creations[0].contains("/mnt/astra/task") && !creations[0].contains("gcloud"))
+        // The credential's folder is covered, never mounted.
+        #expect(!creations[0].contains("/mnt/astra/task") && !creations[0].contains("gcloud:"))
         // Another task starts from the result, so what this one attached stays out.
         #expect(!creations[0].contains("/mnt/astra/input-1") && !creations[0].contains("/secrets"))
         #expect(creations[0].contains("--tmpfs /workspace/.astra/tasks") && !creations[1].contains("--tmpfs"))
+        #expect(creations[0].contains("--tmpfs /workspace/.config/gcloud"))
         #expect(creations[0].contains("/workspace/kept:ro") && creations[0].contains("/tmp/repo/.git:ro"))
         #expect(creations[1].contains("/mnt/astra/task") && creations[1].contains("gcloud") && creations[1].contains("/mnt/astra/input-1"))
     }
