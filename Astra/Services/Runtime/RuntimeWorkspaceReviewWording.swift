@@ -166,7 +166,7 @@ enum RuntimeWorkspaceReviewWording {
                 if ids.count > 2 { names.append("\(ids.count - 2) more") }
                 return "\(you)\(name) has \(ids.count == 1 ? "an SSH job that has" : "\(ids.count) SSH jobs that have") not ended: \(list(names)).\(tail)"
             case .container:
-                return "\(you)\(name) ran in a container that ASTRA cannot look inside.\(tail)"
+                return "\(you)\(name) ran in a container that ASTRA could not confirm stopped.\(tail)"
             case .lostRun:
                 return "\(you)ASTRA lost track of a run of \(name) and cannot confirm its commands ended.\(tail)"
             default:
@@ -228,7 +228,9 @@ enum RuntimeWorkspaceReviewWording {
                 case .sshJobsUnreadable:
                     sentences.append("ASTRA cannot read the SSH job records of \(name), so it cannot tell whether one is still running.")
                 case .container:
-                    sentences.append("\(name) ran in a container that ASTRA cannot look inside.")
+                    sentences.append("\(name) ran in a container that ASTRA could not confirm stopped."
+                        // The sentence for a lost run ends with the same advice.
+                        + (holder.blockers.contains(.lostRun) ? "" : " Restarting the Mac also settles this."))
                 case .placementUnrecorded:
                     sentences.append("ASTRA has no record of where the last run of \(name) ran.")
                 case .lostRun:

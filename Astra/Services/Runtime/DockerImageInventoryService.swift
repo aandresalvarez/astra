@@ -382,6 +382,12 @@ struct DockerImageInventoryService: DockerImageInventoryListing, DockerImageAvai
         }
     }
 
+    /// Docker's and Podman's words for "that image is not here".
+    static func reportsMissingImage(_ detail: String) -> Bool {
+        let lower = detail.lowercased()
+        return ["no such image", "no such object", "not found", "image not known"].contains { lower.contains($0) }
+    }
+
     private static func availabilityError(
         for image: String,
         result: RunResult
@@ -396,11 +402,7 @@ struct DockerImageInventoryService: DockerImageInventoryListing, DockerImageAvai
         case .exited:
             let detail = shortDetail(result.stderr.isEmpty ? result.stdout : result.stderr)
             let lower = detail.lowercased()
-            if lower.contains("no such image")
-                || lower.contains("no such object")
-                || lower.contains("not found") {
-                return .missingImage(image)
-            }
+            if Self.reportsMissingImage(detail) { return .missingImage(image) }
             if looksLikeDockerUnavailable(lower) {
                 return .unavailable(detail)
             }

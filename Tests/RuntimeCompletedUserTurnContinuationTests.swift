@@ -79,6 +79,24 @@ struct RuntimeCompletedUserTurnContinuationTests {
         #expect(RuntimeExecutionOwner.acquire(task: other, context: h.context, maxRunSeconds: 60) == nil)
     }
 
+    @Test("A container turn takes the next message like a host turn, and keeps its reservation", arguments: [true, false])
+    func containerTurnCanContinue(providerOnMac: Bool) throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let task = h.makeTask(runtime: .copilotCLI, goal: "Work in a container", model: "test")
+        let previous = try completed(task, context: h.context)
+        var environment = WorkspaceExecutionEnvironment.host; environment.kind = .dockerImage
+        environment.providerPlacement = providerOnMac ? .host : .container
+        task.runs.first?.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
+        try h.context.save()
+        let request = try followUp(task, context: h.context)
+        #expect(RuntimeCompletedUserTurnContinuation.permits(task: task, request: request, context: h.context) == providerOnMac)
+        #expect((RuntimeRecoveryPresentation.blockedMessage(task: task, context: h.context) == nil) == providerOnMac)
+        // Nobody said the container stopped, so other tasks still wait.
+        #expect(try RuntimeExecutionOwner.existing(task: task, context: h.context) == previous)
+        let queue = TaskQueue(poolSize: 0); queue.refreshResourceOwnership(in: h.context)
+        #expect(!queue.persistedResourceLocks.isEmpty)
+    }
+
     @Test("Interrupted continuation still requires a bound stopped process and completed local settlement", arguments:
         ["live", "group", "unreaped", "settling", "children", "noEnd", "unknownEnvironment", "cancelled", "archive", "retry"])
     func interruptedTurnKeepsSafetyBoundaries(fault: String) throws {

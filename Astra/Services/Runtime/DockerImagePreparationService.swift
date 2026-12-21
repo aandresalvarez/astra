@@ -122,17 +122,20 @@ struct DockerImagePreparationService: DockerImagePreparing {
         var downloaded = false
         let lookup = await inspectImage(image, dockerRuntime: dockerRuntime)
         // No answer is not "missing": downloading then would replace a clear
-        // reason with a misleading registry error for an image that is here.
+        // reason with a misleading registry error for an image that is here,
+        // or replace that image with the registry's version of the same tag.
         switch lookup.outcome {
-        case .exited:
+        case .exited where lookup.isSuccess || DockerImageInventoryService.reportsMissingImage(lookup.stderr):
             break
+        case .exited:
+            return .failure(Self.error(from: lookup, image: image) { .unavailable($0) })
         case .timedOut:
             return .failure(.unavailable("it did not answer in time."))
         case .cancelled, .launchFailed:
             return .failure(Self.error(from: lookup, image: image) { .unavailable($0) })
         }
         var imageID = Self.imageID(from: lookup)
-        if imageID == nil {
+        if !lookup.isSuccess {
             let pull = await runner.run(
                 path: dockerRuntime.executablePath,
                 args: ["pull", image],

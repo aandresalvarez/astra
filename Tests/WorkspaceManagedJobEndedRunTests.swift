@@ -1,0 +1,87 @@
+import Foundation
+import Testing
+@testable import WorkspaceToolSupport
+
+/// A job lives in its run's container, and its record stays in the task
+/// folder, where a later run of the task can ask about it.
+@Suite("A workspace job whose run ended")
+struct WorkspaceManagedJobEndedRunTests {
+    private func manager(root: URL, container: String, endpoint: String? = "unix:///tmp/first.sock") -> DockerWorkspaceJobManager {
+        let configuration = WorkspaceToolConfiguration(
+            dockerExecutable: root.appendingPathComponent("docker").path,
+            image: "test:1", containerName: container, workdir: "/workspace", network: "bridge",
+            taskID: "task-1", runID: "run-1",
+            mounts: [WorkspaceDockerMount(hostPath: root.path, containerPath: "/workspace", access: "rw", role: "workspace")],
+            jobRootHostPath: root.appendingPathComponent("jobs").path, jobRootContainerPath: "/workspace/jobs",
+            dockerHost: endpoint
+        )
+        return DockerWorkspaceJobManager(configuration: configuration, executor: DockerWorkspaceCommandExecutor(configuration: configuration))
+    }
+
+    /// The task folder with a `docker` that answers `inspect` of the first
+    /// run's container with the given shell command.
+    private func fixture(inspect: String) throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-ended-job-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let script = """
+        #!/bin/sh
+        case "$*" in
+          "inspect "*astra-first) \(inspect) ;;
+          inspect*) echo true ;;
+          *) exit 0 ;;
+        esac
+        """
+        let docker = root.appendingPathComponent("docker")
+        try script.write(to: docker, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: docker.path)
+        return root
+    }
+
+    @Test("Reads as not finished once Docker says its container is gone, and as running until then", arguments: [
+        ("echo 'Error: No such object' >&2; exit 1", true),
+        ("echo true", false),
+        ("echo 'Cannot connect to the Docker daemon' >&2; exit 1", false)
+    ])
+    func jobOfAnEarlierRun(inspect: String, ended: Bool) throws {
+        let root = try fixture(inspect: inspect)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = manager(root: root, container: "astra-first")
+        let job = first.start(command: "dbt build", timeoutSeconds: nil, label: nil, progressProbe: nil)
+        #expect(job.status == .running && job.containerName == "astra-first")
+        // Its own run does not doubt it.
+        #expect(first.status(jobID: job.jobID).status == .running)
+
+        let later = manager(root: root, container: "astra-second").wait(jobID: job.jobID, timeoutSeconds: 1)
+
+        #expect(later.status == (ended ? .failed : .running))
+        #expect((later.message == DockerWorkspaceJobManager.endedWithRunMessage) == ended)
+    }
+
+    @Test("Another Docker's \"no such object\" says nothing about the job", arguments: ["unix:///tmp/second.sock", nil])
+    func anotherDockerDoesNotEndTheJob(endpoint: String?) throws {
+        let root = try fixture(inspect: "echo 'Error: No such object' >&2; exit 1")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let job = manager(root: root, container: "astra-first")
+            .start(command: "dbt build", timeoutSeconds: nil, label: nil, progressProbe: nil)
+
+        #expect(manager(root: root, container: "astra-second", endpoint: endpoint).status(jobID: job.jobID).status == .running)
+        #expect(manager(root: root, container: "astra-second").status(jobID: job.jobID).status == .failed)
+    }
+
+    @Test("A result written while Docker was answering is kept")
+    func resultWrittenDuringTheInspection() throws {
+        let result = #"{"status":"succeeded","exitCode":0,"completedAt":"2026-12-20T00:00:00Z"}"#
+        let root = try fixture(inspect: """
+        for job in "$(dirname "$0")"/jobs/*/; do echo '\(result)' > "$job/result.json"; done
+            echo 'Error: No such object' >&2; exit 1
+        """)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let job = manager(root: root, container: "astra-first")
+            .start(command: "dbt build", timeoutSeconds: nil, label: nil, progressProbe: nil)
+
+        let later = manager(root: root, container: "astra-second").status(jobID: job.jobID)
+
+        #expect(later.status == .succeeded && later.exitCode == 0)
+        #expect(later.message != DockerWorkspaceJobManager.endedWithRunMessage)
+    }
+}

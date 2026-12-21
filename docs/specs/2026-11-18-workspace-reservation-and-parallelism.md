@@ -201,9 +201,13 @@ Three things the build made explicit:
 
 - Two live writers never share a folder. A task that is working holds its claims through the
   per-task kernel lease and the queue's active locks, as today.
-- A container, and an SSH job ASTRA tracks that has not ended, need a person. A restart, a clean
-  process table or an exit code never answers for them. Other work on another machine does not
-  hold a folder on this Mac (decision 1).
+- An SSH job ASTRA tracks that has not ended needs a person. A restart, a clean process table or an
+  exit code never answers for it. Other work on another machine does not hold a folder on this Mac
+  (decision 1).
+- A container needed a person too, until 2026-12-18: Docker now answers for it at the exit, and a
+  restart answers for every container ASTRA starts (`--rm`, never a restart policy). A clean
+  process table or an exit code still does not. See PR 1b in
+  `2026-12-18-project-container-environments.md`.
 - Retry, Resume, approved plan steps, permission approvals and automatic recovery keep their full
   termination proof (`canReplace`) and remaining limits. Releasing a folder does not make an
   unfinished execution replayable.
@@ -428,7 +432,7 @@ anything a person reads.
 | Holder is working | Waiting for “Export report” to finish in `reports`. | **Something is still running in `reports`.** “Export report” is still working. This request starts when that ends. Open the task to see it or stop it. Buttons: Open task, Keep waiting. |
 | Holder ended, a process it started is alive | “Export report” ended but left `python3` (process 4821) running in `reports`. This starts when that stops, or you can start it now. | **Start in `reports` now?** “Export report” has ended, but `python3` (process 4821), which it started, is still running. Starting now does not stop it, and it can still change files there. Buttons: Start now, Open task, Keep waiting. No button stops the process (decision 4). |
 | Holder ended, an SSH job has not ended | Waiting for you: “Export report” has an SSH job that has not ended: “Nightly export” on `build-host`. | **Start in `reports` now?** “Export report” has an SSH job that has not ended: “Nightly export” on `build-host`. Starting now does not stop it. Same buttons. Nothing is remembered. |
-| Holder ran in a container | Waiting for you: “Export report” ran in a container that ASTRA cannot look inside. | Same shape, with that sentence. |
+| Holder ran in a container | Waiting for you: “Export report” ran in a container that ASTRA could not confirm stopped. | Same shape, with that sentence and: Restarting the Mac also settles this. |
 | ASTRA lost track of the run | Waiting for you: ASTRA lost track of a run of “Export report” and cannot confirm its commands ended. | Same shape, with: Restarting the Mac also settles this. |
 | Anything else the rule cannot answer | Waiting for you: ASTRA cannot confirm that “Export report” has stopped using `reports`. | Same shape, with a sentence for the one thing: a process list it could not read, SSH job records it could not read, an interrupted close of a run, a provider session it cannot confirm ended, a run with no record of where it ran, earlier runs it cannot read. |
 | Ownership unreadable | ASTRA cannot read its record of who is using `reports`. Nothing was started. | **Nothing was started.** ASTRA cannot read its record of who is using this folder. Your request stays saved. |

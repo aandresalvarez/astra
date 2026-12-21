@@ -108,6 +108,30 @@ struct DockerLocalContextTests {
         #expect(DockerContextSnapshot(name: "default", endpoint: nil).localEndpoint == nil)
     }
 
+    @Test("A shared socket link is replaced by the socket it points at, so repointing it later changes nothing")
+    func aSharedLinkIsPinned() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-sock-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = root.appendingPathComponent("first.sock"), link = root.appendingPathComponent("docker.sock")
+        try Data().write(to: first)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: first)
+        let runner = ScriptedDockerRunner(results: [
+            .exited(code: 0, stdout: "default\tunix://\(link.path)\n", stderr: "")
+        ])
+
+        let outcome = await DockerContextProbe.resolve(
+            runner: runner,
+            dockerRuntime: DockerRuntimeResolver.resolution(executablePath: "/opt/homebrew/bin/docker", environment: [:])
+        )
+
+        guard case .local(let snapshot) = outcome else { Issue.record("expected a local Docker, got \(outcome)"); return }
+        #expect(snapshot.localEndpoint?.hasSuffix("/first.sock") == true)
+        // Nothing to follow: the reported endpoint stands.
+        #expect(DockerContextProbe.pinnedEndpoint("unix:///no/such/docker.sock") == "unix:///no/such/docker.sock")
+        #expect(DockerContextProbe.pinnedEndpoint("npipe:////./pipe/docker_engine") == "npipe:////./pipe/docker_engine")
+    }
+
     @Test("Image availability reports the local endpoint the image was found on")
     func availabilityCarriesTheEndpoint() async throws {
         let endpoint = "unix:///Users/me/.colima/default/docker.sock"
