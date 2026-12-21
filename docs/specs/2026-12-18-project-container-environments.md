@@ -491,9 +491,8 @@ Validation:
    container that has setup commands is asked once at its first use, also when it needs no
    credential.
 
-Status: the credential half is built and tested on the branch (one local commit). The setup half
-and the wording below are designed here and are built on top of the simplified PR 3, once that
-is ready.
+Status: the credential half is built and tested on the branch. The setup half and the wording
+below are designed here and are built on top of the simplified PR 3, once that has merged.
 
 #### One question, two things
 
@@ -541,6 +540,22 @@ covers both.
 - Building the project's image is not gated. A build sees the project's own files and nothing
   else: no credential, no other folder. PR 2 already refuses a build that is not the one the
   project's files ask for.
+
+Where the gate sits, in PR 3's simplified shape (setup runs once in the task's own container when
+`WorkspaceContainerService` makes it, and the plan's digest covers the mounts and the create
+commands):
+
+- The question is asked in the launch preflight, at the point where the credential would be added
+  to the environment and before any container is made. Without an answer there is no container
+  with a credential mount and no create command has run.
+- "Not now" is one marker on the task's environment snapshot. With it,
+  `WorkspaceContainerSpecification` gives no create and no start commands and the plan has no
+  credential and no outside folder, so the service makes a plain container and has nothing to
+  run. The marker is its own field, not `declinedCredentialIDs`: PR 5 uses that one for
+  Disconnect, which must not switch a trusted project's setup off.
+- After **Trust**, the plan has the credential and the commands. That is another digest than a
+  plain container's, so a container made earlier without them is replaced, and setup runs once in
+  the new one. The credential is visible to that setup, which is what the question says.
 
 #### What "project" means
 
@@ -607,8 +622,9 @@ here.
 - Every change is a typed task event (`container.credential_trust`) on the task where it
   happened and an `execution_environment.changed` audit record. The events are the visible
   record; only the store is authority. An imported event grants nothing.
-- "Not now" is kept on the task's environment snapshot (`declinedCredentialIDs`), the owner of
-  what that task's container gets. An imported snapshot can therefore only withhold.
+- "Not now" is kept on the task's environment snapshot, the owner of what that task's container
+  gets. The built half uses `declinedCredentialIDs` for it; the setup half moves it to the marker
+  described above. An imported snapshot can therefore only withhold.
 - If the store cannot be read, the project counts as not trusted and the question is asked.
 - A second check sits before anything is started from the launch plan, whichever side the
   provider runs on: a plan that mounts a credential, or would run a command, for a project without
@@ -645,8 +661,9 @@ An independent review of the credential half found these. The first two are clos
 
 - Saved setup commands ride on a project's answer. The answer covers the project and its image,
   not the commands a saved environment adds, so an imported environment that points at a trusted
-  project can add a setup command, and what that command installs is in the container that later
-  holds the credential.
+  project can add a setup command. Since PR 3 runs setup in the task's own container, that
+  command runs where the credential is. This is the gap that makes the setup half necessary, not
+  optional.
 - Saved mounts of other folders (anything but the Google credentials folder) are mounted without
   a question.
 - After a normal Connect, the old Environment box has no direct way to forget: the credential is
