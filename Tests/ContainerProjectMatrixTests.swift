@@ -67,7 +67,8 @@ struct ContainerProjectMatrixTests {
         // Labels of its own, so the script finds what the matrix made and no
         // app sweeps it.
         let specification = try #require(WorkspaceContainerSpecification(
-            environment: planned.executionEnvironment, currentDirectory: folder, taskID: task.id, app: Self.app
+            environment: planned.executionEnvironment, currentDirectory: folder, taskID: task.id, app: Self.app,
+            projectFolders: AgentRuntimeProcessRunner.projectFolders(of: task)
         ))
         try await WorkspaceContainerService().prepare(specification, docker: docker) { _ in }.get()
 

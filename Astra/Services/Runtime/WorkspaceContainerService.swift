@@ -266,7 +266,7 @@ private struct Preparation: Sendable {
         for (key, value) in configuration.containerEnvironment where key != "PATH" { environment[key] = value }
         let result = try await run(DockerWorkspaceContainerStart.createArguments(
             configuration: configuration, imagePATH: image.environment["PATH"], user: user,
-            volumes: specification.volumes, labels: labels
+            volumes: specification.volumes, hidden: specification.hiddenPaths, labels: labels
         ), environment: environment)
         guard result.isSuccess else { throw Problem.docker(Self.lastLine(result)) }
         let started = try await run(["start", configuration.containerName])

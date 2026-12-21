@@ -381,7 +381,9 @@ Not covered by PR 2, and stated so the next increments pick it up:
   the checkout, the task and a digest of everything it was made from. The service answers "what
   state is this environment in" by inspection.
 - The create commands run in a container of their own, with the checkout and its volumes and
-  nothing of the task's: no output folder, no credentials, no attached files. Its result is kept as an image
+  nothing of the task's: no output folder, no credentials, no attached files. It sees the
+  project's own folders and no other mount, and the workspace's task files show as an empty folder
+  there. Its result is kept as an image
   (`astra-setup:<key>`), and the task's container starts from it. An earlier version of this plan
   recorded setup with a marker in a volume; that loses what setup installs outside the volumes,
   which is where most projects install. A failed setup leaves no image, so it runs again.

@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import ASTRACore
+import ASTRAPersistence
 import ASTRAModels
 import WorkspaceToolSupport
 
@@ -31,6 +32,10 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
     /// Where setup commands run: the folder the definition describes.
     var setupDirectory: String
     var app: String
+    /// Host folders of the project, the checkout first.
+    private var projectFolders: [String]
+    /// Folders in the container that show as empty.
+    private(set) var hiddenPaths: [String] = []
 
     var containerName: String { configuration.containerName }
     var createCommands: [ExecutionEnvironmentSetupCommand] {
@@ -51,6 +56,7 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         currentDirectory: String,
         taskID: UUID,
         app: String = WorkspaceContainerSpecification.currentApp,
+        projectFolders: [String] = [],
         fileManager: FileManager = .default
     ) {
         guard let name = DockerWorkspaceMCPProjection.containerName(for: environment, taskID: taskID, app: app),
@@ -61,6 +67,7 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         self.app = app
         let checkout = Self.path(currentDirectory)
         checkoutPath = checkout
+        self.projectFolders = [checkout] + projectFolders.map(Self.path)
         isCheckoutReadOnly = !mounts.contains { $0.containerPath == workdir && $0.access == .readWrite }
         // A definition names paths below its own folder. When the checkout had
         // to go somewhere else, what belongs inside the checkout goes with it.
@@ -165,22 +172,33 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
 
     /// The container that runs the project's setup. It has what belongs to the
     /// checkout and nothing of the task's: no output folder, no credentials, no
-    /// attached files. Other tasks start from its result. What ASTRA adds goes
-    /// below a folder of its own, which no definition can know about.
-    func forSetup(name: String) -> WorkspaceContainerSpecification {
+    /// attached files. Other tasks start from its result, and nobody is asked
+    /// before it runs, so a mount an imported workspace brought along counts
+    /// only when it is a folder of the project. What ASTRA adds goes below a
+    /// folder of its own, which no definition can know about.
+    func forSetup(name: String, fileManager: FileManager = .default) -> WorkspaceContainerSpecification {
         var setup = self
         let roots = [configuration.workdir, setupDirectory]
-        func belongsToCheckout(_ path: String) -> Bool {
-            !path.hasPrefix("/mnt/astra/") || roots.contains { path == $0 || path.hasPrefix($0 + "/") }
+        func isInside(_ path: String, _ folder: String) -> Bool { path == folder || path.hasPrefix(folder + "/") }
+        let mounts = configuration.mounts.filter { mount in
+            mount.role != ExecutionEnvironmentMountRole.taskFolder.rawValue
+                && mount.role != ExecutionEnvironmentMountRole.credential.rawValue
+                && (!mount.containerPath.hasPrefix("/mnt/astra/") || roots.contains { isInside(mount.containerPath, $0) })
+                && projectFolders.contains { isInside(Self.path(mount.hostPath), $0) }
         }
+        // A workspace keeps its tasks' files below its own folder, which can be
+        // the checkout. Docker would make a missing folder on the Mac.
+        let taskStorage = (projectFolders.map(WorkspaceFileLayout.taskRoot(for:))
+            + configuration.mounts.filter { $0.role == ExecutionEnvironmentMountRole.taskFolder.rawValue }.map { Self.path($0.hostPath) })
+            .filter { fileManager.fileExists(atPath: $0) }
+        setup.hiddenPaths = Set(mounts.flatMap { mount in
+            let host = Self.path(mount.hostPath)
+            return taskStorage.filter { isInside($0, host) }.map { mount.containerPath + $0.dropFirst(host.count) }
+        }).sorted()
         setup.configuration = WorkspaceToolConfiguration(
             dockerExecutable: configuration.dockerExecutable, image: configuration.image, containerName: name,
             workdir: setupDirectory, network: configuration.network, taskID: "", runID: "",
-            mounts: configuration.mounts.filter {
-                $0.role != ExecutionEnvironmentMountRole.taskFolder.rawValue
-                    && $0.role != ExecutionEnvironmentMountRole.credential.rawValue
-                    && belongsToCheckout($0.containerPath)
-            },
+            mounts: mounts,
             projectEnvironment: configuration.projectEnvironment
         )
         return setup

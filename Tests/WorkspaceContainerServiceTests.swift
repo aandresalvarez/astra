@@ -453,15 +453,22 @@ struct WorkspaceContainerServiceTests {
             .init(hostPath: "/tmp/gcloud", containerPath: "/root/.config/gcloud", access: .readOnly, role: .credential),
             .init(hostPath: "/tmp/private", containerPath: "/mnt/astra/input-1", access: .readOnly, role: .additionalPath),
             .init(hostPath: folder + "/kept", containerPath: "/workspace/kept", access: .readOnly, role: .additionalPath),
-            .init(hostPath: "/tmp/repo/.git", containerPath: "/tmp/repo/.git", access: .readOnly, role: .additionalPath)
+            .init(hostPath: "/tmp/repo/.git", containerPath: "/tmp/repo/.git", access: .readOnly, role: .additionalPath),
+            // From an imported workspace's own settings.
+            .init(hostPath: "/tmp/keys", containerPath: "/secrets", access: .readWrite, role: .workspace)
         ]
-        await prepare(try specification(environment, folder: folder), on: docker)
+        // Other tasks of a workspace whose folder is the checkout.
+        try FileManager.default.createDirectory(atPath: folder + "/.astra/tasks/other", withIntermediateDirectories: true)
+        await prepare(try #require(WorkspaceContainerSpecification(
+            environment: environment, currentDirectory: folder, taskID: UUID(), app: "test", projectFolders: ["/tmp/repo/.git"]
+        )), on: docker)
         let creations = docker.calls.filter { $0.first == "create" }.map { $0.joined(separator: " ") }
         #expect(creations.count == 2)
         #expect(creations[0].contains("astra-setup-") && creations[0].contains(":/workspace:rw"))
         #expect(!creations[0].contains("/mnt/astra/task") && !creations[0].contains("gcloud"))
         // Another task starts from the result, so what this one attached stays out.
-        #expect(!creations[0].contains("/mnt/astra/input-1"))
+        #expect(!creations[0].contains("/mnt/astra/input-1") && !creations[0].contains("/secrets"))
+        #expect(creations[0].contains("--tmpfs /workspace/.astra/tasks") && !creations[1].contains("--tmpfs"))
         #expect(creations[0].contains("/workspace/kept:ro") && creations[0].contains("/tmp/repo/.git:ro"))
         #expect(creations[1].contains("/mnt/astra/task") && creations[1].contains("gcloud") && creations[1].contains("/mnt/astra/input-1"))
     }
