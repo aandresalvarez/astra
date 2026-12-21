@@ -29,22 +29,28 @@ command -v "$DOCKER_BIN" >/dev/null 2>&1 || { echo "docker_project_definition_sm
 BASE_IMAGES=(alpine:3.20 python:3.12-slim)
 # The names ASTRA gives these fixtures. A project of someone's own can have the
 # same folder name, so what was here before this run is never touched.
+# A list Docker could not give is a failure, never an empty list: cleanup would
+# take what was here for something this run made.
 fixture_images() {
   "$DOCKER_BIN" image ls --format '{{.Repository}}:{{.Tag}}' \
-    | grep -E '^astra-(f2-one-stage|f2b-occupied-workdir|f3-two-stages|f8-dev-container-build):def-[0-9a-f]{16}$' || true
+    | { grep -E '^astra-(f2-one-stage|f2b-occupied-workdir|f3-two-stages|f8-dev-container-build):def-[0-9a-f]{16}$' || [[ $? == 1 ]]; }
 }
-BEFORE="$(fixture_images)"
+BEFORE="$(fixture_images)" || fail "Docker did not list its images"
 made_images() {
-  local image
+  local image now
+  now="$(fixture_images)" || return 1
   while read -r image; do
     [[ -n "$image" ]] || continue
     grep -Fxq -- "$image" <<<"$BEFORE" || echo "$image"
-  done < <(fixture_images)
+  done <<<"$now"
 }
 
 DOWNLOADED=()
 for image in "${BASE_IMAGES[@]}"; do
-  "$DOCKER_BIN" image inspect "$image" >/dev/null 2>&1 || DOWNLOADED+=("$image")
+  if ! reason="$("$DOCKER_BIN" image inspect "$image" 2>&1 >/dev/null)"; then
+    grep -Eqi 'no such image|not known' <<<"$reason" || fail "Docker did not say whether $image is here: $reason"
+    DOWNLOADED+=("$image")
+  fi
 done
 
 cleanup() {
@@ -67,5 +73,6 @@ grep -Eq 'Test run with [1-9][0-9]* tests?.* passed' "$LOG" || fail "the matrix 
 rm -f "$LOG"
 
 cleanup
-[[ -z "$(made_images)" ]] || fail "images were left behind: $(made_images | tr '\n' ' ')"
+LEFT="$(made_images)" || fail "Docker did not list its images after cleanup"
+[[ -z "$LEFT" ]] || fail "images were left behind: $(tr '\n' ' ' <<<"$LEFT")"
 echo "docker_project_definition_smoke: passed, no image left behind"

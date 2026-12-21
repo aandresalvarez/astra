@@ -740,40 +740,35 @@ enum DockerExecutionPlanner {
                     access: .readOnly,
                     role: .additionalPath
                 )
-                return
             }
 
             // If the path lives under a writable mount, overlay it read-only at
             // the same container path. Mounting it only at /mnt/astra/input-N
-            // would leave the writable parent spelling as a bypass.
-            let parentMount = mounts
-                .filter { mount in
+            // would leave the writable parent spelling as a bypass. Nested
+            // workspace folders give a file several spellings, so each of them
+            // is covered, the closest folder's first. A path that already has a
+            // mount of its own hides the writable parent there.
+            let spellings = mounts
+                .compactMap { mount -> (depth: Int, containerPath: String)? in
                     let visibleRoot = WorkspacePathPresentation.standardizedPath(mount.hostPath)
                     let root = ExecutionSandbox.canonicalize(visibleRoot) ?? visibleRoot
-                    return mount.access == .readWrite
-                        && !root.isEmpty
-                        && canonicalHostPath.hasPrefix(root + "/")
+                    guard mount.access == .readWrite, !root.isEmpty,
+                          canonicalHostPath.hasPrefix(root + "/") else { return nil }
+                    let suffix = String(canonicalHostPath.dropFirst(root.count + 1))
+                    return (root.count, (mount.containerPath as NSString).appendingPathComponent(suffix))
                 }
-                .max { lhs, rhs in
-                    let lhsRoot = ExecutionSandbox.canonicalize(lhs.hostPath) ?? lhs.hostPath
-                    let rhsRoot = ExecutionSandbox.canonicalize(rhs.hostPath) ?? rhs.hostPath
-                    return lhsRoot.count < rhsRoot.count
-                }
-            let containerPath: String
-            if let parentMount {
-                let visibleRoot = WorkspacePathPresentation.standardizedPath(parentMount.hostPath)
-                let root = ExecutionSandbox.canonicalize(visibleRoot) ?? visibleRoot
-                let suffix = String(canonicalHostPath.dropFirst(root.count + 1))
-                containerPath = (parentMount.containerPath as NSString).appendingPathComponent(suffix)
-            } else {
-                containerPath = unusedContainerPath(fallbackContainerPath)
+                .sorted { $0.depth > $1.depth }
+                .map(\.containerPath)
+            func overlay(at containerPath: String) {
+                guard !mounts.contains(where: { $0.containerPath == containerPath }) else { return }
+                mounts.append(ExecutionEnvironmentMount(
+                    hostPath: hostPath, containerPath: containerPath, access: .readOnly, role: .additionalPath
+                ))
             }
-            appendMount(ExecutionEnvironmentMount(
-                hostPath: hostPath,
-                containerPath: containerPath,
-                access: .readOnly,
-                role: .additionalPath
-            ))
+            spellings.forEach(overlay)
+            if !mounts.contains(where: { $0.hostPath == hostPath }) {
+                overlay(at: unusedContainerPath(fallbackContainerPath))
+            }
         }
 
         append(

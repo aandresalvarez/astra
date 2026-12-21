@@ -140,6 +140,32 @@ struct ContainerDefinitionPlanningTests {
         #expect(Set(mounts.map(\.containerPath)).count == mounts.count)
     }
 
+    @Test("A read-only input is read-only at every path a nested definition folder gives it", arguments: ["tools/reference.txt", "tools"])
+    func readOnlyInputInANestedFolder(input: String) throws {
+        let project = try ContainerProjectFixture(files: [
+            "tools/.devcontainer.json": #"{ "image": "alpine:3.20", "workspaceFolder": "/srv/tools" }"#,
+            "tools/reference.txt": "x"
+        ])
+        defer { project.remove() }
+        let tools = project.url("tools").path
+        let task = AgentTask(
+            title: "Run", goal: "Run", workspace: Workspace(name: "App", primaryPath: project.path, additionalPaths: [tools])
+        )
+        let environment = try definition(project, at: tools)
+        let mounts = DockerExecutionPlanner.mountPlan(
+            currentDirectory: project.path, environment: environment, task: task,
+            additionalReadOnlyInputPaths: [project.url(input).path]
+        )
+
+        let checkout = ContainerDefinitionMountLayout.separateCheckoutPath
+        #expect(mounts.first { $0.containerPath == checkout }?.access == .readWrite)
+        let paths = mounts.filter { same($0.hostPath, project.url(input).path) && $0.access == .readOnly }.map(\.containerPath)
+        #expect(Set(paths) == ["/srv/\(input)", "\(checkout)/\(input)"])
+        #expect(Set(mounts.map(\.containerPath)).count == mounts.count)
+        let boundary = ReadOnlyInputEnforcementBoundary(paths: [project.url(input).path], executionEnvironment: environment)
+        #expect(boundary.unprotectedContainerPaths(in: mounts).isEmpty)
+    }
+
     @Test("A definition whose folder the task cannot reach gives its path to the checkout")
     func definitionFolderNoLongerInTheWorkspace() throws {
         let project = try ContainerProjectFixture("F14-two-folders")

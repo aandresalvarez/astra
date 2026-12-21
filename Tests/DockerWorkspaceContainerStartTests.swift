@@ -410,6 +410,17 @@ extension DockerWorkspaceContainerStartTests {
         #expect(tool.containerCommand(for: command).errorMessage == nil)
     }
 
+    @Test("A file that is read-only at each of its paths can be named by its Mac path")
+    func readOnlyFileMountedTwice() {
+        var tool = configuration()
+        tool.mounts = ["/srv/tools/a.txt", "/mnt/astra/checkout/tools/a.txt"].map {
+            WorkspaceDockerMount(hostPath: "/Users/me/tools/a.txt", containerPath: $0, access: "ro", role: "additional_path")
+        }
+        let resolution = tool.containerCommand(for: "cat /Users/me/tools/a.txt")
+        #expect(resolution.errorMessage == nil)
+        #expect(resolution.command == "cat /srv/tools/a.txt")
+    }
+
     @Test("The project's variables are read from their own setting; a launch without them has none")
     func projectVariablesAreDecoded() throws {
         var environment = [
