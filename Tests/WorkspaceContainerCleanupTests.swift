@@ -123,6 +123,15 @@ struct WorkspaceContainerCleanupTests {
         #expect(docker.containers.isEmpty)
     }
 
+    @Test("A deleted task's container stays while another task with the same id is stored")
+    func duplicatedTask() throws {
+        let h = try HeadlessChatHarness(); defer { h.cleanup() }
+        let kept = h.makeTask(runtime: .claudeCode, goal: "Run", model: "test")
+        try h.context.save()
+        let names = [name(kept.id), name(UUID()), "not-a-task"]
+        #expect(WorkspaceContainerCleanup.withoutOwner(names, in: h.context) == Array(names.dropFirst()))
+    }
+
     @Test("Only a task that used a container has one to remove")
     func containerNames() {
         let host = AgentTask(title: "Host", goal: "Host")

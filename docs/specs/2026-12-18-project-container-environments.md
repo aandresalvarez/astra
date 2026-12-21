@@ -406,6 +406,10 @@ Not covered by PR 2, and stated so the next increments pick it up:
   data folder (two development builds side by side) that prepare the same checkout at the same
   moment can set it up at once. Releasing the checkout and recovering a cut-short preparation are
   coordinated across copies.
+- Known limit: a container is named after its task's id. Importing the same workspace twice gives
+  two tasks one id, and so one container. Deleting one of them leaves the container while the other
+  is stored, and a checkout runs one writer at a time; two such tasks in different folders would
+  still take turns replacing it.
 - Known limit: Docker does not keep the contents of folders an image declares as `VOLUME` when it
   saves a container, so what setup writes there is not in the setup image.
 - `astra-workspace` stops creating and removing containers. It runs commands in the one the service

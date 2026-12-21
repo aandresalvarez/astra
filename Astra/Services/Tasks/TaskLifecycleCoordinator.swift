@@ -907,7 +907,7 @@ final class TaskLifecycleCoordinator {
                 try TaskEventOwnership.deleteOrThrow(task, in: modelContext)
             }
         ).persisted
-        if persisted { workspaceContainerCleanup.discard(containers) } else { settleAfterUnsavedDeletion([task]) }
+        if persisted { workspaceContainerCleanup.discard(containers, in: modelContext) } else { settleAfterUnsavedDeletion([task]) }
         return persisted
     }
 
@@ -1058,7 +1058,7 @@ final class TaskLifecycleCoordinator {
         // Cancellation exports mirrors, so they are removed only after it and
         // the deletion are saved. An unsaved deletion owes nothing new.
         if result.persisted {
-            workspaceContainerCleanup.discard(containers)
+            workspaceContainerCleanup.discard(containers, in: modelContext)
             // Marked saved before anything is removed, so a retry after a quit
             // knows the deletion happened. Without the mark, as after a quit
             // just before it, a retry against the same store still knows.

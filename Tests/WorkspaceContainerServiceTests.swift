@@ -467,6 +467,8 @@ struct WorkspaceContainerServiceTests {
         try FileManager.default.createDirectory(atPath: folder + "/.config/gcloud", withIntermediateDirectories: true)
         // Other tasks of a workspace whose folder is the checkout.
         try FileManager.default.createDirectory(atPath: folder + "/.astra/tasks/other", withIntermediateDirectories: true)
+        // An older version's task folder, beside the project's own `tasks` code.
+        for name in ["99EA3A92", "code"] { try FileManager.default.createDirectory(atPath: folder + "/tasks/" + name, withIntermediateDirectories: true) }
         await prepare(try #require(WorkspaceContainerSpecification(
             environment: environment, currentDirectory: folder, taskID: UUID(), app: "test", projectFolders: ["/tmp/repo/.git"]
         )), on: docker)
@@ -479,6 +481,7 @@ struct WorkspaceContainerServiceTests {
         #expect(!creations[0].contains("/mnt/astra/input-1") && !creations[0].contains("/secrets"))
         #expect(creations[0].contains("--tmpfs /workspace/.astra/tasks") && !creations[1].contains("--tmpfs"))
         #expect(creations[0].contains("--tmpfs /workspace/.config/gcloud"))
+        #expect(creations[0].contains("--tmpfs /workspace/tasks/99EA3A92") && !creations[0].contains("--tmpfs /workspace/tasks "))
         #expect(creations[0].contains("/workspace/kept:ro") && creations[0].contains("/tmp/repo/.git:ro"))
         #expect(creations[1].contains("/mnt/astra/task") && creations[1].contains("gcloud") && creations[1].contains("/mnt/astra/input-1"))
     }

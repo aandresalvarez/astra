@@ -53,8 +53,16 @@ struct WorkspaceContainerCleanup: Sendable {
         }
     }
 
-    /// For deleted tasks.
-    func discard(_ names: [String]) { remove(names, force: true) }
+    /// For deleted tasks, once the deletion is saved. A duplicated workspace's
+    /// tasks keep their ids, so another task can still own the container; the
+    /// sweep removes it when none does.
+    @MainActor
+    func discard(_ names: [String], in context: ModelContext) { remove(Self.withoutOwner(names, in: context), force: true) }
+
+    @MainActor
+    static func withoutOwner(_ names: [String], in context: ModelContext) -> [String] {
+        names.filter { name in UUID(uuidString: String(name.suffix(36))).map { use(ofTask: $0, in: context) == .missing } ?? true }
+    }
 
     /// Leaves a container that is running alone.
     func discardStopped(_ names: [String]) { remove(names, force: false) }

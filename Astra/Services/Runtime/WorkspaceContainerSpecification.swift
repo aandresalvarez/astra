@@ -190,7 +190,7 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         // the checkout, and a credential can be there too. Docker would make a
         // missing folder on the Mac.
         let private_ = [ExecutionEnvironmentMountRole.taskFolder.rawValue, ExecutionEnvironmentMountRole.credential.rawValue]
-        let taskStorage = (projectFolders.map(WorkspaceFileLayout.taskRoot(for:))
+        let taskStorage = (projectFolders.flatMap { [WorkspaceFileLayout.taskRoot(for: $0)] + Self.legacyTaskFolders(in: $0, fileManager) }
             + configuration.mounts.filter { private_.contains($0.role) }.map { Self.path($0.hostPath) })
             .filter { fileManager.fileExists(atPath: $0) }
         setup.hiddenPaths = Set(mounts.flatMap { mount in
@@ -204,6 +204,21 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
             projectEnvironment: configuration.projectEnvironment
         )
         return setup
+    }
+
+    /// Where older versions kept task files: `tasks/<first eight of the id>`.
+    /// A project can have a `tasks` folder of its own, so only what is named
+    /// like a task is hidden, or all of it when nothing else is there.
+    private static func legacyTaskFolders(in folder: String, _ fileManager: FileManager) -> [String] {
+        let root = WorkspaceFileLayout.legacyTaskRoot(for: folder)
+        let children = ((try? fileManager.contentsOfDirectory(atPath: root)) ?? []).filter { !$0.hasPrefix(".") }
+        let tasks = children.filter { name in
+            var isDirectory: ObjCBool = false
+            return name.count == 8 && name.allSatisfy(\.isHexDigit)
+                && fileManager.fileExists(atPath: root + "/" + name, isDirectory: &isDirectory) && isDirectory.boolValue
+        }
+        guard !tasks.isEmpty else { return [] }
+        return tasks.count == children.count ? [root] : tasks.map { root + "/" + $0 }
     }
 
     private static func path(_ path: String) -> String {
