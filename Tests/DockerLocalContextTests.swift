@@ -240,6 +240,26 @@ struct DockerLocalContextTests {
         #expect(!DockerExecutionPlanner.isDockerSocketMount(rawPath: root.path))
     }
 
+    @Test("An image is built by the daemon that was checked, which receives the project's files")
+    func buildUsesTheCheckedDaemon() async {
+        let endpoint = "unix:///Users/me/.colima/default/docker.sock"
+        let runner = ScriptedDockerRunner(results: [
+            .exited(code: 0, stdout: "colima\t\(endpoint)\n", stderr: ""),
+            .exited(code: 0, stdout: "", stderr: "")
+        ])
+        let service = DockerImageBuildService(runner: runner, environment: [:], resolveDockerRuntime: {
+            DockerRuntimeResolver.resolution(executablePath: "/opt/homebrew/bin/docker", environment: $0)
+        })
+
+        let result = await service.buildImage(DockerImageBuildRequest(
+            image: "astra/pinned-build:latest", dockerfilePath: "/project/Dockerfile", sourcePath: "/project"
+        ))
+
+        #expect((try? result.get()) != nil)
+        #expect(await runner.recordedArguments().last?.first == "build")
+        #expect(await runner.recordedHosts() == [nil, endpoint])
+    }
+
     @Test("Names are compared the way Docker lists them")
     func imageNamesMatchDockersListing() {
         #expect(DockerImageReference.canonicalName(for: "docker.io/library/python:3.12") == "python:3.12")
