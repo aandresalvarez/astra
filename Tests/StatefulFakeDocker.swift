@@ -141,6 +141,8 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
             guard let (_, image) = image(args[1]) else { return Self.failed("Error: No such image: \(args[1])") }
             made += 1
             if let old = _images[last] { _images["<none>old\(made)"] = old }
+            // A named image is no longer listed without a name.
+            _images = _images.filter { !$0.key.hasPrefix("<none>") || $0.value.id != image.id }
             _images[last] = image
             return Self.ok()
         case ("volume", "inspect"):

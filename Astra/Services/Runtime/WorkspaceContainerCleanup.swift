@@ -165,13 +165,20 @@ struct WorkspaceContainerCleanup: Sendable {
             "image", "ls", "-q", "--no-trunc", "--filter", "label=\(Label.app)=\(app)", "--filter", "label=\(Label.setup)"
         ], fields: 1, docker: docker).map { $0[0] })
         for identifier in identifiers.sorted() {
-            let answer = await run(WorkspaceContainerImageDescription.arguments(image: identifier), docker: docker)
-            guard answer.isSuccess, let image = WorkspaceContainerImageDescription(answer.stdout) else { continue }
+            func describe() async -> WorkspaceContainerImageDescription? {
+                let answer = await run(WorkspaceContainerImageDescription.arguments(image: identifier), docker: docker)
+                return answer.isSuccess ? WorkspaceContainerImageDescription(answer.stdout) : nil
+            }
+            guard let image = await describe() else { continue }
             let tags = image.tags ?? []
-            if tags.isEmpty {
-                // A setup that ran again took the name. Docker keeps it while
-                // a container still needs it.
-                await run(["image", "rm", identifier], docker: docker)
+            if tags.isEmpty, let key = image.config?.labels?[Label.setup] {
+                // A setup that ran again took the name, or one is about to name
+                // it: its setup's turn tells which. Docker keeps it while a
+                // container still needs it.
+                _ = await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.setupLock(key)) {
+                    guard await describe()?.tags?.isEmpty ?? true else { return }
+                    await run(["image", "rm", identifier], docker: docker)
+                }
             } else if let checkout = image.config?.labels?[Label.checkout], Self.isGone(checkout) {
                 for tag in tags where tag.hasPrefix(WorkspaceContainerService.setupRepository + ":") {
                     await run(["image", "rm", tag], docker: docker)
