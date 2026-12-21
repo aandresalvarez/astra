@@ -20,6 +20,12 @@ struct DockerWorkspaceCandidate: Identifiable, Equatable, Sendable {
     /// Docker lists the image and it still cannot be used, so `issue` is what
     /// Docker answered and not that the image has to be built or downloaded.
     var didFailImageCheck = false
+
+    mutating func failImageCheck(_ reason: String) {
+        isRunnable = false
+        didFailImageCheck = true
+        issue = reason
+    }
 }
 
 enum DockerWorkspaceDiscoveryService {
@@ -555,7 +561,7 @@ enum DockerExecutionPlanner {
         // layout, so such a checkout is mounted where it lives, beside its
         // natively mounted Git metadata; the working directory follows it.
         let keepsHostLayout = taskAccess.runsInPreparedCheckout && taskAccess.runtimeWorktreeHasSubmoduleRepositories
-        let definitionLayout = keepsHostLayout ? nil : ContainerDefinitionMountLayout.resolve(
+        let definitionLayout = ContainerDefinitionMountLayout.resolve(
             environment: environment, currentDirectory: currentDirectory, taskAccess: taskAccess
         )
         let checkoutContainerPath = keepsHostLayout
@@ -785,6 +791,15 @@ enum DockerExecutionPlanner {
                 folder, environment.containerWorkingDirectory, .additionalPath,
                 access: workspaceAccess == .shared || layout.isDefinitionFolderReadOnly ? .readOnly : .readWrite
             )
+        } else if keepsHostLayout, environment.isProjectDefinition,
+                  !mounts.contains(where: { $0.containerPath == environment.containerWorkingDirectory }) {
+            // The project's variables name this path, so the checkout is there
+            // too. Read-only: what is protected inside the checkout is
+            // protected at the host layout's path, and must not open here.
+            mounts.append(ExecutionEnvironmentMount(
+                hostPath: WorkspacePathPresentation.standardizedPath(currentDirectory),
+                containerPath: environment.containerWorkingDirectory, access: .readOnly, role: .additionalPath
+            ))
         }
         append(taskAccess.taskFolder, "/astra/task", .taskFolder)
         var index = 1

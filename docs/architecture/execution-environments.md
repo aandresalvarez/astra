@@ -76,7 +76,9 @@ They are task/run launch inputs, not view-local toggles.
   container names, or `/workspaces/<folder>`; for a plain Dockerfile, the
   image's working directory when nothing is there
   (`DockerImageWorkspacePathService` asks the built image), else `/workspace`.
-  A task's worktree takes that path in place of the checkout it came from.
+  A task's worktree takes that path in place of the checkout it came from. A
+  worktree with submodules stays at its host path, which Git needs, and can also
+  be read at the project's path.
 - The project's variables travel in `ASTRA_WORKSPACE_DOCKER_PROJECT_ENV`, apart
   from ASTRA's own. The tool gives them to the container by value, ASTRA's win,
   and they are never set on the tool's Docker client.

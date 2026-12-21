@@ -260,6 +260,35 @@ struct DockerLocalContextTests {
         #expect(await runner.recordedHosts() == [nil, endpoint])
     }
 
+    @Test("A build whose link was moved out of the workspace folder is refused before Docker reads it")
+    func buildAfterALinkMoved() async throws {
+        let project = try ContainerProjectFixture(files: [
+            ".devcontainer.json": #"{ "build": { "dockerfile": "Dockerfile", "context": "context" } }"#,
+            "Dockerfile": "FROM alpine:3.20\n", "inside/a.txt": "a"
+        ])
+        let outside = try ContainerProjectFixture(files: ["secret.txt": "x"])
+        defer { project.remove(); outside.remove() }
+        let link = project.url("context").path
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: project.url("inside").path)
+        let request = try #require(ContainerDefinitionResolver.definitions(folder: project.path, title: "App")
+            .first.flatMap { DockerImageBuildRequest(environment: $0.environment) })
+        // The build is given the folder, not the link to it.
+        #expect(request.sourcePath.hasSuffix("/project/inside"))
+        #expect(request.staysInWorkspaceFolder)
+
+        try FileManager.default.removeItem(at: project.url("inside"))
+        try FileManager.default.createSymbolicLink(atPath: project.url("inside").path, withDestinationPath: outside.path)
+        let runner = ScriptedDockerRunner(results: [
+            .exited(code: 0, stdout: "default\tunix:///var/run/docker.sock\n", stderr: "")
+        ])
+        let service = DockerImageBuildService(runner: runner, environment: [:], resolveDockerRuntime: {
+            DockerRuntimeResolver.resolution(executablePath: "/usr/bin/docker", environment: $0)
+        })
+        let result = await service.buildImage(request)
+        #expect(result == .failure(.failed("The build uses files outside the workspace folder.")))
+        #expect(await runner.recordedArguments().allSatisfy { $0.first != "build" })
+    }
+
     @Test("Names are compared the way Docker lists them")
     func imageNamesMatchDockersListing() {
         #expect(DockerImageReference.canonicalName(for: "docker.io/library/python:3.12") == "python:3.12")

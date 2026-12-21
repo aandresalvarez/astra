@@ -53,8 +53,9 @@ struct WorkspaceDockerDefinitionViewModelTests {
         }
     }
 
-    private struct SilentWorkspacePathResolver: DockerImageWorkspacePathResolving {
-        func workspacePath(inImage image: String) async -> String? { nil }
+    private struct WorkspaceAnswer: DockerImageWorkspacePathResolving {
+        var answer: DockerImageWorkspace?
+        func workspace(inImage image: String) async -> DockerImageWorkspace? { answer }
     }
 
     private func viewModel(_ docker: Docker, path: String = "/workspace") -> WorkspaceDockerViewModel {
@@ -258,21 +259,26 @@ struct WorkspaceDockerDefinitionViewModelTests {
         #expect(model.setupActionHelp.hasPrefix("Docker cannot open this image.\n"))
     }
 
-    @Test("An image whose folder Docker does not give is not called missing")
-    func unknownWorkspacePathIsShown() async throws {
-        let project = try ContainerProjectFixture("F2-one-stage")
+    @Test("An image that cannot run commands is not offered after it is here", arguments: [
+        (name: "F2-one-stage", answer: DockerImageWorkspace?.none, reason: "could not start"),
+        (name: "F2-one-stage", answer: .noShell, reason: "has no shell"),
+        (name: "F7-dev-container-image", answer: .noShell, reason: "has no shell"),
+        (name: "F8-dev-container-build", answer: .noShell, reason: "has no shell")
+    ])
+    func unusableImageIsShown(name: String, answer: DockerImageWorkspace?, reason: String) async throws {
+        let project = try ContainerProjectFixture(name)
         defer { project.remove() }
         let docker = Docker(images: [try image(project)])
         let model = WorkspaceDockerViewModel(
             imageInventory: docker, imageBuilder: docker, imagePreparer: docker,
-            workspacePathResolver: SilentWorkspacePathResolver()
+            workspacePathResolver: WorkspaceAnswer(answer: answer)
         )
         model.setWorkspaceForTesting(Workspace(name: "App", primaryPath: project.path))
 
         await model.refresh()
 
         #expect(model.runnableCandidates.isEmpty)
-        #expect(model.dockerIssueSubtitle?.contains("did not say which folder") == true)
+        #expect(model.dockerIssueSubtitle?.contains(reason) == true)
     }
 
     @Test("An image that was never built is offered as a build, not as a problem")

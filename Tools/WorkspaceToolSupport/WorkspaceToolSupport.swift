@@ -303,7 +303,8 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         let grouped = Dictionary(grouping: mounts) { normalizedMountPath($0.hostPath) }
         for (hostPath, groupedMounts) in grouped where hostPath.count > 1 {
             let containerPaths = Array(Set(groupedMounts.map { normalizedMountPath($0.containerPath) })).sorted()
-            guard containerPaths.count > 1,
+            // A folder that is also at its own path there needs no choice.
+            guard containerPaths.count > 1, !containerPaths.contains(hostPath),
                   commandContainsMountedHostPath(command, hostPath: hostPath) else {
                 continue
             }

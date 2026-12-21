@@ -331,39 +331,49 @@ struct DockerImageWorkspacePathTests {
         }
     }
 
-    private func path(workdir: String, listing: Int32) async -> (String?, [[String]]) {
+    private func ask(
+        workdir: String, listing: Int32, error: String = "", imageID: String = "sha256:\(UUID().uuidString)"
+    ) async -> (DockerImageWorkspace?, [[String]]) {
         let docker = FakeDocker(
-            inspected: .exited(code: 0, stdout: "sha256:\(UUID().uuidString)\t\(workdir)\n", stderr: ""),
-            listed: .exited(code: listing, stdout: "", stderr: "")
+            inspected: .exited(code: 0, stdout: "\(imageID)\t\(workdir)\n", stderr: ""),
+            listed: .exited(code: listing, stdout: "", stderr: error)
         )
         let service = DockerImageWorkspacePathService(
             runner: docker, environment: [:], resolveDockerRuntime: { _ in
                 DockerRuntimeResolution(executablePath: "/usr/bin/docker", environment: ["DOCKER_HOST": "unix:///var/run/docker.sock"])
             }
         )
-        return (await service.workspacePath(inImage: "astra-app:def-0123456789abcdef"), await docker.listings)
+        return (await service.workspace(inImage: "astra-app:def-0123456789abcdef"), await docker.listings)
     }
 
     @Test("An empty working directory takes the checkout; one with files keeps them")
     func emptyOrOccupied() async {
-        let empty = await path(workdir: "/srv/app", listing: 0)
-        #expect(empty.0 == "/srv/app")
-        #expect(empty.1 == [DockerImageWorkspacePathService.emptyFolderArguments(
-            image: "astra-app:def-0123456789abcdef", folder: "/srv/app"
-        )])
-        #expect(await path(workdir: "/srv/app", listing: 1).0 == "/workspace")
-        #expect(await path(workdir: "/srv/app", listing: 2).0 == "/workspace")
+        let imageID = "sha256:\(UUID().uuidString)"
+        let empty = await ask(workdir: "/srv/app", listing: 0, imageID: imageID)
+        #expect(empty.0 == .folder("/srv/app"))
+        // By ID: the name can move to another image between the two questions.
+        #expect(empty.1 == [DockerImageWorkspacePathService.emptyFolderArguments(image: imageID, folder: "/srv/app")])
+        #expect(await ask(workdir: "/srv/app", listing: 1).0 == .folder("/workspace"))
+        #expect(await ask(workdir: "/srv/app", listing: 2).0 == .folder("/workspace"))
     }
 
-    @Test("An image with no usable working directory is not run to find out", arguments: ["", "/", "/etc/app"])
+    @Test("An image with no usable working directory is asked about none of them", arguments: ["", "/", "/etc/app"])
     func noUsableWorkingDirectory(workdir: String) async {
-        let answer = await path(workdir: workdir, listing: 0)
-        #expect(answer.0 == "/workspace")
-        #expect(answer.1.isEmpty)
+        let answer = await ask(workdir: workdir, listing: 1)
+        #expect(answer.0 == .folder("/workspace"))
+        #expect(answer.1.map(\.last) == [""])
+    }
+
+    @Test("An image without a shell says so, whichever way Docker reports it")
+    func noShell() async {
+        #expect(await ask(workdir: "/srv/app", listing: 127).0 == .noShell)
+        let podman = "Error: crun: executable file `sh` not found in $PATH: No such file or directory"
+        #expect(await ask(workdir: "", listing: 125, error: podman).0 == .noShell)
     }
 
     @Test("When Docker itself fails there is no answer, so the environment is not offered yet")
     func dockerFailure() async {
-        #expect(await path(workdir: "/srv/app", listing: 125).0 == nil)
+        #expect(await ask(workdir: "/srv/app", listing: 125).0 == nil)
+        #expect(await ask(workdir: "/srv/app", listing: 137).0 == nil)
     }
 }

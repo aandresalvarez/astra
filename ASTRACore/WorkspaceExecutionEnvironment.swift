@@ -491,7 +491,12 @@ public struct ExecutionEnvironmentPathMapper: Equatable, Sendable {
     public func containerPath(forHostPath path: String) -> String? {
         let normalized = WorkspacePathPresentation.standardizedPath(path)
         guard !normalized.isEmpty else { return nil }
-        let hostSorted = mounts.sorted { $0.hostPath.count > $1.hostPath.count }
+        // A folder mounted twice is worked on at its host path; see the
+        // submodule layout in `DockerExecutionPlanner.mountPlan`.
+        let hostSorted = mounts.sorted {
+            ($0.hostPath.count, $0.hostPath == $0.containerPath ? 1 : 0)
+                > ($1.hostPath.count, $1.hostPath == $1.containerPath ? 1 : 0)
+        }
         for mount in hostSorted {
             if normalized == mount.hostPath {
                 return mount.containerPath

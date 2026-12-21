@@ -9,6 +9,16 @@ struct DockerImageBuildRequest: Equatable, Sendable {
     /// The stage to build. `nil` builds the last one.
     var target: String? = nil
     var buildArguments: [String: String] = [:]
+    /// The folder a project's build may not leave. `nil` when the paths are
+    /// the caller's own and not a project file's.
+    var workspaceFolder: String? = nil
+
+    /// Everything in the context can end up in the image, so a link that was
+    /// moved since the definition was read must not take the build elsewhere.
+    var staysInWorkspaceFolder: Bool {
+        guard let workspaceFolder else { return true }
+        return [dockerfilePath, sourcePath].allSatisfy { ContainerDefinitionResolver.isInside($0, workspaceFolder) }
+    }
 
     var dockerArguments: [String] {
         var arguments = ["build", "-t", image, "-f", dockerfilePath]
@@ -33,7 +43,8 @@ extension DockerImageBuildRequest {
             dockerfilePath: dockerfilePath,
             sourcePath: contextPath,
             target: environment.buildTarget,
-            buildArguments: environment.buildArguments ?? [:]
+            buildArguments: environment.buildArguments ?? [:],
+            workspaceFolder: environment.sourcePath
         )
     }
 }
@@ -180,6 +191,11 @@ struct DockerImageBuildService: DockerImageBuilding {
             return .failure(Self.error(from: contextResult))
         }
 
+        // Last thing before Docker reads the files: the wait for another build
+        // of this image can be long.
+        guard request.staysInWorkspaceFolder else {
+            return .failure(.failed("The build uses files outside the workspace folder."))
+        }
         let result = await runner.run(
             path: dockerRuntime.executablePath,
             args: request.dockerArguments,

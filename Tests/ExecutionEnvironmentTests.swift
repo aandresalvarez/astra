@@ -1701,7 +1701,7 @@ struct ExecutionEnvironmentTests {
 
         let image = try definitionImage(in: root)
         #expect(image.hasPrefix("\(repository):def-"))
-        let expectedRequest = DockerImageBuildRequest(image: image, dockerfilePath: dockerfile, sourcePath: root)
+        let expectedRequest = DockerImageBuildRequest(image: image, dockerfilePath: dockerfile, sourcePath: root, workspaceFolder: root)
         let expectedCommand = "docker build -t \(image) -f '\(dockerfile)' '\(root)'"
         #expect(viewModel.runnableCandidates.isEmpty)
         #expect(viewModel.environmentOptions.map(\.title) == ["Host"])
@@ -1777,7 +1777,7 @@ struct ExecutionEnvironmentTests {
 
         let selected = ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON)
         #expect(await builder.recordedRequests() == [
-            DockerImageBuildRequest(image: imageName, dockerfilePath: dockerfile, sourcePath: root)
+            DockerImageBuildRequest(image: imageName, dockerfilePath: dockerfile, sourcePath: root, workspaceFolder: root)
         ])
         #expect(selected.kind == .dockerfile)
         #expect(selected.image == imageName)

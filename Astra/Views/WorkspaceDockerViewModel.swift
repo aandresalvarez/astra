@@ -1092,8 +1092,8 @@ final class WorkspaceDockerViewModel: ObservableObject {
         }.value
     }
 
-    /// A project definition is runnable once its image is on this Mac. A plain
-    /// Dockerfile's image then also says where the checkout goes.
+    /// A project definition is runnable once its image is on this Mac and has a
+    /// shell. A plain Dockerfile's image then also says where the checkout goes.
     static func preparedDefinitions(
         _ candidates: [DockerWorkspaceCandidate],
         images: [DockerImageReference],
@@ -1109,13 +1109,14 @@ final class WorkspaceDockerViewModel: ObservableObject {
         let validated = await validateImageCandidates(candidates.filter(isLoaded), readiness: readiness)
         var checked: [String: DockerWorkspaceCandidate] = [:]
         for var candidate in validated where candidate.isRunnable || candidate.didFailImageCheck {
-            if candidate.isRunnable, candidate.environment.kind == .dockerfile, let image = candidate.environment.image {
-                if let path = await workspacePathResolver.workspacePath(inImage: image) {
-                    candidate.environment.containerWorkingDirectory = path
-                } else {
-                    candidate.isRunnable = false
-                    candidate.didFailImageCheck = true
-                    candidate.issue = "Docker did not say which folder \(image) works in. Refresh to ask again."
+            if candidate.isRunnable, let image = candidate.environment.image {
+                switch await workspacePathResolver.workspace(inImage: image) {
+                case .folder(let path):
+                    if candidate.environment.kind == .dockerfile { candidate.environment.containerWorkingDirectory = path }
+                case .noShell:
+                    candidate.failImageCheck(DockerImagePreparationError.noShell(image).localizedDescription)
+                case nil:
+                    candidate.failImageCheck("Docker could not start \(image) to check it. Refresh to try again.")
                 }
             }
             checked[candidate.id] = candidate
@@ -1325,7 +1326,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
 /// Synthetic inventories have no image to ask.
 struct FixedWorkspacePathResolver: DockerImageWorkspacePathResolving {
     var path = ContainerWorkspacePath.fallback
-    func workspacePath(inImage image: String) async -> String? { path }
+    func workspace(inImage image: String) async -> DockerImageWorkspace? { .folder(path) }
 }
 
 private struct ListedImageReadinessChecker: DockerImageReadinessChecking {

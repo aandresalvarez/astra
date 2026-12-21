@@ -18,6 +18,9 @@ enum AgentPromptExecutionEnvironmentSection {
                 currentDirectory: codeDir, environment: environment, task: task
             ))
             : mapper
+        let copiesOfCheckout = codeDirMapper.mounts.filter {
+            $0.role == .additionalPath && $0.hostPath == WorkspacePathPresentation.standardizedPath(codeDir)
+        }
         let containerCodeDir = codeDirMapper.containerPath(forHostPath: codeDir) ?? environment.containerWorkingDirectory
         let taskDir = TaskWorkspaceAccess(task: task).taskFolder
         let containerTaskDir = mapper.containerPath(forHostPath: taskDir) ?? "/astra/task"
@@ -31,7 +34,7 @@ enum AgentPromptExecutionEnvironmentSection {
                 Workspace command executor: Docker image \(environment.image ?? environment.displayName)
                 Container working directory: \(containerCodeDir)
                 Container task output folder: \(containerTaskDir)
-                \(credentialLine)\(definitionLines(for: environment, task: task, codeDir: codeDir))
+                \(credentialLine)\(definitionLines(for: environment, task: task, codeDir: codeDir, copies: copiesOfCheckout))
                 Run project commands with the ASTRA workspace MCP tool; it executes inside the Docker container. Use `workspace_shell` only for short checks; synchronous shell calls are intentionally bounded and will reject long-running build/test/dbt commands. For long-running commands such as `dbt build`, `docker build`, test suites, migrations, or cloud operations, use `workspace_job_start`, then inspect progress with `workspace_job_status`, `workspace_job_tail`, and short `workspace_job_wait` polling windows. Claude-style and Codex runtimes call these as `mcp__astra_workspace__<tool>`; the short shell tool is `mcp__astra_workspace__workspace_shell`, and durable jobs start with `mcp__astra_workspace__workspace_job_start`. GitHub Copilot CLI displays the same tools as `astra_workspace-<tool>`, including `astra_workspace-workspace_shell` and `astra_workspace-workspace_job_start`. Do not use native host Bash for project commands in this workspace. Host workspace files are bind-mounted into the container; use the container paths above while running commands and report host paths in final summaries when relevant.
                 \(HostControlPlanePromptGuidance.dockerRoutingContract)
                 Path mapping: inside workspace MCP tools, the host workspace path is mounted at \(containerCodeDir). Do not run `cd /Users/...` or use other host filesystem paths inside Docker commands; use \(containerCodeDir) and the container task folder above.
@@ -66,7 +69,8 @@ enum AgentPromptExecutionEnvironmentSection {
     private static func definitionLines(
         for environment: WorkspaceExecutionEnvironment,
         task: AgentTask,
-        codeDir: String
+        codeDir: String,
+        copies: [ExecutionEnvironmentMount]
     ) -> String {
         guard environment.isProjectDefinition else { return "" }
         var lines: [String] = []
@@ -74,6 +78,9 @@ enum AgentPromptExecutionEnvironmentSection {
             environment: environment, currentDirectory: codeDir, taskAccess: TaskWorkspaceAccess(task: task)
         )?.definitionFolder {
             lines.append("The folder this container was defined for (\(folder)) is mounted at \(environment.containerWorkingDirectory).")
+        }
+        for copy in copies {
+            lines.append("The checkout can also be read at \(copy.containerPath), the path the project's own settings use. Write to it at the working directory above.")
         }
         // Recorded by the resolver; nothing runs or mounts them yet. Saying so
         // keeps the agent from assuming installed packages, and from

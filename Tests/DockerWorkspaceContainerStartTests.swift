@@ -398,6 +398,18 @@ extension DockerWorkspaceContainerStartTests {
         #expect(tool.containerCommand(for: "ls /Users/me/app/containers").command == "ls /Users/me/app/container/containers")
     }
 
+    @Test("A checkout that is also at its own Mac path is used there, with no choice to make")
+    func checkoutMountedTwice() {
+        var tool = configuration()
+        tool.mounts = [
+            WorkspaceDockerMount(hostPath: "/Users/me/wt", containerPath: "/Users/me/wt", access: "rw", role: "workspace"),
+            WorkspaceDockerMount(hostPath: "/Users/me/wt", containerPath: "/srv/repo", access: "ro", role: "additional_path")
+        ]
+        let command = "ls /Users/me/wt/src /srv/repo/src"
+        #expect(tool.containerCommand(for: command).command == command)
+        #expect(tool.containerCommand(for: command).errorMessage == nil)
+    }
+
     @Test("The project's variables are read from their own setting; a launch without them has none")
     func projectVariablesAreDecoded() throws {
         var environment = [

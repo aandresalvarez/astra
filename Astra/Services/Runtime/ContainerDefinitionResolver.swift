@@ -104,15 +104,17 @@ enum ContainerDefinitionResolver {
     private static func plainDockerfile(
         folder: String, title: String, fileManager: FileManager
     ) -> ResolvedContainerDefinition? {
-        guard let dockerfile = dockerfileNames
+        guard let written = dockerfileNames
             .map({ (folder as NSString).appendingPathComponent($0) })
             .first(where: { isFile($0, fileManager: fileManager) }) else { return nil }
         // A link may lead out of the folder; see the dev container's build.
-        let contents = isInside(dockerfile, folder) ? read(dockerfile, fileManager: fileManager) : nil
+        let isOwn = isInside(written, folder)
+        let dockerfile = isOwn ? followingLinks(written) : written
+        let contents = isOwn ? read(dockerfile, fileManager: fileManager) : nil
         let fingerprint = contents.map { ContainerDefinitionFingerprint.content([$0]) }
         return ResolvedContainerDefinition(
             environment: WorkspaceExecutionEnvironment(
-                id: identifier("dockerfile", path: dockerfile, fingerprint: fingerprint),
+                id: identifier("dockerfile", path: written, fingerprint: fingerprint),
                 kind: .dockerfile,
                 displayName: "\(title) Dockerfile",
                 sourcePath: folder,
@@ -128,7 +130,7 @@ enum ContainerDefinitionResolver {
                 configFingerprint: fingerprint,
                 buildContextPath: folder
             ),
-            issue: fingerprint == nil ? "ASTRA could not read \((dockerfile as NSString).lastPathComponent) inside this workspace folder." : nil
+            issue: fingerprint == nil ? "ASTRA could not read \((written as NSString).lastPathComponent) inside this workspace folder." : nil
         )
     }
 
@@ -193,8 +195,10 @@ enum ContainerDefinitionResolver {
             }
         case .build(let request):
             let base = (path as NSString).deletingLastPathComponent
-            let dockerfilePath = resolve(request.dockerfile, from: base)
-            let contextPath = resolve(request.context, from: base)
+            // Where links lead now, so that moving a link later does not move
+            // the build. `DockerImageBuildService` checks once more.
+            let dockerfilePath = followingLinks(resolve(request.dockerfile, from: base))
+            let contextPath = followingLinks(resolve(request.context, from: base))
             // Everything in the context can end up in the image, so a project
             // file must not be able to point it at the rest of this Mac.
             guard isInside(dockerfilePath, folder), isInside(contextPath, folder) else {
@@ -272,10 +276,14 @@ enum ContainerDefinitionResolver {
         )
     }
 
+    private static func followingLinks(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    }
+
     /// Judged after following symlinks, as Docker will.
-    private static func isInside(_ path: String, _ folder: String) -> Bool {
-        let path = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
-        let folder = URL(fileURLWithPath: folder).resolvingSymlinksInPath().path
+    static func isInside(_ path: String, _ folder: String) -> Bool {
+        let path = followingLinks(path)
+        let folder = followingLinks(folder)
         return path == folder || path.hasPrefix(folder + "/")
     }
 
