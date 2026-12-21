@@ -169,7 +169,7 @@ struct RuntimeExecutionOwnerRecord: Codable, Equatable, Sendable {
     var preparationStage: String? = nil
     var preparationResource: String? = nil
     /// Containers in which project code may run before a provider exists: the
-    /// project's setup and the task's own. A name leaves the list when Docker
+    /// task's own, where the project's setup runs. A name leaves the list when Docker
     /// confirms that container is stopped or gone, and all of them when a
     /// provider starts, whose stop proof answers from then on.
     var preparationContainers: [RuntimePreparationContainer]? = nil

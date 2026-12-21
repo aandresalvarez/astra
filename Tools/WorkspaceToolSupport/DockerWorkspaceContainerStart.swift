@@ -36,14 +36,12 @@ public enum DockerWorkspaceContainerStart {
     }
 
     /// `docker create` arguments. The variables in `containerEnvironment` are
-    /// named only, so the caller gives Docker's client their values. `hidden`
-    /// folders are covered by an empty one that lives in memory.
+    /// named only, so the caller gives Docker's client their values.
     public static func createArguments(
         configuration: WorkspaceToolConfiguration,
         imagePATH: String?,
         user: String? = nil,
         volumes: [Volume] = [],
-        hidden: [String] = [],
         labels: [String: String] = [:]
     ) -> [String] {
         var args = ["create", "-i", "--name", configuration.containerName]
@@ -58,7 +56,6 @@ public enum DockerWorkspaceContainerStart {
         for volume in volumes {
             args += ["--volume", "\(volume.name):\(volume.containerPath)"]
         }
-        for path in hidden { args += ["--tmpfs", path] }
         // What ASTRA sets wins, so a project cannot point the credential
         // variables somewhere else.
         let project = configuration.projectEnvironment.filter {

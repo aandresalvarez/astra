@@ -41,10 +41,10 @@ enum WorkspaceContainerProblem: LocalizedError, Equatable, Sendable {
 ///
 /// Docker is asked for the state each time and nothing is stored here. The
 /// labels on a container say what it was made from, so one that still matches
-/// is started again and any other is replaced. A project's setup runs in a
-/// container of its own whose result is kept as an image, so it runs once for
-/// a checkout: a new task, or a run with other folders attached, starts from
-/// that image. A setup that failed leaves no image and so runs again.
+/// is started again and any other is replaced. A project's setup runs once in
+/// the task's container when that is made, as dev container tools do, and the
+/// container says in its own files that it finished. One whose setup failed or
+/// was cut short is removed, so setup runs again.
 struct WorkspaceContainerService: Sendable {
     /// A step worth telling the person about, because it can take minutes.
     enum Step: Equatable, Sendable {
@@ -112,15 +112,14 @@ private struct Preparation: Sendable {
         let digest = specification.planDigest(imageID: image.id)
         let existing = try await container(name)
         try await hold(name, true)
-        if let existing, existing.plan == digest, try await start(name, isRunning: existing.isRunning) {
+        if let existing, existing.plan == digest, try await start(name, isRunning: existing.isRunning), try await isSetUp(name) {
             return try await runStartCommands(image: image, isNew: false)
         }
         if existing != nil { try await remove(name) }
         do {
             try await create(image: image, digest: digest)
         } catch {
-            // Its label already says what it was made from, so a later run
-            // would take a half-made one for finished.
+            // A later run must not find one whose setup failed.
             await discard(name)
             throw error
         }
@@ -234,20 +233,20 @@ private struct Preparation: Sendable {
         }
     }
 
+    /// The checkout's turn covers the setup too: two tasks of one checkout must
+    /// not install into the same volumes at once.
     private func create(image: Image, digest: String) async throws {
         let user = try await usableUser(of: image)
-        var base = image.id
-        if specification.createCommands.isEmpty {
-            try await withCheckout { try await createMissingVolumes() }
-        } else {
-            base = try await setUp(image: image, user: user) ?? image.id
+        try await withCheckout {
+            try await createMissingVolumes()
+            var labels = specification.labels
+            labels[Label.task] = specification.configuration.taskID
+            labels[Label.plan] = digest
+            try await make(specification, from: image.id, image: image, user: user, labels: labels)
+            try await shareWithUser(user ?? image.user, credentials: !specification.environment.effectiveCredentialProjections.isEmpty,
+                                    in: specification.containerName)
+            try await setUp(image: image)
         }
-        var labels = specification.labels
-        labels[Label.task] = specification.configuration.taskID
-        labels[Label.plan] = digest
-        try await make(specification, from: base, image: image, user: user, labels: labels)
-        try await shareWithUser(user ?? image.user, credentials: !specification.environment.effectiveCredentialProjections.isEmpty,
-                                in: specification.containerName)
     }
 
     private func make(
@@ -266,7 +265,7 @@ private struct Preparation: Sendable {
         for (key, value) in configuration.containerEnvironment where key != "PATH" { environment[key] = value }
         let result = try await run(DockerWorkspaceContainerStart.createArguments(
             configuration: configuration, imagePATH: image.environment["PATH"], user: user,
-            volumes: specification.volumes, hidden: specification.hiddenPaths, labels: labels
+            volumes: specification.volumes, labels: labels
         ), environment: environment)
         guard result.isSuccess else { throw Problem.docker(Self.lastLine(result)) }
         let started = try await run(["start", configuration.containerName])
@@ -300,9 +299,8 @@ private struct Preparation: Sendable {
             || lower.contains("no matching entries in group") || lower.contains("unable to find group")
     }
 
-    /// A volume that has to be made again is empty, whatever a finished setup's
-    /// image says. The images of the checkout go first, so that a run cut short
-    /// between the two leaves a setup that runs again.
+    /// Docker keeps a volume while any container has it, so one that is missing
+    /// has no container of this checkout that was set up with it.
     private func createMissingVolumes() async throws {
         var missing: [DockerWorkspaceContainerStart.Volume] = []
         for volume in specification.volumes {
@@ -310,13 +308,6 @@ private struct Preparation: Sendable {
             if found.isSuccess { continue }
             guard found.stderr.lowercased().contains("no such volume") else { throw Problem.docker(Self.lastLine(found)) }
             missing.append(volume)
-        }
-        guard !missing.isEmpty else { return }
-        for tag in try await setupsOfCheckout() {
-            let untagged = try await run(["image", "rm", "-f", tag])
-            guard untagged.isSuccess || DockerImageInventoryService.reportsMissingImage(untagged.stderr) else {
-                throw Problem.docker(Self.lastLine(untagged))
-            }
         }
         for volume in missing {
             var arguments = ["volume", "create"]
@@ -345,21 +336,29 @@ private struct Preparation: Sendable {
 
     // MARK: - Setup
 
-    /// The image that holds the project's finished setup, made now if there is
-    /// none. Nil when the run may not write to the checkout and setup failed.
-    private func setUp(image: Image, user: String?) async throws -> String? {
-        let key = specification.setupKey(imageID: image.id)
-        return try await withCheckout {
-            // The cleanup knows a setup's container by its key alone.
-            try await locked(WorkspaceContainerService.setupLock(key)) {
-                try await setUpLocked(image: image, user: user, key: key)
-            }
+    /// Runs the project's setup in the container just made, and has it say so.
+    /// A run that may not write to the checkout goes on when setup fails: a
+    /// run that may gets another container, and so the whole setup.
+    private func setUp(image: Image) async throws {
+        guard !specification.createCommands.isEmpty else { return }
+        let name = specification.containerName
+        await report(.settingUp)
+        do {
+            try await runCommands(specification.createCommands, in: name, image: image, timeout: WorkspaceContainerService.setupTimeout)
+        } catch Problem.setupFailed where specification.isCheckoutReadOnly {
+            await report(.setupSkipped)
         }
+        let marked = try await run(["exec", "--user", "0", name, "sh", "-c", ": > \(WorkspaceContainerService.setupMarker)"])
+        guard marked.isSuccess else { throw Problem.docker(Self.lastLine(marked)) }
     }
 
-    /// Two tasks of one checkout must not install into the same volumes at
-    /// once, also when their setups differ. With the same one, the second task
-    /// finds the first one's result.
+    /// False for a container that was left in the middle of its setup, as
+    /// after a quit.
+    private func isSetUp(_ name: String) async throws -> Bool {
+        guard !specification.createCommands.isEmpty else { return true }
+        return try await run(["exec", "--user", "0", name, "sh", "-c", "[ -e \(WorkspaceContainerService.setupMarker) ]"]).isSuccess
+    }
+
     private func withCheckout<Value: Sendable>(_ work: @escaping @Sendable () async throws -> Value) async throws -> Value {
         try await locked("container-checkout:\(specification.app):\(specification.checkoutPath)", work)
     }
@@ -374,52 +373,6 @@ private struct Preparation: Sendable {
         return try outcome.get()
     }
 
-    private func setUpLocked(image: Image, user: String?, key: String) async throws -> String? {
-        // What a setup did without writing to the checkout is kept apart, so
-        // that it never passes for the whole of it.
-        let complete = "\(WorkspaceContainerService.setupRepository):\(key)"
-        let partial = complete + "-read-only"
-        let isPartial = specification.isCheckoutReadOnly
-        try await createMissingVolumes()
-        for tag in isPartial ? [complete, partial] : [complete] {
-            if let ready = try await inspectImage(tag) { return ready.id }
-        }
-        await report(.settingUp)
-        let tag = isPartial ? partial : complete
-        let name = WorkspaceContainerService.setupContainerName(key)
-        try await remove(name)
-        var labels = specification.labels
-        labels[Label.setup] = key
-        try await hold(name, true)
-        let saved: String
-        do {
-            try await make(specification.forSetup(name: name), from: image.id, image: image, user: user, labels: labels)
-            try await shareWithUser(user ?? image.user, credentials: false, in: name)
-            try await runCommands(specification.createCommands, in: name, image: image, timeout: WorkspaceContainerService.setupTimeout)
-            // Without a name until its container is gone, so no other task
-            // starts from it while the setup can still change the volumes.
-            let commit = try await run(["commit", name], timeout: WorkspaceContainerService.setupTimeout)
-            saved = commit.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard commit.isSuccess, !saved.isEmpty else { throw Problem.docker(Self.lastLine(commit)) }
-        } catch {
-            let isGone = await discard(name)
-            if isGone { try await hold(name, false) }
-            if isGone, isPartial, case Problem.setupFailed = error {
-                await report(.setupSkipped)
-                return nil
-            }
-            throw error
-        }
-        // What a setup left running can still write to the checkout, and no
-        // provider's stop would cover it.
-        guard await discard(name) else { throw Problem.docker("It did not confirm that the setup's container is gone.") }
-        try await hold(name, false)
-        let tagged = try await run(["tag", saved, tag])
-        guard tagged.isSuccess else { throw Problem.docker(Self.lastLine(tagged)) }
-        if !isPartial { await removeEarlierSetups(keeping: tag) }
-        return try await inspectImage(tag)?.id
-    }
-
     /// Also after a cancellation, which would otherwise stop the removal too.
     /// False when Docker did not confirm it.
     @discardableResult
@@ -428,25 +381,6 @@ private struct Preparation: Sendable {
             guard let result = try? await run(["rm", "-f", "-v", container]) else { return false }
             return result.isSuccess || result.stderr.lowercased().contains("no such container")
         }.value
-    }
-
-    private func setupsOfCheckout() async throws -> [String] {
-        let listed = try await run([
-            "image", "ls", "--format", "{{.Repository}}:{{.Tag}}",
-            "--filter", "label=\(Label.app)=\(specification.app)", "--filter", "label=\(Label.checkout)=\(specification.checkoutPath)",
-            WorkspaceContainerService.setupRepository
-        ])
-        guard listed.isSuccess else { throw Problem.docker(Self.lastLine(listed)) }
-        return listed.stdout.split(whereSeparator: \.isNewline).map(String.init)
-            .filter { $0.hasPrefix(WorkspaceContainerService.setupRepository + ":") && !$0.hasSuffix(":<none>") }
-    }
-
-    /// A changed definition leaves the earlier setup of the same checkout
-    /// behind. Docker refuses to remove one a container still uses.
-    private func removeEarlierSetups(keeping tag: String) async {
-        for other in (try? await setupsOfCheckout()) ?? [] where other != tag {
-            _ = try? await run(["image", "rm", other])
-        }
     }
 
     /// As the definition wrote it.
@@ -511,10 +445,9 @@ private struct Preparation: Sendable {
 }
 
 extension WorkspaceContainerService {
-    /// The name of every image that holds a finished setup.
-    static let setupRepository = "astra-setup"
-    static func setupLock(_ key: String) -> String { "container-setup:\(key)" }
-    static func setupContainerName(_ key: String) -> String { "astra-setup-\(key)" }
+    /// A container whose setup finished has this file. It is the container's
+    /// own, so it goes when the container does.
+    static let setupMarker = "/.astra-setup-done"
     static func containerLock(_ name: String) -> String { "container:\(name)" }
 }
 

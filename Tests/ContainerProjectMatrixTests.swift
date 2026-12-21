@@ -67,8 +67,7 @@ struct ContainerProjectMatrixTests {
         // Labels of its own, so the script finds what the matrix made and no
         // app sweeps it.
         let specification = try #require(WorkspaceContainerSpecification(
-            environment: planned.executionEnvironment, currentDirectory: folder, taskID: task.id, app: Self.app,
-            projectFolders: AgentRuntimeProcessRunner.projectFolders(of: task)
+            environment: planned.executionEnvironment, currentDirectory: folder, taskID: task.id, app: Self.app
         ))
         try await WorkspaceContainerService().prepare(specification, docker: docker) { _ in }.get()
 
@@ -185,7 +184,7 @@ struct ContainerProjectMatrixTests {
         """)
     }
 
-    @Test("F8: the second message finds the first one's packages, setup ran once, and the project's folder is untouched")
+    @Test("F8: the second message finds the first one's packages and no second setup; another task sets up its own container")
     func devContainerTwoRuns() async throws {
         let project = try ContainerProjectFixture("F8-dev-container-build")
         defer { project.remove() }
@@ -194,17 +193,21 @@ struct ContainerProjectMatrixTests {
         let environment = try await prepare(project.path)
         let task = AgentTask(title: "Matrix", goal: "Matrix", workspace: Workspace(name: "Matrix", primaryPath: project.path))
 
-        let first = try await run("id -un; ls .venv; echo kept > .venv/kept; echo tmp > /tmp/kept", in: environment, folder: project.path, task: task)
+        // Setup leaves a file of its own in the container, outside the volumes.
+        let first = try await run(
+            "id -un; ls .venv; echo kept > .venv/kept; echo tmp > /tmp/kept; echo mine >> .venv/created",
+            in: environment, folder: project.path, task: task
+        )
         #expect(first.output == "dev\ncreated\n")
-        let second = try await run("cat .venv/kept /tmp/kept; stat -c %Y .venv/created", in: environment, folder: project.path, task: task)
-        #expect(second.output.hasPrefix("kept\ntmp\n"))
+        // A second setup would write the file again.
+        let second = try await run("cat .venv/kept /tmp/kept .venv/created", in: environment, folder: project.path, task: task)
+        #expect(second.output == "kept\ntmp\ncreated\nmine\n")
         #expect(second.container["Id"] as? String == first.container["Id"] as? String)
 
-        // Another task of the same checkout: a container of its own, the same
-        // packages, and no second setup.
-        let created = try #require(second.output.split(separator: "\n").last)
-        let other = try await run("cat .venv/kept; stat -c %Y .venv/created; ls /tmp", in: environment, folder: project.path)
-        #expect(other.output == "kept\n\(created)\n")
+        // Another task of the same checkout: a container of its own, set up
+        // for itself, with the packages the volume kept.
+        let other = try await run("cat .venv/kept .venv/created; ls /tmp", in: environment, folder: project.path)
+        #expect(other.output == "kept\ncreated\n")
         #expect(other.container["Id"] as? String != first.container["Id"] as? String)
 
         #expect(try FileManager.default.contentsOfDirectory(atPath: project.url(".venv").path) == ["marker"])

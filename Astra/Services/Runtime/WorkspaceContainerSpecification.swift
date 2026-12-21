@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import ASTRACore
-import ASTRAPersistence
 import ASTRAModels
 import WorkspaceToolSupport
 
@@ -18,8 +17,6 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         /// What the container was made from; another value means another container.
         static let plan = "com.coral.astra.plan"
         static let checkout = "com.coral.astra.checkout"
-        /// The setup this container runs, or this image holds.
-        static let setup = "com.coral.astra.setup"
     }
 
     var configuration: WorkspaceToolConfiguration
@@ -27,15 +24,9 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
     var checkoutPath: String
     var isCheckoutReadOnly: Bool
     var volumes: [DockerWorkspaceContainerStart.Volume]
-    /// Every volume the definition names, with those this run cannot have.
-    private var definedVolumes: [DockerWorkspaceContainerStart.Volume]
     /// Where setup commands run: the folder the definition describes.
     var setupDirectory: String
     var app: String
-    /// Host folders of the project, the checkout first.
-    private var projectFolders: [String]
-    /// Folders in the container that show as empty.
-    private(set) var hiddenPaths: [String] = []
 
     var containerName: String { configuration.containerName }
     var createCommands: [ExecutionEnvironmentSetupCommand] {
@@ -56,7 +47,6 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         currentDirectory: String,
         taskID: UUID,
         app: String = WorkspaceContainerSpecification.currentApp,
-        projectFolders: [String] = [],
         fileManager: FileManager = .default
     ) {
         guard let name = DockerWorkspaceMCPProjection.containerName(for: environment, taskID: taskID, app: app),
@@ -67,7 +57,6 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         self.app = app
         let checkout = Self.path(currentDirectory)
         checkoutPath = checkout
-        self.projectFolders = [checkout] + projectFolders.map(Self.path)
         isCheckoutReadOnly = !mounts.contains { $0.containerPath == workdir && $0.access == .readWrite }
         // A definition names paths below its own folder. When the checkout had
         // to go somewhere else, what belongs inside the checkout goes with it.
@@ -89,7 +78,6 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         let defined = (environment.namedVolumes ?? []).map {
             DockerWorkspaceContainerStart.Volume(name: "astra-\(owner)-\($0.name)", containerPath: placed($0.containerPath))
         }
-        definedVolumes = defined
         volumes = defined.filter { volume in
             !mounts.contains { $0.containerPath == volume.containerPath }
                 && Self.canHold(volume.containerPath, in: mounts, fileManager: fileManager)
@@ -157,68 +145,8 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         ) + environment + createCommands.flatMap(\.arguments))
     }
 
-    /// One setup of one checkout. The tasks that share both share the result.
-    func setupKey(imageID: String) -> String {
-        let variables = configuration.projectEnvironment.map { "\($0.key)=\($0.value)" }.sorted()
-        return String(Self.digest(
-            [app, imageID, checkoutPath, setupDirectory, environment.user ?? ""] + variables
-                + definedVolumes.map { "\($0.name):\($0.containerPath)" } + createCommands.flatMap { [$0.group] + $0.arguments }
-        ).prefix(16))
-    }
-
     var labels: [String: String] {
         ["com.coral.astra.workspace_executor": "true", Label.app: app, Label.checkout: checkoutPath]
-    }
-
-    /// The container that runs the project's setup. It has what belongs to the
-    /// checkout and nothing of the task's: no output folder, no credentials, no
-    /// attached files. Other tasks start from its result, and nobody is asked
-    /// before it runs, so a mount an imported workspace brought along counts
-    /// only when it is a folder of the project. What ASTRA adds goes below a
-    /// folder of its own, which no definition can know about.
-    func forSetup(name: String, fileManager: FileManager = .default) -> WorkspaceContainerSpecification {
-        var setup = self
-        let roots = [configuration.workdir, setupDirectory]
-        func isInside(_ path: String, _ folder: String) -> Bool { path == folder || path.hasPrefix(folder + "/") }
-        let mounts = configuration.mounts.filter { mount in
-            mount.role != ExecutionEnvironmentMountRole.taskFolder.rawValue
-                && mount.role != ExecutionEnvironmentMountRole.credential.rawValue
-                && (!mount.containerPath.hasPrefix("/mnt/astra/") || roots.contains { isInside(mount.containerPath, $0) })
-                && projectFolders.contains { isInside(Self.path(mount.hostPath), $0) }
-        }
-        // A workspace keeps its tasks' files below its own folder, which can be
-        // the checkout, and a credential can be there too. Docker would make a
-        // missing folder on the Mac.
-        let private_ = [ExecutionEnvironmentMountRole.taskFolder.rawValue, ExecutionEnvironmentMountRole.credential.rawValue]
-        let taskStorage = (projectFolders.flatMap { [WorkspaceFileLayout.taskRoot(for: $0)] + Self.legacyTaskFolders(in: $0, fileManager) }
-            + configuration.mounts.filter { private_.contains($0.role) }.map { Self.path($0.hostPath) })
-            .filter { fileManager.fileExists(atPath: $0) }
-        setup.hiddenPaths = Set(mounts.flatMap { mount in
-            let host = Self.path(mount.hostPath)
-            return taskStorage.filter { isInside($0, host) }.map { mount.containerPath + $0.dropFirst(host.count) }
-        }).sorted()
-        setup.configuration = WorkspaceToolConfiguration(
-            dockerExecutable: configuration.dockerExecutable, image: configuration.image, containerName: name,
-            workdir: setupDirectory, network: configuration.network, taskID: "", runID: "",
-            mounts: mounts,
-            projectEnvironment: configuration.projectEnvironment
-        )
-        return setup
-    }
-
-    /// Where older versions kept task files: `tasks/<first eight of the id>`.
-    /// A project can have a `tasks` folder of its own, so only what is named
-    /// like a task is hidden, or all of it when nothing else is there.
-    private static func legacyTaskFolders(in folder: String, _ fileManager: FileManager) -> [String] {
-        let root = WorkspaceFileLayout.legacyTaskRoot(for: folder)
-        let children = ((try? fileManager.contentsOfDirectory(atPath: root)) ?? []).filter { !$0.hasPrefix(".") }
-        let tasks = children.filter { name in
-            var isDirectory: ObjCBool = false
-            return name.count == 8 && name.allSatisfy(\.isHexDigit)
-                && fileManager.fileExists(atPath: root + "/" + name, isDirectory: &isDirectory) && isDirectory.boolValue
-        }
-        guard !tasks.isEmpty else { return [] }
-        return tasks.count == children.count ? [root] : tasks.map { root + "/" + $0 }
     }
 
     private static func path(_ path: String) -> String {

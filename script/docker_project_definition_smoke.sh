@@ -15,9 +15,9 @@
 #
 # The rows live in Tests/ContainerProjectMatrixTests.swift, so they go through
 # the app's own resolver, build, planner and workspace tool. This script runs
-# them and removes what they made or downloaded: the containers, volumes and
-# setup images that carry the matrix's own label, and the images. An image that
-# was here before is left alone.
+# them and removes what they made or downloaded: the containers and volumes
+# that carry the matrix's own label, and the images. An image that was here
+# before is left alone.
 #
 # Needs a local Docker, and network access for the base images on first run.
 set -euo pipefail
@@ -62,15 +62,13 @@ done
 LABEL="label=com.coral.astra.app=matrix"
 made_labelled() {
   "$DOCKER_BIN" ps -aq --filter "$LABEL" || return 1
-  "$DOCKER_BIN" volume ls -q --filter "$LABEL" || return 1
-  "$DOCKER_BIN" image ls -q --filter "$LABEL"
+  "$DOCKER_BIN" volume ls -q --filter "$LABEL"
 }
 
 cleanup() {
   local image
   "$DOCKER_BIN" ps -aq --filter "$LABEL" | xargs -n1 "$DOCKER_BIN" rm -f >/dev/null 2>&1 || true
   "$DOCKER_BIN" volume ls -q --filter "$LABEL" | xargs -n1 "$DOCKER_BIN" volume rm >/dev/null 2>&1 || true
-  "$DOCKER_BIN" image ls -q --filter "$LABEL" | sort -u | xargs -n1 "$DOCKER_BIN" image rm -f >/dev/null 2>&1 || true
   while read -r image; do
     [[ -n "$image" ]] && "$DOCKER_BIN" image rm "$image" >/dev/null 2>&1 || true
   done < <(made_images)
@@ -92,5 +90,5 @@ cleanup
 LEFT="$(made_images)" || fail "Docker did not list its images after cleanup"
 [[ -z "$LEFT" ]] || fail "images were left behind: $(tr '\n' ' ' <<<"$LEFT")"
 LEFT="$(made_labelled)" || fail "Docker did not list what the matrix made after cleanup"
-[[ -z "$LEFT" ]] || fail "containers, volumes or setup images were left behind: $(tr '\n' ' ' <<<"$LEFT")"
+[[ -z "$LEFT" ]] || fail "containers or volumes were left behind: $(tr '\n' ' ' <<<"$LEFT")"
 echo "docker_project_definition_smoke: passed, nothing left behind"

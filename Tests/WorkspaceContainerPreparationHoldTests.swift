@@ -53,7 +53,7 @@ struct WorkspaceContainerPreparationHoldTests {
         }
         let folder = h.workspaceURL.path
         #expect(await prepare(runner(docker, owner: owner), task: task, folder: folder, environment(folder, setup: ["install"])) != nil)
-        #expect(owner.record.preparationContainers?.count == 2)
+        #expect(owner.record.preparationContainers?.count == 1)
         owner.finish()
 
         let store = RuntimeExecutionOwner.store(in: h.context)
@@ -78,7 +78,7 @@ struct WorkspaceContainerPreparationHoldTests {
         let task = h.makeTask(runtime: .claudeCode, goal: "Run", model: "test")
         try h.context.save()
         let owner = try #require(RuntimeExecutionOwner.acquire(task: task, context: h.context, maxRunSeconds: 60))
-        try owner.holdPreparation(container: "astra-setup-x", endpoint: "unix:///first.sock", mayRun: true)
+        try owner.holdPreparation(container: "astra-task-x", endpoint: "unix:///first.sock", mayRun: true)
         owner.finish()
 
         let docker = StatefulFakeDocker()
@@ -105,7 +105,7 @@ struct WorkspaceContainerPreparationHoldTests {
         let task = h.makeTask(runtime: .claudeCode, goal: "Run", model: "test")
         try h.context.save()
         let owner = try #require(RuntimeExecutionOwner.acquire(task: task, context: h.context, maxRunSeconds: 60))
-        try owner.holdPreparation(container: "astra-setup-x", endpoint: nil, mayRun: true)
+        try owner.holdPreparation(container: "astra-task-x", endpoint: nil, mayRun: true)
         owner.finish()
         let store = RuntimeExecutionOwner.store(in: h.context)
         let record = try #require(store.records().first)
@@ -126,7 +126,7 @@ struct WorkspaceContainerPreparationHoldTests {
         let task = h.makeTask(runtime: .claudeCode, goal: "Run", model: "test")
         try h.context.save()
         let owner = try #require(RuntimeExecutionOwner.acquire(task: task, context: h.context, maxRunSeconds: 60))
-        try owner.holdPreparation(container: "astra-setup-x", endpoint: nil, mayRun: true)
+        try owner.holdPreparation(container: "astra-task-x", endpoint: nil, mayRun: true)
         owner.finish()
         h.context.delete(task)
         try h.context.save()
@@ -179,7 +179,7 @@ struct WorkspaceContainerPreparationHoldTests {
             limits: .init(tokenCeiling: 1000, turnsRemaining: 3, secondsRemaining: 60, tokensSpent: 0, costSpent: 0),
             providerLaunchCount: 0, updatedAt: Date(timeIntervalSinceNow: -60))
         #expect(record.canRecoverPreparation && !RuntimeResourceOwnership.retainsResources(record))
-        record.preparationContainers = [.init(name: "astra-setup-x", endpoint: nil)]
+        record.preparationContainers = [.init(name: "astra-task-x", endpoint: nil)]
         #expect(!record.canRecoverPreparation && RuntimeResourceOwnership.retainsResources(record))
 
         let journal = h.workspaceURL.appendingPathComponent("receipt.json")

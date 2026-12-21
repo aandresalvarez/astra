@@ -380,38 +380,41 @@ Not covered by PR 2, and stated so the next increments pick it up:
 - State is read from Docker, not stored a second time: labels on a container carry the app channel,
   the checkout, the task and a digest of everything it was made from. The service answers "what
   state is this environment in" by inspection.
-- The create commands run in a container of their own, with the checkout and its volumes and
-  nothing of the task's: no output folder, no credentials, no attached files. It sees the
-  project's own folders and no other mount, and the workspace's task files show as an empty folder
-  there. Its result is kept as an image
-  (`astra-setup:<key>`), and the task's container starts from it. An earlier version of this plan
-  recorded setup with a marker in a volume; that loses what setup installs outside the volumes,
-  which is where most projects install. A failed setup leaves no image, so it runs again.
+- The create commands run once in the task's own container, when it is made, as dev container
+  tools do. The container then holds a file that says its setup finished; one without it, as after
+  a failed setup or a quit, is removed and made again. An earlier version of this PR ran setup in a
+  container of its own and kept the result as an image that tasks shared. That saved a few seconds
+  for a new task (5 s against 1 s on the reference project, with the packages already in the
+  volumes), and it needed two promises that were hard to keep: that nothing of a task's ever
+  reached the shared image, and that a second container's life was tracked as closely as the
+  task's. 21 of that version's 30 review findings were about those two.
 - The container is named for the task and for the copy of ASTRA that made it, because an imported
-  workspace keeps its task IDs. A run whose digest is unchanged starts the same container;
-  one whose plan changed (a read-only run, a new input folder) gets a new container from the same
-  setup image, on the same volumes, so setup is not repeated.
-- A run that may only read the checkout is not blocked when setup fails: the container starts from
-  the project's image and the task says that setup could not run. What such a run did set up is
-  kept apart and never passes for the project's whole setup.
+  workspace keeps its task IDs. A run whose digest is unchanged starts the same container. One
+  whose plan changed (a read-only run, a new input folder) gets a new container on the same
+  volumes, and setup runs in it again; what earlier runs installed into the volumes is still there.
+- A run that may only read the checkout is not blocked when setup fails: the task says that setup
+  could not run and goes on. A later run that may write gets another container, and the whole setup.
+- Setup runs in the task's container, so it has what the task has, a connected credential
+  included. That is the same trust as the commands the agent runs there. The one-time question per
+  project (a separate PR, decided 2026-12-21) is what lets a person refuse it.
 - A start command that fails does not stop the run, as in the dev container tools. The task says so
   once for each command, whichever message it first fails on. On the reference project the start script ends in a command that needs an
   add-on ASTRA leaves out; stopping there would have stopped every message.
 - Start commands do not run while a Google credential is connected to the container: the project
   wrote them, and nobody is asked before they run. The task says so once, and the agent is told.
-  This is not a wall against a project that means harm. Its own image and setup decide which
-  programs exist in the container, and one of them could read a connected credential. Choosing
-  Container for a project still means trusting its code with what is connected to it.
-- Known limit: preparation is coordinated within one running copy of ASTRA. Two copies on the same
-  data folder (two development builds side by side) that prepare the same checkout at the same
-  moment can set it up at once. Releasing the checkout and recovering a cut-short preparation are
-  coordinated across copies.
+  This is not a wall against a project that means harm: choosing Container for a project means
+  trusting its code with what is connected to it.
+- Known limit: setup is serialized per checkout within one running copy of ASTRA. Two copies on the
+  same data folder (two development builds side by side) that prepare the same checkout at the
+  same moment can install into its volumes at once. Releasing the checkout and recovering a
+  cut-short preparation are coordinated across copies.
 - Known limit: a container is named after its task's id. Importing the same workspace twice gives
   two tasks one id, and so one container. Deleting one of them leaves the container while the other
   is stored, and a checkout runs one writer at a time; two such tasks in different folders would
   still take turns replacing it.
-- Known limit: Docker does not keep the contents of folders an image declares as `VOLUME` when it
-  saves a container, so what setup writes there is not in the setup image.
+- Known limit: what setup installs outside the volumes and the checkout is installed again for
+  each new container. A project that installs a lot that way is better served by doing it in its
+  Dockerfile, which Docker caches.
 - `astra-workspace` stops creating and removing containers. It runs commands in the one the service
   prepared.
 - When a definition names its own path for the checkout and ASTRA mounts it elsewhere, that path is
@@ -419,7 +422,7 @@ Not covered by PR 2, and stated so the next increments pick it up:
   only looks like it, inside a longer name or below another folder, stays.
 - Project code can run in a container before any provider exists. The task's receipt names each such
   container and its Docker before that, and drops it when that Docker confirms that it is stopped
-  or gone. The provider does not start while a setup's container is unconfirmed. Until then
+  or gone. Until then
   the checkout stays reserved, also after ASTRA quits. A pass at launch, and again while Docker does
   not answer, stops what is left and ends the hold; a restart of the Mac ends it too.
 - A run's end stops the container. Removing it happens when the task is deleted or marked done, when
@@ -428,24 +431,25 @@ Not covered by PR 2, and stated so the next increments pick it up:
   The sweep touches only what carries the label of the same app channel and App Support folder.
 - Named volumes belong to the checkout: the workspace's root checkout shares one set; a task
   worktree gets its own, so two branches with different lock files do not fight over one set of
-  installed packages. The launch sweep removes the volumes and setup images of a checkout whose
-  folder is gone.
-- Builds are serialized per tag. Setup is serialized per checkout, because different setups of one
-  checkout share its volumes.
+  installed packages. The launch sweep removes the volumes of a checkout whose folder is gone, and
+  never an image.
+- Builds are serialized per tag. Making a container and setting it up is serialized per checkout,
+  because the tasks of one checkout share its volumes.
 - Preparation writes typed task events (building, setting up, ready, failed with the step's output)
   and the existing `executionEnvironmentChanged` audit records.
 
 Validation:
 
 - Service tests with a fake Docker runner: each state is derived from inspection results; build is
-  skipped when the image exists; the create command runs once across two runs and again after the
-  fingerprint changes; a failed create command blocks the launch and leaves no image; two
-  simultaneous preparations of one fingerprint build once.
+  skipped when the image exists; the create command runs once across two runs of a container and
+  again after the fingerprint changes; a failed create command blocks the launch and leaves no
+  container; a container whose setup was cut short is replaced; two tasks of one checkout set up
+  one after the other.
 - Sweep tests: a labelled container without a task is removed; an unlabelled container and a
   container of a live task are not.
 - Tool tests: the tool never issues `run`, `stop` or `rm`.
 - Matrix: F8 in full and F15, each as two consecutive tool sessions. A file written to a named
-  volume in the first is present in the second, and setup runs once.
+  volume in the first is present in the second, and setup runs once per container.
 - By hand on the reference workspace in the dev app, two messages in one task:
   - Message 1: preparation events appear; the project's tools answer (`dbt --version`).
   - Message 2: the container is ready in a few seconds; `dbt deps` and `dbt parse` work with no

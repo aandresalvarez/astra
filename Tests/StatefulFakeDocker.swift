@@ -6,7 +6,11 @@ import ASTRACore
 /// the real one does, for as much of its command line as ASTRA uses.
 final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
     struct Image { var id: String; var labels: [String: String] = [:]; var user = ""; var environment = ["PATH=/usr/bin:/bin"] }
-    struct Container { var labels: [String: String]; var image: String; var isRunning = false; var volumes: [String] = [] }
+    struct Container {
+        var labels: [String: String]; var image: String; var isRunning = false; var volumes: [String] = []
+        /// The file a finished setup leaves in the container.
+        var isSetUp = false
+    }
 
     private let lock = NSLock()
     private var _calls: [[String]] = []
@@ -129,22 +133,6 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
             guard args.contains("-f") || !found.isRunning else { return Self.failed("cannot remove container: container is running") }
             _containers[last] = nil
             return Self.ok()
-        case ("commit", _):
-            guard let found = _containers[args[1]] else { return Self.failed("Error: No such container") }
-            made += 1
-            let id = "sha256:made\(made)"
-            let tag = args.count > 2 ? last : "<none>\(made)"
-            if let old = _images[tag] { _images["<none>old\(made)"] = old }
-            _images[tag] = Image(id: id, labels: found.labels)
-            return Self.ok(id + "\n")
-        case ("tag", _):
-            guard let (_, image) = image(args[1]) else { return Self.failed("Error: No such image: \(args[1])") }
-            made += 1
-            if let old = _images[last] { _images["<none>old\(made)"] = old }
-            // A named image is no longer listed without a name.
-            _images = _images.filter { !$0.key.hasPrefix("<none>") || $0.value.id != image.id }
-            _images[last] = image
-            return Self.ok()
         case ("volume", "inspect"):
             return _volumes[last] == nil ? Self.failed("Error: No such volume: \(last)") : Self.ok(last)
         case ("volume", "create"):
@@ -162,12 +150,13 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
             let wanted = labels(args)
             let found = _containers.filter { container in wanted.allSatisfy { container.value.labels[$0.key] == $0.value } }
             return Self.ok(found.map {
-                [$0.key, $0.value.isRunning ? "running" : "exited", $0.value.labels["com.coral.astra.task"] ?? "",
-                 $0.value.labels["com.coral.astra.setup"] ?? ""].joined(separator: "\t")
+                [$0.key, $0.value.isRunning ? "running" : "exited", $0.value.labels["com.coral.astra.task"] ?? ""].joined(separator: "\t")
             }.joined(separator: "\n"))
         case ("exec", _):
             let name = args[(args.firstIndex { _containers[$0] != nil }) ?? 0]
             guard _containers[name]?.isRunning == true else { return Self.failed("Error: container is not running") }
+            if last == ": > \(WorkspaceContainerService.setupMarker)" { _containers[name]?.isSetUp = true; return Self.ok() }
+            if last == "[ -e \(WorkspaceContainerService.setupMarker) ]" { return _containers[name]?.isSetUp == true ? Self.ok() : Self.failed("") }
             return onExec(args)
         default: return Self.failed("unknown command: \(args.joined(separator: " "))", code: 125)
         }

@@ -31,7 +31,7 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
         switch stage {
         case .building: return "Building the project's container image. The first time can take several minutes."
         case .downloading: return "Downloading the container image \(image)."
-        case .settingUp: return "Running the project's container setup. This happens once for this folder."
+        case .settingUp: return "Running the project's container setup. This happens once, when the task's container is made."
         case .setupSkipped:
             return "The project's container setup could not run, because this run may only read the project. Some tools may be missing."
         case .startFailed:
@@ -98,14 +98,6 @@ extension WorkspaceContainerPreparationEvent {
 }
 
 extension AgentRuntimeProcessRunner {
-    /// What the project's setup may see besides the checkout: the workspace's
-    /// other folders and the Git directory of the task's worktree.
-    @MainActor
-    static func projectFolders(of task: AgentTask) -> [String] {
-        let access = TaskWorkspaceAccess(task: task)
-        return access.runtimeWritablePaths + access.runtimeReadOnlyWorkspacePaths + access.runtimeWorktreeGitMetadataPaths
-    }
-
     /// Makes the container the launch plan describes ready. Nil lets the
     /// provider start; otherwise why it must not.
     @MainActor
@@ -115,8 +107,7 @@ extension AgentRuntimeProcessRunner {
     ) async -> AgentProcessResult? {
         let taskID = context.taskSnapshot.id
         guard let specification = WorkspaceContainerSpecification(
-            environment: plan.executionEnvironment, currentDirectory: context.workspacePath, taskID: taskID,
-            projectFolders: Self.projectFolders(of: context.task)
+            environment: plan.executionEnvironment, currentDirectory: context.workspacePath, taskID: taskID
         ), let runtime = dockerRuntimeProvider(), !runtime.usesEnvironmentLookup else { return nil }
         let docker = DockerContextSnapshot(name: "", endpoint: context.executionPolicy.localDockerEndpoint).pinning(runtime)
         let image = specification.configuration.image

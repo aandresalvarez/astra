@@ -38,10 +38,7 @@ struct WorkspaceContainerCleanupTests {
             "postgres": .init(labels: [:], image: "sha256:pg", isRunning: true),
             "astra-lookalike": .init(labels: [:], image: "sha256:y"),
             // A person's own container, made from an image that carries the labels.
-            "mine": .init(labels: [Label.app: "test", Label.setup: "abc"], image: "sha256:z"),
-            WorkspaceContainerService.setupContainerName("abc"): .init(
-                labels: [Label.app: "test", Label.setup: "abc"], image: "sha256:x", isRunning: true
-            )
+            "mine": .init(labels: [Label.app: "test"], image: "sha256:z")
         ]
         await cleanup(docker).sweep { id in
             [gone: .missing, done: .finished, idle: .idle, left: .idle, busy: .running][id] ?? .unknown
@@ -53,63 +50,24 @@ struct WorkspaceContainerCleanupTests {
         #expect(kept["postgres"]?.isRunning == true)
     }
 
-    @Test("A setup container a receipt holds is left to its preparation, as is every one when receipts cannot be read")
-    func heldSetup() async {
-        let docker = StatefulFakeDocker()
-        let (held, loose) = (WorkspaceContainerService.setupContainerName("a"), WorkspaceContainerService.setupContainerName("b"))
-        docker.containers = [
-            held: .init(labels: [Label.app: "test", Label.setup: "a"], image: "sha256:x", isRunning: true),
-            loose: .init(labels: [Label.app: "test", Label.setup: "b"], image: "sha256:x", isRunning: true)
-        ]
-        await cleanup(docker).sweep(use: { _ in .unknown }, preparing: nil)
-        #expect(docker.containers.count == 2)
-        await cleanup(docker).sweep(use: { _ in .unknown }, preparing: [held])
-        #expect(Array(docker.containers.keys) == [held])
-    }
-
-    @Test("Volumes and setup images go with their checkout's folder")
+    @Test("Volumes go with their checkout's folder, and no image is touched")
     func sweepCheckouts() async throws {
         let docker = StatefulFakeDocker()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-sweep-\(UUID())")
         try FileManager.default.createDirectory(at: root.appendingPathComponent("here"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         func labels(_ folder: String, app: String = "test") -> [String: String] {
-            [Label.app: app, Label.checkout: root.appendingPathComponent(folder).path, Label.setup: "k"]
+            [Label.app: app, Label.checkout: root.appendingPathComponent(folder).path]
         }
         docker.volumes = [
             "astra-1-packages": labels("here"), "astra-2-packages": labels("gone"), "astra-3-packages": labels("gone", app: "prod"),
             "astra-4-packages": [Label.app: "test", Label.checkout: "/Volumes/not-connected/project"], "mine": [:]
         ]
-        docker.images = [
-            "astra-setup:a": .init(id: "sha256:a", labels: labels("here")), "astra-setup:b": .init(id: "sha256:b", labels: labels("gone")),
-            "astra-setup:c": .init(id: "sha256:c", labels: labels("gone", app: "prod")), "mine:1": .init(id: "sha256:d", labels: labels("gone")),
-            "<none>1": .init(id: "sha256:e", labels: labels("here")), "alpine:3.20": .init(id: "sha256:f")
-        ]
+        // An image is never ASTRA's to remove, whatever labels it carries.
+        docker.images = ["mine:1": .init(id: "sha256:d", labels: labels("gone")), "alpine:3.20": .init(id: "sha256:f")]
         await cleanup(docker).sweep { _ in .unknown }
         #expect(Set(docker.volumes.keys) == ["astra-1-packages", "astra-3-packages", "astra-4-packages", "mine"])
-        #expect(Set(docker.images.keys) == ["astra-setup:a", "astra-setup:c", "mine:1", "alpine:3.20"])
-    }
-
-    @Test("An unnamed setup image is left alone while its setup can still name it")
-    func setupBeingNamed() async throws {
-        let docker = StatefulFakeDocker()
-        docker.images = ["<none>1": .init(id: "sha256:e", labels: [Label.app: "test", Label.setup: "k"])]
-        let sweep = cleanup(docker)
-        let held = await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.setupLock("k")) {
-            let running = Task { await sweep.sweep { _ in .unknown } }
-            // The sweep has looked once and waits for the setup's turn.
-            func looked() -> Bool { docker.calls.contains { $0.contains("sha256:e") && $0.contains("inspect") } }
-            for _ in 0..<500 where !looked() { try? await Task.sleep(for: .milliseconds(10)) }
-            let didLook = looked()
-            docker.images = ["astra-setup:k": .init(id: "sha256:e", labels: [Label.app: "test", Label.setup: "k"])]
-            return (didLook, running)
-        }
-        let (didLook, running) = try #require(held)
-        await running.value
-        #expect(didLook && !docker.calls.contains(["image", "rm", "sha256:e"]))
-        #expect(Array(docker.images.keys) == ["astra-setup:k"])
-        await sweep.sweep { _ in .unknown }
-        #expect(Array(docker.images.keys) == ["astra-setup:k"])
+        #expect(Set(docker.images.keys) == ["mine:1", "alpine:3.20"])
     }
 
     @Test("A task marked done keeps a container that is running; a deleted one does not")

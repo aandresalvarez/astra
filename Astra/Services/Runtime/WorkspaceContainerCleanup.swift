@@ -16,8 +16,7 @@ struct WorkspaceContainerCleanup: Sendable {
         /// No such task.
         case missing
         case idle
-        /// Marked done. If it runs again, a new container starts from the
-        /// project's finished setup.
+        /// Marked done. If it runs again, it gets a new container.
         case finished
         case running
         /// The store did not say.
@@ -81,26 +80,12 @@ struct WorkspaceContainerCleanup: Sendable {
         }
     }
 
-    /// Whether nothing runs in this container any more, after ending it. A
-    /// setup's container belongs to whoever holds its turn; the next in line
-    /// removes it.
+    /// Whether nothing runs in this container any more, after ending it.
     func confirmStopped(_ name: String, docker: DockerRuntimeResolution) async -> Bool {
-        let setup = WorkspaceContainerService.setupContainerName("")
-        let (lock, arguments) = name.hasPrefix(setup)
-            ? (WorkspaceContainerService.setupLock(String(name.dropFirst(setup.count))), ["rm", "-f", "-v", name])
-            : (WorkspaceContainerService.containerLock(name), DockerWorkspaceContainerStop.arguments(containerName: name))
-        return await DockerImageBuildLock.shared.withLock(image: lock) {
-            let result = await run(arguments, docker: docker)
+        await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.containerLock(name)) {
+            let result = await run(DockerWorkspaceContainerStop.arguments(containerName: name), docker: docker)
             return result.isSuccess || result.stderr.lowercased().contains("no such container")
         } ?? false
-    }
-
-    /// The setup containers that tasks' receipts hold; their preparation
-    /// recovery removes them.
-    @MainActor
-    static func preparingContainers(in context: ModelContext) -> Set<String>? {
-        guard let records = try? RuntimeExecutionOwner.store(in: context).records() else { return nil }
-        return Set(records.flatMap { $0.preparationContainers ?? [] }.map(\.name))
     }
 
     // MARK: - Launch
@@ -118,23 +103,19 @@ struct WorkspaceContainerCleanup: Sendable {
         return found.allSatisfy(\.isDone) ? .finished : .idle
     }
 
-    /// `preparing` names the setup containers a task's receipt holds: another
-    /// copy of ASTRA on the same store may be running one. Nil when the
-    /// receipts could not be read.
-    func sweep(use: @escaping @MainActor @Sendable (UUID) -> TaskUse, preparing: Set<String>? = []) async {
+    func sweep(use: @escaping @MainActor @Sendable (UUID) -> TaskUse) async {
         guard let docker = await localDocker() else { return }
-        await sweepContainers(docker: docker, use: use, preparing: preparing)
+        await sweepContainers(docker: docker, use: use)
         await sweepVolumes(docker: docker)
-        await sweepSetupImages(docker: docker)
     }
 
     private func sweepContainers(
-        docker: DockerRuntimeResolution, use: @escaping @MainActor @Sendable (UUID) -> TaskUse, preparing: Set<String>?
+        docker: DockerRuntimeResolution, use: @escaping @MainActor @Sendable (UUID) -> TaskUse
     ) async {
         let rows = await list([
             "ps", "-a", "--filter", "label=\(Label.app)=\(app)",
-            "--format", "{{.Names}}\t{{.State}}\t{{.Label \"\(Label.task)\"}}\t{{.Label \"\(Label.setup)\"}}"
-        ], fields: 4, docker: docker)
+            "--format", "{{.Names}}\t{{.State}}\t{{.Label \"\(Label.task)\"}}"
+        ], fields: 3, docker: docker)
         for row in rows {
             let (name, isRunning) = (row[0], row[1] == "running")
             if let id = UUID(uuidString: row[2]), name == DockerWorkspaceMCPProjection.containerName(taskID: id, app: app) {
@@ -143,16 +124,11 @@ struct WorkspaceContainerCleanup: Sendable {
                     // is either seen here or waits for the answer's effect.
                     switch await use(id) {
                     case .missing, .finished: await run(["rm", "-f", "-v", name], docker: docker)
-                    // Left running when ASTRA quit in the middle of a run.
+                    // Left running when ASTRA quit in the middle of a run. One
+                    // whose setup was cut short is replaced by the next run.
                     case .idle where isRunning: await run(DockerWorkspaceContainerStop.arguments(containerName: name), docker: docker)
                     case .idle, .running, .unknown: break
                     }
-                }
-            } else if !row[3].isEmpty, name == WorkspaceContainerService.setupContainerName(row[3]),
-                      preparing?.contains(name) == false {
-                // Whoever holds the lock is using it; afterwards it is gone.
-                _ = await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.setupLock(row[3])) {
-                    await run(["rm", "-f", "-v", name], docker: docker)
                 }
             }
         }
@@ -165,33 +141,6 @@ struct WorkspaceContainerCleanup: Sendable {
         ], fields: 2, docker: docker)
         for row in rows where row[0].hasPrefix("astra-") && Self.isGone(row[1]) {
             await run(["volume", "rm", row[0]], docker: docker)
-        }
-    }
-
-    private func sweepSetupImages(docker: DockerRuntimeResolution) async {
-        let identifiers = Set(await list([
-            "image", "ls", "-q", "--no-trunc", "--filter", "label=\(Label.app)=\(app)", "--filter", "label=\(Label.setup)"
-        ], fields: 1, docker: docker).map { $0[0] })
-        for identifier in identifiers.sorted() {
-            func describe() async -> WorkspaceContainerImageDescription? {
-                let answer = await run(WorkspaceContainerImageDescription.arguments(image: identifier), docker: docker)
-                return answer.isSuccess ? WorkspaceContainerImageDescription(answer.stdout) : nil
-            }
-            guard let image = await describe() else { continue }
-            let tags = image.tags ?? []
-            if tags.isEmpty, let key = image.config?.labels?[Label.setup] {
-                // A setup that ran again took the name, or one is about to name
-                // it: its setup's turn tells which. Docker keeps it while a
-                // container still needs it.
-                _ = await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.setupLock(key)) {
-                    guard await describe()?.tags?.isEmpty ?? true else { return }
-                    await run(["image", "rm", identifier], docker: docker)
-                }
-            } else if let checkout = image.config?.labels?[Label.checkout], Self.isGone(checkout) {
-                for tag in tags where tag.hasPrefix(WorkspaceContainerService.setupRepository + ":") {
-                    await run(["image", "rm", tag], docker: docker)
-                }
-            }
         }
     }
 
