@@ -1,0 +1,116 @@
+import Foundation
+import Testing
+import ASTRACore
+import ASTRAModels
+@testable import ASTRA
+
+/// What ASTRA made in Docker goes when nothing needs it, and nothing else does.
+@Suite("Workspace container cleanup")
+@MainActor
+struct WorkspaceContainerCleanupTests {
+    private typealias Label = WorkspaceContainerSpecification.Label
+
+    private func cleanup(_ docker: StatefulFakeDocker) -> WorkspaceContainerCleanup {
+        var cleanup = WorkspaceContainerCleanup(runner: docker, app: "test")
+        let runtime = docker.runtime
+        cleanup.localDocker = { runtime }
+        return cleanup
+    }
+
+    private func name(_ task: UUID) -> String { DockerWorkspaceMCPProjection.containerName(taskID: task) }
+
+    private func container(_ task: UUID, app: String = "test", running: Bool = false) -> StatefulFakeDocker.Container {
+        .init(labels: [Label.app: app, Label.task: task.uuidString], image: "sha256:x", isRunning: running)
+    }
+
+    @Test("At launch a container goes with its task, one left running is stopped, and a run's is left alone")
+    func sweepContainers() async {
+        let docker = StatefulFakeDocker()
+        let (gone, idle, left, busy, unsure, others) = (UUID(), UUID(), UUID(), UUID(), UUID(), UUID())
+        docker.containers = [
+            name(gone): container(gone, running: true), name(idle): container(idle), name(left): container(left, running: true),
+            name(busy): container(busy, running: true), name(unsure): container(unsure, running: true),
+            name(others): container(others, app: "prod"),
+            // Not ASTRA's, whatever they are called.
+            "postgres": .init(labels: [:], image: "sha256:pg", isRunning: true),
+            "astra-lookalike": .init(labels: [:], image: "sha256:y"),
+            // A person's own container, made from an image that carries the labels.
+            "mine": .init(labels: [Label.app: "test", Label.setup: "abc"], image: "sha256:z"),
+            WorkspaceContainerService.setupContainerName("abc"): .init(
+                labels: [Label.app: "test", Label.setup: "abc"], image: "sha256:x", isRunning: true
+            )
+        ]
+        await cleanup(docker).sweep { id in
+            [gone: .missing, idle: .idle, left: .idle, busy: .running][id] ?? .unknown
+        }
+        let kept = docker.containers
+        #expect(Set(kept.keys) == [name(idle), name(left), name(busy), name(unsure), name(others), "postgres", "astra-lookalike", "mine"])
+        #expect(kept[name(left)]?.isRunning == false)
+        #expect(kept[name(busy)]?.isRunning == true && kept[name(unsure)]?.isRunning == true)
+        #expect(kept["postgres"]?.isRunning == true)
+    }
+
+    @Test("Volumes and setup images go with their checkout's folder")
+    func sweepCheckouts() async throws {
+        let docker = StatefulFakeDocker()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-sweep-\(UUID())")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("here"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func labels(_ folder: String, app: String = "test") -> [String: String] {
+            [Label.app: app, Label.checkout: root.appendingPathComponent(folder).path, Label.setup: "k"]
+        }
+        docker.volumes = [
+            "astra-1-packages": labels("here"), "astra-2-packages": labels("gone"), "astra-3-packages": labels("gone", app: "prod"),
+            "astra-4-packages": [Label.app: "test", Label.checkout: "/Volumes/not-connected/project"], "mine": [:]
+        ]
+        docker.images = [
+            "astra-setup:a": .init(id: "sha256:a", labels: labels("here")), "astra-setup:b": .init(id: "sha256:b", labels: labels("gone")),
+            "astra-setup:c": .init(id: "sha256:c", labels: labels("gone", app: "prod")), "mine:1": .init(id: "sha256:d", labels: labels("gone")),
+            "<none>1": .init(id: "sha256:e", labels: labels("here")), "alpine:3.20": .init(id: "sha256:f")
+        ]
+        await cleanup(docker).sweep { _ in .unknown }
+        #expect(Set(docker.volumes.keys) == ["astra-1-packages", "astra-3-packages", "astra-4-packages", "mine"])
+        #expect(Set(docker.images.keys) == ["astra-setup:a", "astra-setup:c", "mine:1", "alpine:3.20"])
+    }
+
+    @Test("A task marked done keeps a container that is running; a deleted one does not")
+    func oneTask() async {
+        let docker = StatefulFakeDocker()
+        let (stopped, running) = (UUID(), UUID())
+        docker.containers = [name(stopped): container(stopped), name(running): container(running, running: true)]
+        await cleanup(docker).removing([name(stopped), name(running)], force: false)
+        #expect(Array(docker.containers.keys) == [name(running)])
+        await cleanup(docker).removing([name(running)], force: true)
+        #expect(docker.containers.isEmpty)
+    }
+
+    @Test("Only a task that used a container has one to remove")
+    func containerNames() {
+        let host = AgentTask(title: "Host", goal: "Host")
+        let inside = AgentTask(title: "Inside", goal: "Inside")
+        inside.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(
+            WorkspaceExecutionEnvironment(id: "test", kind: .dockerImage, displayName: "Test", image: "x:1")
+        )
+        #expect(WorkspaceContainerCleanup.containerNames(of: [host, inside]) == [name(inside.id)])
+    }
+
+    @Test("Docker that does not answer changes nothing")
+    func dockerDown() async {
+        let docker = StatefulFakeDocker()
+        let task = UUID()
+        docker.containers = [name(task): container(task)]
+        docker.isDown = true
+        await cleanup(docker).sweep { _ in .missing }
+        #expect(docker.containers.count == 1)
+    }
+
+    @Test("A folder on a disk that is not connected is not gone")
+    func missingFolders() {
+        let temporary = FileManager.default.temporaryDirectory.path
+        #expect(!WorkspaceContainerCleanup.isGone(temporary))
+        #expect(WorkspaceContainerCleanup.isGone(temporary + "/astra-nothing-\(UUID())/deeper"))
+        #expect(!WorkspaceContainerCleanup.isGone("/Volumes/astra-nothing-\(UUID())/project"))
+        #expect(!WorkspaceContainerCleanup.isGone("/astra-nothing-\(UUID())/project"))
+        #expect(!WorkspaceContainerCleanup.isGone(""))
+    }
+}

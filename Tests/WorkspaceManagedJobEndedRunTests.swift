@@ -27,7 +27,7 @@ struct WorkspaceManagedJobEndedRunTests {
         #!/bin/sh
         case "$*" in
           "inspect "*astra-first) \(inspect) ;;
-          inspect*) echo true ;;
+          inspect*) echo true 2026-12-20T12:00:00Z ;;
           *) exit 0 ;;
         esac
         """
@@ -39,22 +39,37 @@ struct WorkspaceManagedJobEndedRunTests {
 
     @Test("Reads as not finished once Docker says its container is gone, and as running until then", arguments: [
         ("echo 'Error: No such object' >&2; exit 1", true),
-        ("echo true", false),
+        ("echo false 2026-12-20T10:00:00Z", true),
+        ("echo true 2026-12-20T10:00:00Z", false),
         ("echo 'Cannot connect to the Docker daemon' >&2; exit 1", false)
     ])
     func jobOfAnEarlierRun(inspect: String, ended: Bool) throws {
         let root = try fixture(inspect: inspect)
         defer { try? FileManager.default.removeItem(at: root) }
-        let first = manager(root: root, container: "astra-first")
-        let job = first.start(command: "dbt build", timeoutSeconds: nil, label: nil, progressProbe: nil)
+        let job = manager(root: root, container: "astra-first")
+            .start(command: "dbt build", timeoutSeconds: nil, label: nil, progressProbe: nil)
         #expect(job.status == .running && job.containerName == "astra-first")
-        // Its own run does not doubt it.
-        #expect(first.status(jobID: job.jobID).status == .running)
 
         let later = manager(root: root, container: "astra-second").wait(jobID: job.jobID, timeoutSeconds: 1)
 
         #expect(later.status == (ended ? .failed : .running))
         #expect((later.message == DockerWorkspaceJobManager.endedWithRunMessage) == ended)
+    }
+
+    @Test("The task's next run starts the same container again, without the job")
+    func containerWasStartedAgain() throws {
+        let root = try fixture(inspect: #"echo "true $(cat "$(dirname "$0")/started")""#)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let started = root.appendingPathComponent("started")
+        try "2026-12-20T10:00:00Z".write(to: started, atomically: true, encoding: .utf8)
+        let job = manager(root: root, container: "astra-first")
+            .start(command: "dbt build", timeoutSeconds: nil, label: nil, progressProbe: nil)
+        #expect(job.containerStart == "2026-12-20T10:00:00Z")
+        #expect(manager(root: root, container: "astra-first").status(jobID: job.jobID).status == .running)
+
+        try "2026-12-20T11:00:00Z".write(to: started, atomically: true, encoding: .utf8)
+        let later = manager(root: root, container: "astra-first").status(jobID: job.jobID)
+        #expect(later.status == .failed && later.message == DockerWorkspaceJobManager.endedWithRunMessage)
     }
 
     @Test("Another Docker's \"no such object\" says nothing about the job", arguments: ["unix:///tmp/second.sock", nil])

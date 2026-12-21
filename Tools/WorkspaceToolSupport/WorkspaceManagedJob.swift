@@ -35,9 +35,12 @@ public struct WorkspaceManagedJobRecord: Codable, Equatable, Sendable {
     public var heartbeatPath: String
     public var resultPath: String
     public var message: String?
-    /// The container the job runs in. It ends with the run that started the
-    /// job, and the record outlives both. Nil in records of older builds.
+    /// The container the job runs in. It stops with the run that started the
+    /// job, and the record outlives that. Nil in records of older builds.
     public var containerName: String?
+    /// When Docker started that container. The task's next run starts the same
+    /// one again, without the job. Nil when Docker did not say.
+    public var containerStart: String?
     /// The Docker that container is on. Another one would say it does not exist.
     public var containerEndpoint: String?
 
@@ -808,14 +811,6 @@ public final class DockerWorkspaceJobManager: WorkspaceJobManaging {
         } catch {
             return failedSynthetic(command: command, message: error.localizedDescription)
         }
-        let container = executor.ensureContainerStarted()
-        guard container.exitCode == 0 else {
-            return failedSynthetic(
-                command: command,
-                message: container.stderr.isEmpty ? "Failed to start Docker workspace container" : container.stderr
-            )
-        }
-
         do {
             var record = try store.create(
                 command: pathResolution.command,
@@ -826,6 +821,8 @@ public final class DockerWorkspaceJobManager: WorkspaceJobManaging {
             )
             record.status = .running
             record.containerName = configuration.containerName
+            let state = executor.containerState(configuration.containerName)
+            record.containerStart = DockerWorkspaceContainerStart.startTime(exitCode: state.exitCode, stdout: state.stdout)
             record.containerEndpoint = configuration.dockerHost
             record.startedAt = Date()
             record.updatedAt = record.startedAt ?? record.updatedAt
@@ -872,23 +869,22 @@ public final class DockerWorkspaceJobManager: WorkspaceJobManaging {
         }
     }
 
-    static let endedWithRunMessage = "This job did not finish: its container ended with the run that started it. Start it again if it is still needed."
+    static let endedWithRunMessage = "This job did not finish: its container stopped with the run that started it. Start it again if it is still needed."
 
-    /// A job cannot write its own result when its container ends under it, so
+    /// A job cannot write its own result when its container stops under it, so
     /// a later run of the task would read it as running for good. Docker says
-    /// whether the container is gone; without an answer from the Docker the job
-    /// was started on, the record stands.
+    /// whether the container is still the one started for the job; without an
+    /// answer from the Docker the job was started on, the record stands.
     private func endedWithAnEarlierRun(_ record: WorkspaceManagedJobRecord) -> Bool {
-        guard let name = record.containerName, name.hasPrefix("astra-"), name != configuration.containerName,
+        guard let name = record.containerName, name.hasPrefix("astra-"),
               let endpoint = record.containerEndpoint, endpoint == configuration.dockerHost else { return false }
-        let state = executor.runDockerCommand(
-            arguments: ["inspect", "-f", "{{.State.Running}}", name],
-            commandLabel: "docker inspect",
-            timeoutSeconds: 10
-        )
-        return DockerWorkspaceContainerStart.confirmsContainerGone(
+        let state = executor.containerState(name)
+        if DockerWorkspaceContainerStart.confirmsContainerGone(
             exitCode: state.exitCode, stdout: state.stdout, stderr: state.stderr
-        )
+        ) { return true }
+        guard let started = record.containerStart,
+              let current = DockerWorkspaceContainerStart.startTime(exitCode: state.exitCode, stdout: state.stdout) else { return false }
+        return current != started
     }
 
     public func tail(jobID: String, stream: String, lines: Int) -> WorkspaceManagedJobTail {

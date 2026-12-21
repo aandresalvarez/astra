@@ -257,7 +257,8 @@ Two layers of checks:
 
 - **In CI.** Unit tests with a fake Docker runner. GitHub's macOS runners have no Docker, so these
   assert the exact Docker commands ASTRA would issue and how it reads their answers.
-- **Against real Docker, run locally.** `script/docker_any_image_smoke.sh` runs the fixtures
+- **Against real Docker, run locally.** `script/docker_any_image_smoke.sh` (until PR 3, which moves
+  its fixtures to `script/docker_project_definition_smoke.sh`) runs the fixtures
   through the workspace tool, beside the older `script/docker_workspace_smoke.sh`. Each PR pastes
   its output. It is run on Docker Desktop and, where one is installed, on one other local runtime
   (Colima or OrbStack).
@@ -376,21 +377,31 @@ Not covered by PR 2, and stated so the next increments pick it up:
   the image preflight that only checks: build or pull if the fingerprint's image is missing, create
   named volumes, create or start the task's container, run the create command once, run the start
   command.
-- State is read from Docker, not stored a second time: labels on the image and container carry the
-  workspace, task and fingerprint; a marker in an ASTRA-owned volume records that the create
-  command ran for a fingerprint. The service answers "what state is this environment in" by
-  inspection, and the box and the preflight both ask it.
-- The container is named for the task and its mount plan. A run whose mount plan is unchanged
-  starts the same container; one whose plan changed (a read-only run, a new input folder) gets a
-  new container on the same volumes, so setup is not repeated.
+- State is read from Docker, not stored a second time: labels on a container carry the app channel,
+  the checkout, the task and a digest of everything it was made from. The service answers "what
+  state is this environment in" by inspection.
+- The create commands run in a container of their own, with the checkout and its volumes and
+  nothing of the task's: no output folder, no credentials. Its result is kept as an image
+  (`astra-setup:<key>`), and the task's container starts from it. An earlier version of this plan
+  recorded setup with a marker in a volume; that loses what setup installs outside the volumes,
+  which is where most projects install. A failed setup leaves no image, so it runs again.
+- The container is named for the task. A run whose digest is unchanged starts the same container;
+  one whose plan changed (a read-only run, a new input folder) gets a new container from the same
+  setup image, on the same volumes, so setup is not repeated.
+- A run that may only read the checkout is not blocked when setup fails: the container starts from
+  the project's image and the task says that setup could not run. What such a run did set up is
+  kept apart and never passes for the project's whole setup.
+- Known limit: Docker does not keep the contents of folders an image declares as `VOLUME` when it
+  saves a container, so what setup writes there is not in the setup image.
 - `astra-workspace` stops creating and removing containers. It runs commands in the one the service
   prepared.
-- A run's end stops the container. Removing it happens when the task is deleted or archived, when
+- A run's end stops the container. Removing it happens when the task is deleted or marked done, when
   the definition changes, and in a sweep at app launch for containers whose task no longer exists.
-  The sweep touches only containers that carry ASTRA's labels.
+  The sweep touches only what carries the label of the same app channel and App Support folder.
 - Named volumes belong to the checkout: the workspace's root checkout shares one set; a task
-  worktree gets its own, removed with the worktree, so two branches with different lock files do
-  not fight over one set of installed packages.
+  worktree gets its own, so two branches with different lock files do not fight over one set of
+  installed packages. The launch sweep removes the volumes and setup images of a checkout whose
+  folder is gone.
 - Build and setup are serialized per fingerprint, as image builds already are per tag.
 - Preparation writes typed task events (building, setting up, ready, failed with the step's output)
   and the existing `executionEnvironmentChanged` audit records.
@@ -399,13 +410,13 @@ Validation:
 
 - Service tests with a fake Docker runner: each state is derived from inspection results; build is
   skipped when the image exists; the create command runs once across two runs and again after the
-  fingerprint changes; a failed create command blocks the launch and leaves no marker; two
+  fingerprint changes; a failed create command blocks the launch and leaves no image; two
   simultaneous preparations of one fingerprint build once.
 - Sweep tests: a labelled container without a task is removed; an unlabelled container and a
   container of a live task are not.
 - Tool tests: the tool never issues `run`, `stop` or `rm`.
 - Matrix: F8 in full and F15, each as two consecutive tool sessions. A file written to a named
-  volume in the first is present in the second, and the setup marker is written once.
+  volume in the first is present in the second, and setup runs once.
 - By hand on the reference workspace in the dev app, two messages in one task:
   - Message 1: preparation events appear; the project's tools answer (`dbt --version`).
   - Message 2: the container is ready in a few seconds; `dbt deps` and `dbt parse` work with no

@@ -1230,6 +1230,20 @@ public struct ASTRAApp: App {
         await recoverTaskFolderSnapshots(modelContext: modelContext)
         await recoverPendingWorktreeCleanup(modelContext: modelContext, taskQueue: taskQueue)
         await recoverRuntimeSettlements(modelContext: modelContext, taskQueue: taskQueue)
+        await sweepWorkspaceContainers(modelContext: modelContext)
+    }
+
+    /// Clears what earlier sessions left in Docker. Only once every task is
+    /// loaded, since a task that is missing from the store loses its container.
+    @MainActor
+    private static func sweepWorkspaceContainers(modelContext: ModelContext) async {
+        guard !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--uitesting") }) else { return }
+        await workspaceRecoveryAfterLaunch?.value
+        guard workspaceRecoveryAfterLaunch != nil, workspaceRecoveryTrusted else { return }
+        // Not awaited: Docker can be slow to answer and nothing waits for this.
+        Task { @MainActor in
+            await WorkspaceContainerCleanup().sweep { WorkspaceContainerCleanup.use(ofTask: $0, in: modelContext) }
+        }
     }
 
     @MainActor

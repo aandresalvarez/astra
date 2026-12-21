@@ -1,0 +1,148 @@
+import Foundation
+import SwiftData
+import ASTRACore
+import ASTRAModels
+import ASTRAPersistence
+
+/// What ASTRA tells the person while it prepares a task's container. Recorded
+/// only for steps that can take minutes; a container that is ready is silent.
+struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
+    enum Stage: String, Codable, Sendable {
+        case building
+        case downloading
+        case settingUp = "setting_up"
+        case setupSkipped = "setup_skipped"
+        case userMissing = "user_missing"
+        case ready
+        case failed
+    }
+
+    static let eventType: TaskEventType = "container.preparation"
+
+    var stage: Stage
+    var image: String
+    var seconds: Int?
+    /// The user a definition names, or what a step that failed printed.
+    var detail: String?
+
+    var text: String {
+        switch stage {
+        case .building: return "Building the project's container image. The first time can take several minutes."
+        case .downloading: return "Downloading the container image \(image)."
+        case .settingUp: return "Running the project's container setup. This happens once for this folder."
+        case .setupSkipped:
+            return "The project's container setup could not run, because this run may only read the project. Some tools may be missing."
+        case .userMissing:
+            return "The project asks for the container user \(detail ?? ""), which its image does not have. Commands run as the image's own user."
+        case .ready: return "Container ready\(seconds.map { " after \(Self.duration($0))" } ?? "")."
+        case .failed: return "The project's container could not be prepared."
+        }
+    }
+
+    /// Nil for one the conversation does not show: a failure is already there
+    /// as the run's own error.
+    static func visibleText(payload: String) -> String? {
+        guard let event = try? JSONDecoder().decode(Self.self, from: Data(payload.utf8)), event.stage != .failed else { return nil }
+        return event.text
+    }
+
+    private static func duration(_ seconds: Int) -> String {
+        seconds < 60 ? "\(max(1, seconds)) s" : "\(seconds / 60) min \(seconds % 60) s"
+    }
+}
+
+extension WorkspaceContainerPreparationEvent {
+    init(_ step: WorkspaceContainerService.Step, image: String) {
+        switch step {
+        case .building: self.init(stage: .building, image: image)
+        case .downloading: self.init(stage: .downloading, image: image)
+        case .settingUp: self.init(stage: .settingUp, image: image)
+        case .setupSkipped: self.init(stage: .setupSkipped, image: image)
+        case .userMissing(let user): self.init(stage: .userMissing, image: image, detail: user)
+        }
+    }
+}
+
+extension AgentRuntimeProcessRunner {
+    /// Makes the container the launch plan describes ready. Nil lets the
+    /// provider start; otherwise why it must not.
+    @MainActor
+    func prepareWorkspaceContainer(
+        for plan: AgentRuntimeProcessLaunchPlan,
+        context: AgentRuntimeProcessLaunchContext
+    ) async -> AgentProcessResult? {
+        let taskID = context.taskSnapshot.id
+        guard let specification = WorkspaceContainerSpecification(
+            environment: plan.executionEnvironment, currentDirectory: context.workspacePath, taskID: taskID
+        ), let runtime = dockerRuntimeProvider(), !runtime.usesEnvironmentLookup else { return nil }
+        let docker = DockerContextSnapshot(name: "", endpoint: context.executionPolicy.localDockerEndpoint).pinning(runtime)
+        let image = specification.configuration.image
+        let started = Date()
+        var announced = false
+        func record(_ event: WorkspaceContainerPreparationEvent) {
+            announced = true
+            guard let modelContext = context.task.modelContext else { return }
+            modelContext.insert(TaskEvent.structuredPayloadEvent(
+                task: context.task, eventType: WorkspaceContainerPreparationEvent.eventType, payload: event,
+                run: context.runID.flatMap { id in context.task.runs.first { $0.id == id } }
+            ))
+        }
+
+        let (steps, stream) = AsyncStream.makeStream(of: WorkspaceContainerService.Step.self)
+        let service = workspaceContainerService
+        let work = Task.detached {
+            defer { stream.finish() }
+            return await service.prepare(specification, docker: docker) { stream.yield($0) }
+        }
+        workspaceContainerPreparation = work
+        defer { workspaceContainerPreparation = nil }
+        let result = await withTaskCancellationHandler {
+            for await step in steps { record(.init(step, image: image)) }
+            return await work.value
+        } onCancel: { work.cancel() }
+
+        let seconds = Int(Date().timeIntervalSince(started).rounded())
+        var fields = [
+            "source": "workspace_container", "container_name": specification.containerName, "container_image": image,
+            "seconds": String(format: "%.1f", Date().timeIntervalSince(started)),
+            "volume_count": String(specification.volumes.count), "run_id": context.runID?.uuidString ?? ""
+        ]
+        switch result {
+        case .success:
+            if announced { record(.init(stage: .ready, image: image, seconds: seconds)) }
+            fields["result"] = "container_ready"
+            AppLogger.audit(.executionEnvironmentChanged, category: "Worker", taskID: taskID, fields: fields)
+            return nil
+        case .failure(let problem):
+            // It may be half ready, and this run will not use it.
+            await stopWorkspaceContainer(specification.containerName, localEndpoint: context.executionPolicy.localDockerEndpoint)
+            fields["result"] = problem.stopReason
+            AppLogger.audit(.executionEnvironmentChanged, category: "Worker", taskID: taskID, fields: fields, level: .error)
+            guard problem != .cancelled else { return Self.cancelledHomeLaunch }
+            let message = problem.localizedDescription
+            record(.init(stage: .failed, image: image, seconds: seconds, detail: message))
+            return AgentProcessResult(
+                exitCode: -1, error: message, runtimeStopReason: problem.stopReason, runtimeStopMessage: message
+            )
+        }
+    }
+
+    /// Stops the container of a run whose provider never started. One that did
+    /// start leaves a stop proof, and its container was stopped before that.
+    @MainActor
+    func endingUnusedWorkspaceContainer(
+        _ result: AgentProcessResult, plan: AgentRuntimeProcessLaunchPlan, taskID: UUID, localEndpoint: String?
+    ) async -> AgentProcessResult {
+        if result.executionStopProof == nil,
+           let name = DockerWorkspaceMCPProjection.containerName(for: plan.executionEnvironment, taskID: taskID) {
+            await stopWorkspaceContainer(name, localEndpoint: localEndpoint)
+        }
+        return result
+    }
+
+    @MainActor
+    private func stopWorkspaceContainer(_ name: String, localEndpoint: String?) async {
+        guard let runtime = dockerRuntimeProvider(), !runtime.usesEnvironmentLookup else { return }
+        _ = await DockerWorkspaceContainerStop().stop(containerName: name, dockerRuntime: runtime, localEndpoint: localEndpoint)
+    }
+}

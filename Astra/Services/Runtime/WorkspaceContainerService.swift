@@ -1,0 +1,485 @@
+import Foundation
+import ASTRACore
+import WorkspaceToolSupport
+
+/// Why a task's container could not be made ready, in words for the person.
+enum WorkspaceContainerProblem: LocalizedError, Equatable, Sendable {
+    case cancelled
+    case imageUnavailable(String)
+    case noShell(String)
+    case setupFailed(command: String, output: String)
+    case docker(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .cancelled: return "Preparing the container was cancelled."
+        case .imageUnavailable(let detail): return detail
+        case .noShell(let message): return message
+        case .setupFailed(let command, let output):
+            let reason = output.isEmpty ? "It printed nothing." : output
+            return "The project's container setup did not finish. The command was:\n\n\(command)\n\n\(reason)"
+        case .docker(let detail):
+            return "Docker could not start the project's container. \(detail.isEmpty ? "It gave no reason." : detail)"
+        }
+    }
+
+    var stopReason: String {
+        switch self {
+        case .cancelled: return "cancelled"
+        case .imageUnavailable: return "docker_image_unavailable"
+        // The prefix makes them final: there is nothing for the person to
+        // approve, so the task fails and can be retried.
+        case .noShell: return "docker_image_without_shell"
+        case .setupFailed: return "docker_container_setup_failed"
+        case .docker: return "docker_container_start_failed"
+        }
+    }
+}
+
+/// Makes the container a task's project commands run in ready to use, before
+/// the provider starts.
+///
+/// Docker is asked for the state each time and nothing is stored here. The
+/// labels on a container say what it was made from, so one that still matches
+/// is started again and any other is replaced. A project's setup runs in a
+/// container of its own whose result is kept as an image, so it runs once for
+/// a checkout: a new task, or a run with other folders attached, starts from
+/// that image. A setup that failed leaves no image and so runs again.
+struct WorkspaceContainerService: Sendable {
+    /// A step worth telling the person about, because it can take minutes.
+    enum Step: Equatable, Sendable {
+        case building
+        case downloading
+        case settingUp
+        /// The run may not write to the checkout, so a command that does fails.
+        case setupSkipped
+        /// The image has no such user.
+        case userMissing(String)
+    }
+
+    static let setupTimeout: TimeInterval = 30 * 60
+    static let startCommandTimeout: TimeInterval = 5 * 60
+    /// Creating and starting is quick, but Docker can be busy with a build.
+    static let dockerTimeout: TimeInterval = 60
+
+    var runner: any BinaryRunner = ProcessBinaryRunner()
+
+    /// `docker` must already name the local Docker the launch checked.
+    func prepare(
+        _ specification: WorkspaceContainerSpecification,
+        docker: DockerRuntimeResolution,
+        report: @escaping @Sendable (Step) async -> Void
+    ) async -> Result<Void, WorkspaceContainerProblem> {
+        let preparation = Preparation(specification: specification, runner: runner, docker: docker, report: report)
+        // The cleanup takes the same turn, so it never removes a container
+        // between the look at it and its start.
+        return await DockerImageBuildLock.shared.withLock(image: Self.containerLock(specification.containerName)) {
+            () -> Result<Void, WorkspaceContainerProblem> in
+            do { return .success(try await preparation.run()) }
+            catch let problem as WorkspaceContainerProblem { return .failure(problem) }
+            catch { return .failure(.docker(error.localizedDescription)) }
+        } ?? .failure(.cancelled)
+    }
+}
+
+private struct Preparation: Sendable {
+    typealias Problem = WorkspaceContainerProblem
+    typealias Label = WorkspaceContainerSpecification.Label
+
+    let specification: WorkspaceContainerSpecification
+    let runner: any BinaryRunner
+    let docker: DockerRuntimeResolution
+    let report: @Sendable (WorkspaceContainerService.Step) async -> Void
+
+    private struct Image {
+        var id: String
+        var environment: [String: String]
+        var user: String
+    }
+
+    func run() async throws {
+        let image = try await image()
+        let name = specification.containerName
+        let digest = specification.planDigest(imageID: image.id)
+        let existing = try await container(name)
+        if let existing, existing.plan == digest, try await start(name, isRunning: existing.isRunning) {
+            return try await runStartCommands(image: image)
+        }
+        if existing != nil { try await remove(name) }
+        do {
+            try await create(image: image, digest: digest)
+        } catch {
+            // Its label already says what it was made from, so a later run
+            // would take a half-made one for finished.
+            await discard(name)
+            throw error
+        }
+        try await runStartCommands(image: image)
+    }
+
+    private func runStartCommands(image: Image) async throws {
+        do {
+            try await runCommands(specification.startCommands, in: specification.containerName, image: image,
+                                  timeout: WorkspaceContainerService.startCommandTimeout)
+        } catch Problem.setupFailed where specification.isCheckoutReadOnly {
+            await report(.setupSkipped)
+        }
+    }
+
+    // MARK: - Image
+
+    private func image() async throws -> Image {
+        let name = specification.configuration.image
+        if let image = try await inspectImage(name) { return image }
+        let request = DockerImageBuildRequest(environment: specification.environment)
+        if request?.matchesItsDefinition != false { await report(request == nil ? .downloading : .building) }
+        // Tasks that need the same image wait for the first one's work.
+        let outcome = await DockerImageBuildLock.shared.withLock(image: "container-image:\(name)") {
+            () -> Result<Image, Problem> in
+            do { return .success(try await obtainImage(name)) }
+            catch let problem as Problem { return .failure(problem) }
+            catch { return .failure(.docker(error.localizedDescription)) }
+        }
+        guard let outcome else { throw Problem.cancelled }
+        return try outcome.get()
+    }
+
+    private func obtainImage(_ name: String) async throws -> Image {
+        if let image = try await inspectImage(name) { return image }
+        let resolve: @Sendable ([String: String]) -> DockerRuntimeResolution? = { [docker] _ in docker }
+        if let request = DockerImageBuildRequest(environment: specification.environment) {
+            guard request.matchesItsDefinition else {
+                throw Problem.imageUnavailable(
+                    "The image this task uses is no longer on this Mac, and the project's container files have changed since it was built. "
+                        + "In the Environment box, move the task to the project's current container, then retry."
+                )
+            }
+            let service = DockerImageBuildService(runner: runner, environment: docker.environment, resolveDockerRuntime: resolve)
+            if case .failure(let error) = await service.buildImage(request) {
+                throw error == .cancelled ? Problem.cancelled : .imageUnavailable(error.localizedDescription)
+            }
+        } else {
+            let service = DockerImagePreparationService(runner: runner, environment: docker.environment, resolveDockerRuntime: resolve)
+            if case .failure(let error) = await service.prepareImage(name) {
+                throw error == .cancelled ? Problem.cancelled : .imageUnavailable(error.localizedDescription)
+            }
+        }
+        guard let image = try await inspectImage(name) else {
+            throw Problem.imageUnavailable("Docker finished, but the image \(name) is not on this Mac. Try again.")
+        }
+        return image
+    }
+
+    private func inspectImage(_ name: String) async throws -> Image? {
+        let result = try await run(WorkspaceContainerImageDescription.arguments(image: name), timeout: 10)
+        guard result.isSuccess else {
+            guard DockerImageInventoryService.reportsMissingImage(result.stderr) else { throw Problem.docker(Self.lastLine(result)) }
+            return nil
+        }
+        guard let image = WorkspaceContainerImageDescription(result.stdout), !image.id.isEmpty else {
+            throw Problem.docker("It did not describe the image \(name).")
+        }
+        let pairs = (image.config?.environment ?? []).compactMap { line -> (String, String)? in
+            guard let equals = line.firstIndex(of: "=") else { return nil }
+            return (String(line[..<equals]), String(line[line.index(after: equals)...]))
+        }
+        return Image(id: image.id, environment: Dictionary(pairs) { _, last in last }, user: image.config?.user ?? "")
+    }
+
+    // MARK: - Container
+
+    private func container(_ name: String) async throws -> (plan: String, isRunning: Bool)? {
+        let result = try await run(
+            ["container", "inspect", "--format", "{{.State.Running}}\t{{index .Config.Labels \"\(Label.plan)\"}}", name], timeout: 10
+        )
+        guard result.isSuccess else {
+            let lower = result.stderr.lowercased()
+            guard lower.contains("no such container") || lower.contains("no such object") else {
+                throw Problem.docker(Self.lastLine(result))
+            }
+            return nil
+        }
+        let fields = result.stdout.trimmingCharacters(in: .newlines).components(separatedBy: "\t")
+        return (fields.count > 1 ? fields[1] : "", fields[0] == "true")
+    }
+
+    /// False when Docker cannot start it, for example because a folder it had
+    /// is gone. One left running by a run that was cut short starts afresh.
+    private func start(_ name: String, isRunning: Bool) async throws -> Bool {
+        try await run(isRunning ? ["restart", "--time", "5", name] : ["start", name]).isSuccess
+    }
+
+    private func remove(_ name: String) async throws {
+        let result = try await run(["rm", "-f", "-v", name])
+        guard result.isSuccess || result.stderr.lowercased().contains("no such container") else {
+            throw Problem.docker(Self.lastLine(result))
+        }
+    }
+
+    private func create(image: Image, digest: String) async throws {
+        let user = try await usableUser(of: image)
+        var base = image.id
+        if specification.createCommands.isEmpty {
+            _ = try await createMissingVolumes()
+        } else {
+            base = try await setUp(image: image, user: user) ?? image.id
+        }
+        var labels = specification.labels
+        labels[Label.task] = specification.configuration.taskID
+        labels[Label.plan] = digest
+        try await make(specification, from: base, image: image, user: user, labels: labels)
+        try await shareWithUser(user ?? image.user, credentials: !specification.environment.effectiveCredentialProjections.isEmpty,
+                                in: specification.containerName)
+    }
+
+    private func make(
+        _ specification: WorkspaceContainerSpecification,
+        from base: String,
+        image: Image,
+        user: String?,
+        labels: [String: String]
+    ) async throws {
+        var configuration = specification.configuration
+        configuration.image = base
+        configuration.projectEnvironment = configuration.projectEnvironment.mapValues {
+            DevContainerVariables.expandingContainerValues(in: $0, image: image.environment)
+        }
+        var environment = docker.environment
+        for (key, value) in configuration.containerEnvironment where key != "PATH" { environment[key] = value }
+        let result = try await run(DockerWorkspaceContainerStart.createArguments(
+            configuration: configuration, imagePATH: image.environment["PATH"], user: user,
+            volumes: specification.volumes, labels: labels
+        ), environment: environment)
+        guard result.isSuccess else { throw Problem.docker(Self.lastLine(result)) }
+        let started = try await run(["start", configuration.containerName])
+        guard started.isSuccess else { throw Problem.docker(Self.lastLine(started)) }
+    }
+
+    /// The user to run as, once the image is known to have both the user and a
+    /// shell. Nil runs as the image's own.
+    private func usableUser(of image: Image) async throws -> String? {
+        let name = specification.configuration.image
+        func probe(_ user: String?) async throws -> RunResult {
+            try await run(DockerWorkspaceContainerStart.shellProbeArguments(image: image.id, user: user))
+        }
+        var user = specification.environment.user
+        var result = try await probe(user)
+        if let missing = user, !result.isSuccess, Self.reportsMissingUser(result.stderr) {
+            await report(.userMissing(missing))
+            user = nil
+            result = try await probe(nil)
+        }
+        guard !result.isSuccess else { return user }
+        if let message = DockerWorkspaceContainerStart.failureMessage(stderr: result.stderr, image: name) {
+            throw Problem.noShell(message)
+        }
+        throw Problem.docker(Self.lastLine(result))
+    }
+
+    private static func reportsMissingUser(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return lower.contains("unable to find user") || lower.contains("no matching entries in passwd")
+            || lower.contains("no matching entries in group") || lower.contains("unable to find group")
+    }
+
+    private func createMissingVolumes() async throws -> [DockerWorkspaceContainerStart.Volume] {
+        var made: [DockerWorkspaceContainerStart.Volume] = []
+        for volume in specification.volumes {
+            let found = try await run(["volume", "inspect", "--format", "{{.Name}}", volume.name], timeout: 10)
+            if found.isSuccess { continue }
+            guard found.stderr.lowercased().contains("no such volume") else { throw Problem.docker(Self.lastLine(found)) }
+            var arguments = ["volume", "create"]
+            for (key, value) in specification.labels.sorted(by: { $0.key < $1.key }) { arguments += ["--label", "\(key)=\(value)"] }
+            let result = try await run(arguments + [volume.name])
+            guard result.isSuccess else { throw Problem.docker(Self.lastLine(result)) }
+            made.append(volume)
+        }
+        return made
+    }
+
+    /// Docker gives an empty volume to root, and an image can close root's
+    /// home, where credentials are mounted, to everyone else.
+    private func shareWithUser(
+        _ user: String, credentials: Bool, in container: String
+    ) async throws {
+        guard !["", "0", "root"].contains(user.split(separator: ":").first.map(String.init) ?? "") else { return }
+        if !specification.volumes.isEmpty {
+            let result = try await run(
+                ["exec", "--user", "0", container, "chown", user] + specification.volumes.map(\.containerPath)
+            )
+            guard result.isSuccess else { throw Problem.docker(Self.lastLine(result)) }
+        }
+        if credentials {
+            _ = try await run(["exec", "--user", "0", container, "chmod", "o+x", "/root", "/root/.config"])
+        }
+    }
+
+    // MARK: - Setup
+
+    /// The image that holds the project's finished setup, made now if there is
+    /// none. Nil when the run may not write to the checkout and setup failed.
+    private func setUp(image: Image, user: String?) async throws -> String? {
+        let key = specification.setupKey(imageID: image.id)
+        // Two tasks of one checkout must not install into the same volumes at
+        // once; the second one finds the first one's result.
+        let outcome = await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.setupLock(key)) {
+            () -> Result<String?, Problem> in
+            do { return .success(try await setUpLocked(image: image, user: user, key: key)) }
+            catch let problem as Problem { return .failure(problem) }
+            catch { return .failure(.docker(error.localizedDescription)) }
+        }
+        guard let outcome else { throw Problem.cancelled }
+        return try outcome.get()
+    }
+
+    private func setUpLocked(image: Image, user: String?, key: String) async throws -> String? {
+        // What a setup did without writing to the checkout is kept apart, so
+        // that it never passes for the whole of it.
+        let complete = "\(WorkspaceContainerService.setupRepository):\(key)"
+        let partial = complete + "-read-only"
+        let isPartial = specification.isCheckoutReadOnly
+        let newVolumes = try await createMissingVolumes()
+        for tag in [complete, partial] {
+            guard let ready = try await inspectImage(tag) else { continue }
+            if newVolumes.isEmpty {
+                if tag == complete || isPartial { return ready.id }
+                continue
+            }
+            // A volume that had to be made again is empty, whatever the image
+            // says. The image goes first, so a setup that fails now runs again.
+            let untagged = try await run(["image", "rm", "-f", tag])
+            guard untagged.isSuccess else { throw Problem.docker(Self.lastLine(untagged)) }
+        }
+        await report(.settingUp)
+        let tag = isPartial ? partial : complete
+        let name = WorkspaceContainerService.setupContainerName(key)
+        try await remove(name)
+        var labels = specification.labels
+        labels[Label.setup] = key
+        do {
+            try await make(specification.forSetup(name: name), from: image.id, image: image, user: user, labels: labels)
+            try await shareWithUser(user ?? image.user, credentials: false, in: name)
+            try await runCommands(specification.createCommands, in: name, image: image, timeout: WorkspaceContainerService.setupTimeout)
+            let commit = try await run(["commit", name, tag], timeout: WorkspaceContainerService.setupTimeout)
+            guard commit.isSuccess else { throw Problem.docker(Self.lastLine(commit)) }
+        } catch {
+            await discard(name)
+            if isPartial, case Problem.setupFailed = error {
+                await report(.setupSkipped)
+                return nil
+            }
+            throw error
+        }
+        await discard(name)
+        if !isPartial { await removeEarlierSetups(keeping: tag) }
+        return try await inspectImage(tag)?.id
+    }
+
+    /// Also after a cancellation, which would otherwise stop the removal too.
+    private func discard(_ container: String) async {
+        await Task.detached { _ = try? await run(["rm", "-f", "-v", container]) }.value
+    }
+
+    /// A changed definition leaves the earlier setup of the same checkout
+    /// behind. Docker refuses to remove one a container still uses.
+    private func removeEarlierSetups(keeping tag: String) async {
+        guard let listed = try? await run([
+            "image", "ls", "--format", "{{.Repository}}:{{.Tag}}",
+            "--filter", "label=\(Label.app)=\(specification.app)", "--filter", "label=\(Label.checkout)=\(specification.checkoutPath)",
+            WorkspaceContainerService.setupRepository
+        ]), listed.isSuccess else { return }
+        for other in listed.stdout.split(whereSeparator: \.isNewline).map(String.init) where other != tag {
+            _ = try? await run(["image", "rm", other])
+        }
+    }
+
+    private func runCommands(
+        _ commands: [ExecutionEnvironmentSetupCommand], in container: String, image: Image, timeout: TimeInterval
+    ) async throws {
+        for command in commands {
+            let arguments = command.arguments.map {
+                DevContainerVariables.expandingContainerValues(in: $0, image: image.environment)
+            }
+            let result = await runner.run(
+                path: docker.executablePath,
+                args: ["exec", "--workdir", specification.setupDirectory, container] + arguments,
+                timeout: timeout, environment: docker.environment
+            )
+            switch result.outcome {
+            case .cancelled: throw Problem.cancelled
+            case .launchFailed(let reason): throw Problem.docker(reason)
+            case .exited where result.isSuccess: continue
+            case .exited, .timedOut:
+                let line = command.arguments.starts(with: ["/bin/sh", "-c"]) && command.arguments.count == 3
+                    ? command.arguments[2] : command.arguments.joined(separator: " ")
+                let output = Self.tail(result.stdout + "\n" + result.stderr)
+                throw Problem.setupFailed(
+                    command: line,
+                    output: result.timedOut ? "It did not finish in \(Int(timeout / 60)) minutes.\n\(output)" : output
+                )
+            }
+        }
+    }
+
+    // MARK: - Docker
+
+    private func run(
+        _ arguments: [String],
+        timeout: TimeInterval = WorkspaceContainerService.dockerTimeout,
+        environment: [String: String]? = nil
+    ) async throws -> RunResult {
+        let result = await runner.run(
+            path: docker.executablePath, args: arguments, timeout: timeout, environment: environment ?? docker.environment
+        )
+        switch result.outcome {
+        case .exited: return result
+        case .cancelled: throw Problem.cancelled
+        case .timedOut: throw Problem.docker("It did not answer in time.")
+        case .launchFailed(let reason): throw Problem.docker(reason)
+        }
+    }
+
+    private static func lastLine(_ result: RunResult) -> String {
+        DockerImagePreparationService.lastLine(result.stderr.isEmpty ? result.stdout : result.stderr)
+    }
+
+    /// The end of a command's output is where it says what went wrong.
+    static func tail(_ text: String, lines: Int = 30, characters: Int = 3_000) -> String {
+        let kept = text.split(whereSeparator: \.isNewline).suffix(lines).joined(separator: "\n")
+        return String(kept.suffix(characters)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+extension WorkspaceContainerService {
+    /// The name of every image that holds a finished setup.
+    static let setupRepository = "astra-setup"
+    static func setupLock(_ key: String) -> String { "container-setup:\(key)" }
+    static func setupContainerName(_ key: String) -> String { "astra-setup-\(key)" }
+    static func containerLock(_ name: String) -> String { "container:\(name)" }
+}
+
+/// What `docker image inspect` says about an image. The whole answer is read
+/// rather than single fields, because Docker leaves out what an image does not
+/// set, and asking for a field that is left out is an error.
+struct WorkspaceContainerImageDescription: Decodable {
+    struct Config: Decodable {
+        var user: String?
+        var environment: [String]?
+        var labels: [String: String]?
+
+        enum CodingKeys: String, CodingKey { case user = "User", environment = "Env", labels = "Labels" }
+    }
+
+    var id: String
+    var tags: [String]?
+    var config: Config?
+
+    enum CodingKeys: String, CodingKey { case id = "Id", tags = "RepoTags", config = "Config" }
+
+    static func arguments(image: String) -> [String] { ["image", "inspect", "--format", "{{json .}}", image] }
+
+    init?(_ output: String) {
+        guard let decoded = try? JSONDecoder().decode(Self.self, from: Data(output.utf8)) else { return nil }
+        self = decoded
+    }
+}

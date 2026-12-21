@@ -1,0 +1,497 @@
+import Foundation
+import Testing
+import ASTRACore
+import ASTRAModels
+import ASTRAPersistence
+@testable import ASTRA
+@testable import WorkspaceToolSupport
+
+/// The container a task's commands run in is ready before the provider starts,
+/// and what a project asks for is made once.
+@Suite("Workspace container service")
+@MainActor
+struct WorkspaceContainerServiceTests {
+    private final class Steps: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _all: [WorkspaceContainerService.Step] = []
+        var all: [WorkspaceContainerService.Step] { lock.withLock { _all } }
+        func add(_ step: WorkspaceContainerService.Step) { lock.withLock { _all.append(step) } }
+    }
+
+    private func environment(
+        _ folder: String, setup: [String] = [], start: [String] = [], volumes: [ExecutionEnvironmentNamedVolume]? = nil,
+        image: String = "project:1", user: String? = nil
+    ) -> WorkspaceExecutionEnvironment {
+        var environment = WorkspaceExecutionEnvironment(id: "test", kind: .dockerImage, displayName: "Test", image: image)
+        environment.mounts = [.init(hostPath: folder, containerPath: "/workspace", access: .readWrite, role: .workspace)]
+        environment.setupCommands = setup.map { .init(phase: .create, group: "test", arguments: ["/bin/sh", "-c", $0]) }
+            + start.map { .init(phase: .start, group: "test", arguments: ["/bin/sh", "-c", $0]) }
+        environment.namedVolumes = volumes
+        environment.user = user
+        return environment
+    }
+
+    private func specification(
+        _ environment: WorkspaceExecutionEnvironment, folder: String, task: UUID = UUID()
+    ) throws -> WorkspaceContainerSpecification {
+        try #require(WorkspaceContainerSpecification(environment: environment, currentDirectory: folder, taskID: task, app: "test"))
+    }
+
+    @discardableResult
+    private func prepare(
+        _ specification: WorkspaceContainerSpecification, on docker: StatefulFakeDocker, steps: Steps = Steps()
+    ) async -> WorkspaceContainerProblem? {
+        let result = await WorkspaceContainerService(runner: docker).prepare(specification, docker: docker.runtime) { steps.add($0) }
+        guard case .failure(let problem) = result else { return nil }
+        return problem
+    }
+
+    private func folder() throws -> String {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("astra-container-\(UUID())")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url.path
+    }
+
+    // MARK: - One container per task
+
+    @Test("The first run creates the task's container and the next one only starts it again")
+    func secondRunStartsTheSameContainer() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        let task = UUID()
+        let spec = try specification(environment(folder), folder: folder, task: task)
+
+        #expect(await prepare(spec, on: docker) == nil)
+        #expect(docker.containers[spec.containerName]?.isRunning == true)
+        #expect(docker.count("create") == 1)
+
+        docker.containers[spec.containerName]?.isRunning = false
+        docker.forgetCalls()
+        let steps = Steps()
+        #expect(await prepare(spec, on: docker, steps: steps) == nil)
+        #expect(docker.calls.map(\.first) == ["image", "container", "start"])
+        // Nothing to tell the person about.
+        #expect(steps.all.isEmpty)
+        #expect(spec.containerName == "astra-\(task.uuidString.lowercased())")
+    }
+
+    @Test("A container left running starts afresh; one Docker cannot start is made again")
+    func containerInAnotherState() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        let spec = try specification(environment(folder), folder: folder)
+        await prepare(spec, on: docker)
+        docker.forgetCalls()
+        #expect(await prepare(spec, on: docker) == nil)
+        #expect(docker.count("restart") == 1 && docker.count("create") == 0)
+
+        let once = Steps()
+        docker.onStart = { _ in
+            defer { once.add(.building) }
+            return once.all.isEmpty ? StatefulFakeDocker.failed("error mounting: no such file or directory") : StatefulFakeDocker.ok()
+        }
+        #expect(await prepare(spec, on: docker) == nil)
+        #expect(docker.count("rm") == 1 && docker.count("create") == 1)
+    }
+
+    @Test("Another image, mount or variable means another container, never a stale one")
+    func changedPlanReplacesTheContainer() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        let task = UUID()
+        await prepare(try specification(environment(folder), folder: folder, task: task), on: docker)
+
+        docker.images["project:1"]?.id = "sha256:two"
+        await prepare(try specification(environment(folder), folder: folder, task: task), on: docker)
+        #expect(docker.count("create") == 2)
+
+        var readOnly = environment(folder)
+        readOnly.mounts[0].access = .readOnly
+        await prepare(try specification(readOnly, folder: folder, task: task), on: docker)
+        #expect(docker.count("create") == 3)
+
+        var variable = environment(folder)
+        variable.containerVariables = ["MODE": "test"]
+        await prepare(try specification(variable, folder: folder, task: task), on: docker)
+        #expect(docker.count("create") == 4)
+        #expect(docker.containers.count == 1)
+    }
+
+    // MARK: - Image
+
+    @Test("A missing image is downloaded once for two tasks at the same time; one that is here is not touched")
+    func imageIsObtainedOnce() async throws {
+        let docker = StatefulFakeDocker()
+        docker.workTime = .milliseconds(100)
+        let folder = try folder()
+        let image = "registry.test/\(UUID().uuidString.lowercased()):1"
+        let steps = Steps()
+        let (first, second) = (
+            try specification(environment(folder, image: image), folder: folder),
+            try specification(environment(folder, image: image), folder: folder)
+        )
+        async let one = prepare(first, on: docker, steps: steps)
+        async let two = prepare(second, on: docker, steps: steps)
+        #expect(await one == nil)
+        #expect(await two == nil)
+        #expect(docker.count("pull") == 1)
+        // The one that waits says so too.
+        #expect(steps.all == [.downloading, .downloading])
+        #expect(docker.containers.count == 2)
+    }
+
+    @Test("A project's own image is built from its definition, and not from one that changed since")
+    func projectImageIsBuilt() async throws {
+        let project = try ContainerProjectFixture("F2-one-stage")
+        defer { project.remove() }
+        let found = try #require(ContainerDefinitionResolver.definitions(folder: project.path, title: "App").first)
+        var environment = found.environment
+        environment.mounts = [.init(hostPath: project.path, containerPath: "/workspace", access: .readWrite, role: .workspace)]
+        let spec = try specification(environment, folder: project.path)
+        let docker = StatefulFakeDocker()
+        let steps = Steps()
+        #expect(await prepare(spec, on: docker, steps: steps) == nil)
+        #expect(steps.all == [.building])
+        #expect(docker.count("build") == 1 && docker.count("pull") == 0)
+
+        docker.images = [:]
+        try project.write("FROM alpine:3.20\nRUN echo changed\n", to: "Dockerfile")
+        let problem = await prepare(spec, on: docker)
+        #expect(problem?.stopReason == "docker_image_unavailable")
+        #expect(problem?.localizedDescription.contains("have changed") == true)
+        #expect(docker.count("build") == 1)
+    }
+
+    @Test("When Docker does not answer nothing is built, downloaded or removed")
+    func dockerDown() async throws {
+        let docker = StatefulFakeDocker()
+        docker.isDown = true
+        let folder = try folder()
+        let problem = await prepare(try specification(environment(folder), folder: folder), on: docker)
+        #expect(problem?.stopReason == "docker_container_start_failed")
+        #expect(docker.calls.count == 1)
+    }
+
+    // MARK: - Setup
+
+    @Test("Setup runs once for a checkout: not again for a second run, another task or another attachment")
+    func setupRunsOnce() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        let base = environment(folder, setup: ["install one", "install two"], start: ["start me"])
+        let steps = Steps()
+        let first = try specification(base, folder: folder)
+        #expect(await prepare(first, on: docker, steps: steps) == nil)
+        #expect(docker.commands() == ["install one", "install two", "start me"])
+        #expect(steps.all == [.settingUp])
+        // The task's container holds what setup did, and setup's own is gone.
+        let result = try #require(docker.images.first { $0.key.hasPrefix("astra-setup:") })
+        #expect(docker.containers[first.containerName]?.image == result.value.id)
+        #expect(Array(docker.containers.keys) == [first.containerName])
+
+        docker.forgetCalls()
+        await prepare(first, on: docker)
+        await prepare(try specification(base, folder: folder), on: docker)
+        var attached = base
+        attached.mounts.append(.init(hostPath: "/etc/hosts", containerPath: "/mnt/astra/a", access: .readOnly, role: .additionalPath))
+        attached.mounts[0].access = .readOnly
+        await prepare(try specification(attached, folder: folder), on: docker)
+        // What the definition runs at each start does run each time.
+        #expect(docker.commands().filter { $0 != "start me" } == [])
+        #expect(docker.commands().count == 3)
+    }
+
+    @Test("Setup runs again when it changes, for another checkout, and when a volume is gone")
+    func setupRunsAgain() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let (folder, other) = (try folder(), try folder())
+        let volumes = [ExecutionEnvironmentNamedVolume(name: "packages", containerPath: "/workspace/.venv")]
+        let first = try specification(environment(folder, setup: ["install"], volumes: volumes), folder: folder)
+        await prepare(first, on: docker)
+        #expect(docker.commands() == ["install"])
+
+        await prepare(try specification(environment(other, setup: ["install"], volumes: volumes), folder: other), on: docker)
+        #expect(docker.commands() == ["install", "install"])
+        // Each checkout has its own packages.
+        #expect(docker.volumes.count == 2)
+
+        await prepare(try specification(environment(folder, setup: ["install more"], volumes: volumes), folder: folder), on: docker)
+        #expect(docker.commands().last == "install more")
+
+        docker.containers = [:]
+        docker.volumes = [:]
+        docker.forgetCalls()
+        await prepare(try specification(environment(folder, setup: ["install more"], volumes: volumes), folder: folder), on: docker)
+        #expect(docker.commands() == ["install more"])
+    }
+
+    @Test("A failed setup stops the launch with its output, leaves nothing that looks finished, and runs again")
+    func failedSetup() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        docker.onExec = { $0.last == "install" ? StatefulFakeDocker.failed("no matching version for thing") : StatefulFakeDocker.ok() }
+        let folder = try folder()
+        let volumes = [ExecutionEnvironmentNamedVolume(name: "packages", containerPath: "/workspace/.venv")]
+        let spec = try specification(environment(folder, setup: ["install"], volumes: volumes), folder: folder)
+
+        let problem = await prepare(spec, on: docker)
+        #expect(problem == .setupFailed(command: "install", output: "no matching version for thing"))
+        #expect(docker.containers.isEmpty)
+        #expect(!docker.images.keys.contains { $0.hasPrefix("astra-setup:") })
+
+        docker.onExec = { _ in StatefulFakeDocker.ok() }
+        #expect(await prepare(spec, on: docker) == nil)
+        #expect(docker.commands() == ["install", "install"])
+    }
+
+    @Test("A setup that fails after a volume was lost does not hide behind the earlier result")
+    func failedRepeatOfSetup() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        let volumes = [ExecutionEnvironmentNamedVolume(name: "packages", containerPath: "/workspace/.venv")]
+        let spec = try specification(environment(folder, setup: ["install"], volumes: volumes), folder: folder)
+        await prepare(spec, on: docker)
+        docker.containers = [:]
+        docker.volumes = [:]
+        docker.onExec = { $0.last == "install" ? StatefulFakeDocker.failed("offline") : StatefulFakeDocker.ok() }
+        #expect(await prepare(spec, on: docker) != nil)
+        // The volume exists now, and is empty.
+        #expect(await prepare(spec, on: docker) != nil)
+    }
+
+    @Test("A run that may only read the project starts without a setup that could not run, and says so")
+    func failedSetupOfAReadOnlyRun() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        docker.onExec = { $0.last == "install" ? StatefulFakeDocker.failed("read-only file system") : StatefulFakeDocker.ok() }
+        let folder = try folder()
+        var environment = environment(folder, setup: ["install"])
+        environment.mounts[0].access = .readOnly
+        let spec = try specification(environment, folder: folder)
+        let steps = Steps()
+        #expect(await prepare(spec, on: docker, steps: steps) == nil)
+        #expect(steps.all == [.settingUp, .setupSkipped])
+        #expect(docker.containers[spec.containerName]?.image == "sha256:one")
+    }
+
+    @Test("What a read-only run could set up never passes for the project's whole setup")
+    func readOnlySetupIsKeptApart() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        // Ends well whether or not it could write.
+        let writable = environment(folder, setup: ["install || true"], start: ["touch started"])
+        var readOnly = writable
+        readOnly.mounts[0].access = .readOnly
+        docker.onExec = { $0.last == "touch started" ? StatefulFakeDocker.failed("read-only file system") : StatefulFakeDocker.ok() }
+        let steps = Steps()
+        #expect(await prepare(try specification(readOnly, folder: folder), on: docker, steps: steps) == nil)
+        #expect(steps.all == [.settingUp, .setupSkipped])
+        docker.onExec = { _ in StatefulFakeDocker.ok() }
+        await prepare(try specification(readOnly, folder: folder), on: docker)
+        #expect(docker.commands().filter { $0.hasPrefix("install") }.count == 1)
+
+        await prepare(try specification(writable, folder: folder), on: docker)
+        #expect(docker.commands().filter { $0.hasPrefix("install") }.count == 2)
+        // The whole setup serves read-only runs as well.
+        await prepare(try specification(readOnly, folder: folder), on: docker)
+        #expect(docker.commands().filter { $0.hasPrefix("install") }.count == 2)
+    }
+
+    @Test("A container that was made but not finished is not used again")
+    func halfMadeContainer() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        let volumes = [ExecutionEnvironmentNamedVolume(name: "packages", containerPath: "/workspace/.venv")]
+        let spec = try specification(environment(folder, volumes: volumes, user: "dev"), folder: folder)
+        docker.onExec = { _ in StatefulFakeDocker.failed("chown: not permitted") }
+        #expect(await prepare(spec, on: docker) != nil)
+        #expect(docker.containers.isEmpty)
+
+        // The volume is there by now, and still has to be handed over.
+        docker.onExec = { _ in StatefulFakeDocker.ok() }
+        docker.forgetCalls()
+        #expect(await prepare(spec, on: docker) == nil)
+        #expect(docker.calls.contains { $0.contains("chown") })
+    }
+
+    @Test("A problem with the container fails the task; there is nothing to approve")
+    func problemsAreFinal() {
+        let problems: [WorkspaceContainerProblem] = [.imageUnavailable(""), .noShell(""), .setupFailed(command: "", output: ""), .docker("")]
+        #expect(problems.allSatisfy { AgentRuntimeWorker.isTerminalRuntimeStop($0.stopReason) })
+    }
+
+    @Test("Two tasks of one checkout set it up once, at the same time")
+    func simultaneousSetup() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        docker.workTime = .milliseconds(100)
+        let folder = try folder()
+        let environment = environment(folder, setup: ["install"])
+        let (first, second) = (try specification(environment, folder: folder), try specification(environment, folder: folder))
+        async let one = prepare(first, on: docker)
+        async let two = prepare(second, on: docker)
+        #expect(await one == nil)
+        #expect(await two == nil)
+        #expect(docker.commands() == ["install"])
+        #expect(docker.containers.count == 2)
+    }
+
+    @Test("Setup gets the checkout and its volumes, and none of the task's credentials or output")
+    func setupBoundary() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        var environment = environment(folder, setup: ["install"])
+        environment.mounts += [
+            .init(hostPath: "/tmp/task", containerPath: "/mnt/astra/task", access: .readWrite, role: .taskFolder),
+            .init(hostPath: "/tmp/gcloud", containerPath: "/root/.config/gcloud", access: .readOnly, role: .credential)
+        ]
+        await prepare(try specification(environment, folder: folder), on: docker)
+        let creations = docker.calls.filter { $0.first == "create" }.map { $0.joined(separator: " ") }
+        #expect(creations.count == 2)
+        #expect(creations[0].contains("astra-setup-") && creations[0].contains(":/workspace:rw"))
+        #expect(!creations[0].contains("/mnt/astra/task") && !creations[0].contains("gcloud"))
+        #expect(creations[1].contains("/mnt/astra/task") && creations[1].contains("gcloud"))
+    }
+
+    @Test("Cancelling during setup stops it and removes its container")
+    func cancelledSetup() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        docker.workTime = .seconds(30)
+        let folder = try folder()
+        let spec = try specification(environment(folder, setup: ["install"]), folder: folder)
+        let work = Task { await prepare(spec, on: docker) }
+        for _ in 0..<500 where docker.commands().isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        work.cancel()
+        #expect(await work.value == .cancelled)
+        #expect(docker.containers.isEmpty)
+    }
+
+    // MARK: - User, shell and variables
+
+    @Test("Commands run as the project's user, who owns the new volumes; a user the image lacks is not fatal")
+    func projectUser() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        let volumes = [ExecutionEnvironmentNamedVolume(name: "packages", containerPath: "/workspace/.venv")]
+        let spec = try specification(environment(folder, volumes: volumes, user: "dev"), folder: folder)
+        #expect(await prepare(spec, on: docker) == nil)
+        let creation = try #require(docker.calls.first { $0.first == "create" })
+        #expect(creation.firstIndex(of: "--user").map { creation[$0 + 1] } == "dev")
+        #expect(docker.calls.contains(["exec", "--user", "0", spec.containerName, "chown", "dev", "/workspace/.venv"]))
+
+        docker.onProbe = {
+            $0.contains("--user") ? StatefulFakeDocker.failed("unable to find user dev: no matching entries in passwd file", code: 125)
+                : StatefulFakeDocker.ok()
+        }
+        let steps = Steps()
+        docker.containers = [:]
+        #expect(await prepare(spec, on: docker, steps: steps) == nil)
+        #expect(steps.all == [.userMissing("dev")])
+        #expect(docker.calls.last { $0.first == "create" }?.contains("--user") == false)
+    }
+
+    @Test("An image with no shell is named before anything is made from it")
+    func imageWithoutShell() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        docker.onProbe = { _ in StatefulFakeDocker.failed(#"exec: "sh": executable file not found in $PATH: unknown."#, code: 127) }
+        let folder = try folder()
+        let problem = await prepare(try specification(environment(folder), folder: folder), on: docker)
+        #expect(problem?.stopReason == "docker_image_without_shell")
+        #expect(problem?.localizedDescription.contains("project:1 has no shell") == true)
+        #expect(docker.count("create") == 0)
+    }
+
+    @Test("A variable that refers to the image gets the image's value")
+    func imageVariables() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one", environment: ["PATH=/opt/go/bin:/usr/bin", "ROOT=/srv"])
+        let folder = try folder()
+        var environment = environment(folder, setup: ["ls ${containerEnv:ROOT} ${HOME}"])
+        environment.containerVariables = ["PATH": "${containerEnv:PATH}:/x", "LIB": "${containerEnv:ROOT}/lib${containerEnv:NOPE}"]
+        await prepare(try specification(environment, folder: folder), on: docker)
+        let creation = try #require(docker.calls.last { $0.first == "create" })
+        #expect(creation.contains("LIB=/srv/lib"))
+        #expect(creation.contains { $0.hasPrefix("PATH=") && $0.contains(":/opt/go/bin:") && $0.contains(":/x") })
+        #expect(docker.commands() == ["ls /srv ${HOME}"])
+        #expect(DevContainerVariables.expandingContainerValues(in: "${containerEnv:A:b}/${containerEnv:", image: [:]) == "b/${containerEnv:")
+    }
+
+    @Test("Credential values travel in Docker's environment and never in its arguments")
+    func credentialValues() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one", user: "app")
+        let folder = try folder()
+        var environment = environment(folder)
+        environment.setCredentialProjections([.gcpADC()])
+        let spec = try specification(environment, folder: folder)
+        #expect(!spec.configuration.containerEnvironment.isEmpty)
+        #expect(await prepare(spec, on: docker) == nil)
+        let index = try #require(docker.calls.firstIndex { $0.first == "create" })
+        #expect(docker.calls[index].contains("GOOGLE_APPLICATION_CREDENTIALS"))
+        #expect(!docker.calls[index].contains { $0.hasPrefix("GOOGLE_APPLICATION_CREDENTIALS=") })
+        #expect(docker.environments[index]["GOOGLE_APPLICATION_CREDENTIALS"]?.isEmpty == false)
+        // The image's user can reach what is mounted in root's home.
+        #expect(docker.calls.contains { $0.contains("chmod") })
+    }
+
+    // MARK: - Where things go
+
+    @Test("A checkout moved from the definition's path takes its volumes and setup with it")
+    func movedCheckout() throws {
+        let folder = try folder()
+        var environment = environment(folder, setup: ["install"], volumes: [
+            .init(name: "inside", containerPath: "/srv/app/.venv"), .init(name: "cache", containerPath: "/var/cache/x")
+        ])
+        environment.containerWorkingDirectory = "/srv/app"
+        let spec = try specification(environment, folder: folder)
+        #expect(spec.setupDirectory == "/workspace")
+        #expect(spec.volumes.map(\.containerPath) == ["/workspace/.venv", "/var/cache/x"])
+        #expect(spec.volumes.allSatisfy { $0.name.hasPrefix("astra-") })
+    }
+
+    @Test("A volume inside a read-only checkout is left out unless its folder exists")
+    func volumeInAReadOnlyCheckout() throws {
+        let folder = try folder()
+        var environment = environment(folder, volumes: [.init(name: "packages", containerPath: "/workspace/.venv")])
+        environment.mounts[0].access = .readOnly
+        #expect(try specification(environment, folder: folder).volumes.isEmpty)
+        try FileManager.default.createDirectory(atPath: folder + "/.venv", withIntermediateDirectories: true)
+        #expect(try specification(environment, folder: folder).volumes.count == 1)
+    }
+
+    @Test("A run whose commands are on the Mac, or whose provider is in the container, needs none")
+    func noContainer() throws {
+        let folder = try folder()
+        #expect(WorkspaceContainerSpecification(environment: .host, currentDirectory: folder, taskID: UUID()) == nil)
+        var inside = environment(folder)
+        inside.providerPlacement = .container
+        #expect(WorkspaceContainerSpecification(environment: inside, currentDirectory: folder, taskID: UUID()) == nil)
+    }
+
+    // MARK: - What the person reads
+
+    @Test("Each step has its words; a failure is told by the run's own error")
+    func eventText() throws {
+        func text(_ event: WorkspaceContainerPreparationEvent) throws -> String? {
+            WorkspaceContainerPreparationEvent.visibleText(payload: String(decoding: try JSONEncoder().encode(event), as: UTF8.self))
+        }
+        #expect(try text(.init(.building, image: "x"))?.contains("Building") == true)
+        #expect(try text(.init(.downloading, image: "x:1"))?.contains("x:1") == true)
+        #expect(try text(.init(.userMissing("dev"), image: "x"))?.contains("dev") == true)
+        #expect(try text(.init(stage: .ready, image: "x", seconds: 75)) == "Container ready after 1 min 15 s.")
+        #expect(try text(.init(stage: .failed, image: "x", detail: "why")) == nil)
+        #expect(WorkspaceContainerPreparationEvent.visibleText(payload: "not json") == nil)
+    }
+}

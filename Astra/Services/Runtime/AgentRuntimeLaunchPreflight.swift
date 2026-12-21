@@ -912,7 +912,8 @@ enum AgentRuntimeLaunchPreflight {
         run: TaskRun,
         modelContext: ModelContext,
         phase: RunPhase,
-        imageReadinessChecker: any DockerImageReadinessChecking = DockerImageReadinessService()
+        imageReadinessChecker: any DockerImageReadinessChecking = DockerImageReadinessService(),
+        localDockerEndpoint: @Sendable () async -> String? = { await DockerContextProbe.currentLocalEndpoint() }
     ) async -> AgentRuntimeLaunchPreflightResult {
         let environment = DockerExecutionPlanner.resolveEnvironment(for: task)
         let runtime = registeredLaunchRuntime(task: task, run: run)
@@ -976,6 +977,19 @@ enum AgentRuntimeLaunchPreflight {
 
         fields["container_image"] = image
         let readiness = await imageReadinessChecker.checkImageReadiness(image)
+        // An image that is not here yet is not a problem: the launch builds or
+        // downloads it (`WorkspaceContainerService`), on the Docker found now.
+        if readiness.state == .missing, DockerWorkspaceMCPProjection.isEnabled(for: environment),
+           let endpoint = await localDockerEndpoint() {
+            fields["result"] = "image_prepared_at_launch"
+            fields["diagnostic_result"] = AgentRuntimeLaunchPreflightResult.Status.dockerImageAvailabilityPassed.rawValue
+            fields["docker_endpoint"] = "reported_local_socket"
+            AppLogger.audit(.taskStarted, category: "Worker", taskID: task.id, fields: fields, level: .debug, fieldMaxLength: 240)
+            return AgentRuntimeLaunchPreflightResult(
+                status: .dockerImageAvailabilityPassed, phase: phase, reason: nil,
+                detail: "The launch prepares the image.", auditFields: fields, localDockerEndpoint: endpoint
+            )
+        }
         switch readiness.state {
         case .ready:
             fields["result"] = "image_available"
