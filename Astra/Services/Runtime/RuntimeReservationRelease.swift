@@ -419,9 +419,11 @@ enum RuntimeReservationRelease {
 
     /// Docker confirmed that every container of an interrupted preparation is
     /// stopped. A receipt with nothing else open is settled as it would have
-    /// been when its run ended; the ordinary rules read any other.
+    /// been when its run ended; the ordinary rules read any other. A deleted
+    /// task's receipt holds the checkout too, and only has no row to tell.
     static func endPreparation(of record: RuntimeExecutionOwnerRecord, store: RuntimeExecutionOwnerStore, context: ModelContext) throws {
-        guard record.preparationContainers != nil, let task = try owner(of: record, context: context) else { return }
+        guard record.preparationContainers != nil else { return }
+        let task = try owner(of: record, context: context)
         let lease = try lease(for: record, store: store)
         guard try lease.read() == record else { throw RuntimeExecutionOwnerStore.Failure.busy }
         var ended = record
@@ -432,6 +434,7 @@ enum RuntimeReservationRelease {
         }
         ended.updatedAt = Date()
         try lease.save(ended)
+        guard let task else { return }
         context.insert(TaskEvent(task: task, eventType: TaskEventTypes.System.runtimeExecutionOwnership,
             payload: TaskEvent.payloadString(ended, fallback: "{}"), run: task.runs.first { $0.id == ended.runID }))
         try WorkspacePersistenceCoordinator.saveWithoutAutoExportOrThrow(workspace: task.workspace, modelContext: context,

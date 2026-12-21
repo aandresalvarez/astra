@@ -99,6 +99,27 @@ struct WorkspaceContainerPreparationHoldTests {
         #expect(docker.environments.map { $0["DOCKER_HOST"] } == ["unix:///first.sock"])
     }
 
+    @Test("A deleted task's checkout is free once Docker confirms its setup stopped")
+    func deletedTask() async throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let task = h.makeTask(runtime: .claudeCode, goal: "Run", model: "test")
+        try h.context.save()
+        let owner = try #require(RuntimeExecutionOwner.acquire(task: task, context: h.context, maxRunSeconds: 60))
+        try owner.holdPreparation(container: "astra-setup-x", endpoint: nil, mayRun: true)
+        owner.finish()
+        h.context.delete(task)
+        try h.context.save()
+        let store = RuntimeExecutionOwner.store(in: h.context)
+        #expect(try store.records().contains(where: RuntimeResourceOwnership.retainsResources))
+
+        let docker = StatefulFakeDocker()
+        let runtime = docker.runtime
+        var cleanup = WorkspaceContainerCleanup(runner: docker)
+        cleanup.localDocker = { runtime }
+        #expect(await WorkspaceContainerPreparationRecovery.confirm(in: h.context, cleanup: cleanup))
+        #expect(try !store.records().contains(where: RuntimeResourceOwnership.retainsResources))
+    }
+
     @Test("The repeated question outlives whoever started it, and ends once Docker answers")
     func outlivesItsStarter() async throws {
         let docker = StatefulFakeDocker()
@@ -189,5 +210,10 @@ struct WorkspaceContainerPreparationHoldTests {
         docker.onExec = { _ in StatefulFakeDocker.failed("port 2 is taken") }
         #expect(await prepare(runner, task: task, folder: folder, environment) == nil)
         #expect(failures() == 1)
+
+        var connected = environment
+        connected.setCredentialProjections([.gcpADC()])
+        for _ in 0..<2 { #expect(await prepare(runner, task: task, folder: folder, connected) == nil) }
+        #expect(owner.savedPayloads(WorkspaceContainerPreparationEvent.eventType).filter { $0.contains("start_skipped") }.count == 1)
     }
 }

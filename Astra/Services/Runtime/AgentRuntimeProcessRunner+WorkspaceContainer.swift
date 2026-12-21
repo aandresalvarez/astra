@@ -13,6 +13,7 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
         case settingUp = "setting_up"
         case setupSkipped = "setup_skipped"
         case startFailed = "start_failed"
+        case startSkipped = "start_skipped"
         case userMissing = "user_missing"
         case ready
         case failed
@@ -35,6 +36,9 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
             return "The project's container setup could not run, because this run may only read the project. Some tools may be missing."
         case .startFailed:
             return "One of the project's start commands failed, and the work goes on without it.\(detail.map { "\n\($0)" } ?? "")"
+        case .startSkipped:
+            return "ASTRA did not run the project's start commands, because your Google credential is connected to its container. "
+                + "They can still be run as part of the work.\(detail.map { "\n\($0)" } ?? "")"
         case .userMissing:
             return "The project asks for the container user \(detail ?? ""), which its image does not have. Commands run as the image's own user."
         case .ready: return "Container ready\(seconds.map { " after \(Self.duration($0))" } ?? "")."
@@ -64,6 +68,8 @@ extension WorkspaceContainerPreparationEvent {
         case .startFailed(let command, let output, _):
             let reason = output.split(separator: "\n").last.map(String.init) ?? ""
             self.init(stage: .startFailed, image: image, detail: "`\(command)`: \(reason)")
+        case .startSkipped(let commands):
+            self.init(stage: .startSkipped, image: image, detail: commands.map { "`\($0)`" }.joined(separator: "\n"))
         case .userMissing(let user): self.init(stage: .userMissing, image: image, detail: user)
         }
     }
@@ -77,6 +83,14 @@ extension WorkspaceContainerPreparationEvent {
         return payloads.contains { payload in
             guard let earlier = try? JSONDecoder().decode(Self.self, from: Data(payload.utf8)), earlier.stage == .startFailed else { return false }
             return Self.startCommand(earlier.detail) == command
+        }
+    }
+
+    /// Whether the task was already told exactly this.
+    func isRepeated(in payloads: [String]) -> Bool {
+        payloads.contains { payload in
+            guard let earlier = try? JSONDecoder().decode(Self.self, from: Data(payload.utf8)) else { return false }
+            return earlier.stage == stage && earlier.detail == detail
         }
     }
 
@@ -120,8 +134,9 @@ extension AgentRuntimeProcessRunner {
             for await step in steps {
                 let event = WorkspaceContainerPreparationEvent(step, image: image)
                 // Said once, not again with every message.
-                if case .startFailed(_, _, isNew: false) = step,
-                   event.repeatsStartFailure(in: owner?.savedPayloads(WorkspaceContainerPreparationEvent.eventType) ?? []) { continue }
+                @MainActor func saved() -> [String] { owner?.savedPayloads(WorkspaceContainerPreparationEvent.eventType) ?? [] }
+                if case .startFailed(_, _, isNew: false) = step, event.repeatsStartFailure(in: saved()) { continue }
+                if case .startSkipped = step, event.isRepeated(in: saved()) { continue }
                 record(event)
             }
             return await work.value

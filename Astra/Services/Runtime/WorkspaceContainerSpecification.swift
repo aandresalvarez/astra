@@ -36,6 +36,11 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
     var createCommands: [ExecutionEnvironmentSetupCommand] {
         (environment.setupCommands ?? []).filter { $0.phase == .create }
     }
+    /// The project wrote these and nobody is asked before they run, so they do
+    /// not run beside a credential. The owner decided this on 2026-12-21.
+    static func leavesOutStartCommands(_ environment: WorkspaceExecutionEnvironment) -> Bool {
+        !environment.effectiveCredentialProjections.isEmpty && environment.setupCommands?.contains { $0.phase == .start } == true
+    }
     var startCommands: [ExecutionEnvironmentSetupCommand] {
         (environment.setupCommands ?? []).filter { $0.phase == .start }
     }

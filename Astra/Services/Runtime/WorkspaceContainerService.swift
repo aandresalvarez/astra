@@ -56,6 +56,8 @@ struct WorkspaceContainerService: Sendable {
         /// A start command failed. The container is used all the same. `isNew`
         /// says that it is the container's first start.
         case startFailed(command: String, output: String, isNew: Bool)
+        /// The start commands did not run, because a credential is connected.
+        case startSkipped(commands: [String])
         /// The image has no such user.
         case userMissing(String)
     }
@@ -129,6 +131,9 @@ private struct Preparation: Sendable {
     /// such a script often ends in something only an editor or an add-on
     /// provides. Whoever is told decides whether it was said before.
     private func runStartCommands(image: Image, isNew: Bool) async throws {
+        guard !WorkspaceContainerSpecification.leavesOutStartCommands(specification.environment) else {
+            return await report(.startSkipped(commands: specification.startCommands.map(Self.line)))
+        }
         for command in specification.startCommands {
             do {
                 try await runCommands([command], in: specification.containerName, image: image,
@@ -233,7 +238,7 @@ private struct Preparation: Sendable {
         let user = try await usableUser(of: image)
         var base = image.id
         if specification.createCommands.isEmpty {
-            try await createMissingVolumes()
+            try await withCheckout { try await createMissingVolumes() }
         } else {
             base = try await setUp(image: image, user: user) ?? image.id
         }
@@ -344,11 +349,24 @@ private struct Preparation: Sendable {
     /// none. Nil when the run may not write to the checkout and setup failed.
     private func setUp(image: Image, user: String?) async throws -> String? {
         let key = specification.setupKey(imageID: image.id)
-        // Two tasks of one checkout must not install into the same volumes at
-        // once; the second one finds the first one's result.
-        let outcome = await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.setupLock(key)) {
-            () -> Result<String?, Problem> in
-            do { return .success(try await setUpLocked(image: image, user: user, key: key)) }
+        return try await withCheckout {
+            // The cleanup knows a setup's container by its key alone.
+            try await locked(WorkspaceContainerService.setupLock(key)) {
+                try await setUpLocked(image: image, user: user, key: key)
+            }
+        }
+    }
+
+    /// Two tasks of one checkout must not install into the same volumes at
+    /// once, also when their setups differ. With the same one, the second task
+    /// finds the first one's result.
+    private func withCheckout<Value: Sendable>(_ work: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        try await locked("container-checkout:\(specification.app):\(specification.checkoutPath)", work)
+    }
+
+    private func locked<Value: Sendable>(_ name: String, _ work: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        let outcome = await DockerImageBuildLock.shared.withLock(image: name) { () -> Result<Value, Problem> in
+            do { return .success(try await work()) }
             catch let problem as Problem { return .failure(problem) }
             catch { return .failure(.docker(error.localizedDescription)) }
         }
@@ -425,6 +443,12 @@ private struct Preparation: Sendable {
         }
     }
 
+    /// As the definition wrote it.
+    private static func line(_ command: ExecutionEnvironmentSetupCommand) -> String {
+        command.arguments.starts(with: ["/bin/sh", "-c"]) && command.arguments.count == 3
+            ? command.arguments[2] : command.arguments.joined(separator: " ")
+    }
+
     private func runCommands(
         _ commands: [ExecutionEnvironmentSetupCommand], in container: String, image: Image, timeout: TimeInterval
     ) async throws {
@@ -442,11 +466,9 @@ private struct Preparation: Sendable {
             case .launchFailed(let reason): throw Problem.docker(reason)
             case .exited where result.isSuccess: continue
             case .exited, .timedOut:
-                let line = command.arguments.starts(with: ["/bin/sh", "-c"]) && command.arguments.count == 3
-                    ? command.arguments[2] : command.arguments.joined(separator: " ")
                 let output = Self.tail(result.stdout + "\n" + result.stderr)
                 throw Problem.setupFailed(
-                    command: line,
+                    command: Self.line(command),
                     output: result.timedOut ? "It did not finish in \(Int(timeout / 60)) minutes.\n\(output)" : output
                 )
             }

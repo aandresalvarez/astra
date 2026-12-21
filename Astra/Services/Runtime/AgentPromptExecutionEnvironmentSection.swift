@@ -88,6 +88,9 @@ enum AgentPromptExecutionEnvironmentSection {
         if !volumes.isEmpty {
             lines.append("These folders are Docker volumes that hold the container's own Linux files, not the Mac's: \(volumes.joined(separator: ", ")). They stay between messages and are shared by the tasks of this checkout. Installing packages there does not change the project's files on the Mac.")
         }
+        if WorkspaceContainerSpecification.leavesOutStartCommands(environment) {
+            lines.append("ASTRA did not run the project's container start commands, because a credential is connected. If the work needs a service they start, look in the project's container definition and start only that.")
+        }
         if environment.setupCommands?.contains(where: { $0.phase == .create }) == true {
             lines.append("ASTRA runs the project's container setup commands when it first makes the container. Do not repeat them unless a package is missing or a dependency file changed since; then use the project's own command.")
         }

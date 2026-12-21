@@ -395,6 +395,11 @@ Not covered by PR 2, and stated so the next increments pick it up:
 - A start command that fails does not stop the run, as in the dev container tools. The task says so
   once for each command, whichever message it first fails on. On the reference project the start script ends in a command that needs an
   add-on ASTRA leaves out; stopping there would have stopped every message.
+- Start commands do not run while a Google credential is connected to the container: the project
+  wrote them, and nobody is asked before they run. The task says so once, and the agent is told.
+  This is not a wall against a project that means harm. Its own image and setup decide which
+  programs exist in the container, and one of them could read a connected credential. Choosing
+  Container for a project still means trusting its code with what is connected to it.
 - Known limit: Docker does not keep the contents of folders an image declares as `VOLUME` when it
   saves a container, so what setup writes there is not in the setup image.
 - `astra-workspace` stops creating and removing containers. It runs commands in the one the service
@@ -415,7 +420,8 @@ Not covered by PR 2, and stated so the next increments pick it up:
   worktree gets its own, so two branches with different lock files do not fight over one set of
   installed packages. The launch sweep removes the volumes and setup images of a checkout whose
   folder is gone.
-- Build and setup are serialized per fingerprint, as image builds already are per tag.
+- Builds are serialized per tag. Setup is serialized per checkout, because different setups of one
+  checkout share its volumes.
 - Preparation writes typed task events (building, setting up, ready, failed with the step's output)
   and the existing `executionEnvironmentChanged` audit records.
 

@@ -327,6 +327,22 @@ struct WorkspaceContainerServiceTests {
         #expect(steps.all == [.startFailed(command: "optional", output: "not here", isNew: true)])
     }
 
+    @Test("The project's start commands do not run beside a credential; its setup, which has none, does")
+    func startCommandsAndCredentials() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        var environment = environment(folder, setup: ["install"], start: ["serve", "other"])
+        environment.setCredentialProjections([.gcpADC()])
+        let steps = Steps()
+        let spec = try specification(environment, folder: folder)
+        #expect(await prepare(spec, on: docker, steps: steps) == nil)
+        #expect(await prepare(spec, on: docker, steps: steps) == nil)
+        #expect(docker.commands() == ["install"])
+        #expect(steps.all == [.settingUp, .startSkipped(commands: ["serve", "other"]), .startSkipped(commands: ["serve", "other"])])
+        #expect(!WorkspaceContainerSpecification.leavesOutStartCommands(self.environment(folder, start: ["serve"])))
+    }
+
     @Test("A setup whose container Docker does not confirm gone stops the launch", arguments: [true, false])
     func setupContainerStays(isReadOnly: Bool) async throws {
         let docker = StatefulFakeDocker()
@@ -405,6 +421,25 @@ struct WorkspaceContainerServiceTests {
         #expect(await two == nil)
         #expect(docker.commands() == ["install"])
         #expect(docker.containers.count == 2)
+    }
+
+    @Test("Two tasks of one checkout with different setups do not install at the same time")
+    func differentSetupsOfOneCheckout() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        docker.workTime = .milliseconds(100)
+        let folder = try folder()
+        let volumes = [ExecutionEnvironmentNamedVolume(name: "packages", containerPath: "/workspace/.venv")]
+        let first = try specification(environment(folder, setup: ["install one"], volumes: volumes), folder: folder)
+        let second = try specification(environment(folder, setup: ["install two"], volumes: volumes), folder: folder)
+        async let one = prepare(first, on: docker)
+        async let two = prepare(second, on: docker)
+        #expect(await one == nil)
+        #expect(await two == nil)
+        let setups = docker.calls.indices.filter { docker.calls[$0].first == "create" && docker.calls[$0].contains { $0.hasPrefix("astra-setup-") } }
+        let commits = docker.calls.indices.filter { docker.calls[$0].first == "commit" }
+        #expect(setups.count == 2 && commits.count == 2)
+        #expect(try #require(commits.first) < (try #require(setups.last)))
     }
 
     @Test("Setup gets the checkout and its volumes, and none of the task's credentials or output")
