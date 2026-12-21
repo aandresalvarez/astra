@@ -354,6 +354,19 @@ struct ContainerDefinitionResolverTests {
         #expect(items(definition) == ["Variable FROM_IMAGE", "Variable SECRET"])
     }
 
+    @Test("What the commands ask for wins over how the container starts, and may refer to it")
+    func remoteVariablesComeLast() throws {
+        let definition = try devContainer(#"""
+        { "image": "alpine", "containerEnv": { "MODE": "first", "KEPT": "yes" },
+          "runArgs": ["--env", "MODE=base", "-e", "ROOT=/opt/tools"],
+          "remoteEnv": { "MODE": "development", "TOOLS": "${containerEnv:ROOT}/bin" } }
+        """#)
+        #expect(definition.environment.containerVariables == [
+            "MODE": "development", "KEPT": "yes", "ROOT": "/opt/tools", "TOOLS": "/opt/tools/bin"
+        ])
+        #expect(definition.environment.leftOutItems?.isEmpty != false)
+    }
+
     @Test("Setup commands keep their order, and named ones may run together")
     func setupCommandOrder() throws {
         let environment = try devContainer(#"""

@@ -59,7 +59,9 @@ final class WorkspaceDockerViewModel: ObservableObject {
     private let workspacePathResolver: any DockerImageWorkspacePathResolving
     /// The definitions the project's files hold now, among `candidates`.
     private var definedIDs: Set<String> = []
-    private var failedSetupIDs: Set<String> = []
+    /// Definitions whose build or download did not give a usable image, the one
+    /// tried longest ago first.
+    private var failedSetupIDs: [String] = []
     private let fileManager: FileManager
     private let homeDirectoryPath: String
 
@@ -134,10 +136,12 @@ final class WorkspaceDockerViewModel: ObservableObject {
             )
             let discoveredImages = imageCandidates(for: workspace, images: images)
                 + namedImageCandidates()
-            next.append(contentsOf: await Self.validateImageCandidates(
-                discoveredImages,
-                readiness: imageReadiness
-            ))
+            for candidate in await Self.validateImageCandidates(discoveredImages, readiness: imageReadiness) {
+                // A saved definition keeps its saved path, whatever the image says.
+                next.append(candidate.environment.isProjectDefinition
+                    ? await Self.checkingShell(candidate, workspacePathResolver, takesImageFolder: false)
+                    : candidate)
+            }
         case .failure(let error):
             imageInventoryError = error
         }
@@ -157,16 +161,26 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     /// The project definition the setup row acts on: the first one without an
     /// image on this Mac, else the first one that can be built again. One that
-    /// just failed, or whose image cannot be used, gives its turn to the next,
-    /// so it cannot hide the others.
+    /// failed, or whose image cannot be used, goes behind the others, so each
+    /// gets its turn and none hides the rest.
     ///
     /// Never a saved copy whose files changed: building it would put the new
     /// files under the old definition's tag, which pinned tasks still use.
     var setupCandidate: DockerWorkspaceCandidate? {
         let definitions = candidates.filter { definedIDs.contains($0.id) && $0.environment.image != nil }
         return definitions.first { !$0.isRunnable && !$0.didFailImageCheck && !failedSetupIDs.contains($0.id) }
-            ?? definitions.first { !$0.isRunnable }
+            ?? definitions.filter { !$0.isRunnable }.min { lastFailure($0) < lastFailure($1) }
             ?? definitions.first { DockerImageBuildRequest(environment: $0.environment) != nil }
+    }
+
+    private func lastFailure(_ candidate: DockerWorkspaceCandidate) -> Int {
+        failedSetupIDs.firstIndex(of: candidate.id) ?? -1
+    }
+
+    private func noteFailedSetup(_ id: String?) {
+        guard let id else { return }
+        failedSetupIDs.removeAll { $0 == id }
+        failedSetupIDs.append(id)
     }
 
     var environmentOptions: [DockerEnvironmentOption] {
@@ -743,6 +757,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
                 "image": summary.image
             ], level: .info)
             await refresh()
+            if !candidates.contains(where: { $0.id == builtID && $0.isRunnable }) { noteFailedSetup(builtID) }
             guard self.workspace === workspace, selectedTask === askedTask else { return }
             if let candidate = candidates.first(where: { $0.isRunnable && $0.environment.image == summary.image }),
                canChangeActiveEnvironment {
@@ -754,7 +769,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
                 statusMessage = "Image built. Select it under Pinned to for the next retry."
             }
         case .failure(let error):
-            if let builtID { failedSetupIDs.insert(builtID) }
+            noteFailedSetup(builtID)
             let detail = error.localizedDescription
             errorMessage = detail
             statusMessage = nil
@@ -787,7 +802,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
             "image": image
         ], level: .info)
         if case .failure(let error) = outcome {
-            failedSetupIDs.insert(candidateID)
+            noteFailedSetup(candidateID)
             errorMessage = error.localizedDescription
             return
         }
@@ -1104,25 +1119,34 @@ final class WorkspaceDockerViewModel: ObservableObject {
         let loaded = Set(images.map { DockerImageReference.canonicalName(for: $0.name) })
         func isLoaded(_ candidate: DockerWorkspaceCandidate) -> Bool {
             guard candidate.environment.isProjectDefinition, let image = candidate.environment.image else { return false }
-            // A digest has no name to list, so Docker is asked about it.
-            return image.contains("@") || loaded.contains(DockerImageReference.canonicalName(for: image))
+            // A digest or an ID has no name to list, so Docker is asked about it.
+            return image.contains("@") || image.range(of: "^(sha256:)?[0-9a-f]{12,64}$", options: .regularExpression) != nil
+                || loaded.contains(DockerImageReference.canonicalName(for: image))
         }
         let validated = await validateImageCandidates(candidates.filter(isLoaded), readiness: readiness)
         var checked: [String: DockerWorkspaceCandidate] = [:]
-        for var candidate in validated where candidate.isRunnable || candidate.didFailImageCheck {
-            if candidate.isRunnable, let image = candidate.environment.image {
-                switch await workspacePathResolver.workspace(inImage: image) {
-                case .folder(let path):
-                    if candidate.environment.kind == .dockerfile { candidate.environment.containerWorkingDirectory = path }
-                case .noShell:
-                    candidate.failImageCheck(DockerImagePreparationError.noShell(image).localizedDescription)
-                case nil:
-                    candidate.failImageCheck("Docker could not start \(image) to check it. Refresh to try again.")
-                }
-            }
-            checked[candidate.id] = candidate
+        for candidate in validated where candidate.isRunnable || candidate.didFailImageCheck {
+            checked[candidate.id] = await checkingShell(
+                candidate, workspacePathResolver, takesImageFolder: candidate.environment.kind == .dockerfile
+            )
         }
         return candidates.map { checked[$0.id] ?? $0 }
+    }
+
+    private static func checkingShell(
+        _ candidate: DockerWorkspaceCandidate, _ resolver: any DockerImageWorkspacePathResolving, takesImageFolder: Bool
+    ) async -> DockerWorkspaceCandidate {
+        guard candidate.isRunnable, let image = candidate.environment.image else { return candidate }
+        var candidate = candidate
+        switch await resolver.workspace(inImage: image) {
+        case .folder(let path):
+            if takesImageFolder { candidate.environment.containerWorkingDirectory = path }
+        case .noShell:
+            candidate.failImageCheck(DockerImagePreparationError.noShell(image).localizedDescription)
+        case nil:
+            candidate.failImageCheck("Docker could not start \(image) to check it. Refresh to try again.")
+        }
+        return candidate
     }
 
     nonisolated static let maxConcurrentReadinessChecks = 4

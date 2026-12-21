@@ -65,13 +65,16 @@ struct DevContainerFile {
 
         readWorkspacePath(root, workspaceFolder: workspaceFolder)
         readSource(root)
-        readVariables(root)
+        // As Docker starts the container: what `runArgs` sets is there before
+        // `remoteEnv`, which is only for the commands, and which wins.
+        readVariables(root, "containerEnv")
         user = (root["remoteUser"] as? String) ?? (root["containerUser"] as? String)
         if let written = user { user = value(written, for: "The container user") }
         readMounts(root)
-        readSetupCommands(root)
         readBoundaryRequests(root)
         readRunArguments(root)
+        readVariables(root, "remoteEnv")
+        readSetupCommands(root)
     }
 
     // MARK: - Applied parts
@@ -149,16 +152,15 @@ struct DevContainerFile {
         }
     }
 
-    private mutating func readVariables(_ root: [String: Any]) {
-        for property in ["containerEnv", "remoteEnv"] {
-            for (key, raw) in (root[property] as? [String: Any] ?? [:]).sorted(by: { $0.key < $1.key }) {
-                // `null` in `remoteEnv` means "leave the container's value alone".
-                guard let text = Self.scalar(raw) else { continue }
-                setVariable(key, to: text)
-            }
-            // `remoteEnv` may refer to what `containerEnv` set.
-            substitutions.containerEnvironment = variables
+    private mutating func readVariables(_ root: [String: Any], _ property: String) {
+        // `remoteEnv` may refer to what the container was started with.
+        substitutions.containerEnvironment = variables
+        for (key, raw) in (root[property] as? [String: Any] ?? [:]).sorted(by: { $0.key < $1.key }) {
+            // `null` in `remoteEnv` means "leave the container's value alone".
+            guard let text = Self.scalar(raw) else { continue }
+            setVariable(key, to: text)
         }
+        substitutions.containerEnvironment = variables
     }
 
     private mutating func setVariable(_ key: String, to text: String) {

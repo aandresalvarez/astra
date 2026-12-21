@@ -298,11 +298,48 @@ struct WorkspaceDockerDefinitionViewModelTests {
         model.setWorkspaceForTesting(Workspace(name: "App", primaryPath: project.path))
         await model.refresh()
 
-        await model.buildWorkspaceImage()
-        await model.buildWorkspaceImage()
+        // With both tried, the one tried longest ago is next, so an edit to the
+        // file or to Docker gives either another chance.
+        for _ in 0..<4 { await model.buildWorkspaceImage() }
 
         let built = await docker.builds.map { URL(fileURLWithPath: $0.dockerfilePath).deletingLastPathComponent().lastPathComponent }
-        #expect(built == ["a", "b"])
+        #expect(built == ["a", "b", "a", "b"])
+    }
+
+    @Test("A saved definition whose image has no shell is not offered")
+    func savedDefinitionWithoutAShell() async throws {
+        let project = try ContainerProjectFixture("F2-one-stage")
+        defer { project.remove() }
+        let workspace = Workspace(name: "App", primaryPath: project.path)
+        let saved = try #require(ContainerDefinitionResolver.definitions(folder: project.path, title: "App").first?.environment)
+        workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(saved)
+        try project.write("FROM alpine:3.20\nRUN true\n", to: "Dockerfile")
+        let docker = Docker(images: [try #require(saved.image)])
+        let model = WorkspaceDockerViewModel(
+            imageInventory: docker, imageBuilder: docker, imagePreparer: docker,
+            workspacePathResolver: WorkspaceAnswer(answer: .noShell)
+        )
+        model.setWorkspaceForTesting(workspace)
+
+        await model.refresh()
+
+        #expect(model.runnableCandidates.isEmpty)
+        #expect(model.candidates.first { $0.id == saved.id }?.issue?.contains("no shell") == true)
+    }
+
+    @Test("A dev container that names an image by its ID is selected once it is ready", arguments: ["sha256:", ""])
+    func imageNamedByID(prefix: String) async throws {
+        let image = prefix + String(repeating: "5b", count: 32)
+        let project = try ContainerProjectFixture(files: [".devcontainer.json": #"{ "image": "\#(image)" }"#])
+        defer { project.remove() }
+        // Docker lists names, never IDs.
+        let model = viewModel(Docker())
+        let workspace = Workspace(name: "App", primaryPath: project.path)
+        model.setWorkspaceForTesting(workspace)
+
+        await model.refresh()
+
+        #expect(model.runnableCandidates.map(\.environment.image) == [image])
     }
 
     @Test("An image that was never built is offered as a build, not as a problem")
