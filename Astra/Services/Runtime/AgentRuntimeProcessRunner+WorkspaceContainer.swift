@@ -61,12 +61,26 @@ extension WorkspaceContainerPreparationEvent {
         case .downloading: self.init(stage: .downloading, image: image)
         case .settingUp: self.init(stage: .settingUp, image: image)
         case .setupSkipped: self.init(stage: .setupSkipped, image: image)
-        case .startFailed(let command, let output):
+        case .startFailed(let command, let output, _):
             let reason = output.split(separator: "\n").last.map(String.init) ?? ""
             self.init(stage: .startFailed, image: image, detail: "`\(command)`: \(reason)")
         case .userMissing(let user): self.init(stage: .userMissing, image: image, detail: user)
         }
     }
+}
+
+extension WorkspaceContainerPreparationEvent {
+    /// Whether the task was already told that this start command fails. Its
+    /// output can differ each time, so only the command counts.
+    func repeatsStartFailure(in payloads: [String]) -> Bool {
+        guard let command = Self.startCommand(detail) else { return false }
+        return payloads.contains { payload in
+            guard let earlier = try? JSONDecoder().decode(Self.self, from: Data(payload.utf8)), earlier.stage == .startFailed else { return false }
+            return Self.startCommand(earlier.detail) == command
+        }
+    }
+
+    private static func startCommand(_ detail: String?) -> String? { detail?.components(separatedBy: "`: ").first }
 }
 
 extension AgentRuntimeProcessRunner {
@@ -92,14 +106,23 @@ extension AgentRuntimeProcessRunner {
 
         let (steps, stream) = AsyncStream.makeStream(of: WorkspaceContainerService.Step.self)
         let service = workspaceContainerService
+        let owner = executionOwner
         let work = Task.detached {
             defer { stream.finish() }
-            return await service.prepare(specification, docker: docker) { stream.yield($0) }
+            return await service.prepare(specification, docker: docker, hold: { container, mayRun in
+                try await owner?.holdPreparation(container: container, mayRun: mayRun)
+            }, report: { stream.yield($0) })
         }
         workspaceContainerPreparation = work
         defer { workspaceContainerPreparation = nil }
         let result = await withTaskCancellationHandler {
-            for await step in steps { record(.init(step, image: image)) }
+            for await step in steps {
+                let event = WorkspaceContainerPreparationEvent(step, image: image)
+                // Said once, not again with every message.
+                if case .startFailed(_, _, isNew: false) = step,
+                   event.repeatsStartFailure(in: owner?.savedPayloads(WorkspaceContainerPreparationEvent.eventType) ?? []) { continue }
+                record(event)
+            }
             return await work.value
         } onCancel: { work.cancel() }
 
@@ -145,6 +168,13 @@ extension AgentRuntimeProcessRunner {
     @MainActor
     private func stopWorkspaceContainer(_ name: String, localEndpoint: String?) async {
         guard let runtime = dockerRuntimeProvider(), !runtime.usesEnvironmentLookup else { return }
-        _ = await DockerWorkspaceContainerStop().stop(containerName: name, dockerRuntime: runtime, localEndpoint: localEndpoint)
+        let runner = workspaceContainerService.runner
+        let outcome = await DockerWorkspaceContainerStop(runner: runner)
+            .stop(containerName: name, dockerRuntime: runtime, localEndpoint: localEndpoint)
+        if outcome != .unconfirmed { try? executionOwner?.holdPreparation(container: name, mayRun: false) }
+        var cleanup = WorkspaceContainerCleanup(runner: runner)
+        let docker = DockerContextSnapshot(name: "", endpoint: localEndpoint).pinning(runtime)
+        cleanup.localDocker = { docker }
+        executionOwner?.confirmPreparationLater(cleanup)
     }
 }

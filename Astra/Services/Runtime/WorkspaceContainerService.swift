@@ -53,8 +53,9 @@ struct WorkspaceContainerService: Sendable {
         case settingUp
         /// The run may not write to the checkout, so setup that does fails.
         case setupSkipped
-        /// A start command failed. The container is used all the same.
-        case startFailed(command: String, output: String)
+        /// A start command failed. The container is used all the same. `isNew`
+        /// says that it is the container's first start.
+        case startFailed(command: String, output: String, isNew: Bool)
         /// The image has no such user.
         case userMissing(String)
     }
@@ -66,13 +67,16 @@ struct WorkspaceContainerService: Sendable {
 
     var runner: any BinaryRunner = ProcessBinaryRunner()
 
-    /// `docker` must already name the local Docker the launch checked.
+    /// `docker` must already name the local Docker the launch checked. `hold`
+    /// is told of a container before anything in it can run, and again once
+    /// Docker confirmed that it is gone.
     func prepare(
         _ specification: WorkspaceContainerSpecification,
         docker: DockerRuntimeResolution,
+        hold: @escaping @Sendable (_ container: String, _ mayRun: Bool) async throws -> Void = { _, _ in },
         report: @escaping @Sendable (Step) async -> Void
     ) async -> Result<Void, WorkspaceContainerProblem> {
-        let preparation = Preparation(specification: specification, runner: runner, docker: docker, report: report)
+        let preparation = Preparation(specification: specification, runner: runner, docker: docker, hold: hold, report: report)
         // The cleanup takes the same turn, so it never removes a container
         // between the look at it and its start.
         return await DockerImageBuildLock.shared.withLock(image: Self.containerLock(specification.containerName)) {
@@ -91,6 +95,7 @@ private struct Preparation: Sendable {
     let specification: WorkspaceContainerSpecification
     let runner: any BinaryRunner
     let docker: DockerRuntimeResolution
+    let hold: @Sendable (_ container: String, _ mayRun: Bool) async throws -> Void
     let report: @Sendable (WorkspaceContainerService.Step) async -> Void
 
     private struct Image {
@@ -104,6 +109,7 @@ private struct Preparation: Sendable {
         let name = specification.containerName
         let digest = specification.planDigest(imageID: image.id)
         let existing = try await container(name)
+        try await hold(name, true)
         if let existing, existing.plan == digest, try await start(name, isRunning: existing.isRunning) {
             return try await runStartCommands(image: image, isNew: false)
         }
@@ -121,13 +127,13 @@ private struct Preparation: Sendable {
 
     /// Dev container tools go on when a start command fails, and so does this:
     /// such a script often ends in something only an editor or an add-on
-    /// provides. Said once for a container, not again with every message.
+    /// provides. Whoever is told decides whether it was said before.
     private func runStartCommands(image: Image, isNew: Bool) async throws {
         do {
             try await runCommands(specification.startCommands, in: specification.containerName, image: image,
                                   timeout: WorkspaceContainerService.startCommandTimeout)
         } catch Problem.setupFailed(let command, let output) {
-            if isNew { await report(.startFailed(command: command, output: output)) }
+            await report(.startFailed(command: command, output: output, isNew: isNew))
         }
     }
 
@@ -225,7 +231,7 @@ private struct Preparation: Sendable {
         let user = try await usableUser(of: image)
         var base = image.id
         if specification.createCommands.isEmpty {
-            _ = try await createMissingVolumes()
+            try await createMissingVolumes()
         } else {
             base = try await setUp(image: image, user: user) ?? image.id
         }
@@ -287,19 +293,30 @@ private struct Preparation: Sendable {
             || lower.contains("no matching entries in group") || lower.contains("unable to find group")
     }
 
-    private func createMissingVolumes() async throws -> [DockerWorkspaceContainerStart.Volume] {
-        var made: [DockerWorkspaceContainerStart.Volume] = []
+    /// A volume that has to be made again is empty, whatever a finished setup's
+    /// image says. The images of the checkout go first, so that a run cut short
+    /// between the two leaves a setup that runs again.
+    private func createMissingVolumes() async throws {
+        var missing: [DockerWorkspaceContainerStart.Volume] = []
         for volume in specification.volumes {
             let found = try await run(["volume", "inspect", "--format", "{{.Name}}", volume.name], timeout: 10)
             if found.isSuccess { continue }
             guard found.stderr.lowercased().contains("no such volume") else { throw Problem.docker(Self.lastLine(found)) }
+            missing.append(volume)
+        }
+        guard !missing.isEmpty else { return }
+        for tag in try await setupsOfCheckout() {
+            let untagged = try await run(["image", "rm", "-f", tag])
+            guard untagged.isSuccess || DockerImageInventoryService.reportsMissingImage(untagged.stderr) else {
+                throw Problem.docker(Self.lastLine(untagged))
+            }
+        }
+        for volume in missing {
             var arguments = ["volume", "create"]
             for (key, value) in specification.labels.sorted(by: { $0.key < $1.key }) { arguments += ["--label", "\(key)=\(value)"] }
             let result = try await run(arguments + [volume.name])
             guard result.isSuccess else { throw Problem.docker(Self.lastLine(result)) }
-            made.append(volume)
         }
-        return made
     }
 
     /// Docker gives an empty volume to root, and an image can close root's
@@ -343,17 +360,9 @@ private struct Preparation: Sendable {
         let complete = "\(WorkspaceContainerService.setupRepository):\(key)"
         let partial = complete + "-read-only"
         let isPartial = specification.isCheckoutReadOnly
-        let newVolumes = try await createMissingVolumes()
-        for tag in [complete, partial] {
-            guard let ready = try await inspectImage(tag) else { continue }
-            if newVolumes.isEmpty {
-                if tag == complete || isPartial { return ready.id }
-                continue
-            }
-            // A volume that had to be made again is empty, whatever the image
-            // says. The image goes first, so a setup that fails now runs again.
-            let untagged = try await run(["image", "rm", "-f", tag])
-            guard untagged.isSuccess else { throw Problem.docker(Self.lastLine(untagged)) }
+        try await createMissingVolumes()
+        for tag in isPartial ? [complete, partial] : [complete] {
+            if let ready = try await inspectImage(tag) { return ready.id }
         }
         await report(.settingUp)
         let tag = isPartial ? partial : complete
@@ -361,6 +370,7 @@ private struct Preparation: Sendable {
         try await remove(name)
         var labels = specification.labels
         labels[Label.setup] = key
+        try await hold(name, true)
         do {
             try await make(specification.forSetup(name: name), from: image.id, image: image, user: user, labels: labels)
             try await shareWithUser(user ?? image.user, credentials: false, in: name)
@@ -368,32 +378,43 @@ private struct Preparation: Sendable {
             let commit = try await run(["commit", name, tag], timeout: WorkspaceContainerService.setupTimeout)
             guard commit.isSuccess else { throw Problem.docker(Self.lastLine(commit)) }
         } catch {
-            await discard(name)
+            if await discard(name) { try await hold(name, false) }
             if isPartial, case Problem.setupFailed = error {
                 await report(.setupSkipped)
                 return nil
             }
             throw error
         }
-        await discard(name)
+        if await discard(name) { try await hold(name, false) }
         if !isPartial { await removeEarlierSetups(keeping: tag) }
         return try await inspectImage(tag)?.id
     }
 
     /// Also after a cancellation, which would otherwise stop the removal too.
-    private func discard(_ container: String) async {
-        await Task.detached { _ = try? await run(["rm", "-f", "-v", container]) }.value
+    /// False when Docker did not confirm it.
+    @discardableResult
+    private func discard(_ container: String) async -> Bool {
+        await Task.detached {
+            guard let result = try? await run(["rm", "-f", "-v", container]) else { return false }
+            return result.isSuccess || result.stderr.lowercased().contains("no such container")
+        }.value
+    }
+
+    private func setupsOfCheckout() async throws -> [String] {
+        let listed = try await run([
+            "image", "ls", "--format", "{{.Repository}}:{{.Tag}}",
+            "--filter", "label=\(Label.app)=\(specification.app)", "--filter", "label=\(Label.checkout)=\(specification.checkoutPath)",
+            WorkspaceContainerService.setupRepository
+        ])
+        guard listed.isSuccess else { throw Problem.docker(Self.lastLine(listed)) }
+        return listed.stdout.split(whereSeparator: \.isNewline).map(String.init)
+            .filter { $0.hasPrefix(WorkspaceContainerService.setupRepository + ":") && !$0.hasSuffix(":<none>") }
     }
 
     /// A changed definition leaves the earlier setup of the same checkout
     /// behind. Docker refuses to remove one a container still uses.
     private func removeEarlierSetups(keeping tag: String) async {
-        guard let listed = try? await run([
-            "image", "ls", "--format", "{{.Repository}}:{{.Tag}}",
-            "--filter", "label=\(Label.app)=\(specification.app)", "--filter", "label=\(Label.checkout)=\(specification.checkoutPath)",
-            WorkspaceContainerService.setupRepository
-        ]), listed.isSuccess else { return }
-        for other in listed.stdout.split(whereSeparator: \.isNewline).map(String.init) where other != tag {
+        for other in (try? await setupsOfCheckout()) ?? [] where other != tag {
             _ = try? await run(["image", "rm", other])
         }
     }

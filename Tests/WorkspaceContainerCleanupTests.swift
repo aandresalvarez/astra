@@ -1,7 +1,9 @@
 import Foundation
 import Testing
+import SwiftData
 import ASTRACore
 import ASTRAModels
+import ASTRAPersistence
 @testable import ASTRA
 
 /// What ASTRA made in Docker goes when nothing needs it, and nothing else does.
@@ -17,7 +19,7 @@ struct WorkspaceContainerCleanupTests {
         return cleanup
     }
 
-    private func name(_ task: UUID) -> String { DockerWorkspaceMCPProjection.containerName(taskID: task) }
+    private func name(_ task: UUID) -> String { DockerWorkspaceMCPProjection.containerName(taskID: task, app: "test") }
 
     private func container(_ task: UUID, app: String = "test", running: Bool = false) -> StatefulFakeDocker.Container {
         .init(labels: [Label.app: app, Label.task: task.uuidString], image: "sha256:x", isRunning: running)
@@ -27,8 +29,9 @@ struct WorkspaceContainerCleanupTests {
     func sweepContainers() async {
         let docker = StatefulFakeDocker()
         let (gone, idle, left, busy, unsure, others) = (UUID(), UUID(), UUID(), UUID(), UUID(), UUID())
+        let done = UUID()
         docker.containers = [
-            name(gone): container(gone, running: true), name(idle): container(idle), name(left): container(left, running: true),
+            name(gone): container(gone, running: true), name(done): container(done), name(idle): container(idle), name(left): container(left, running: true),
             name(busy): container(busy, running: true), name(unsure): container(unsure, running: true),
             name(others): container(others, app: "prod"),
             // Not ASTRA's, whatever they are called.
@@ -41,7 +44,7 @@ struct WorkspaceContainerCleanupTests {
             )
         ]
         await cleanup(docker).sweep { id in
-            [gone: .missing, idle: .idle, left: .idle, busy: .running][id] ?? .unknown
+            [gone: .missing, done: .finished, idle: .idle, left: .idle, busy: .running][id] ?? .unknown
         }
         let kept = docker.containers
         #expect(Set(kept.keys) == [name(idle), name(left), name(busy), name(unsure), name(others), "postgres", "astra-lookalike", "mine"])
@@ -91,7 +94,51 @@ struct WorkspaceContainerCleanupTests {
         inside.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(
             WorkspaceExecutionEnvironment(id: "test", kind: .dockerImage, displayName: "Test", image: "x:1")
         )
-        #expect(WorkspaceContainerCleanup.containerNames(of: [host, inside]) == [name(inside.id)])
+        #expect(WorkspaceContainerCleanup.containerNames(of: [host, inside]) == [DockerWorkspaceMCPProjection.containerName(taskID: inside.id)])
+    }
+
+    @Test("A run that waits for approval is at work, and a task marked done needs its container no more")
+    func taskUse() throws {
+        let h = try HeadlessChatHarness(); defer { h.cleanup() }
+        let task = h.makeTask(runtime: .claudeCode, goal: "Use", model: "test")
+        let run = TaskRun(task: task)
+        h.context.insert(run)
+        run.status = .running
+        task.status = .pendingUser
+        try h.context.save()
+        #expect(WorkspaceContainerCleanup.use(ofTask: task.id, in: h.context) == .running)
+        run.status = .completed
+        #expect(WorkspaceContainerCleanup.use(ofTask: task.id, in: h.context) == .idle)
+        task.isDone = true
+        #expect(WorkspaceContainerCleanup.use(ofTask: task.id, in: h.context) == .finished)
+        #expect(WorkspaceContainerCleanup.use(ofTask: UUID(), in: h.context) == .missing)
+    }
+
+    @Test("Marking a task done keeps its container when that could not be saved", arguments: [true, false])
+    func unsavedDoneState(canSave: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-done-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("source.store")
+        let seed = try ModelContainer(for: ASTRASchema.current, configurations: [ModelConfiguration(url: url)])
+        let original = AgentTask(title: "Done", goal: "Done")
+        original.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(
+            WorkspaceExecutionEnvironment(id: "test", kind: .dockerImage, displayName: "Test", image: "x:1")
+        )
+        seed.mainContext.insert(original)
+        try seed.mainContext.save()
+        let store = try ModelContainer(for: ASTRASchema.current, configurations: [ModelConfiguration(url: url, allowsSave: canSave)])
+        store.mainContext.autosaveEnabled = false
+        let task = try #require(store.mainContext.fetch(FetchDescriptor<AgentTask>()).first)
+        let docker = StatefulFakeDocker()
+        let name = DockerWorkspaceMCPProjection.containerName(taskID: task.id)
+        docker.containers = [name: container(task.id)]
+        let coordinator = TaskLifecycleCoordinator(modelContext: store.mainContext, taskQueue: TaskQueue())
+        coordinator.workspaceContainerCleanup = cleanup(docker)
+        coordinator.setDoneState(task, to: true)
+        for _ in 0..<(canSave ? 500 : 20) where !docker.containers.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(docker.containers.isEmpty == canSave)
+        withExtendedLifetime(seed) {}
     }
 
     @Test("Docker that does not answer changes nothing")

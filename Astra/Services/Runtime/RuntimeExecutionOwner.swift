@@ -359,13 +359,17 @@ final class RuntimeExecutionOwner {
     }
 
     func prepareLaunch(sessionID: String? = nil) throws {
+        // The containers this very launch prepared do not stand in its way.
+        var earlier = record
+        earlier.preparationContainers = nil
+        let canReplace = earlier.canReplace
         guard !writeFailed, lease != nil, record.cancellationRequested != true,
-              record.state == .preparing || record.canReplace else { throw RuntimeExecutionOwnerStore.Failure.busy }
+              record.state == .preparing || canReplace else { throw RuntimeExecutionOwnerStore.Failure.busy }
         let admission = try Self.store(in: context).acquireAdmission()
         defer { withExtendedLifetime(admission) {} }
         let sessionID = RuntimeNativeSessionOwnership.normalized(sessionID)
         try checkNativeSession(sessionID)
-        if record.canReplace {
+        if canReplace {
             // A fallback is a new execution; its uncertainty must not reclaim
             // sessions whose preceding execution has proven tool cleanup.
             record.resourceClaims?.removeAll { $0.resourceKind == .nativeSession }
@@ -384,8 +388,21 @@ final class RuntimeExecutionOwner {
             record.providerLaunchCount = RuntimeUsageArithmetic.adding(record.providerLaunchCount ?? 0, 1)
         }
         record.providerProcess = identity; record.state = .working
+        record.preparationContainers = nil
         try save(nil, audit: true)
     }
+
+    /// Saved before project code can run in a container, so that neither a
+    /// failed cleanup nor a crash frees the checkout while that code may write.
+    func holdPreparation(container: String, mayRun: Bool) throws {
+        guard isActive else { throw RuntimeExecutionOwnerStore.Failure.busy }
+        var names = Set(record.preparationContainers ?? [])
+        guard mayRun ? names.insert(container).inserted : names.remove(container) != nil else { return }
+        record.preparationContainers = names.isEmpty ? nil : names.sorted()
+        try save(nil)
+    }
+
+    static func isActive(taskID: UUID, in context: ModelContext) -> Bool { active.contains(key(taskID: taskID, context: context)) }
 
     func didNotLaunch() { record.state = .notStarted; try? save(nil) }
 
@@ -646,6 +663,19 @@ final class RuntimeExecutionOwner {
             if let message { Self.report(message, task: task, context: context) }
             else { WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: context) }
         }
+    }
+
+    /// The payloads of one kind of event the task already has, oldest first.
+    func savedPayloads(_ type: TaskEventType) -> [String] {
+        guard task.isLive else { return [] }
+        return TaskHistoryRead.events(for: task, ofTypes: [type.rawValue]).filter { $0.type == type.rawValue }
+            .sorted { $0.timestamp < $1.timestamp }.map(\.payload)
+    }
+
+    /// Looks for containers this preparation left unconfirmed until Docker answers.
+    func confirmPreparationLater(_ cleanup: WorkspaceContainerCleanup) {
+        guard record.preparationContainers != nil else { return }
+        WorkspaceContainerPreparationRecovery.start(in: context, cleanup: cleanup)
     }
 
     /// Keeps an event with the task itself. A launch works on a copy of the

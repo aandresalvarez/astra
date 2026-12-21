@@ -1,0 +1,61 @@
+import Foundation
+import SwiftData
+import ASTRACore
+import ASTRAModels
+
+/// Ends what an interrupted preparation left in Docker, and then its hold on
+/// the checkout.
+///
+/// A preparation names its containers in the task's receipt before any project
+/// code runs in them. Most are confirmed stopped before the run ends. When ASTRA
+/// quit in between, or Docker did not answer, this asks again until it does.
+/// It runs only while such a receipt exists, and only Docker's own answer
+/// changes it.
+@MainActor
+enum WorkspaceContainerPreparationRecovery {
+    static let interval: Duration = .seconds(30)
+    private static var work: Task<Void, Never>?
+
+    static func start(in context: ModelContext, cleanup: WorkspaceContainerCleanup = .init()) {
+        guard work == nil else { return }
+        work = repeating(in: context, cleanup: cleanup, every: interval)
+    }
+
+    /// Asks until every receipt is clear. A context does not keep its store
+    /// open, and this can outlive whoever started it.
+    static func repeating(in context: ModelContext, cleanup: WorkspaceContainerCleanup, every interval: Duration) -> Task<Void, Never> {
+        let container = context.container
+        return Task {
+            defer { work = nil }
+            while await !confirm(in: context, cleanup: cleanup) {
+                guard (try? await Task.sleep(for: interval)) != nil else { return }
+            }
+            withExtendedLifetime(container) {}
+        }
+    }
+
+    /// One pass. True when no receipt names a container any more.
+    static func confirm(in context: ModelContext, cleanup: WorkspaceContainerCleanup) async -> Bool {
+        let store = RuntimeExecutionOwner.store(in: context)
+        // A receipt that cannot be read keeps its hold; asking Docker would not change that.
+        guard let records = try? store.records() else { return true }
+        let held = records.filter { $0.preparationContainers != nil }
+        guard !held.isEmpty else { return true }
+        guard let docker = await cleanup.localDocker() else { return false }
+        var isDone = true
+        for record in held {
+            // A preparation at work here answers for itself.
+            guard !RuntimeExecutionOwner.isActive(taskID: record.taskID, in: context) else { isDone = false; continue }
+            var stopped = true
+            for name in record.preparationContainers ?? [] where await !cleanup.confirmStopped(name, docker: docker) { stopped = false }
+            do {
+                guard stopped else { isDone = false; continue }
+                try RuntimeReservationRelease.endPreparation(of: record, store: store, context: context)
+            } catch { isDone = false }
+            AppLogger.audit(.runtimeStreamDebug, category: "Worker", taskID: record.taskID, fields: [
+                "event": "workspace_container_preparation", "result": stopped ? "confirmed_stopped" : "unconfirmed"
+            ], level: .debug)
+        }
+        return isDone
+    }
+}

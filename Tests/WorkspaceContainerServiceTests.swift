@@ -73,7 +73,7 @@ struct WorkspaceContainerServiceTests {
         #expect(docker.calls.map(\.first) == ["image", "container", "start"])
         // Nothing to tell the person about.
         #expect(steps.all.isEmpty)
-        #expect(spec.containerName == "astra-\(task.uuidString.lowercased())")
+        #expect(spec.containerName == "astra-test-\(task.uuidString.lowercased())")
     }
 
     @Test("A container left running starts afresh; one Docker cannot start is made again")
@@ -265,6 +265,24 @@ struct WorkspaceContainerServiceTests {
         #expect(await prepare(spec, on: docker) != nil)
     }
 
+    @Test("A run cut short between losing a volume and setting up again leaves no finished setup behind")
+    func volumeLostThenCutShort() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        let volumes = [ExecutionEnvironmentNamedVolume(name: "packages", containerPath: "/workspace/.venv")]
+        let spec = try specification(environment(folder, setup: ["install"], volumes: volumes), folder: folder)
+        await prepare(spec, on: docker)
+        docker.containers = [:]
+        docker.volumes = [:]
+        docker.forgetCalls()
+        await prepare(spec, on: docker)
+        let removal = try #require(docker.calls.firstIndex { $0.starts(with: ["image", "rm"]) })
+        let creation = try #require(docker.calls.firstIndex { $0.starts(with: ["volume", "create"]) })
+        #expect(removal < creation)
+        #expect(docker.commands() == ["install"])
+    }
+
     @Test("A run that may only read the project starts without a setup that could not run, and says so")
     func failedSetupOfAReadOnlyRun() async throws {
         let docker = StatefulFakeDocker()
@@ -289,11 +307,11 @@ struct WorkspaceContainerServiceTests {
         docker.onExec = { _ in StatefulFakeDocker.failed("sudo: command not found") }
         let steps = Steps()
         #expect(await prepare(spec, on: docker, steps: steps) == nil)
-        #expect(steps.all == [.startFailed(command: "start me", output: "sudo: command not found")])
+        #expect(steps.all == [.startFailed(command: "start me", output: "sudo: command not found", isNew: true)])
         #expect(docker.containers.count == 1)
 
         #expect(await prepare(spec, on: docker, steps: steps) == nil)
-        #expect(steps.all.count == 1)
+        #expect(steps.all.last == .startFailed(command: "start me", output: "sudo: command not found", isNew: false))
         #expect(docker.commands().filter { $0 == "start me" }.count == 2)
     }
 
@@ -309,7 +327,7 @@ struct WorkspaceContainerServiceTests {
         docker.onExec = { $0.last == "touch started" ? StatefulFakeDocker.failed("read-only file system") : StatefulFakeDocker.ok() }
         let steps = Steps()
         #expect(await prepare(try specification(readOnly, folder: folder), on: docker, steps: steps) == nil)
-        #expect(steps.all == [.settingUp, .startFailed(command: "touch started", output: "read-only file system")])
+        #expect(steps.all == [.settingUp, .startFailed(command: "touch started", output: "read-only file system", isNew: true)])
         docker.onExec = { _ in StatefulFakeDocker.ok() }
         await prepare(try specification(readOnly, folder: folder), on: docker)
         #expect(docker.commands().filter { $0.hasPrefix("install") }.count == 1)
@@ -476,6 +494,33 @@ struct WorkspaceContainerServiceTests {
         #expect(spec.setupDirectory == "/workspace")
         #expect(spec.volumes.map(\.containerPath) == ["/workspace/.venv", "/var/cache/x"])
         #expect(spec.volumes.allSatisfy { $0.name.hasPrefix("astra-") })
+    }
+
+    @Test("What a definition wrote about its folder follows the checkout, and other paths stay")
+    func movedCheckoutCommands() throws {
+        let folder = try folder()
+        var environment = environment(folder, setup: ["python -m venv /srv/app/.venv && ls /srv/app2 /x/srv/app"], start: ["cd /srv/app; ls"])
+        environment.containerWorkingDirectory = "/srv/app"
+        environment.containerVariables = ["PYTHONPATH": "/srv/app/src:/srv/app:/lib", "URL": "https://example.org/srv/app"]
+        let spec = try specification(environment, folder: folder)
+        #expect(spec.createCommands.map(\.arguments.last) == ["python -m venv /workspace/.venv && ls /srv/app2 /x/srv/app"])
+        #expect(spec.startCommands.map(\.arguments.last) == ["cd /workspace; ls"])
+        #expect(spec.configuration.projectEnvironment == [
+            "PYTHONPATH": "/workspace/src:/workspace:/lib", "URL": "https://example.org/srv/app"
+        ])
+    }
+
+    @Test("Two copies of ASTRA with the same imported task use two containers")
+    func nameCarriesTheApp() throws {
+        let folder = try folder()
+        let task = UUID()
+        let names = try ["dev-1", "prod-2"].map {
+            try #require(WorkspaceContainerSpecification(
+                environment: environment(folder), currentDirectory: folder, taskID: task, app: $0
+            )).containerName
+        }
+        #expect(Set(names).count == 2)
+        #expect(names.allSatisfy { $0.hasPrefix("astra-") && $0.hasSuffix(task.uuidString.lowercased()) })
     }
 
     @Test("A volume inside a read-only checkout is left out unless its folder exists")

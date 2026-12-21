@@ -1273,14 +1273,17 @@ enum DockerWorkspaceMCPProjection {
         tools.filter { !isNativeShellTool($0) }
     }
 
-    /// One container serves a task across its runs.
-    static func containerName(taskID: UUID) -> String {
-        "astra-\(taskID.uuidString.lowercased())"
+    /// One container serves a task across its runs. An imported workspace keeps
+    /// its task IDs, so the name also says which copy of ASTRA it belongs to.
+    static func containerName(taskID: UUID, app: String = WorkspaceContainerSpecification.currentApp) -> String {
+        "astra-\(app)-\(taskID.uuidString.lowercased())"
     }
 
     /// Nil when the run's project commands do not use a container of their own.
-    static func containerName(for environment: WorkspaceExecutionEnvironment, taskID: UUID) -> String? {
-        isEnabled(for: environment) ? containerName(taskID: taskID) : nil
+    static func containerName(
+        for environment: WorkspaceExecutionEnvironment, taskID: UUID, app: String = WorkspaceContainerSpecification.currentApp
+    ) -> String? {
+        isEnabled(for: environment) ? containerName(taskID: taskID, app: app) : nil
     }
 
     static func providerToolPermission(for tool: String) -> String {

@@ -16,6 +16,9 @@ struct WorkspaceContainerCleanup: Sendable {
         /// No such task.
         case missing
         case idle
+        /// Marked done. If it runs again, a new container starts from the
+        /// project's finished setup.
+        case finished
         case running
         /// The store did not say.
         case unknown
@@ -61,6 +64,20 @@ struct WorkspaceContainerCleanup: Sendable {
         }
     }
 
+    /// Whether nothing runs in this container any more, after ending it. A
+    /// setup's container belongs to whoever holds its turn; the next in line
+    /// removes it.
+    func confirmStopped(_ name: String, docker: DockerRuntimeResolution) async -> Bool {
+        let setup = WorkspaceContainerService.setupContainerName("")
+        let (lock, arguments) = name.hasPrefix(setup)
+            ? (WorkspaceContainerService.setupLock(String(name.dropFirst(setup.count))), ["rm", "-f", "-v", name])
+            : (WorkspaceContainerService.containerLock(name), DockerWorkspaceContainerStop.arguments(containerName: name))
+        return await DockerImageBuildLock.shared.withLock(image: lock) {
+            let result = await run(arguments, docker: docker)
+            return result.isSuccess || result.stderr.lowercased().contains("no such container")
+        } ?? false
+    }
+
     // MARK: - Launch
 
     @MainActor
@@ -69,7 +86,11 @@ struct WorkspaceContainerCleanup: Sendable {
             return .unknown
         }
         guard !found.isEmpty else { return .missing }
-        return found.contains { $0.status == .running || $0.status == .queued } ? .running : .idle
+        // A run that waits for the person's approval is still at work.
+        if found.contains(where: { $0.status == .running || $0.status == .queued || $0.runs.contains { $0.status == .running } }) {
+            return .running
+        }
+        return found.allSatisfy(\.isDone) ? .finished : .idle
     }
 
     func sweep(use: @escaping @MainActor @Sendable (UUID) -> TaskUse) async {
@@ -88,12 +109,12 @@ struct WorkspaceContainerCleanup: Sendable {
         ], fields: 4, docker: docker)
         for row in rows {
             let (name, isRunning) = (row[0], row[1] == "running")
-            if let id = UUID(uuidString: row[2]), name == DockerWorkspaceMCPProjection.containerName(taskID: id) {
+            if let id = UUID(uuidString: row[2]), name == DockerWorkspaceMCPProjection.containerName(taskID: id, app: app) {
                 _ = await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.containerLock(name)) {
                     // Asked in this container's turn, so a run that starts now
                     // is either seen here or waits for the answer's effect.
                     switch await use(id) {
-                    case .missing: await run(["rm", "-f", "-v", name], docker: docker)
+                    case .missing, .finished: await run(["rm", "-f", "-v", name], docker: docker)
                     // Left running when ASTRA quit in the middle of a run.
                     case .idle where isRunning: await run(DockerWorkspaceContainerStop.arguments(containerName: name), docker: docker)
                     case .idle, .running, .unknown: break

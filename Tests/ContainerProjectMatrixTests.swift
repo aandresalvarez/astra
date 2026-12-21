@@ -71,11 +71,14 @@ struct ContainerProjectMatrixTests {
         ))
         try await WorkspaceContainerService().prepare(specification, docker: docker) { _ in }.get()
 
-        let configuration = try WorkspaceToolConfiguration.fromEnvironment(DockerWorkspaceMCPProjection.environmentVariables(
+        var variables = DockerWorkspaceMCPProjection.environmentVariables(
             task: task, environment: environment, currentDirectory: folder, runID: UUID(),
             dockerRuntime: resolved, localDockerEndpoint: context.localEndpoint
-        ))
-        #expect(configuration.containerName == specification.containerName)
+        )
+        // The tool is told the name this copy of ASTRA uses; here it is the matrix's.
+        #expect(variables["ASTRA_WORKSPACE_DOCKER_CONTAINER"] == DockerWorkspaceMCPProjection.containerName(taskID: task.id))
+        variables["ASTRA_WORKSPACE_DOCKER_CONTAINER"] = specification.containerName
+        let configuration = try WorkspaceToolConfiguration.fromEnvironment(variables)
         let result = DockerWorkspaceCommandExecutor(configuration: configuration).run(command: command, timeoutSeconds: 60)
         let inspected = await runner.run(
             path: docker.executablePath, args: ["inspect", configuration.containerName], timeout: 10, environment: docker.environment

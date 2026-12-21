@@ -385,21 +385,30 @@ Not covered by PR 2, and stated so the next increments pick it up:
   (`astra-setup:<key>`), and the task's container starts from it. An earlier version of this plan
   recorded setup with a marker in a volume; that loses what setup installs outside the volumes,
   which is where most projects install. A failed setup leaves no image, so it runs again.
-- The container is named for the task. A run whose digest is unchanged starts the same container;
+- The container is named for the task and for the copy of ASTRA that made it, because an imported
+  workspace keeps its task IDs. A run whose digest is unchanged starts the same container;
   one whose plan changed (a read-only run, a new input folder) gets a new container from the same
   setup image, on the same volumes, so setup is not repeated.
 - A run that may only read the checkout is not blocked when setup fails: the container starts from
   the project's image and the task says that setup could not run. What such a run did set up is
   kept apart and never passes for the project's whole setup.
 - A start command that fails does not stop the run, as in the dev container tools. The task says so
-  once for a container. On the reference project the start script ends in a command that needs an
+  once for each command, whichever message it first fails on. On the reference project the start script ends in a command that needs an
   add-on ASTRA leaves out; stopping there would have stopped every message.
 - Known limit: Docker does not keep the contents of folders an image declares as `VOLUME` when it
   saves a container, so what setup writes there is not in the setup image.
 - `astra-workspace` stops creating and removing containers. It runs commands in the one the service
   prepared.
+- When a definition names its own path for the checkout and ASTRA mounts it elsewhere, that path is
+  replaced in the setup and start commands and in the variables as well as in the volumes. Text that
+  only looks like it, inside a longer name or below another folder, stays.
+- Project code can run in a container before any provider exists. The task's receipt names each such
+  container before that, and drops it when Docker confirms that it is stopped or gone. Until then
+  the checkout stays reserved, also after ASTRA quits. A pass at launch, and again while Docker does
+  not answer, stops what is left and ends the hold; a restart of the Mac ends it too.
 - A run's end stops the container. Removing it happens when the task is deleted or marked done, when
-  the definition changes, and in a sweep at app launch for containers whose task no longer exists.
+  the definition changes, and in a sweep at app launch for containers whose task is done or no
+  longer exists. A run that waits for an approval counts as at work.
   The sweep touches only what carries the label of the same app channel and App Support folder.
 - Named volumes belong to the checkout: the workspace's root checkout shares one set; a task
   worktree gets its own, so two branches with different lock files do not fight over one set of

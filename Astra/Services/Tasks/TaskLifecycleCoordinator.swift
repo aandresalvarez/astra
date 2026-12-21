@@ -915,7 +915,7 @@ final class TaskLifecycleCoordinator {
         task.isDone = isDone
         task.updatedAt = Date()
         task.markRead()
-        WorkspacePersistenceCoordinator.saveAndAutoExport(
+        let isSaved = WorkspacePersistenceCoordinator.saveAndAutoExport(
             workspace: task.workspace,
             modelContext: modelContext,
             taskID: task.id,
@@ -923,7 +923,7 @@ final class TaskLifecycleCoordinator {
         )
         // A finished task rarely runs again; if it does, a new container
         // starts from the project's finished setup.
-        if isDone { workspaceContainerCleanup.discardStopped(WorkspaceContainerCleanup.containerNames(of: [task])) }
+        if isDone, isSaved { workspaceContainerCleanup.discardStopped(WorkspaceContainerCleanup.containerNames(of: [task])) }
     }
 
     func activeSameThreadSchedules(for task: AgentTask) -> [TaskSchedule] {

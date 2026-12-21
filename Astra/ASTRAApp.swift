@@ -1243,6 +1243,7 @@ public struct ASTRAApp: App {
         // Not awaited: Docker can be slow to answer and nothing waits for this.
         Task { @MainActor in
             await WorkspaceContainerCleanup().sweep { WorkspaceContainerCleanup.use(ofTask: $0, in: modelContext) }
+            WorkspaceContainerPreparationRecovery.start(in: modelContext)
         }
     }
 

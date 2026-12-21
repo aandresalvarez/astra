@@ -48,12 +48,11 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         app: String = WorkspaceContainerSpecification.currentApp,
         fileManager: FileManager = .default
     ) {
-        guard let name = DockerWorkspaceMCPProjection.containerName(for: environment, taskID: taskID),
+        guard let name = DockerWorkspaceMCPProjection.containerName(for: environment, taskID: taskID, app: app),
               let image = environment.image?.trimmingCharacters(in: .whitespacesAndNewlines), !image.isEmpty else { return nil }
         let mounts = environment.mounts
         let workdir = ExecutionEnvironmentPathMapper(mounts: mounts).containerPath(forHostPath: currentDirectory)
             ?? environment.containerWorkingDirectory
-        self.environment = environment
         self.app = app
         let checkout = Self.path(currentDirectory)
         checkoutPath = checkout
@@ -65,11 +64,18 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         let describesCheckout = atDeclared.map { Self.path($0.hostPath) == checkout } ?? true
         setupDirectory = describesCheckout ? workdir : declared
         let moved = describesCheckout && workdir != declared
+        func placed(_ text: String) -> String { moved ? Self.moving(text, from: declared, to: workdir) : text }
+        var environment = environment
+        environment.setupCommands = environment.setupCommands?.map { command in
+            var command = command
+            command.arguments = command.arguments.map(placed)
+            return command
+        }
+        environment.containerVariables = environment.containerVariables?.mapValues(placed)
+        self.environment = environment
         let owner = Self.digest([app, checkout]).prefix(12)
-        let defined = (environment.namedVolumes ?? []).map { volume in
-            let path = moved && volume.containerPath.hasPrefix(declared + "/")
-                ? workdir + volume.containerPath.dropFirst(declared.count) : volume.containerPath
-            return DockerWorkspaceContainerStart.Volume(name: "astra-\(owner)-\(volume.name)", containerPath: path)
+        let defined = (environment.namedVolumes ?? []).map {
+            DockerWorkspaceContainerStart.Volume(name: "astra-\(owner)-\($0.name)", containerPath: placed($0.containerPath))
         }
         definedVolumes = defined
         volumes = defined.filter { volume in
@@ -92,6 +98,25 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
             containerEnvironment: DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment),
             projectEnvironment: environment.containerVariables ?? [:]
         )
+    }
+
+    /// The same text with one folder's path replaced, wherever it stands as a
+    /// path of its own: not inside a longer name or below another folder.
+    static func moving(_ text: String, from old: String, to new: String) -> String {
+        guard old.count > 1 else { return text }
+        func continuesPath(_ character: Character?) -> Bool {
+            character.map { $0.isLetter || $0.isNumber || "_-.".contains($0) } ?? false
+        }
+        var result = ""
+        var rest = text[...]
+        while let found = rest.range(of: old) {
+            let before = found.lowerBound == text.startIndex ? nil : text[text.index(before: found.lowerBound)]
+            let after = found.upperBound == text.endIndex ? nil : text[found.upperBound]
+            result += rest[..<found.lowerBound]
+            result += continuesPath(before) || before == "/" || before == "}" || continuesPath(after) ? old : new
+            rest = rest[found.upperBound...]
+        }
+        return result + rest
     }
 
     /// Docker makes the folder a volume goes on, which it cannot do inside a
