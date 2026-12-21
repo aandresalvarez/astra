@@ -21,6 +21,8 @@ extension AgentRuntimeProcessRunner {
         if let failure = sharedConfigurationFailure(context) { return .blocked(failure) }
         let outcome = sandboxedPlan(adapter: adapter, context: context)
         guard case .plan(let original) = outcome else { return outcome }
+        // Before the probe below, which already starts the image with the plan's mounts.
+        if let block = containerCredentialBlock(for: original, context: context) { return .blocked(block) }
         let plan = await RuntimeHomeAccessContainerPreflight.prepare(original, resumeSessionID: context.nativeContinuationSessionID)
         guard !cancelled() else { return .blocked(Self.cancelledHomeLaunch) }
         let message = await homeAccessCheck(plan, context.nativeContinuationSessionID)

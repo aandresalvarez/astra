@@ -279,8 +279,14 @@ enum ContainerCredentialTrustService {
     /// Records the person's answer to the question `task` is waiting on.
     /// False when there is nothing to answer or it could not be saved; the
     /// task then asks again when it runs.
+    ///
+    /// `shown` is the question the person saw. Yes is saved only for what
+    /// was shown: when the task would now connect to another project or
+    /// container, nothing is saved, and the run that follows asks about that.
     @discardableResult
-    static func answer(_ answer: Answer, task: AgentTask, modelContext: ModelContext) -> Bool {
+    static func answer(
+        _ answer: Answer, to shown: ContainerCredentialQuestion? = nil, task: AgentTask, modelContext: ModelContext
+    ) -> Bool {
         let environment = DockerExecutionPlanner.resolveEnvironment(for: task)
         guard environment.isContainerized else { return false }
         // Worked out again here, never taken from the saved question: that is
@@ -290,6 +296,10 @@ enum ContainerCredentialTrustService {
         )
         switch answer {
         case .connect:
+            if let shown, shown.subject.project != subject.project || shown.subject.source != subject.source {
+                audit("trust_question_stale", subject: subject, taskID: task.id, level: .warning)
+                return true
+            }
             do {
                 try ContainerCredentialTrustStore(for: modelContext).save(.init(subject: subject, answeredAt: Date(), taskID: task.id))
             } catch {
@@ -330,13 +340,18 @@ enum ContainerCredentialTrustService {
         forget(folders: [folder], task: task, modelContext: modelContext)
     }
 
-    /// Takes the credential out of what the task's container gets. With
-    /// `declining`, the task also remembers that the person said not now, so
-    /// later runs of it neither connect the credential nor ask.
-    static func withhold(from task: AgentTask, credentialID: String, declining: Bool) {
+    /// Takes the credential out of what the task's container gets: the
+    /// connected credential, and any saved mount that reaches its folder.
+    /// With `declining`, the task also remembers that the person said not
+    /// now, so later runs of it neither connect the credential nor ask.
+    static func withhold(
+        from task: AgentTask, credentialID: String, declining: Bool,
+        homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
+    ) {
         var environment = DockerExecutionPlanner.resolveEnvironment(for: task)
         guard environment.isContainerized else { return }
         environment.setCredentialProjections(environment.effectiveCredentialProjections.filter { $0.id != credentialID })
+        environment.mounts.removeAll { ContainerCredentialLaunchGate.reachesGoogleFolder($0, homeDirectoryPath: homeDirectoryPath) }
         if declining {
             environment.declinedCredentialIDs = Array(Set((environment.declinedCredentialIDs ?? []) + [credentialID])).sorted()
         }

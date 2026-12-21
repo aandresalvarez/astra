@@ -3932,7 +3932,8 @@ struct TaskMainView: View {
             repairActionPresentation.start(action.kind, events: sortedEvents, runID: latestRun?.id, task: task) { onRetryTask?(task) }
         case .connectContainerCredential, .runWithoutContainerCredential:
             let answer: ContainerCredentialTrustService.Answer = action.kind == .connectContainerCredential ? .connect : .notNow
-            if ContainerCredentialTrustService.answer(answer, task: task, modelContext: modelContext) { onRetryTask?(task) }
+            let shown = TaskRunStopEvidence.containerCredentialQuestion(events: sortedEvents, runID: latestRun?.id)
+            if ContainerCredentialTrustService.answer(answer, to: shown, task: task, modelContext: modelContext) { onRetryTask?(task) }
         case .reportProblem:
             reportCurrentFailure()
         case .openArtifact:

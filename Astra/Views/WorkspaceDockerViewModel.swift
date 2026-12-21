@@ -1296,7 +1296,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
     private func forgetCredentialAnswer(for environment: WorkspaceExecutionEnvironment) {
         guard let workspace, let modelContext = workspace.modelContext else { return }
         ContainerCredentialTrustService.forget(
-            folders: [environment.sourcePath, workspace.activeWorkingPath, workspace.primaryPath].compactMap { $0 },
+            folders: [environment.sourcePath, workspace.activeWorkingPath, workspace.primaryPath].compactMap { $0 } + workspace.additionalPaths,
             task: selectedTask, modelContext: modelContext
         )
     }

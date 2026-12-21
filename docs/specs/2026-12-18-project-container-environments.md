@@ -610,9 +610,19 @@ here.
 - "Not now" is kept on the task's environment snapshot (`declinedCredentialIDs`), the owner of
   what that task's container gets. An imported snapshot can therefore only withhold.
 - If the store cannot be read, the project counts as not trusted and the question is asked.
-- A second check sits where a run's container is made: a plan that mounts a credential, or would
-  run a command, for a project without a record stops the launch. It should never fire; it is
-  there so that a path around the preflight fails closed.
+- A second check sits before anything is started from the launch plan, whichever side the
+  provider runs on: a plan that mounts a credential, or would run a command, for a project without
+  a record stops the launch. A launch with no task behind it is refused the same way. It should
+  never fire; it is there so that a path around the preflight fails closed.
+- A saved mount that reaches the Google credentials folder under another name (the folder, one
+  inside it, or one that holds it) is asked about like the credential itself, and "Not now" takes
+  it out of the task's environment.
+- The question is about the environment the launch will really use. A request made before the
+  person answered works on an older copy of the task; that copy is what is asked about, and after
+  "Not now" it loses the credential before anything reads it.
+- Yes is saved only for the question that was shown. If the task would now connect to another
+  project or container than the card named, nothing is saved and the run that follows asks about
+  that one.
 
 #### Taking the answer back
 
@@ -628,6 +638,22 @@ here.
 - Containers already running keep what they were made with until their run ends. The next run's
   container is made without the credential.
 
+#### Known gaps in what is built
+
+An independent review of the credential half found these. The first two are closed by the rule in
+"Settings that came from a workspace file", which is not built yet.
+
+- Saved setup commands ride on a project's answer. The answer covers the project and its image,
+  not the commands a saved environment adds, so an imported environment that points at a trusted
+  project can add a setup command, and what that command installs is in the container that later
+  holds the credential.
+- Saved mounts of other folders (anything but the Google credentials folder) are mounted without
+  a question.
+- After a normal Connect, the old Environment box has no direct way to forget: the credential is
+  written to the task, and the box's row for that task only says it is connected. It works from
+  the workspace-level row, in two clicks. PR 5's Disconnect in the expanded detail is the real
+  way back and must call the service.
+
 #### Not changed
 
 - Start commands are still skipped beside a credential, also in a trusted project. Open question 2.
@@ -642,8 +668,11 @@ mounts nothing; the answer then launches with the mount; Not now gives a plan wi
 mount, one notice and the prompt line, and does not ask again in that task; a saved environment
 that already carries the credential, as an import would, still asks; files in the project and a
 task history that says "connected" grant nothing; an environment that names a trusted project's
-folder is still asked about for its own checkout; a trusted project launches with no question. A
-test of the second check with a fake Docker. The gate takes no permission level, so there is no
+folder is still asked about for its own checkout; a trusted project launches with no question; a
+saved mount of the credential folder is asked about; a launch that works on an older copy of the
+task is asked about that copy; yes for a card that names another project saves nothing. A test of
+the second check with a fake Docker, with and without a task behind the launch, for both
+placements of the provider. The gate takes no permission level, so there is no
 branch for Auto to test. The two real-Docker scripts still pass.
 
 To add with the setup half: a project with setup commands and no credential need is asked; Not now

@@ -762,7 +762,7 @@ enum AgentRuntimeLaunchPreflight {
         fileManager: FileManager = .default
     ) -> AgentRuntimeLaunchPreflightResult {
         let runtime = registeredLaunchRuntime(task: task, run: run)
-        ContainerCredentialLaunchGate.keepDeclinedOut(task: task, launchTask: launchTask)
+        ContainerCredentialLaunchGate.keepDeclinedOut(task: task, launchTask: launchTask, homeDirectoryPath: homeDirectoryPath)
         var report = ExecutionEnvironmentCredentialReadinessService.evaluate(
             task: task,
             codeDirectory: codeDirectory,
@@ -770,7 +770,7 @@ enum AgentRuntimeLaunchPreflight {
             fileManager: fileManager
         )
         if let question = ContainerCredentialLaunchGate.question(
-            task: task, report: report, codeDirectory: codeDirectory, modelContext: modelContext,
+            task: task, launchTask: launchTask, report: report, codeDirectory: codeDirectory, modelContext: modelContext,
             homeDirectoryPath: homeDirectoryPath, fileManager: fileManager
         ) {
             return ContainerCredentialLaunchGate.ask(

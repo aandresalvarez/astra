@@ -155,6 +155,71 @@ struct ContainerCredentialTrustTests {
         #expect(f.preflight(task, f.run(task)).didPass)
     }
 
+    @Test("A saved mount of the credential folder under another name is asked about like the credential itself")
+    func savedMountOfTheCredentialFolder() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        // Nothing in this project asks for Google Cloud.
+        let plain = try f.folder("plain", needsGoogle: false)
+        var imported = f.environment()
+        imported.mounts = [.init(hostPath: (f.gcloud as NSString).deletingLastPathComponent, containerPath: "/x", access: .readOnly, role: .additionalPath)]
+        let (task, run) = f.task(root: plain, environment: imported)
+        #expect(f.preflight(task, run, codeDirectory: plain).reason == stop)
+
+        // Not now takes the mount out too, so the task is not asked forever.
+        #expect(ContainerCredentialTrustService.answer(.notNow, task: task, modelContext: f.context))
+        #expect(f.preflight(task, f.run(task), codeDirectory: plain).didPass)
+        #expect(DockerExecutionPlanner.resolveEnvironment(for: task).mounts.isEmpty)
+
+        var harmless = f.environment()
+        harmless.mounts = [.init(hostPath: plain, containerPath: "/workspace", access: .readWrite, role: .workspace)]
+        let (other, otherRun) = f.task(root: plain, environment: harmless)
+        #expect(f.preflight(other, otherRun, codeDirectory: plain).didPass)
+        #expect(f.kinds(other).isEmpty)
+    }
+
+    @Test("The launch is asked about what it will run, also when its copy of the task is older than the task")
+    func launchCopy() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        var carrying = f.environment()
+        carrying.setCredentialProjections([.gcpADC(hostPath: f.gcloud)])
+        let (task, run) = f.task(environment: carrying)
+        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(carrying)
+        // A request made now keeps the credential, whatever the task says later.
+        let queued = DetachedLaunchProjection(AgentTaskLaunchSnapshot(task: task), from: task)
+        defer { withExtendedLifetime(queued) {} }
+        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(f.environment(image: "astra/quiet:latest"))
+        try f.context.trustingContainerCredential(in: f.root, image: "astra/quiet:latest")
+        #expect(f.preflight(task, run, launchTask: queued.task).reason == stop)
+
+        // After "not now", the older copy loses the credential before anything reads it.
+        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(carrying)
+        #expect(ContainerCredentialTrustService.answer(.notNow, task: task, modelContext: f.context))
+        #expect(f.preflight(task, f.run(task), launchTask: queued.task).didPass)
+        let launched = DockerExecutionPlanner.resolveEnvironment(for: queued.task)
+        #expect(launched.effectiveCredentialProjections.isEmpty)
+        #expect(launched.declinedCredentialIDs == [credential])
+    }
+
+    @Test("Yes is saved only for the question that was shown")
+    func answerIsForWhatWasShown() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let (task, run) = f.task()
+        #expect(f.preflight(task, run).reason == stop)
+        // A card that names another project, as a forged history could show.
+        let forged = ContainerCredentialQuestion(subject: .init(
+            credentialID: credential, project: "/trusted/.git", projectName: "trusted", source: "build"
+        ))
+        #expect(ContainerCredentialTrustService.answer(.connect, to: forged, task: task, modelContext: f.context))
+        #expect(f.store.records().isEmpty)
+        #expect(f.kinds(task) == [.asked])
+        // The run that follows asks about what would really be connected.
+        let next = f.run(task)
+        #expect(f.preflight(task, next).reason == stop)
+        let shown = try #require(TaskRunStopEvidence.containerCredentialQuestion(events: f.snapshots(task), runID: next.id))
+        #expect(ContainerCredentialTrustService.answer(.connect, to: shown, task: task, modelContext: f.context))
+        #expect(f.store.records().count == 1)
+    }
+
     @Test("Files in the project, and a task history that says Connected, grant nothing")
     func projectFilesAndHistoryGrantNothing() throws {
         let f = try Fixture(); defer { f.cleanup() }
@@ -334,23 +399,39 @@ struct ContainerCredentialTrustTests {
         var environment = WorkspaceExecutionEnvironment(id: "test", kind: .dockerImage, displayName: "Test", image: "project:1")
         environment.mounts = [.init(hostPath: folder, containerPath: "/workspace", access: .readWrite, role: .workspace)]
         environment.setCredentialProjections([.gcpADC()])
-        func prepare() async -> AgentProcessResult? {
-            await runner.prepareWorkspaceContainer(for: AgentRuntimeProcessLaunchPlan(
+        func plan() -> AgentRuntimeProcessLaunchPlan {
+            AgentRuntimeProcessLaunchPlan(
                 runtime: .claudeCode, executablePath: "/usr/bin/false", arguments: [], currentDirectory: folder, environment: [:],
                 browserShimDirectory: nil, providerVersion: nil, parsesJSONLines: false, executionEnvironment: environment
-            ), context: AgentRuntimeProcessLaunchContext(
+            )
+        }
+        func launchContext() -> AgentRuntimeProcessLaunchContext {
+            AgentRuntimeProcessLaunchContext(
                 prompt: "Run", task: task, workspacePath: folder, executablePath: "/usr/bin/false",
                 providerHomeDirectory: "", permissionPolicy: .restricted, executionPolicy: .default, permissionManifest: nil, timeoutSeconds: 5
-            ))
+            )
         }
+        func prepare() async -> AgentProcessResult? { await runner.prepareWorkspaceContainer(for: plan(), context: launchContext()) }
 
         let refused = try #require(await prepare())
         #expect(refused.runtimeStopReason == stop)
         #expect(!docker.calls.contains { $0.contains("create") || $0.contains("run") })
+        #expect(runner.containerCredentialBlock(for: plan(), context: launchContext())?.runtimeStopReason == stop)
 
         try h.context.trustingContainerCredential(in: TaskWorkspaceAccess(task: task).codeWorkingDirectory, image: "project:1")
         #expect(await prepare() == nil)
         #expect(docker.calls.contains { $0.first == "create" })
+        #expect(runner.containerCredentialBlock(for: plan(), context: launchContext()) == nil)
+
+        // A launch with no owner has nobody who could have said yes, also for
+        // a provider that runs inside the container.
+        let ownerless = AgentRuntimeProcessRunner(dockerRuntimeProvider: { runtime })
+        ownerless.workspaceContainerService = WorkspaceContainerService(runner: docker)
+        #expect(ownerless.containerCredentialBlock(for: plan(), context: launchContext())?.runtimeStopReason == stop)
+        environment.providerPlacement = .container
+        #expect(ownerless.containerCredentialBlock(for: plan(), context: launchContext())?.runtimeStopReason == stop)
+        environment.setCredentialProjections([])
+        #expect(ownerless.containerCredentialBlock(for: plan(), context: launchContext()) == nil)
     }
 
     // MARK: - Fixture
@@ -397,10 +478,11 @@ struct ContainerCredentialTrustTests {
 
         /// A folder whose dbt profile asks for BigQuery.
         @discardableResult
-        func folder(_ name: String) throws -> String {
+        func folder(_ name: String, needsGoogle: Bool = true) throws -> String {
             let folder = (base as NSString).appendingPathComponent(name)
-            let dbt = (folder as NSString).appendingPathComponent("dbt")
+            let dbt = (folder as NSString).appendingPathComponent(needsGoogle ? "dbt" : "notes")
             try FileManager.default.createDirectory(atPath: dbt, withIntermediateDirectories: true)
+            guard needsGoogle else { return folder }
             try """
             example:
               target: local
@@ -435,10 +517,12 @@ struct ContainerCredentialTrustTests {
             return run
         }
 
-        func preflight(_ task: AgentTask, _ run: TaskRun, codeDirectory: String? = nil) -> AgentRuntimeLaunchPreflightResult {
+        func preflight(
+            _ task: AgentTask, _ run: TaskRun, codeDirectory: String? = nil, launchTask: AgentTask? = nil
+        ) -> AgentRuntimeLaunchPreflightResult {
             AgentRuntimeLaunchPreflight.preflightCredentialProjectionBeforeLaunchResult(
                 task: task, run: run, modelContext: context, phase: "test",
-                codeDirectory: codeDirectory ?? root, homeDirectoryPath: home
+                codeDirectory: codeDirectory ?? root, launchTask: launchTask, homeDirectoryPath: home
             )
         }
 

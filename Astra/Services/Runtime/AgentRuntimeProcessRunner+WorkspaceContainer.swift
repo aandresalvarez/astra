@@ -98,6 +98,31 @@ extension WorkspaceContainerPreparationEvent {
 }
 
 extension AgentRuntimeProcessRunner {
+    /// Why nothing may be started from this plan: it carries a credential for
+    /// a project the person did not say yes to. Checked before any container
+    /// is made from the plan, whichever side the provider runs on. A launch
+    /// with no owner has no task whose person could have answered.
+    @MainActor
+    func containerCredentialBlock(
+        for plan: AgentRuntimeProcessLaunchPlan, context: AgentRuntimeProcessLaunchContext
+    ) -> AgentProcessResult? {
+        let environment = plan.executionEnvironment
+        let refusal: String?
+        if let executionOwner {
+            refusal = executionOwner.containerCredentialRefusal(for: environment)
+        } else {
+            refusal = ContainerCredentialLaunchGate.refusal(environment: environment, checkout: "", modelContext: nil)
+        }
+        guard let refusal else { return nil }
+        ContainerCredentialTrustService.audit(
+            "trust_missing_at_container", subject: .resolve(environment: environment, checkout: context.workspacePath),
+            taskID: context.taskSnapshot.id, level: .error
+        )
+        return AgentProcessResult(
+            exitCode: -1, error: refusal, runtimeStopReason: ContainerCredentialTrustEvent.stopReason, runtimeStopMessage: refusal
+        )
+    }
+
     /// Makes the container the launch plan describes ready. Nil lets the
     /// provider start; otherwise why it must not.
     @MainActor
@@ -106,18 +131,10 @@ extension AgentRuntimeProcessRunner {
         context: AgentRuntimeProcessLaunchContext
     ) async -> AgentProcessResult? {
         let taskID = context.taskSnapshot.id
+        if let block = containerCredentialBlock(for: plan, context: context) { return block }
         guard let specification = WorkspaceContainerSpecification(
             environment: plan.executionEnvironment, currentDirectory: context.workspacePath, taskID: taskID
         ), let runtime = dockerRuntimeProvider(), !runtime.usesEnvironmentLookup else { return nil }
-        if let refusal = executionOwner?.containerCredentialRefusal(for: plan.executionEnvironment) {
-            ContainerCredentialTrustService.audit(
-                "trust_missing_at_container", subject: .resolve(environment: plan.executionEnvironment, checkout: context.workspacePath),
-                taskID: taskID, level: .error
-            )
-            return AgentProcessResult(
-                exitCode: -1, error: refusal, runtimeStopReason: ContainerCredentialTrustEvent.stopReason, runtimeStopMessage: refusal
-            )
-        }
         let docker = DockerContextSnapshot(name: "", endpoint: context.executionPolicy.localDockerEndpoint).pinning(runtime)
         let image = specification.configuration.image
         let started = Date()
