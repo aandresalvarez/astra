@@ -374,7 +374,7 @@ final class AgentRuntimeProcessRunner {
             runID: context.runID,
             workspaceAccess: launchResourcePlan.workspaceAccess,
             additionalReadOnlyInputPaths: readOnlyInputBoundary.paths,
-            dockerRuntime: dockerRuntime
+            dockerRuntime: DockerContextSnapshot(name: "", endpoint: context.executionPolicy.localDockerEndpoint).pinning(dockerRuntime)
         ) {
         case .success(let resolvedPlan):
             plan = resolvedPlan

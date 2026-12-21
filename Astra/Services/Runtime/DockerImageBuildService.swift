@@ -166,14 +166,14 @@ struct DockerImageBuildService: DockerImageBuilding {
 
     private func buildImageWithoutLock(_ request: DockerImageBuildRequest) async -> Result<DockerImageBuildSummary, DockerImageBuildError> {
         let environment = environmentProvider()
-        guard let dockerRuntime = resolveDockerRuntime(environment) else {
+        guard var dockerRuntime = resolveDockerRuntime(environment) else {
             return .failure(.cliMissing)
         }
 
-        let context: DockerContextSnapshot
         switch await DockerContextProbe.resolve(runner: runner, dockerRuntime: dockerRuntime) {
-        case .local(let snapshot):
-            context = snapshot
+        case .local(let context):
+            // A build uploads the project, so it must reach the daemon that was checked.
+            dockerRuntime = context.pinning(dockerRuntime)
         case .remote(let detail):
             return .failure(.unsafeRemoteContext(detail))
         case .failed(let contextResult):
@@ -184,7 +184,7 @@ struct DockerImageBuildService: DockerImageBuilding {
             path: dockerRuntime.executablePath,
             args: request.dockerArguments,
             timeout: timeout,
-            environment: context.pinning(dockerRuntime).environment
+            environment: dockerRuntime.environment
         )
         guard result.isSuccess else {
             return .failure(Self.error(from: result))
