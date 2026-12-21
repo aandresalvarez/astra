@@ -243,6 +243,16 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     public var allowCredentialEnvironment: Bool
     public var credentialProjections: [ExecutionEnvironmentCredentialProjection]?
     public var configFingerprint: String?
+    // Filled when the environment comes from the project's own container files
+    // (`ContainerDefinitionResolver`). All optional: an environment saved
+    // before they existed decodes with none of them and behaves as it did.
+    public var buildTarget: String?
+    public var buildContextPath: String?
+    public var buildArguments: [String: String]?
+    public var namedVolumes: [ExecutionEnvironmentNamedVolume]?
+    public var containerVariables: [String: String]?
+    public var setupCommands: [ExecutionEnvironmentSetupCommand]?
+    public var leftOutItems: [ExecutionEnvironmentLeftOutItem]?
 
     public init(
         version: Int = WorkspaceExecutionEnvironment.currentSchemaVersion,
@@ -266,7 +276,14 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         privileged: Bool = false,
         allowCredentialEnvironment: Bool = false,
         credentialProjections: [ExecutionEnvironmentCredentialProjection] = [],
-        configFingerprint: String? = nil
+        configFingerprint: String? = nil,
+        buildTarget: String? = nil,
+        buildContextPath: String? = nil,
+        buildArguments: [String: String] = [:],
+        namedVolumes: [ExecutionEnvironmentNamedVolume] = [],
+        containerVariables: [String: String] = [:],
+        setupCommands: [ExecutionEnvironmentSetupCommand] = [],
+        leftOutItems: [ExecutionEnvironmentLeftOutItem] = []
     ) {
         self.version = version
         self.id = id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "host" : id
@@ -290,6 +307,14 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         self.allowCredentialEnvironment = allowCredentialEnvironment
         self.credentialProjections = Self.normalizedCredentialProjections(credentialProjections)
         self.configFingerprint = Self.cleanString(configFingerprint)
+        self.buildTarget = Self.cleanString(buildTarget)
+        self.buildContextPath = Self.cleanPath(buildContextPath)
+        self.buildArguments = buildArguments.isEmpty ? nil : buildArguments
+        self.namedVolumes = namedVolumes.isEmpty ? nil : namedVolumes
+        let variables = containerVariables.filter { Self.cleanEnvironmentKey($0.key) == $0.key }
+        self.containerVariables = variables.isEmpty ? nil : variables
+        self.setupCommands = setupCommands.isEmpty ? nil : setupCommands
+        self.leftOutItems = leftOutItems.isEmpty ? nil : leftOutItems
     }
 
     public static var host: WorkspaceExecutionEnvironment {
@@ -325,7 +350,7 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     }
 
     public var signatureFingerprint: String {
-        [
+        var parts = [
             "v=\(version)",
             "id=\(id)",
             "kind=\(kind.rawValue)",
@@ -347,7 +372,9 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
             "credentials=\(allowCredentialEnvironment)",
             "credential_projections=\(credentialProjectionFingerprint)",
             "config=\(configFingerprint ?? "")"
-        ].joined(separator: "\u{1f}")
+        ]
+        if let definitionFieldsDigest { parts.append("definition=\(definitionFieldsDigest)") }
+        return parts.joined(separator: "\u{1f}")
     }
 
     public mutating func setCredentialProjections(_ projections: [ExecutionEnvironmentCredentialProjection]) {
@@ -464,7 +491,12 @@ public struct ExecutionEnvironmentPathMapper: Equatable, Sendable {
     public func containerPath(forHostPath path: String) -> String? {
         let normalized = WorkspacePathPresentation.standardizedPath(path)
         guard !normalized.isEmpty else { return nil }
-        let hostSorted = mounts.sorted { $0.hostPath.count > $1.hostPath.count }
+        // A folder mounted twice is worked on at its host path; see the
+        // submodule layout in `DockerExecutionPlanner.mountPlan`.
+        let hostSorted = mounts.sorted {
+            ($0.hostPath.count, $0.hostPath == $0.containerPath ? 1 : 0)
+                > ($1.hostPath.count, $1.hostPath == $1.containerPath ? 1 : 0)
+        }
         for mount in hostSorted {
             if normalized == mount.hostPath {
                 return mount.containerPath

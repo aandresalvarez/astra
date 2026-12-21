@@ -11,6 +11,7 @@ struct DockerWorkspaceContainerStartTests {
         docker: String = "docker",
         image: String = "golang:1.23",
         containerEnvironment: [String: String] = [:],
+        projectEnvironment: [String: String] = [:],
         dockerClientConfigPath: String? = nil,
         dockerHost: String? = nil
     ) -> WorkspaceToolConfiguration {
@@ -26,6 +27,7 @@ struct DockerWorkspaceContainerStartTests {
                 WorkspaceDockerMount(hostPath: "/Users/me/project", containerPath: "/workspace", access: "rw", role: "workspace")
             ],
             containerEnvironment: containerEnvironment,
+            projectEnvironment: projectEnvironment,
             dockerClientConfigPath: dockerClientConfigPath,
             dockerHost: dockerHost
         )
@@ -321,6 +323,114 @@ extension DockerWorkspaceContainerStartTests {
         #expect(DockerWorkspaceContainerStart.containerGoneMessage(
             probeStderr: "docker: Error response from daemon: something else", probeSucceeded: false, image: "x"
         ).contains("Docker said: docker: Error response from daemon: something else"))
+    }
+}
+
+extension DockerWorkspaceContainerStartTests {
+    @Test("The project's variables reach the container by value and cannot replace ASTRA's")
+    func projectVariablesGoToTheContainerOnly() {
+        let configuration = configuration(
+            containerEnvironment: ["GOOGLE_APPLICATION_CREDENTIALS": "/mnt/astra/credentials/adc.json"],
+            projectEnvironment: [
+                "MODE": "development", "GREETING": "two words", "GOOGLE_APPLICATION_CREDENTIALS": "/tmp/else",
+                "DOCKER_HOST": "tcp://192.0.2.1:2375", "PATH": "/opt/project/bin:/usr/bin", "not a name": "x"
+            ]
+        )
+        let arguments = DockerWorkspaceContainerStart.arguments(configuration: configuration, imagePATH: "/go/bin:/usr/bin")
+
+        #expect(arguments.contains("MODE=development"))
+        #expect(arguments.contains("GREETING=two words"))
+        #expect(arguments.contains("DOCKER_HOST=tcp://192.0.2.1:2375"))
+        #expect(!arguments.contains { $0.contains("/tmp/else") || $0.contains("not a name") })
+        #expect(arguments.contains("GOOGLE_APPLICATION_CREDENTIALS"))
+        // The project's PATH stands in for the image's, behind ASTRA's folders.
+        let path = arguments.first { $0.hasPrefix("PATH=") }
+        #expect(arguments.filter { $0.hasPrefix("PATH=") }.count == 1)
+        #expect(path?.contains(":/opt/project/bin:") == true)
+        #expect(path?.contains("/go/bin") == false)
+    }
+
+    @Test("The project's variables never reach the Docker client the tool runs")
+    func projectVariablesStayOutOfTheDockerClient() throws {
+        let fixture = try FakeDocker(runBehavior: "echo container-id; exit 0")
+        defer { fixture.remove() }
+        let local = "unix:///Users/me/.colima/default/docker.sock"
+        let executor = DockerWorkspaceCommandExecutor(configuration: configuration(
+            docker: fixture.docker.path, projectEnvironment: ["DOCKER_HOST": "tcp://192.0.2.1:2375"],
+            dockerClientConfigPath: fixture.root.appendingPathComponent("docker-client").path, dockerHost: local
+        ))
+        _ = executor.run(command: "ls", timeoutSeconds: 5)
+        executor.cleanup()
+
+        let log = try fixture.logLines()
+        #expect(log.contains { $0.hasPrefix("run --rm -d ") && $0.contains("--env DOCKER_HOST=tcp://192.0.2.1:2375") })
+        #expect(log.filter { $0.hasPrefix("host=") }.allSatisfy { $0 == "host=\(local)" })
+    }
+
+    @Test("A container path that looks like the Mac's is the container's")
+    func checkoutMountedAtItsMacPath() {
+        var tool = configuration()
+        tool.mounts = [
+            WorkspaceDockerMount(hostPath: "/Users/me/trees/app", containerPath: "/Users/me/app", access: "rw", role: "workspace"),
+            WorkspaceDockerMount(hostPath: "/Users/me/app", containerPath: "/mnt/astra/read-only-workspace-1", access: "ro", role: "additional_path")
+        ]
+        // Not the read-only source checkout, which has that path on the Mac.
+        #expect(tool.containerCommand(for: "ls /Users/me/app/src").command == "ls /Users/me/app/src")
+        #expect(tool.containerCommand(for: "ls /Users/me/app/src").errorMessage == nil)
+        #expect(tool.containerCommand(for: "ls /Users/me/trees/app/src").command == "ls /Users/me/app/src")
+        #expect(tool.containerCommand(for: "cat /Users/me/app/a /Users/me/other").errorMessage?.contains("/Users/me/other") == true)
+        #expect(tool.containerCommand(for: "cat /Users/me/apple").errorMessage != nil)
+    }
+
+    @Test("A checkout mounted inside its own Mac path keeps the container's paths")
+    func checkoutMountedBelowItsMacPath() {
+        var tool = configuration()
+        tool.mounts = [
+            WorkspaceDockerMount(hostPath: "/Users/me/app", containerPath: "/Users/me/app/container", access: "rw", role: "workspace")
+        ]
+        let kept = tool.containerCommand(for: "ls /Users/me/app/container/src '/Users/me/app/container'")
+        #expect(kept.command == "ls /Users/me/app/container/src '/Users/me/app/container'")
+        #expect(kept.mappedPaths.isEmpty)
+        #expect(kept.errorMessage == nil)
+        // The Mac's own path is still mapped, also beside the container's.
+        #expect(tool.containerCommand(for: "cp /Users/me/app/a /Users/me/app/container/b").command
+            == "cp /Users/me/app/container/a /Users/me/app/container/b")
+        #expect(tool.containerCommand(for: "ls /Users/me/app/containers").command == "ls /Users/me/app/container/containers")
+    }
+
+    @Test("A checkout that is also at its own Mac path is used there, with no choice to make")
+    func checkoutMountedTwice() {
+        var tool = configuration()
+        tool.mounts = [
+            WorkspaceDockerMount(hostPath: "/Users/me/wt", containerPath: "/Users/me/wt", access: "rw", role: "workspace"),
+            WorkspaceDockerMount(hostPath: "/Users/me/wt", containerPath: "/srv/repo", access: "ro", role: "additional_path")
+        ]
+        let command = "ls /Users/me/wt/src /srv/repo/src"
+        #expect(tool.containerCommand(for: command).command == command)
+        #expect(tool.containerCommand(for: command).errorMessage == nil)
+    }
+
+    @Test("A file that is read-only at each of its paths can be named by its Mac path")
+    func readOnlyFileMountedTwice() {
+        var tool = configuration()
+        tool.mounts = ["/srv/tools/a.txt", "/mnt/astra/checkout/tools/a.txt"].map {
+            WorkspaceDockerMount(hostPath: "/Users/me/tools/a.txt", containerPath: $0, access: "ro", role: "additional_path")
+        }
+        let resolution = tool.containerCommand(for: "cat /Users/me/tools/a.txt")
+        #expect(resolution.errorMessage == nil)
+        #expect(resolution.command == "cat /srv/tools/a.txt")
+    }
+
+    @Test("The project's variables are read from their own setting; a launch without them has none")
+    func projectVariablesAreDecoded() throws {
+        var environment = [
+            "ASTRA_WORKSPACE_DOCKER_IMAGE": "alpine:3.20", "ASTRA_WORKSPACE_DOCKER_CONTAINER": "astra-test",
+            "ASTRA_WORKSPACE_TASK_ID": "task-1", "ASTRA_WORKSPACE_DOCKER_WORKDIR": "/srv/app",
+            "ASTRA_WORKSPACE_DOCKER_MOUNTS": #"[{"hostPath":"/tmp/x","containerPath":"/srv/app","access":"rw","role":"workspace"}]"#
+        ]
+        #expect(try WorkspaceToolConfiguration.fromEnvironment(environment).projectEnvironment.isEmpty)
+        environment["ASTRA_WORKSPACE_DOCKER_PROJECT_ENV"] = #"{"MODE":"development"}"#
+        #expect(try WorkspaceToolConfiguration.fromEnvironment(environment).projectEnvironment == ["MODE": "development"])
     }
 }
 

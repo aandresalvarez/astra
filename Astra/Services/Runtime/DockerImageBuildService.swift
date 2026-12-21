@@ -4,7 +4,51 @@ import ASTRACore
 struct DockerImageBuildRequest: Equatable, Sendable {
     var image: String
     var dockerfilePath: String
+    /// The build context.
     var sourcePath: String
+    /// The stage to build. `nil` builds the last one.
+    var target: String? = nil
+    var buildArguments: [String: String] = [:]
+    /// The folder whose definition asks for this build. `nil` when the paths
+    /// are the caller's own and not a project file's.
+    var workspaceFolder: String? = nil
+
+    /// Whether the project still asks for this build. An edited file would go
+    /// under the tag of the definition it replaced, which pinned tasks use, and
+    /// a moved link could take the build outside the workspace folder.
+    var matchesItsDefinition: Bool {
+        guard let workspaceFolder else { return true }
+        return ContainerDefinitionResolver.definitions(folder: workspaceFolder, title: "")
+            .contains { DockerImageBuildRequest(environment: $0.environment) == self }
+    }
+
+    var dockerArguments: [String] {
+        var arguments = ["build", "-t", image, "-f", dockerfilePath]
+        if let target { arguments += ["--target", target] }
+        for key in buildArguments.keys.sorted() {
+            arguments += ["--build-arg", "\(key)=\(buildArguments[key] ?? "")"]
+        }
+        return arguments + [sourcePath]
+    }
+}
+
+extension DockerImageBuildRequest {
+    /// The build a project's definition asks for, or `nil` when the
+    /// environment runs an image as it is.
+    init?(environment: WorkspaceExecutionEnvironment) {
+        guard environment.isProjectDefinition,
+              let image = environment.image,
+              let dockerfilePath = environment.dockerfilePath,
+              let contextPath = environment.buildContextPath ?? environment.sourcePath else { return nil }
+        self.init(
+            image: image,
+            dockerfilePath: dockerfilePath,
+            sourcePath: contextPath,
+            target: environment.buildTarget,
+            buildArguments: environment.buildArguments ?? [:],
+            workspaceFolder: environment.sourcePath
+        )
+    }
 }
 
 struct DockerImageBuildSummary: Equatable, Sendable {
@@ -149,9 +193,14 @@ struct DockerImageBuildService: DockerImageBuilding {
             return .failure(Self.error(from: contextResult))
         }
 
+        // Last thing before Docker reads the files: the wait for another build
+        // of this image can be long.
+        guard request.matchesItsDefinition else {
+            return .failure(.failed("The project's container files changed before the build started. Build again."))
+        }
         let result = await runner.run(
             path: dockerRuntime.executablePath,
-            args: ["build", "-t", request.image, "-f", request.dockerfilePath, request.sourcePath],
+            args: request.dockerArguments,
             timeout: timeout,
             environment: dockerRuntime.environment
         )
@@ -170,12 +219,22 @@ struct DockerImageBuildService: DockerImageBuilding {
         case .launchFailed:
             return .launchFailed(shortDetail(result.launchError ?? "Launch failed."))
         case .exited:
-            let detail = shortDetail(result.stderr.isEmpty ? result.stdout : result.stderr)
+            let output = result.stderr.isEmpty ? result.stdout : result.stderr
+            let detail = buildErrorLine(output) ?? shortDetail(output)
             if looksLikeDockerUnavailable(detail) {
                 return .unavailable(detail)
             }
             return .failed(detail.isEmpty ? "Docker exited with code \(result.exitCode ?? -1)." : detail)
         }
+    }
+
+    /// BuildKit prints its progress first and the reason on a line of its own,
+    /// for example a stage that does not exist.
+    private static func buildErrorLine(_ text: String) -> String? {
+        text.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .last { $0.hasPrefix("ERROR: ") }
+            .map { String($0.dropFirst("ERROR: ".count)) }
     }
 
     private static func shortDetail(_ text: String) -> String {

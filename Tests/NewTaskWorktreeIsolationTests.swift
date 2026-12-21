@@ -418,6 +418,126 @@ struct NewTaskWorktreeIsolationTests {
         #expect(!plan.hostWritablePaths.contains(repository.path))
     }
 
+    @Test("F15: a task's own worktree takes the path the repository's container definition names")
+    func dockerDefinitionOfTheSourceFollowsTheWorktree() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let source = try fixture.repository("App")
+        let store = try Fixture.container()
+        let workspace = Workspace(name: "App", primaryPath: source.path)
+        store.mainContext.insert(workspace)
+        let task = AgentTask(title: "Update", goal: "Update files", workspace: workspace)
+        let path = try await prepare(task, source, context: store.mainContext, fixture: fixture)
+        let environment = WorkspaceExecutionEnvironment(
+            id: "devcontainer:test", kind: .devcontainer, displayName: "Test", sourcePath: source.path,
+            image: "alpine:3.20", containerWorkingDirectory: "/srv/app"
+        )
+        let mounts = DockerExecutionPlanner.mountPlan(currentDirectory: path, environment: environment, task: task)
+
+        #expect(mounts.first { $0.containerPath == "/srv/app" }?.hostPath == path)
+        #expect(ExecutionEnvironmentPathMapper(mounts: mounts).containerPath(forHostPath: path) == "/srv/app")
+        #expect(!mounts.contains { $0.hostPath == source.path && $0.access == .readWrite })
+    }
+
+    @Test("A definition that names the repository's own Mac path never puts Git's directory over the worktree's .git file", arguments: [false, true])
+    func dockerDefinitionAtTheSourcePath(hasSubmodules: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let source = try fixture.repository("App")
+        let store = try Fixture.container()
+        let workspace = Workspace(name: "App", primaryPath: source.path)
+        store.mainContext.insert(workspace)
+        let task = AgentTask(title: "Update", goal: "Update files", workspace: workspace)
+        let path = try await prepare(task, source, context: store.mainContext, fixture: fixture)
+        let access = TaskWorkspaceAccess(task: task)
+        if hasSubmodules {
+            let entry = try #require(access.runtimeWorktreeGitAdminEntry)
+            try FileManager.default.createDirectory(atPath: entry + "/modules/lib", withIntermediateDirectories: true)
+        }
+        // `"workspaceFolder": "${localWorkspaceFolder}"`, as Git spells it.
+        let git = WorkspacePathPresentation.standardizedPath(try #require(access.runtimeWorktreeGitMetadataPaths.first))
+        let environment = WorkspaceExecutionEnvironment(
+            id: "devcontainer:test", kind: .devcontainer, displayName: "Test", sourcePath: source.path,
+            image: "alpine:3.20", containerWorkingDirectory: (git as NSString).deletingLastPathComponent
+        )
+        let mounts = DockerExecutionPlanner.mountPlan(currentDirectory: path, environment: environment, task: task)
+
+        #expect(mounts.contains { $0.containerPath == git })
+        let checkouts = mounts.filter { $0.hostPath == path }.map(\.containerPath)
+        #expect(checkouts == [hasSubmodules ? path : ContainerDefinitionMountLayout.separateCheckoutPath])
+        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(environment)
+        let text = try #require(AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: path)).text
+        #expect(text.contains("Container working directory: \(checkouts[0])\n"))
+        #expect(text.contains("which Git needs here"))
+    }
+
+    @Test("A worktree of a repository inside the definition's folder never shares a path with its source")
+    func dockerDefinitionAboveTheSourceKeepsOneMountPerPath() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let source = try fixture.repository("App")
+        let parent = source.deletingLastPathComponent()
+        let store = try Fixture.container()
+        let workspace = Workspace(name: "App", primaryPath: source.path, additionalPaths: [parent.path])
+        store.mainContext.insert(workspace)
+        let task = AgentTask(title: "Update", goal: "Update files", workspace: workspace)
+        let path = try await prepare(task, source, context: store.mainContext, fixture: fixture)
+        let environment = WorkspaceExecutionEnvironment(
+            id: "devcontainer:test", kind: .devcontainer, displayName: "Test", sourcePath: parent.path,
+            image: "alpine:3.20", containerWorkingDirectory: "/srv/all"
+        )
+        let mounts = DockerExecutionPlanner.mountPlan(currentDirectory: path, environment: environment, task: task)
+
+        #expect(Set(mounts.map(\.containerPath)).count == mounts.count, "\(mounts.map(\.containerPath))")
+        #expect(mounts.first { $0.containerPath == "/srv/all/App" }?.hostPath == path)
+        #expect(!mounts.contains { $0.hostPath == source.path && $0.access == .readWrite })
+        #expect(!mounts.contains { $0.hostPath == parent.path && $0.access == .readWrite })
+    }
+
+    @Test("A worktree with submodules keeps its Mac path for Git, and the definition's path can be read", arguments: [true, false])
+    func dockerDefinitionWithSubmodules(definesTheRepository: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let source = try fixture.repository("App")
+        let parent = source.deletingLastPathComponent()
+        let store = try Fixture.container()
+        let workspace = Workspace(
+            name: "App", primaryPath: source.path, additionalPaths: definesTheRepository ? [] : [parent.path]
+        )
+        store.mainContext.insert(workspace)
+        let task = AgentTask(title: "Update", goal: "Update files", workspace: workspace)
+        let path = try await prepare(task, source, context: store.mainContext, fixture: fixture)
+        // What Git leaves once the worktree's submodules are set up.
+        let entry = try #require(TaskWorkspaceAccess(task: task).runtimeWorktreeGitAdminEntry)
+        try FileManager.default.createDirectory(atPath: entry + "/modules/lib", withIntermediateDirectories: true)
+        try #require(TaskWorkspaceAccess(task: task).runtimeWorktreeHasSubmoduleRepositories)
+        let environment = WorkspaceExecutionEnvironment(
+            id: "devcontainer:test", kind: .devcontainer, displayName: "Test",
+            sourcePath: definesTheRepository ? source.path : parent.path,
+            image: "alpine:3.20", containerWorkingDirectory: "/srv/app"
+        )
+        let mounts = DockerExecutionPlanner.mountPlan(currentDirectory: path, environment: environment, task: task)
+        let checkout = mounts.filter { $0.hostPath == path }
+
+        #expect(checkout.first { $0.containerPath == path }?.access == .readWrite)
+        #expect(ExecutionEnvironmentPathMapper(mounts: mounts).containerPath(forHostPath: path) == path)
+        #expect(Set(mounts.map(\.containerPath)).count == mounts.count, "\(mounts.map(\.containerPath))")
+        #expect(!mounts.contains { [source.path, parent.path].contains($0.hostPath) && $0.access == .readWrite })
+        guard definesTheRepository else {
+            // The folder the definition describes is the one at its path.
+            #expect(mounts.first { $0.containerPath == "/srv/app" }?.hostPath == parent.path)
+            #expect(checkout.count == 1)
+            return
+        }
+        // Read-only, so nothing protected inside the checkout opens here.
+        #expect(checkout.first { $0.containerPath == "/srv/app" }?.access == .readOnly)
+        #expect(checkout.count == 2)
+        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(environment)
+        let text = try #require(AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: path)).text
+        #expect(text.contains("Container working directory: \(path)\n"))
+        #expect(text.contains("can also be read at /srv/app,"))
+    }
+
     @Test("An unrelated saved mount at the container's working directory moves aside for the worktree")
     func dockerRelocatesUnrelatedWorkdirMount() async throws {
         let fixture = try Fixture()

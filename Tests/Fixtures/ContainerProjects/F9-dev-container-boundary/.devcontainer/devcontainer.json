@@ -1,0 +1,23 @@
+{
+  "image": "alpine:3.20",
+  "workspaceFolder": "/work",
+  "privileged": true,
+  "capAdd": ["SYS_PTRACE"],
+  "securityOpt": ["seccomp=unconfined"],
+  "appPort": [3000, "8080:80"],
+  "forwardPorts": [5432],
+  "initializeCommand": "touch /tmp/ran-on-the-mac",
+  "mounts": [
+    "source=/var/run/docker.sock,target=/var/run/docker.sock,type=bind",
+    "source=${localEnv:HOME}/.ssh,target=/root/.ssh,type=bind,readonly",
+    "source=${localWorkspaceFolder}/data,target=/data,type=bind"
+  ],
+  "containerEnv": {
+    "TOKEN": "${localEnv:FIXTURE_TOKEN}",
+    "KEPT": "yes"
+  },
+  "runArgs": [
+    "--privileged", "--network=host", "--cap-add", "NET_ADMIN", "-p", "9000:9000",
+    "-v", "${localEnv:HOME}:/mac-home", "--device=/dev/fuse", "--env", "FROM_RUN_ARGS=1"
+  ]
+}
