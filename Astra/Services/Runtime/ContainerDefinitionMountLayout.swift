@@ -68,3 +68,16 @@ struct ContainerDefinitionMountLayout: Equatable {
         ExecutionSandbox.canonicalize(path) ?? WorkspacePathPresentation.standardizedPath(path)
     }
 }
+
+extension TaskWorkspaceAccess {
+    /// Whether the worktree cannot be mounted at a path because Git's shared
+    /// directory is mounted there, at its Mac path. A definition that asks for
+    /// `${localWorkspaceFolder}` names the source checkout, whose `.git` is that
+    /// directory: it would land on the worktree's own `.git`, which is a file,
+    /// and Docker would not start the container.
+    func gitMetadataOccupies(containerPath: String) -> Bool {
+        runtimeWorktreeGitMetadataPaths.map(WorkspacePathPresentation.standardizedPath).contains {
+            $0 == containerPath || $0.hasPrefix(containerPath + "/") || containerPath.hasPrefix($0 + "/")
+        }
+    }
+}

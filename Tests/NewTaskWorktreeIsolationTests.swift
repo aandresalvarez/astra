@@ -439,6 +439,38 @@ struct NewTaskWorktreeIsolationTests {
         #expect(!mounts.contains { $0.hostPath == source.path && $0.access == .readWrite })
     }
 
+    @Test("A definition that names the repository's own Mac path never puts Git's directory over the worktree's .git file", arguments: [false, true])
+    func dockerDefinitionAtTheSourcePath(hasSubmodules: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let source = try fixture.repository("App")
+        let store = try Fixture.container()
+        let workspace = Workspace(name: "App", primaryPath: source.path)
+        store.mainContext.insert(workspace)
+        let task = AgentTask(title: "Update", goal: "Update files", workspace: workspace)
+        let path = try await prepare(task, source, context: store.mainContext, fixture: fixture)
+        let access = TaskWorkspaceAccess(task: task)
+        if hasSubmodules {
+            let entry = try #require(access.runtimeWorktreeGitAdminEntry)
+            try FileManager.default.createDirectory(atPath: entry + "/modules/lib", withIntermediateDirectories: true)
+        }
+        // `"workspaceFolder": "${localWorkspaceFolder}"`, as Git spells it.
+        let git = WorkspacePathPresentation.standardizedPath(try #require(access.runtimeWorktreeGitMetadataPaths.first))
+        let environment = WorkspaceExecutionEnvironment(
+            id: "devcontainer:test", kind: .devcontainer, displayName: "Test", sourcePath: source.path,
+            image: "alpine:3.20", containerWorkingDirectory: (git as NSString).deletingLastPathComponent
+        )
+        let mounts = DockerExecutionPlanner.mountPlan(currentDirectory: path, environment: environment, task: task)
+
+        #expect(mounts.contains { $0.containerPath == git })
+        let checkouts = mounts.filter { $0.hostPath == path }.map(\.containerPath)
+        #expect(checkouts == [hasSubmodules ? path : ContainerDefinitionMountLayout.separateCheckoutPath])
+        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(environment)
+        let text = try #require(AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: path)).text
+        #expect(text.contains("Container working directory: \(checkouts[0])\n"))
+        #expect(text.contains("which Git needs here"))
+    }
+
     @Test("A worktree of a repository inside the definition's folder never shares a path with its source")
     func dockerDefinitionAboveTheSourceKeepsOneMountPerPath() async throws {
         let fixture = try Fixture()

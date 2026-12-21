@@ -74,10 +74,13 @@ enum AgentPromptExecutionEnvironmentSection {
     ) -> String {
         guard environment.isProjectDefinition else { return "" }
         var lines: [String] = []
+        let taskAccess = TaskWorkspaceAccess(task: task)
         if let folder = ContainerDefinitionMountLayout.resolve(
-            environment: environment, currentDirectory: codeDir, taskAccess: TaskWorkspaceAccess(task: task)
+            environment: environment, currentDirectory: codeDir, taskAccess: taskAccess
         )?.definitionFolder {
             lines.append("The folder this container was defined for (\(folder)) is mounted at \(environment.containerWorkingDirectory).")
+        } else if taskAccess.gitMetadataOccupies(containerPath: environment.containerWorkingDirectory) {
+            lines.append("The project's own settings expect the checkout at \(environment.containerWorkingDirectory), which Git needs here. Where they name that path, use the working directory above.")
         }
         for copy in copies {
             lines.append("The checkout can also be read at \(copy.containerPath), the path the project's own settings use. Write to it at the working directory above.")

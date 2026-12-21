@@ -564,9 +564,15 @@ enum DockerExecutionPlanner {
         let definitionLayout = ContainerDefinitionMountLayout.resolve(
             environment: environment, currentDirectory: currentDirectory, taskAccess: taskAccess
         )
-        let checkoutContainerPath = keepsHostLayout
-            ? WorkspacePathPresentation.standardizedPath(currentDirectory)
-            : definitionLayout?.checkoutContainerPath ?? environment.containerWorkingDirectory
+        let declaredCheckoutPath = definitionLayout?.checkoutContainerPath ?? environment.containerWorkingDirectory
+        let checkoutContainerPath: String
+        if keepsHostLayout {
+            checkoutContainerPath = WorkspacePathPresentation.standardizedPath(currentDirectory)
+        } else if taskAccess.gitMetadataOccupies(containerPath: declaredCheckoutPath) {
+            checkoutContainerPath = ContainerDefinitionMountLayout.separateCheckoutPath
+        } else {
+            checkoutContainerPath = declaredCheckoutPath
+        }
         // A bound worktree and a draft retargeted to another verified
         // checkout both mount that checkout at `checkoutContainerPath`, and
         // both keep their source checkouts read-only.
@@ -787,6 +793,7 @@ enum DockerExecutionPlanner {
                 access: workspaceAccess == .shared || layout.isDefinitionFolderReadOnly ? .readOnly : .readWrite
             )
         } else if keepsHostLayout, environment.isProjectDefinition,
+                  !taskAccess.gitMetadataOccupies(containerPath: environment.containerWorkingDirectory),
                   !mounts.contains(where: { $0.containerPath == environment.containerWorkingDirectory }) {
             // The project's variables name this path, so the checkout is there
             // too. Read-only: what is protected inside the checkout is
