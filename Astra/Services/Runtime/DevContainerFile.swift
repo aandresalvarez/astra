@@ -93,12 +93,17 @@ struct DevContainerFile {
 
         substitutions.containerWorkspaceFolder = folderToOpen
         if let mount = root["workspaceMount"], let options = Self.mountOptions(mount) {
-            let target = substitutions.expand(options["target"] ?? "").value
-            let sourcePath = substitutions.expand(options["source"] ?? "").value
-            let isCheckout = (options["type"] ?? "volume") == "bind"
-                && WorkspacePathPresentation.standardizedPath(sourcePath) == WorkspacePathPresentation.standardizedPath(workspaceFolder)
-            if isCheckout, !target.isEmpty {
-                path = target
+            let target = substitutions.expand(options["target"] ?? "")
+            let source = substitutions.expand(options["source"] ?? "")
+            let isBind = (options["type"] ?? "volume") == "bind"
+            // With a part missing it would be another folder or another path.
+            if isBind, let reason = (source.unresolved + target.unresolved).first?.reason {
+                blockedReason = "The workspace mount cannot be read. \(reason)"
+            }
+            let isCheckout = isBind && source.unresolved.isEmpty
+                && WorkspacePathPresentation.standardizedPath(source.value) == WorkspacePathPresentation.standardizedPath(workspaceFolder)
+            if isCheckout, !target.value.isEmpty {
+                path = target.value
             } else {
                 leftOut.append(.init(
                     item: "Workspace mount",

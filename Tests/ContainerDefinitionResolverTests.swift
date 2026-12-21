@@ -221,6 +221,28 @@ struct ContainerDefinitionResolverTests {
         #expect(changed.id != first.id)
     }
 
+    @Test("A value copied from this Mac is part of which environment it is", arguments: [
+        #"{ "build": { "dockerfile": "../Dockerfile", "args": { "WHO": "${localEnv:USER}" } } }"#,
+        #"{ "image": "alpine:3.20", "containerEnv": { "WHO": "${localEnv:USER}" } }"#
+    ])
+    func identityCoversSubstitutions(json: String) throws {
+        let project = try ContainerProjectFixture(files: [
+            ".devcontainer/devcontainer.json": json, "Dockerfile": "FROM alpine:3.20\n"
+        ])
+        defer { project.remove() }
+        func environment(user: String, title: String = "App") throws -> WorkspaceExecutionEnvironment {
+            try #require(ContainerDefinitionResolver.definitions(
+                folder: project.path, title: title, hostEnvironment: ["USER": user]
+            ).first?.environment)
+        }
+
+        let mine = try environment(user: "me")
+        #expect(try environment(user: "other").id != mine.id)
+        #expect(try environment(user: "me").id == mine.id)
+        // A workspace that is renamed keeps its environment.
+        #expect(try environment(user: "me", title: "Renamed").id == mine.id)
+    }
+
     @Test("Two folders with the same name and the same Dockerfile do not share an image")
     func fingerprintCoversTheFolder() throws {
         let one = try ContainerProjectFixture("F2-one-stage")
@@ -239,6 +261,8 @@ struct ContainerDefinitionResolverTests {
         (#"{ "image": "--privileged" }"#, "not an image name"),
         (#"{ "image": "app:${localEnv:FIXTURE_TOKEN}" }"#, "FIXTURE_TOKEN"),
         (#"{ "image": "alpine", "workspaceFolder": "/etc" }"#, "/etc"),
+        (#"{ "image": "alpine", "workspaceMount": "type=bind,source=${localWorkspaceFolder},target=/srv/${localEnv:PROJECT_ROOT}" }"#, "PROJECT_ROOT"),
+        (#"{ "image": "alpine", "workspaceMount": "type=bind,source=${localWorkspaceFolder}${localEnv:PART},target=/srv/app" }"#, "PART"),
         (#"{ "image": "alpine", "workspaceFolder": "/srv/a:/b" }"#, "/srv/a:/b"),
         (#"{ "build": { "dockerfile": "Dockerfile" } }"#, "not there"),
         (#"{ "build": { "dockerfile": "../Dockerfile", "context": "../.." } }"#, "outside this workspace folder"),

@@ -216,8 +216,8 @@ enum ContainerDefinitionResolver {
             build = request
         }
 
-        return ResolvedContainerDefinition(environment: WorkspaceExecutionEnvironment(
-            id: identifier("devcontainer", path: path, fingerprint: fingerprint),
+        var environment = WorkspaceExecutionEnvironment(
+            id: "",
             kind: .devcontainer,
             // With several, the file's own name is what tells them apart.
             displayName: isOnlyOne ? "\(title) Dev Container" : "\(title) \(file.name ?? folderName(of: path))",
@@ -234,7 +234,21 @@ enum ContainerDefinitionResolver {
             containerVariables: file.variables,
             setupCommands: file.setupCommands,
             leftOutItems: file.leftOut
-        ), issue: nil)
+        )
+        environment.id = identifier("devcontainer", path: path, fingerprint: resolvedFingerprint(environment))
+        return ResolvedContainerDefinition(environment: environment, issue: nil)
+    }
+
+    /// The files plus what their substitutions became. The same file gives
+    /// other build arguments or variables when a value it copies from this Mac
+    /// changes, and that is another environment too. How it is described is not.
+    private static func resolvedFingerprint(_ environment: WorkspaceExecutionEnvironment) -> String? {
+        var identity = environment
+        identity.displayName = ""
+        identity.leftOutItems = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(identity)).map { ContainerDefinitionFingerprint.content([$0]) }
     }
 
     // MARK: - Files

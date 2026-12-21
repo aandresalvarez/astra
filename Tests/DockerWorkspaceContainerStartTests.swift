@@ -382,6 +382,22 @@ extension DockerWorkspaceContainerStartTests {
         #expect(tool.containerCommand(for: "cat /Users/me/apple").errorMessage != nil)
     }
 
+    @Test("A checkout mounted inside its own Mac path keeps the container's paths")
+    func checkoutMountedBelowItsMacPath() {
+        var tool = configuration()
+        tool.mounts = [
+            WorkspaceDockerMount(hostPath: "/Users/me/app", containerPath: "/Users/me/app/container", access: "rw", role: "workspace")
+        ]
+        let kept = tool.containerCommand(for: "ls /Users/me/app/container/src '/Users/me/app/container'")
+        #expect(kept.command == "ls /Users/me/app/container/src '/Users/me/app/container'")
+        #expect(kept.mappedPaths.isEmpty)
+        #expect(kept.errorMessage == nil)
+        // The Mac's own path is still mapped, also beside the container's.
+        #expect(tool.containerCommand(for: "cp /Users/me/app/a /Users/me/app/container/b").command
+            == "cp /Users/me/app/container/a /Users/me/app/container/b")
+        #expect(tool.containerCommand(for: "ls /Users/me/app/containers").command == "ls /Users/me/app/container/containers")
+    }
+
     @Test("The project's variables are read from their own setting; a launch without them has none")
     func projectVariablesAreDecoded() throws {
         var environment = [

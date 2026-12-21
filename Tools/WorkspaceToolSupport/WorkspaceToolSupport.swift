@@ -137,9 +137,7 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         for mount in mounts.sorted(by: { $0.hostPath.count > $1.hostPath.count }) {
             let hostPath = normalizedMountPath(mount.hostPath)
             let containerPath = normalizedMountPath(mount.containerPath)
-            guard hostPath.count > 1, !containerPath.isEmpty, command.contains(hostPath),
-                  // The container has a folder of its own there, which is the one meant.
-                  !mounts.contains(where: { normalizedMountPath($0.containerPath) == hostPath }) else {
+            guard hostPath.count > 1, !containerPath.isEmpty, command.contains(hostPath) else {
                 continue
             }
             let replacement = replacingMountedHostPath(
@@ -289,14 +287,16 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
 
         var result = command
         let range = NSRange(command.startIndex..<command.endIndex, in: command)
-        let matches = regex.matches(in: command, range: range)
-        for match in matches.reversed() where match.numberOfRanges > 2 {
-            guard let pathRange = Range(match.range(at: 2), in: result) else {
+        var replaced = false
+        for match in regex.matches(in: command, range: range).reversed() where match.numberOfRanges > 2 {
+            guard let pathRange = Range(match.range(at: 2), in: result),
+                  !startsWithContainerPath(result[pathRange.lowerBound...], atOrBelow: hostPath) else {
                 continue
             }
             result.replaceSubrange(pathRange, with: containerPath)
+            replaced = true
         }
-        return (result, !matches.isEmpty)
+        return (result, replaced)
     }
 
     private func firstAmbiguousHostMount(in command: String) -> WorkspaceAmbiguousMount? {
@@ -328,13 +328,7 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         let range = NSRange(command.startIndex..<command.endIndex, in: command)
         return regex.matches(in: command, range: range)
             .compactMap { Range($0.range(at: 1), in: command).map { String(command[$0]) } }
-            .first { path in
-                // A project can mount its checkout at a path that looks like the Mac's.
-                !mounts.contains {
-                    let root = normalizedMountPath($0.containerPath)
-                    return path == root || path.hasPrefix(root + "/")
-                }
-            }
+            .first { !startsWithContainerPath($0[...]) }
     }
 
     private func firstHostControlPlaneCommand(in command: String) -> WorkspaceControlPlaneCommand? {

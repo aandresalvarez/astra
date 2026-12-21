@@ -27,10 +27,19 @@ command -v "$DOCKER_BIN" >/dev/null 2>&1 || { echo "docker_project_definition_sm
 "$DOCKER_BIN" info >/dev/null 2>&1 || fail "Docker daemon is not available"
 
 BASE_IMAGES=(alpine:3.20 python:3.12-slim)
-# The names ASTRA gives these fixtures, and nothing else on this Mac.
-made_images() {
+# The names ASTRA gives these fixtures. A project of someone's own can have the
+# same folder name, so what was here before this run is never touched.
+fixture_images() {
   "$DOCKER_BIN" image ls --format '{{.Repository}}:{{.Tag}}' \
     | grep -E '^astra-(f2-one-stage|f2b-occupied-workdir|f3-two-stages|f8-dev-container-build):def-[0-9a-f]{16}$' || true
+}
+BEFORE="$(fixture_images)"
+made_images() {
+  local image
+  while read -r image; do
+    [[ -n "$image" ]] || continue
+    grep -Fxq -- "$image" <<<"$BEFORE" || echo "$image"
+  done < <(fixture_images)
 }
 
 DOWNLOADED=()

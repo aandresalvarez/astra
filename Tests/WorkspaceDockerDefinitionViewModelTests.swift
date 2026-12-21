@@ -46,6 +46,17 @@ struct WorkspaceDockerDefinitionViewModelTests {
         }
     }
 
+    private struct FailingCheck: DockerImageReadinessChecking {
+        var state = DockerImageReadinessState.listedButUnresolvable
+        func checkImageReadiness(_ image: String) async -> DockerImageReadiness {
+            DockerImageReadiness(image: image, state: state, imageID: nil, detail: "Docker cannot open this image.")
+        }
+    }
+
+    private struct SilentWorkspacePathResolver: DockerImageWorkspacePathResolving {
+        func workspacePath(inImage image: String) async -> String? { nil }
+    }
+
     private func viewModel(_ docker: Docker, path: String = "/workspace") -> WorkspaceDockerViewModel {
         WorkspaceDockerViewModel(
             imageInventory: docker, imageBuilder: docker, imagePreparer: docker,
@@ -225,6 +236,91 @@ struct WorkspaceDockerDefinitionViewModelTests {
         #expect(ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON).image == "python:3.12")
         // The first can be tried again.
         #expect(model.setupImage == "registry.example/private:1")
+    }
+
+    @Test("An image Docker lists but cannot use says so, not that it is missing", arguments: [
+        "F2-one-stage", "F8-dev-container-build"
+    ])
+    func failedImageCheckIsShown(name: String) async throws {
+        let project = try ContainerProjectFixture(name)
+        defer { project.remove() }
+        let docker = Docker(images: [try image(project)])
+        let model = WorkspaceDockerViewModel(
+            imageInventory: docker, imageReadiness: FailingCheck(), imageBuilder: docker, imagePreparer: docker
+        )
+        model.setWorkspaceForTesting(Workspace(name: "App", primaryPath: project.path))
+
+        await model.refresh()
+
+        #expect(model.runnableCandidates.isEmpty)
+        #expect(model.dockerIssueTitle == "Docker image is not runnable")
+        #expect(model.dockerIssueSubtitle == "Docker cannot open this image.")
+        #expect(model.setupActionHelp.hasPrefix("Docker cannot open this image.\n"))
+    }
+
+    @Test("An image whose folder Docker does not give is not called missing")
+    func unknownWorkspacePathIsShown() async throws {
+        let project = try ContainerProjectFixture("F2-one-stage")
+        defer { project.remove() }
+        let docker = Docker(images: [try image(project)])
+        let model = WorkspaceDockerViewModel(
+            imageInventory: docker, imageBuilder: docker, imagePreparer: docker,
+            workspacePathResolver: SilentWorkspacePathResolver()
+        )
+        model.setWorkspaceForTesting(Workspace(name: "App", primaryPath: project.path))
+
+        await model.refresh()
+
+        #expect(model.runnableCandidates.isEmpty)
+        #expect(model.dockerIssueSubtitle?.contains("did not say which folder") == true)
+    }
+
+    @Test("An image that was never built is offered as a build, not as a problem")
+    func missingImageIsNotAProblem() async throws {
+        let project = try ContainerProjectFixture("F2-one-stage")
+        defer { project.remove() }
+        let model = viewModel(Docker())
+        model.setWorkspaceForTesting(Workspace(name: "App", primaryPath: project.path))
+
+        await model.refresh()
+
+        #expect(model.dockerIssueTitle == nil)
+        #expect(model.setupVerb == "Build")
+    }
+
+    @Test("An image named by its digest is offered as a download until it is here")
+    func missingDigestIsNotAProblem() async throws {
+        let digest = "alpine@sha256:" + String(repeating: "a", count: 64)
+        let project = try ContainerProjectFixture(files: [".devcontainer.json": "{ \"image\": \"\(digest)\" }"])
+        defer { project.remove() }
+        let docker = Docker()
+        let model = WorkspaceDockerViewModel(
+            imageInventory: docker, imageReadiness: FailingCheck(state: .missing), imageBuilder: docker, imagePreparer: docker
+        )
+        model.setWorkspaceForTesting(Workspace(name: "App", primaryPath: project.path))
+
+        await model.refresh()
+
+        #expect(model.dockerIssueTitle == nil)
+        #expect(model.setupVerb == "Download")
+        #expect(model.setupActionHelp.hasPrefix("Download \(digest)"))
+    }
+
+    @Test("A Dockerfile ASTRA cannot read says why")
+    func unreadableDockerfileExplainsItself() async throws {
+        let project = try ContainerProjectFixture(files: ["notes.txt": "x"])
+        defer { project.remove() }
+        try FileManager.default.createSymbolicLink(
+            atPath: project.url("Dockerfile").path, withDestinationPath: "/etc/hosts"
+        )
+        let model = viewModel(Docker())
+        model.setWorkspaceForTesting(Workspace(name: "App", primaryPath: project.path))
+
+        await model.refresh()
+
+        #expect(model.setupCandidate == nil)
+        #expect(model.detectedSummary == "Detected Dockerfile")
+        #expect(model.detectedHelp.contains("could not read Dockerfile"))
     }
 
     @Test("A definition ASTRA cannot run says why instead of offering a build")

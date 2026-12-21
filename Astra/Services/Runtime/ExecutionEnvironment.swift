@@ -17,6 +17,9 @@ struct DockerWorkspaceCandidate: Identifiable, Equatable, Sendable {
     var environment: WorkspaceExecutionEnvironment
     var isRunnable: Bool
     var issue: String?
+    /// Docker lists the image and it still cannot be used, so `issue` is what
+    /// Docker answered and not that the image has to be built or downloaded.
+    var didFailImageCheck = false
 }
 
 enum DockerWorkspaceDiscoveryService {

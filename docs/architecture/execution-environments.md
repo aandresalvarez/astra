@@ -66,9 +66,10 @@ They are task/run launch inputs, not view-local toggles.
   an imported workspace.
 - `${localEnv:…}` copies only names that describe the person's session (home,
   user, language, time zone). Any other needs a default, or is left out.
-- The fingerprint is a hash of the definition file and the Dockerfile. It is in
-  the environment's ID and, with the folder, stage, context and arguments, in
-  the image's tag (`astra-<folder>:def-<hash>`). A changed definition is a new
+- The fingerprint is a hash of the definition file and the Dockerfile. With the
+  folder, stage, context and arguments it is in the image's tag
+  (`astra-<folder>:def-<hash>`). A dev container's ID also covers the values its
+  substitutions became, such as `${localEnv:USER}`. A changed definition is a new
   environment and a new image; a workspace or task that saved the earlier one
   keeps it until someone moves it. Files the build copies are not in the hash.
 - The checkout is mounted where the project expects it: the path a dev

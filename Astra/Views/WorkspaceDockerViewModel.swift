@@ -427,9 +427,11 @@ final class WorkspaceDockerViewModel: ObservableObject {
     }
 
     private var unavailableImageCandidate: DockerWorkspaceCandidate? {
-        let unavailable = candidates.filter { $0.environment.kind == .dockerImage && !$0.isRunnable }
+        let unavailable = candidates.filter {
+            !$0.isRunnable && ($0.environment.kind == .dockerImage || $0.didFailImageCheck)
+        }
         if let selected = unavailable.first(where: { isSelected($0) }) { return selected }
-        return runnableCandidates.contains(where: { $0.environment.kind == .dockerImage }) ? nil : unavailable.first
+        return runnableCandidates.isEmpty ? unavailable.first : nil
     }
 
     var buildCommand: String? {
@@ -468,7 +470,9 @@ final class WorkspaceDockerViewModel: ObservableObject {
     }
 
     var setupActionHelp: String {
-        buildCommand ?? setupActionSubtitle
+        let action = buildCommand ?? setupActionSubtitle
+        guard let candidate = setupCandidate, candidate.didFailImageCheck, let issue = candidate.issue else { return action }
+        return "\(issue)\n\(action)"
     }
 
     var shouldShowCredentialProjectionRow: Bool {
@@ -595,7 +599,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     var detectedSummary: String? {
         let names = candidates.filter { candidate in
-            !candidate.isRunnable && candidate.environment.kind != .dockerfile && candidate.environment.image == nil
+            !candidate.isRunnable && candidate.environment.image == nil
         }.map { candidate in
             switch candidate.environment.kind {
             case .dockerfile: "Dockerfile"
@@ -1103,15 +1107,20 @@ final class WorkspaceDockerViewModel: ObservableObject {
             return image.contains("@") || loaded.contains(DockerImageReference.canonicalName(for: image))
         }
         let validated = await validateImageCandidates(candidates.filter(isLoaded), readiness: readiness)
-        var ready: [String: DockerWorkspaceCandidate] = [:]
-        for var candidate in validated where candidate.isRunnable {
-            if candidate.environment.kind == .dockerfile, let image = candidate.environment.image {
-                guard let path = await workspacePathResolver.workspacePath(inImage: image) else { continue }
-                candidate.environment.containerWorkingDirectory = path
+        var checked: [String: DockerWorkspaceCandidate] = [:]
+        for var candidate in validated where candidate.isRunnable || candidate.didFailImageCheck {
+            if candidate.isRunnable, candidate.environment.kind == .dockerfile, let image = candidate.environment.image {
+                if let path = await workspacePathResolver.workspacePath(inImage: image) {
+                    candidate.environment.containerWorkingDirectory = path
+                } else {
+                    candidate.isRunnable = false
+                    candidate.didFailImageCheck = true
+                    candidate.issue = "Docker did not say which folder \(image) works in. Refresh to ask again."
+                }
             }
-            ready[candidate.id] = candidate
+            checked[candidate.id] = candidate
         }
-        return candidates.map { ready[$0.id] ?? $0 }
+        return candidates.map { checked[$0.id] ?? $0 }
     }
 
     nonisolated static let maxConcurrentReadinessChecks = 4
@@ -1137,6 +1146,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
                         let report = await readiness.checkImageReadiness(image)
                         var validated = candidate
                         validated.isRunnable = report.isRunnable
+                        validated.didFailImageCheck = !report.isRunnable && report.state != .missing
                         validated.issue = report.isRunnable ? nil : report.detail
                         // The candidate's digest came from the `docker image ls`
                         // inventory pass; a mutable tag can be re-pointed between
