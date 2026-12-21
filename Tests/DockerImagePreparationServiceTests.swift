@@ -114,6 +114,22 @@ struct DockerImagePreparationServiceTests {
         #expect(await runner.recordedArguments().last == ["pull", "org/private"])
     }
 
+    @Test("A lookup that failed for another reason downloads nothing over an image that may be here")
+    func failedLookupDownloadsNothing() async {
+        let runner = PreparationDockerRunner(results: [
+            Self.localContext,
+            .exited(code: 1, stdout: "", stderr: "Error response from daemon: open /var/lib/docker/image: input/output error")
+        ])
+
+        let result = await service(runner).prepareImage("team/tool:dev")
+
+        guard case .failure(.unavailable) = result else {
+            Issue.record("expected the lookup's own reason, got \(result)")
+            return
+        }
+        #expect(await runner.recordedArguments().contains { $0.first == "pull" } == false)
+    }
+
     @Test("An image with no shell is reported as that, in words a person can act on")
     func imageWithoutShellIsReported() async {
         let runner = PreparationDockerRunner(results: [
