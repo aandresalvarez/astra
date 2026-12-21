@@ -208,11 +208,13 @@ enum RuntimeReservationRelease {
             }
             guard !neverLaunched(execution) else { return }
 
-            // Where it ran. A container keeps its own process table.
+            // Where it ran. A container keeps its own process table, so Docker
+            // answers for it at the exit. ASTRA starts every container on this
+            // Mac and without a restart policy, so none outlives a restart.
             if let id = execution.runID, let matches = runs[id], matches.count == 1, let run = matches.first,
                run.runtimeID == execution.runtime, let json = run.executionEnvironmentSnapshotJSON,
                let environment = try? JSONDecoder().decode(WorkspaceExecutionEnvironment.self, from: Data(json.utf8)) {
-                if !environment.isHost { hold(.container) }
+                if !environment.isHost, !beforeBoot, proof?.container?.endedAt == nil { hold(.container) }
             } else { hold(.placementUnrecorded) }
 
             if let process = execution.providerProcess {

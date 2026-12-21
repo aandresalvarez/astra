@@ -54,6 +54,9 @@ They are task/run launch inputs, not view-local toggles.
 - A workspace container lives as long as its run, with any job started in it.
   The tool stops it when its input closes, and ASTRA stops it by name once the
   provider has ended, because a provider may kill the tool before it can.
+  Docker's answer is saved in the run's exit proof. With a clean process table
+  on the Mac it ends the run's workspace reservation (`RuntimeReservationRelease`);
+  without an answer, other tasks wait as for any run ASTRA lost track of.
 - The source order for a project's own container is fixed: a usable dev
   container definition, then a `Dockerfile` or `Containerfile` at the folder's
   root. A dev container ASTRA cannot run is reported, and the Dockerfile is

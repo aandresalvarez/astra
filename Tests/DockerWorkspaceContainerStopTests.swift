@@ -42,7 +42,8 @@ struct DockerWorkspaceContainerStopTests {
         _ docker: FakeDocker,
         executable: String = "/usr/bin/true",
         environment: WorkspaceExecutionEnvironment = container,
-        runID: UUID = UUID()
+        runID: UUID = UUID(),
+        localEndpoint: String? = "unix:///tmp/checked.sock"
     ) async -> (task: AgentTask, result: AgentProcessResult) {
         let plan = AgentRuntimeProcessLaunchPlan(
             runtime: .claudeCode, executablePath: executable, arguments: [],
@@ -51,7 +52,7 @@ struct DockerWorkspaceContainerStopTests {
         )
         let task = AgentTask(title: "Container stop", goal: "Synthetic")
         var policy = AgentRuntimeExecutionPolicy.default
-        policy.localDockerEndpoint = "unix:///tmp/checked.sock"
+        policy.localDockerEndpoint = localEndpoint
         let runtime = docker.runtime
         let runner = AgentRuntimeProcessRunner(
             sandboxSettingsProvider: { _ in ExecutionSandboxSettings(enforcement: .off) },
@@ -77,6 +78,45 @@ struct DockerWorkspaceContainerStopTests {
         #expect(result.exitCode == 0)
         let name = DockerWorkspaceMCPProjection.containerName(taskID: task.id, runID: runID)
         #expect(docker.lines() == ["stop --time 5 \(name)|unix:///tmp/checked.sock|"])
+        #expect(result.executionStopProof?.container?.name == name)
+        #expect(result.executionStopProof?.containerEnded == true)
+    }
+
+    @Test("No answer from Docker, or one from an unchecked daemon, leaves the container unconfirmed",
+          arguments: ["echo 'Cannot connect to the Docker daemon' >&2; exit 1", "exit 0"])
+    func unansweredStopIsRecorded(stop: String) async throws {
+        let docker = try FakeDocker(stop: stop)
+        defer { docker.remove() }
+
+        let (_, result) = await runProvider(docker, localEndpoint: stop == "exit 0" ? nil : "unix:///tmp/checked.sock")
+
+        #expect(docker.lines().count == 1)
+        let proof = try #require(result.executionStopProof)
+        #expect(proof.container != nil && !proof.containerEnded && !proof.permitsReplacement)
+    }
+
+    @Test("While a helper of the run is alive Docker's answer does not count; once it is gone Docker is asked again")
+    func lingeringHelperKeepsTheContainerUnconfirmed() async throws {
+        let docker = try FakeDocker()
+        defer { docker.remove() }
+        let process = try await RuntimeRecoveryLocalSurvivorTests.finished("/usr/bin/perl", ["-e", RuntimeRecoveryLocalSurvivorTests.daemon])
+        let proof = try #require(process.stopProof(executionID: UUID(), toolsStopped: false, remoteWorkExcluded: true,
+            observingLocalSurvivors: true, containerName: "astra-x"))
+        let survivors = try #require(proof.localSurvivors?.survivors)
+        #expect(!survivors.isEmpty)
+        let runtime = docker.runtime
+        let runner = AgentRuntimeProcessRunner(dockerRuntimeProvider: { runtime })
+        var result = AgentProcessResult(exitCode: 0)
+        result.executionStopProof = proof
+
+        let held = await runner.endingWorkspaceContainer(result, taskID: UUID(), localEndpoint: "unix:///tmp/checked.sock")
+        #expect(held.executionStopProof?.containerEnded == false)
+        #expect(docker.lines().count == 1)
+
+        try await RuntimeRecoveryLocalSurvivorTests.stop(survivors)
+        let ended = await runner.endingWorkspaceContainer(result, taskID: UUID(), localEndpoint: "unix:///tmp/checked.sock")
+        #expect(ended.executionStopProof?.permitsReplacement == true)
+        #expect(docker.lines().count == 3)
     }
 
     @Test("A host run asks Docker nothing")
@@ -84,9 +124,10 @@ struct DockerWorkspaceContainerStopTests {
         let docker = try FakeDocker()
         defer { docker.remove() }
 
-        _ = await runProvider(docker, environment: .host)
+        let (_, result) = await runProvider(docker, environment: .host)
 
         #expect(docker.lines().isEmpty)
+        #expect(result.executionStopProof != nil && result.executionStopProof?.container == nil)
     }
 
     @Test("A provider that never launched has no container to stop")

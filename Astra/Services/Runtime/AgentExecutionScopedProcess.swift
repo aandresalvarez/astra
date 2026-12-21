@@ -81,13 +81,14 @@ final class AgentExecutionScopedProcess: @unchecked Sendable, AgentRuntimeProces
     /// the broker, the answer covers this Mac only, so it is recorded for the
     /// reservation and does not say the tools stopped.
     func stopProof(executionID: UUID, toolsStopped: Bool, remoteWorkExcluded: Bool, managedSSHOnly: Bool = false,
-                   observingLocalSurvivors: Bool = false) -> RuntimeExecutionStopProof? {
+                   observingLocalSurvivors: Bool = false, containerName: String? = nil) -> RuntimeExecutionStopProof? {
         let proof: RuntimeExecutionStopProof? = lock.withLock {
             guard let identity = launchIdentity else { return nil }
             let empty = processGroupID > 0 && kill(-processGroupID, 0) == -1 && errno == ESRCH
             return .init(executionID: executionID, process: identity, reaped: reapedSuccessfully && !running,
                 processGroupEmpty: empty, toolsStopped: toolsStopped, remoteWorkExcluded: remoteWorkExcluded,
-                capturedAt: Date(), managedSSHOnly: managedSSHOnly ? true : nil)
+                capturedAt: Date(), managedSSHOnly: managedSSHOnly ? true : nil,
+                container: containerName.map { .init(name: $0) })
         }
         guard let proof, observingLocalSurvivors, !proof.toolsStopped, proof.reaped, proof.processGroupEmpty else { return proof }
         return proof.observing(RuntimeExecutionLocalSurvivors.observeSettled(.init(scope: localScope,

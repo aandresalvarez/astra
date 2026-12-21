@@ -134,7 +134,8 @@ struct RuntimeReservationReleaseTests {
         case "container":
             var environment = WorkspaceExecutionEnvironment.host; environment.kind = .dockerImage
             run.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
-            expected = [.container]
+            // A restart ends every container ASTRA starts, so this is asked in the same boot.
+            boot = Date().addingTimeInterval(-600); proof(&saved, toolsStopped: true); expected = [.container]
         case "noPlacement": run.executionEnvironmentSnapshotJSON = nil; expected = [.placementUnrecorded]
         case "otherRuntime": saved.runtime = "another_runtime"; expected = [.placementUnrecorded]
         // The three below are answered by a restart, so they are asked in the same boot.
@@ -165,6 +166,43 @@ struct RuntimeReservationReleaseTests {
         }
         #expect(try RuntimeExecutionOwner.existing(task: task, context: h.context) == saved)
         #expect(try !RuntimeResourceOwnership.claims(in: store, context: h.context).isEmpty)
+    }
+
+    @Test("A container run is released once Docker said its container is gone and this Mac shows nothing left",
+          arguments: ["gone", "survivorExited", "noAnswer", "survivorAlive", "tableUnreadable", "failedTurn", "neverAsked", "restart"])
+    func containerRun(shape: String) throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let failed = shape == "failedTurn"
+        let (task, run) = try holder(h, status: failed ? .failed : .completed, reason: failed ? .failed : .completed)
+        var environment = WorkspaceExecutionEnvironment.host; environment.kind = .dockerImage
+        run.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
+        var saved = record(task, run: run, state: failed ? .unverified : .finished)
+        let mine = RuntimeLocalSurvivorObservation.Survivor(process: try Self.alive, name: "astra-workspace")
+        let gone = RuntimeLocalSurvivorObservation.Survivor(process: .init(pid: Int32.max - 1, startedSeconds: 1, startedMicroseconds: 1), name: "astra-workspace")
+        var boot = Date().addingTimeInterval(-600)
+        var now: [RuntimeLocalSurvivorObservation.Survivor]? = []
+        var expected = RuntimeReservationRelease.Verdict.release(.processTable)
+        // A receipt from before Docker was asked has neither answer.
+        if shape != "neverAsked", shape != "restart" {
+            proof(&saved, survivors: observation(saved, survivors: shape == "survivorExited" ? [gone] : shape == "survivorAlive" ? [mine] : []))
+            saved.stopProof?.container = .init(name: "astra-x", endedAt: shape == "noAnswer" ? nil : Date())
+        }
+        switch shape {
+        case "noAnswer": expected = .held([.container])
+        case "survivorAlive": expected = .held([.survivors([mine])])
+        case "tableUnreadable": now = nil; expected = .held([.processTableUnreadable])
+        case "neverAsked": expected = .held([.container, .lostRun])
+        case "restart": boot = afterEverything; expected = .release(.hostRestart)
+        default: break
+        }
+        try save(saved, h); try h.context.save()
+        #expect(try verdict(saved, task, h, boot: boot, now: now) == expected)
+        let store = RuntimeExecutionOwner.store(in: h.context)
+        try RuntimeReservationRelease.reconcile(in: store, context: h.context, bootedAt: boot) { launch in
+            .init(launch: launch, observedAt: Date(), complete: now != nil, survivors: now ?? [])
+        }
+        let released = if case .release = expected { true } else { false }
+        #expect(try RuntimeResourceOwnership.claims(in: store, context: h.context).isEmpty == released)
     }
 
     /// A registration for the execution, as a launch with an SSH route leaves it.
@@ -397,8 +435,8 @@ struct RuntimeReservationReleaseTests {
         let firstRun = run(task, h); firstRun.startedAt = Date().addingTimeInterval(-60); firstRun.completedAt = Date().addingTimeInterval(-50)
         try h.context.save()
         var first = record(task, run: firstRun)
-        // A barrier an earlier execution left open, and a tool it ran with an SSH
-        // route open, are answered by the restart; its container is not.
+        // A barrier an earlier execution left open, a tool it ran with an SSH
+        // route open, and its container are all answered by the restart.
         if fault == "sshRoute" { proof(&first, remoteExcluded: false) }
         if fault == "settlementOpen" { first.settlementToolsStopped = false }
         if fault == "container" {
@@ -412,8 +450,7 @@ struct RuntimeReservationReleaseTests {
         try save(first, h); try store.retain(first); try save(last, h)
         try RuntimeReservationRelease.reconcile(in: store, context: h.context, bootedAt: afterEverything)
         let current = try #require(try RuntimeExecutionOwner.existing(task: task, context: h.context))
-        #expect((current.resourcesReleased == true) == (fault != "container"))
-        if fault == "container" { #expect(current == last) }
+        #expect(current.resourcesReleased == true)
     }
 
     @Test("A released execution ends the walk: what it retained was answered when it was released",

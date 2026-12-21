@@ -46,6 +46,16 @@ struct RuntimeProcessIdentity: Codable, Equatable, Sendable {
     }
 }
 
+/// The container a run's project commands used. The Mac's process table cannot
+/// look inside it, so Docker answers for it, by name, after the provider ended.
+struct RuntimeContainerStopObservation: Codable, Equatable, Sendable {
+    let name: String
+    /// When Docker confirmed the container stopped or was not there, with no
+    /// process of the launch left on this Mac that could start it again. Nil
+    /// otherwise. Only the workspace tool starts a container under this name.
+    var endedAt: Date? = nil
+}
+
 struct RuntimeExecutionStopProof: Codable, Equatable, Sendable {
     let executionID: UUID
     let process: RuntimeProcessIdentity
@@ -65,6 +75,9 @@ struct RuntimeExecutionStopProof: Codable, Equatable, Sendable {
     /// Present when this Mac restarted after every execution of the owner
     /// ended. `toolsStopped` then records that nothing local outlived it.
     var hostRestart: RuntimeHostRestartObservation? = nil
+    /// Present when project commands ran in a container. Until it has ended,
+    /// a clean process table does not prove that the tools stopped.
+    var container: RuntimeContainerStopObservation? = nil
     var permitsReplacement: Bool { reaped && processGroupEmpty && toolsStopped && remoteWorkExcluded }
 
     /// Tools that ran are stopped when nothing they started is alive. Only a
@@ -74,11 +87,25 @@ struct RuntimeExecutionStopProof: Codable, Equatable, Sendable {
     func observing(_ observation: RuntimeLocalSurvivorObservation) -> Self {
         guard !toolsStopped, reaped, processGroupEmpty else { return self }
         var result = Self(executionID: executionID, process: process, reaped: reaped, processGroupEmpty: processGroupEmpty,
-            toolsStopped: remoteWorkExcluded && observation.clean, remoteWorkExcluded: remoteWorkExcluded, capturedAt: capturedAt,
+            toolsStopped: remoteWorkExcluded && observation.clean && containerEnded, remoteWorkExcluded: remoteWorkExcluded, capturedAt: capturedAt,
             managedSSHOnly: managedSSHOnly, groupObservedEmptyAt: groupObservedEmptyAt)
         result.localSurvivors = observation
         result.hostRestart = hostRestart
+        result.container = container
         return result
+    }
+
+    /// No container, or one that Docker confirmed is gone.
+    var containerEnded: Bool { container.map { $0.endedAt != nil } ?? true }
+
+    /// Docker confirmed the container is gone. The process table still has to
+    /// answer for what the launch started on this Mac.
+    func endingContainer(at date: Date) -> Self {
+        guard var ended = container else { return self }
+        ended.endedAt = date
+        var result = self
+        result.container = ended
+        return localSurvivors.map(result.observing) ?? result
     }
 
     /// No local process outlives a restart. Only a reaped provider with an
@@ -90,6 +117,7 @@ struct RuntimeExecutionStopProof: Codable, Equatable, Sendable {
             managedSSHOnly: managedSSHOnly, groupObservedEmptyAt: groupObservedEmptyAt)
         result.localSurvivors = localSurvivors
         result.hostRestart = observation
+        result.container = container
         return result
     }
 }

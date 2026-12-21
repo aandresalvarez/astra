@@ -114,6 +114,8 @@ refuse() {
 }
 
 # F1: a public image, used as is.
+# The reply repeats the command's text, so each check looks for something only
+# running the command can print.
 "$DOCKER_BIN" image inspect "$PUBLIC_IMAGE" >/dev/null 2>&1 || "$DOCKER_BIN" pull -q "$PUBLIC_IMAGE" >/dev/null
 run_in "$PUBLIC_IMAGE" 'python --version && cat /workspace/marker.txt && printf written > /workspace/f1.txt'
 expect "F1 public image" "Python 3."
@@ -127,8 +129,8 @@ echo "ok  F1 public image ($PUBLIC_IMAGE, ${SECONDS_TAKEN}s)"
 build_fixture entrypoint 'FROM alpine:3.20
 ENTRYPOINT ["/bin/echo", "i-am-an-application"]'
 F4="$FIXTURE"
-run_in "$F4" 'echo shell-ran && cat /workspace/marker.txt'
-expect "F4 application entry point" "shell-ran"
+run_in "$F4" 'echo shell-$((40+2)) && cat /workspace/marker.txt'
+expect "F4 application entry point" "shell-42"
 expect "F4 application entry point" "workspace-ok"
 refuse "F4 application entry point" "i-am-an-application"
 echo "ok  F4 application entry point"
@@ -136,8 +138,8 @@ echo "ok  F4 application entry point"
 # F5a: a minimal (busybox) shell.
 build_fixture minimal 'FROM alpine:3.20'
 F5="$FIXTURE"
-run_in "$F5" 'echo minimal-ok && ps -o pid,comm | head -3'
-expect "F5 minimal shell" "minimal-ok"
+run_in "$F5" 'echo minimal-$((40+2)) && ps -o pid,comm | head -3'
+expect "F5 minimal shell" "minimal-42"
 echo "ok  F5 minimal shell"
 
 # F5b: no shell at all. The first command must say so in plain words.
@@ -153,8 +155,8 @@ echo "ok  F5 no shell is reported"
 build_fixture nosleep 'FROM alpine:3.20
 RUN rm -f /bin/sleep'
 F5S="$FIXTURE"
-run_in "$F5S" '! command -v sleep && echo no-sleep-ok'
-expect "F5 no sleep" "no-sleep-ok"
+run_in "$F5S" '! command -v sleep && echo no-sleep-$((40+2))'
+expect "F5 no sleep" "no-sleep-42"
 echo "ok  F5 an image without sleep stays up"
 
 # F6: the image's default user is not root.
@@ -162,9 +164,9 @@ build_fixture nonroot 'FROM alpine:3.20
 RUN adduser -D -u 1234 app
 USER app'
 F6="$FIXTURE"
-run_in "$F6" 'id -u && printf nonroot > /workspace/f6.txt && cat /workspace/f6.txt'
+run_in "$F6" 'id -u && printf nonroot-$((40+2)) > /workspace/f6.txt && cat /workspace/f6.txt'
 expect "F6 non-root user" "1234"
-expect "F6 non-root user" "nonroot"
+expect "F6 non-root user" "nonroot-42"
 echo "ok  F6 non-root user"
 
 # Tools outside the standard directories stay on PATH.

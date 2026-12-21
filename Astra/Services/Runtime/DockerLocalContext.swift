@@ -70,6 +70,18 @@ enum DockerContextProbe {
         return lower.hasPrefix("unix://") || lower.hasPrefix("npipe://")
     }
 
+    /// The socket itself, when the endpoint is a link to it. Runtimes share
+    /// links such as `/var/run/docker.sock`, and one can be repointed while a
+    /// run is going. The run would then ask another daemon about its container
+    /// and read "no such container" as proof that it ended.
+    static func pinnedEndpoint(_ endpoint: String) -> String {
+        let scheme = "unix://"
+        guard endpoint.lowercased().hasPrefix(scheme),
+              let resolved = realpath(String(endpoint.dropFirst(scheme.count)), nil) else { return endpoint }
+        defer { free(resolved) }
+        return scheme + String(cString: resolved)
+    }
+
     static func resolve(
         runner: any BinaryRunner,
         dockerRuntime: DockerRuntimeResolution
@@ -81,7 +93,8 @@ enum DockerContextProbe {
             environment: dockerRuntime.environment
         )
         guard result.isSuccess else { return .failed(result) }
-        let snapshot = parse(result.stdout)
+        var snapshot = parse(result.stdout)
+        snapshot.endpoint = snapshot.endpoint.map(pinnedEndpoint)
         let readiness = DockerReadinessService.evaluate(
             dockerStatus: .healthy(path: "docker", version: ""),
             dockerContext: snapshot.name,

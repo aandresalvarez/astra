@@ -332,10 +332,12 @@ struct DockerImageWorkspacePathTests {
     }
 
     private func ask(
-        workdir: String, listing: Int32, error: String = "", imageID: String = "sha256:\(UUID().uuidString)"
+        workdir: String?, listing: Int32, error: String = "", imageID: String = "sha256:\(UUID().uuidString)"
     ) async -> (DockerImageWorkspace?, [[String]]) {
+        // An image that names no working directory has no such key at all.
+        let config = workdir.map { #"{"Cmd":["sh"],"WorkingDir":"\#($0)"}"# } ?? #"{"Cmd":["sh"]}"#
         let docker = FakeDocker(
-            inspected: .exited(code: 0, stdout: "\(imageID)\t\(workdir)\n", stderr: ""),
+            inspected: .exited(code: 0, stdout: "\(imageID)\t\(config)\n", stderr: ""),
             listed: .exited(code: listing, stdout: "", stderr: error)
         )
         let service = DockerImageWorkspacePathService(
@@ -357,8 +359,8 @@ struct DockerImageWorkspacePathTests {
         #expect(await ask(workdir: "/srv/app", listing: 2).0 == .folder("/workspace"))
     }
 
-    @Test("An image with no usable working directory is asked about none of them", arguments: ["", "/", "/etc/app"])
-    func noUsableWorkingDirectory(workdir: String) async {
+    @Test("An image with no usable working directory is asked about none of them", arguments: [nil, "", "/", "/etc/app"])
+    func noUsableWorkingDirectory(workdir: String?) async {
         let answer = await ask(workdir: workdir, listing: 1)
         #expect(answer.0 == .folder("/workspace"))
         #expect(answer.1.map(\.last) == [""])

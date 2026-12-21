@@ -316,12 +316,22 @@ blocked`, `Check again` cannot help, and every other task in that workspace wait
 opens `Review workspace` and presses `Start now`.
 
 - PR 1 already stops the run's container by name once its provider ends
-  (`DockerWorkspaceContainerStop`). Its answer is only logged today; it becomes part of the receipt.
-- "Gone" from Docker plus a clean process table on the Mac is the same proof a host run gives. No
-  answer from Docker holds the reservation, as today, and `Check again` asks again.
-- Runs already held are released by the same question, since their container has a known name.
+  (`DockerWorkspaceContainerStop`). Its answer becomes part of the receipt, saved with the exit
+  proof (`RuntimeExecutionStopProof.container`).
+- "Gone" from Docker plus a clean process table on the Mac is the same proof a host run gives, and
+  the run's reservation ends with the run. Neither answer stands in for the other.
+- "Gone" counts only from the Docker the run started on. The launch check follows a shared link such
+  as `/var/run/docker.sock` to the socket behind it, and a managed job records that socket.
+- No answer from Docker holds the workspace for other tasks, as today. The task itself takes the
+  next message of the person, like a host task whose tools ASTRA could not confirm: the provider
+  ran on the Mac and is gone, and the reservation is kept.
+- Runs already held have no record of what they left on the Mac, so asking Docker now would not be
+  enough. Their own task continues as above, and a restart releases them: ASTRA starts every
+  container with `--rm` and without a restart policy, so none comes back.
+- Nothing asks Docker again later. A second question needs a background loop for a case that is
+  already rare, and a person can still decide in `Review workspace`.
 
-Validation: evidence tests for gone, still running, and no answer; a two-message container task in
+Validation: evidence tests for gone, a process left on the Mac, and no answer; a two-message container task in
 the dev app on Claude, Codex and Copilot. This comes before PR 2: without it no container task can
 continue, whatever image it uses.
 

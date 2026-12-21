@@ -59,16 +59,16 @@ struct DockerImageWorkspacePathService: DockerImageWorkspacePathResolving {
         let dockerRuntime = context.pinning(resolved)
         let inspected = await runner.run(
             path: dockerRuntime.executablePath,
-            args: ["image", "inspect", "--format", "{{.Id}}\t{{.Config.WorkingDir}}", image],
+            args: ["image", "inspect", "--format", "{{.Id}}\t{{json .Config}}", image],
             timeout: 5,
             environment: dockerRuntime.environment
         )
         guard inspected.isSuccess else { return nil }
         let fields = inspected.stdout.trimmingCharacters(in: .newlines)
-            .split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            .split(separator: "\t", maxSplits: 1).map(String.init)
         guard let imageID = fields.first, !imageID.isEmpty else { return nil }
         if let known = await Answers.shared.workspace(for: imageID) { return known }
-        let workingDirectory = fields.count > 1 ? ContainerWorkspacePath.normalized(fields[1]) : nil
+        let workingDirectory = fields.count > 1 ? Self.workingDirectory(inConfig: fields[1]) : nil
 
         // The ID and not the name: a build can move the name to another image
         // between the two questions, and the answer is kept for this one.
@@ -90,6 +90,17 @@ struct DockerImageWorkspacePathService: DockerImageWorkspacePathResolving {
         }
         await Answers.shared.remember(answer, for: imageID)
         return answer
+    }
+
+    /// Read from the whole configuration: many images name no working
+    /// directory, and Docker fails a template that asks for a missing key.
+    private static func workingDirectory(inConfig json: String) -> String? {
+        struct Config: Decodable {
+            var workingDirectory: String?
+            enum CodingKeys: String, CodingKey { case workingDirectory = "WorkingDir" }
+        }
+        let config = try? JSONDecoder().decode(Config.self, from: Data(json.utf8))
+        return config?.workingDirectory.flatMap(ContainerWorkspacePath.normalized)
     }
 
     /// No network, no mounts, no download, and never the image's own program.

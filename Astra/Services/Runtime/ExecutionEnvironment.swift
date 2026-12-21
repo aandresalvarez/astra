@@ -1284,6 +1284,11 @@ enum DockerWorkspaceMCPProjection {
         "astra-\(taskID.uuidString.prefix(8).lowercased())-\((runID?.uuidString.prefix(8).lowercased()) ?? "run")"
     }
 
+    /// Nil when the run's project commands do not use a container of their own.
+    static func containerName(for environment: WorkspaceExecutionEnvironment, taskID: UUID, runID: UUID?) -> String? {
+        isEnabled(for: environment) ? containerName(taskID: taskID, runID: runID) : nil
+    }
+
     static func providerToolPermission(for tool: String) -> String {
         "mcp__\(serverID)__\(tool)"
     }
