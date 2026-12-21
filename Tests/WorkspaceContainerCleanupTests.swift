@@ -53,6 +53,20 @@ struct WorkspaceContainerCleanupTests {
         #expect(kept["postgres"]?.isRunning == true)
     }
 
+    @Test("A setup container a receipt holds is left to its preparation, as is every one when receipts cannot be read")
+    func heldSetup() async {
+        let docker = StatefulFakeDocker()
+        let (held, loose) = (WorkspaceContainerService.setupContainerName("a"), WorkspaceContainerService.setupContainerName("b"))
+        docker.containers = [
+            held: .init(labels: [Label.app: "test", Label.setup: "a"], image: "sha256:x", isRunning: true),
+            loose: .init(labels: [Label.app: "test", Label.setup: "b"], image: "sha256:x", isRunning: true)
+        ]
+        await cleanup(docker).sweep(use: { _ in .unknown }, preparing: nil)
+        #expect(docker.containers.count == 2)
+        await cleanup(docker).sweep(use: { _ in .unknown }, preparing: [held])
+        #expect(Array(docker.containers.keys) == [held])
+    }
+
     @Test("Volumes and setup images go with their checkout's folder")
     func sweepCheckouts() async throws {
         let docker = StatefulFakeDocker()

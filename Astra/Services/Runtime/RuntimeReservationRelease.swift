@@ -421,11 +421,16 @@ enum RuntimeReservationRelease {
     /// stopped. A receipt with nothing else open is settled as it would have
     /// been when its run ended; the ordinary rules read any other. A deleted
     /// task's receipt holds the checkout too, and only has no row to tell.
-    static func endPreparation(of record: RuntimeExecutionOwnerRecord, store: RuntimeExecutionOwnerStore, context: ModelContext) throws {
-        guard record.preparationContainers != nil else { return }
+    /// `stopped` asks Docker under the task's lease, which a preparation at
+    /// work holds in whichever copy of ASTRA runs it. False keeps the hold.
+    static func endPreparation(of record: RuntimeExecutionOwnerRecord, store: RuntimeExecutionOwnerStore, context: ModelContext,
+                               stopped: () async -> Bool) async throws -> Bool {
+        guard record.preparationContainers != nil else { return true }
         let task = try owner(of: record, context: context)
         let lease = try lease(for: record, store: store)
+        defer { withExtendedLifetime(lease) {} }
         guard try lease.read() == record else { throw RuntimeExecutionOwnerStore.Failure.busy }
+        guard await stopped(), try lease.read() == record else { return false }
         var ended = record
         ended.preparationContainers = nil
         if ended.canReplace {
@@ -434,11 +439,12 @@ enum RuntimeReservationRelease {
         }
         ended.updatedAt = Date()
         try lease.save(ended)
-        guard let task else { return }
+        guard let task else { return true }
         context.insert(TaskEvent(task: task, eventType: TaskEventTypes.System.runtimeExecutionOwnership,
             payload: TaskEvent.payloadString(ended, fallback: "{}"), run: task.runs.first { $0.id == ended.runID }))
         try WorkspacePersistenceCoordinator.saveWithoutAutoExportOrThrow(workspace: task.workspace, modelContext: context,
             taskID: task.id, auditFields: ["operation": "confirm_preparation_containers_stopped"])
+        return true
     }
 
     /// Asks the rule for every saved reservation and releases those that

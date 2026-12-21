@@ -87,6 +87,14 @@ struct WorkspaceContainerCleanup: Sendable {
         } ?? false
     }
 
+    /// The setup containers that tasks' receipts hold; their preparation
+    /// recovery removes them.
+    @MainActor
+    static func preparingContainers(in context: ModelContext) -> Set<String>? {
+        guard let records = try? RuntimeExecutionOwner.store(in: context).records() else { return nil }
+        return Set(records.flatMap { $0.preparationContainers ?? [] }.map(\.name))
+    }
+
     // MARK: - Launch
 
     @MainActor
@@ -102,15 +110,18 @@ struct WorkspaceContainerCleanup: Sendable {
         return found.allSatisfy(\.isDone) ? .finished : .idle
     }
 
-    func sweep(use: @escaping @MainActor @Sendable (UUID) -> TaskUse) async {
+    /// `preparing` names the setup containers a task's receipt holds: another
+    /// copy of ASTRA on the same store may be running one. Nil when the
+    /// receipts could not be read.
+    func sweep(use: @escaping @MainActor @Sendable (UUID) -> TaskUse, preparing: Set<String>? = []) async {
         guard let docker = await localDocker() else { return }
-        await sweepContainers(docker: docker, use: use)
+        await sweepContainers(docker: docker, use: use, preparing: preparing)
         await sweepVolumes(docker: docker)
         await sweepSetupImages(docker: docker)
     }
 
     private func sweepContainers(
-        docker: DockerRuntimeResolution, use: @escaping @MainActor @Sendable (UUID) -> TaskUse
+        docker: DockerRuntimeResolution, use: @escaping @MainActor @Sendable (UUID) -> TaskUse, preparing: Set<String>?
     ) async {
         let rows = await list([
             "ps", "-a", "--filter", "label=\(Label.app)=\(app)",
@@ -129,7 +140,8 @@ struct WorkspaceContainerCleanup: Sendable {
                     case .idle, .running, .unknown: break
                     }
                 }
-            } else if !row[3].isEmpty, name == WorkspaceContainerService.setupContainerName(row[3]) {
+            } else if !row[3].isEmpty, name == WorkspaceContainerService.setupContainerName(row[3]),
+                      preparing?.contains(name) == false {
                 // Whoever holds the lock is using it; afterwards it is gone.
                 _ = await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.setupLock(row[3])) {
                     await run(["rm", "-f", "-v", name], docker: docker)

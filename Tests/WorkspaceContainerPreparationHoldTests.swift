@@ -99,6 +99,27 @@ struct WorkspaceContainerPreparationHoldTests {
         #expect(docker.environments.map { $0["DOCKER_HOST"] } == ["unix:///first.sock"])
     }
 
+    @Test("A preparation another copy of ASTRA runs is not stopped from here")
+    func otherCopyOfASTRA() async throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let task = h.makeTask(runtime: .claudeCode, goal: "Run", model: "test")
+        try h.context.save()
+        let owner = try #require(RuntimeExecutionOwner.acquire(task: task, context: h.context, maxRunSeconds: 60))
+        try owner.holdPreparation(container: "astra-setup-x", endpoint: nil, mayRun: true)
+        owner.finish()
+        let store = RuntimeExecutionOwner.store(in: h.context)
+        let record = try #require(store.records().first)
+        // The lease a worker holds, as another process would.
+        let other = try store.acquire(taskID: record.taskID, taskOwnerID: record.taskOwnerID)
+        let docker = StatefulFakeDocker()
+        let runtime = docker.runtime
+        var cleanup = WorkspaceContainerCleanup(runner: docker)
+        cleanup.localDocker = { runtime }
+        #expect(await !WorkspaceContainerPreparationRecovery.confirm(in: h.context, cleanup: cleanup))
+        #expect(docker.calls.isEmpty)
+        withExtendedLifetime(other) {}
+    }
+
     @Test("A deleted task's checkout is free once Docker confirms its setup stopped")
     func deletedTask() async throws {
         let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }

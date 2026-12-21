@@ -45,15 +45,18 @@ enum WorkspaceContainerPreparationRecovery {
         for record in held {
             // A preparation at work here answers for itself.
             guard !RuntimeExecutionOwner.isActive(taskID: record.taskID, in: context) else { isDone = false; continue }
-            var stopped = true
-            for container in record.preparationContainers ?? [] {
-                guard let docker = await cleanup.docker(at: container.endpoint),
-                      await cleanup.confirmStopped(container.name, docker: docker) else { stopped = false; continue }
-            }
+            var stopped = false
             do {
-                guard stopped else { isDone = false; continue }
-                try RuntimeReservationRelease.endPreparation(of: record, store: store, context: context)
-            } catch { isDone = false }
+                stopped = try await RuntimeReservationRelease.endPreparation(of: record, store: store, context: context) {
+                    var all = true
+                    for container in record.preparationContainers ?? [] {
+                        guard let docker = await cleanup.docker(at: container.endpoint),
+                              await cleanup.confirmStopped(container.name, docker: docker) else { all = false; continue }
+                    }
+                    return all
+                }
+            } catch {}
+            if !stopped { isDone = false }
             AppLogger.audit(.runtimeStreamDebug, category: "Worker", taskID: record.taskID, fields: [
                 "event": "workspace_container_preparation", "result": stopped ? "confirmed_stopped" : "unconfirmed"
             ], level: .debug)

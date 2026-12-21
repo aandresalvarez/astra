@@ -1242,7 +1242,8 @@ public struct ASTRAApp: App {
         guard workspaceRecoveryAfterLaunch != nil, workspaceRecoveryTrusted else { return }
         // Not awaited: Docker can be slow to answer and nothing waits for this.
         Task { @MainActor in
-            await WorkspaceContainerCleanup().sweep { WorkspaceContainerCleanup.use(ofTask: $0, in: modelContext) }
+            await WorkspaceContainerCleanup().sweep(use: { WorkspaceContainerCleanup.use(ofTask: $0, in: modelContext) },
+                                                    preparing: WorkspaceContainerCleanup.preparingContainers(in: modelContext))
             WorkspaceContainerPreparationRecovery.start(in: modelContext)
         }
     }
