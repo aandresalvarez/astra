@@ -202,8 +202,9 @@ have.
   starts.
 - One container serves a task across its runs. It is stopped when a run ends and started again for
   the next one.
-- Credentials the project needs are connected when they exist on the Mac, as launch preflight
-  already does for Google credentials.
+- Credentials the project needs are connected when they exist on the Mac, once the person has said
+  yes for that project (PR 3b). Launch preflight does the connecting, as it already does for Google
+  credentials.
 - Commands reach the container over MCP where the provider takes MCP, and over a shell command
   where it does not.
 - Any Docker whose socket is on this Mac is local, whatever its context is called.
@@ -471,6 +472,128 @@ Validation:
   - Deleting the task removes the container.
 - Launch time of message 2 against today's per-run container, reported in the PR.
 
+### PR 3b. Ask once before a credential is connected
+
+**For the owner to confirm.** The standing rule is that Auto asks nothing and that credential
+boundaries are not prompts. This question is shown at every permission level, Auto included. The
+reasoning: the rule is about what the agent does in a run, and the person has already given that
+order. This is a different decision, about a project. Its image and its setup decide which
+programs exist in the container, nobody reviewed them, and with the credential connected one of
+them can read it and send it away. In Auto nobody else would make that decision, so the level
+cannot answer it. It is asked once per project and never per run, and it does not go through
+`ExternalActionPolicy`, so the level still decides everything the agent does. If the owner prefers
+that Auto connects without asking, the change is one branch in the gate; the hole described in PR 3
+then stays open for Auto tasks.
+
+What the person sees:
+
+- The first time a task in container mode would get the Google credential, the launch stops before
+  anything is mounted and the task's decision card asks:
+  **Connect your Google credential to this project's container?** Two buttons: **Connect** and
+  **Not now**. The card is one line, so the conversation carries the explanation, written by the
+  run that stopped: "`<project folder>` runs its commands in a container the project defines. With
+  your Google credential connected, any program in that container can read it, including code the
+  project brings with it. Connect is remembered for this project. Not now applies to this task
+  only." For an image a person named, the text names the image instead of the project's
+  definition. The card's details repeat the same text.
+- A project whose saved environment already carries the credential, connected before this change,
+  is asked once on its next launch.
+- **Connect** is remembered for the project. The run starts again with the credential connected,
+  and no later task of that project is asked. The conversation says so once.
+- **Not now** starts the run again without the credential: no mount and no credential variables.
+  The conversation says so once, and the agent's instructions say that the person chose not to
+  connect it, so it reports what it could not check instead of expecting Google Cloud to work.
+- **Not now holds for the task**, across its messages and retries. A new task of the project asks
+  again. "Not now" is about the work at hand, and a task is that unit. Asking with every message
+  would nag; never asking again would turn "not now" into "never", with the way back hidden in a
+  detail row.
+- A project that is already trusted launches with no question. A project that needs no credential
+  is never asked. Host mode does not change: nothing is mounted there and nothing is asked.
+- A task nobody is watching waits for the answer, like any other question in a task.
+
+What "project" means:
+
+- The repository, by the path of its shared Git directory on this Mac. Every worktree of one
+  repository is the same project, so a task in its own worktree is not asked again. A folder
+  without Git is itself the project.
+- PR 3 names volumes and labels by checkout path, because two branches must not share installed
+  packages. Trust is about whose code runs, and all worktrees of a repository run that
+  repository's code, so the identity here is wider.
+- The identity is never read from the checkout's own `.git` pointer alone. A linked worktree,
+  ASTRA's own task worktrees included, counts as its repository only when that repository lists
+  the folder in its own registry and the two point at each other. Otherwise a project could write
+  a `.git` file that points at a trusted repository and inherit its answer.
+- The project is always the checkout the task works in, never the folder a saved environment
+  names. An imported environment could name a project the person already said yes to.
+- The answer also covers where the container's programs come from: the project's own build (the
+  files of that same project still ask for exactly that build), or one named image. The same folder with another
+  named image is asked again. Without this, an imported workspace that points at a trusted folder
+  and names its own image would get the credential unasked.
+- Not the remote URL, which project code can rewrite, and not the workspace's ID, which an
+  imported workspace keeps.
+- Known limit: a different repository cloned later at the same path inherits the answer.
+- Known limit: the answer is about the repository the task works in. Other folders the person
+  added to the workspace are mounted in the same container and are not asked about one by one.
+
+Where the answer lives:
+
+- In a folder of ASTRA's own Application Support (`ContainerCredentialTrust`), one small file per
+  project, container source and credential, written only by `ContainerCredentialTrustService`. It
+  follows `TaskWorktreeOwnershipStore`: app-owned state that an import must not be able to carry.
+  It is not in the project's folders, not in a workspace file, and not in anything `Import
+  Workspace` reads, so a repository or an imported workspace cannot grant itself trust. No
+  SwiftData model and no schema change.
+- A credential already written into a saved environment (by an imported workspace file, by an
+  older build, or by the box) is not trust. The launch reads the store, and without a record it
+  asks first.
+- Every change is a typed task event (`container.credential_trust`) on the task where it
+  happened and an `execution_environment.changed` audit record. The events are the visible
+  record; only the store is authority. An imported event grants nothing.
+- "Not now" is kept on the task's environment snapshot (`declinedCredentialIDs`), the owner of
+  what that task's container gets. An imported snapshot can therefore only withhold.
+- If the store cannot be read, the project counts as not trusted and the question is asked.
+- A second check sits where a run's container is made: a plan that mounts a credential for a
+  project without a record stops the launch. It should never fire; it is there so that a path
+  around the preflight fails closed.
+
+Taking the answer back:
+
+- No new always-visible control. In the one row of PR 5, the expanded detail lists the connected
+  credential with **Disconnect**. Disconnect forgets the answer for the project, and the next run
+  that would connect the credential asks again. Until PR 5, the box's existing `GCP credentials`
+  row does the same when it disconnects.
+- Only the answer to the question grants. **Connect** in the detail row, and the box connecting on
+  its own, write the environment and nothing else, so the next launch still asks once.
+- Containers already running keep what they were made with until their run ends. The next run's
+  container is made without the credential.
+
+Not changed:
+
+- Start commands are still skipped beside a credential. Trust in the project does not run them.
+
+Validation: store tests (asked once and remembered; a record for another image or another
+repository does not count; forgetting makes the next launch ask; an unreadable record asks).
+Identity tests (root checkout, task worktree, person-made worktree, forged `.git` pointer).
+Preflight tests with a temporary store: the question stops the launch and mounts nothing; Connect
+then launches with the mount; Not now gives a plan with no credential mount, one notice and the
+prompt line, and does not ask again in that task; a saved environment that already carries the
+credential, as an import would, still asks; files in the project and a task history that says
+"connected" grant nothing; an environment that names a trusted project's folder is still asked
+about for its own checkout; a trusted project launches with no question. A test of the second
+check with a fake Docker. The gate takes no permission level, so there is no branch for Auto to
+test. The two real-Docker scripts still pass.
+
+Open questions for the owner:
+
+1. Confirm that the question is shown in Auto (see the top of this section).
+2. Should a trusted project's start commands run? Today they are skipped beside a credential.
+   Running them would restore services projects start that way; it would also run project code
+   next to the credential before the agent does anything. Recommendation: keep them skipped until
+   someone misses them.
+3. Should "Not now" on a project the person never intends to trust stop asking in new tasks? A
+   third answer ("Never for this project") would do it, at the cost of one more decision in the
+   card. Recommendation: no, until the repeated question proves annoying in use.
+
 ### PR 4. Container commands for every provider
 
 - `astra-workspace` gains a command-line mode beside its MCP mode: `astra-workspace exec -- …` and
@@ -566,6 +689,8 @@ Validation: build-request tests for both cases. Matrix row F10 with the tool ins
 3. **Credentials connect automatically, with no toggle.** Preflight already connects Google
    credentials when the project needs them and they exist. Removing the toggle makes that the only
    path; disconnecting stays in the expanded row. Recommendation: accept.
+   Changed on 2026-12-21: there is still no toggle, and ASTRA asks once per project before the
+   first connection. See PR 3b.
 4. **The relay is guidance and a record, not a wall.** For providers without MCP the choice is this
    or no container support at all. Recommendation: accept, and say so in the expanded row for those
    providers.

@@ -983,6 +983,30 @@ struct TaskDecisionDockPresentationTests {
         )
     }
 
+    @Test("A run that stopped to ask about a credential shows the question with its two answers")
+    func containerCredentialQuestion() throws {
+        let question = ContainerCredentialQuestion(subject: .init(
+            credentialID: "gcp_adc", project: "/repo/.git", projectName: "repo", source: "build"
+        ))
+        var input = context(status: .pendingUser)
+        input.containerCredentialQuestion = question
+        let dock = try #require(TaskDecisionDockPresentation.build(input))
+        #expect(dock.title == "Connect your Google credential to this project's container?")
+        #expect(dock.primaryAction?.kind == .connectContainerCredential)
+        #expect(dock.primaryAction?.title == "Connect")
+        #expect(dock.secondaryActions.map(\.kind) == [.runWithoutContainerCredential])
+        #expect(dock.secondaryActions.map(\.title) == ["Not now"])
+        #expect(dock.details.contains { $0.summary.contains("any program in that container can read it") })
+        // Without a way to run again there is nothing to answer with.
+        input.canRetry = false
+        let blocked = try #require(TaskDecisionDockPresentation.build(input))
+        #expect(blocked.primaryAction == nil && blocked.secondaryActions.isEmpty)
+        // Once the task moved on, the question is history.
+        input.canRetry = true
+        input.status = .running
+        #expect(TaskDecisionDockPresentation.build(input)?.primaryAction?.kind != .connectContainerCredential)
+    }
+
     @Test("Run details name why a failed run stopped; the generic fallback adds no row")
     func failedRunDetailsCarryTheReason() throws {
         var input = context(status: .failed)

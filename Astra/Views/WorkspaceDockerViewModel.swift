@@ -706,6 +706,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
             projections.removeAll { $0.id == ExecutionEnvironmentCredentialProjection.gcpADCID }
             environment.setCredentialProjections(projections)
             persist(environment)
+            forgetCredentialAnswer(for: environment)
             statusMessage = "GCP credentials disconnected"
             return
         }
@@ -716,6 +717,9 @@ final class WorkspaceDockerViewModel: ObservableObject {
         }
         projections.removeAll { $0.id == ExecutionEnvironmentCredentialProjection.gcpADCID }
         projections.append(ExecutionEnvironmentCredentialProjection.gcpADC(hostPath: gcpADCHostPath))
+        // Connecting here takes back an earlier "not now"; the next launch
+        // still asks before a project that has no yes gets the credential.
+        environment.declinedCredentialIDs?.removeAll { $0 == ExecutionEnvironmentCredentialProjection.gcpADCID }
         environment.setCredentialProjections(projections)
         if canPatchPinnedTask, !canChangeActiveEnvironment {
             updatePinnedTaskCredentialProjection(environment, alsoUpdateWorkspaceDefault: canRepairCredentialProjection)
@@ -1285,6 +1289,16 @@ final class WorkspaceDockerViewModel: ObservableObject {
             return "ASTRA will launch provider CLIs with docker run using \(image), mount the workspace into the container, and record that environment on the task."
         }
         return "ASTRA will use the selected container environment when launching provider CLIs."
+    }
+
+    /// Disconnecting takes back the person's yes for this project, so the next
+    /// run that would connect the credential asks again.
+    private func forgetCredentialAnswer(for environment: WorkspaceExecutionEnvironment) {
+        guard let workspace, let modelContext = workspace.modelContext else { return }
+        ContainerCredentialTrustService.forget(
+            folders: [environment.sourcePath, workspace.activeWorkingPath, workspace.primaryPath].compactMap { $0 },
+            task: selectedTask, modelContext: modelContext
+        )
     }
 
     private var hasGCPADCProjection: Bool {

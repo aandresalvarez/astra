@@ -687,6 +687,18 @@ final class RuntimeExecutionOwner {
         WorkspaceContainerPreparationRecovery.start(in: context, cleanup: cleanup)
     }
 
+    /// Why this run's container must not be made: it would hold a credential
+    /// for a project the person did not say yes to. Nil lets it be made.
+    func containerCredentialRefusal(for environment: WorkspaceExecutionEnvironment) -> String? {
+        // A task that is gone has nobody who said yes.
+        guard task.isLive else {
+            return ContainerCredentialLaunchGate.refusal(environment: environment, checkout: "", modelContext: nil)
+        }
+        return ContainerCredentialLaunchGate.refusal(
+            environment: environment, checkout: TaskWorkspaceAccess(task: task).codeWorkingDirectory, modelContext: context
+        )
+    }
+
     /// Keeps an event with the task itself. A launch works on a copy of the
     /// task, and an event given to that copy is lost with it.
     func insertEvent(_ type: TaskEventType, payload: some Encodable) {

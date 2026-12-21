@@ -879,7 +879,7 @@ struct ExecutionEnvironmentTests {
         defer { try? FileManager.default.removeItem(atPath: home) }
         let gcloudDirectory = try writeADCFile(inHome: home)
         let container = try makeContainer()
-        let context = container.mainContext
+        let context = try container.mainContext.trustingContainerCredential(in: root)
         func makeTask() -> (AgentTask, TaskRun) {
             let workspace = Workspace(name: "Docker", primaryPath: root)
             workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(WorkspaceExecutionEnvironment(
@@ -929,7 +929,7 @@ struct ExecutionEnvironmentTests {
         defer { try? FileManager.default.removeItem(atPath: home) }
         let gcloudDirectory = try writeADCFile(inHome: home)
         let container = try makeContainer()
-        let context = container.mainContext
+        let context = try container.mainContext.trustingContainerCredential(in: root)
         let workspace = Workspace(name: "Docker", primaryPath: root)
         let environment = WorkspaceExecutionEnvironment(
             id: "image:test",
@@ -1607,7 +1607,7 @@ struct ExecutionEnvironmentTests {
         #expect(viewModel.statusMessage == "GCP credentials are connected. Retry this task.")
 
         let container = try makeContainer()
-        let context = container.mainContext
+        let context = try container.mainContext.trustingContainerCredential(in: root)
         context.insert(workspace)
         context.insert(task)
         let retryRun = TaskRun(task: task)

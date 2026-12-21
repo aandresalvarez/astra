@@ -3564,6 +3564,7 @@ struct TaskMainView: View {
             failureReason: failureReason,
             launchBlock: TaskRunStopEvidence.launchBlock(events: sortedEvents, runID: latestRun?.id),
             repair: TaskRunStopEvidence.presentationRepair(events: sortedEvents, runID: latestRun?.id, task: task),
+            containerCredentialQuestion: TaskRunStopEvidence.containerCredentialQuestion(events: sortedEvents, runID: latestRun?.id),
             artifactPaths: taskDecisionArtifactPaths,
             extraDetails: taskDecisionExtraDetails,
             recoveryBlockMessage: recoveryBlockMessage,
@@ -3929,6 +3930,9 @@ struct TaskMainView: View {
             onResumeTask?(task)
         case .runRepair, .reviewProviderReservations:
             repairActionPresentation.start(action.kind, events: sortedEvents, runID: latestRun?.id, task: task) { onRetryTask?(task) }
+        case .connectContainerCredential, .runWithoutContainerCredential:
+            let answer: ContainerCredentialTrustService.Answer = action.kind == .connectContainerCredential ? .connect : .notNow
+            if ContainerCredentialTrustService.answer(answer, task: task, modelContext: modelContext) { onRetryTask?(task) }
         case .reportProblem:
             reportCurrentFailure()
         case .openArtifact:

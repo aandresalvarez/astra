@@ -382,6 +382,8 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
              .reopenTask,
              .switchRuntime,
              .runRepair,
+             .connectContainerCredential,
+             .runWithoutContainerCredential,
              .reviewProviderReservations:
             false
         }
@@ -437,6 +439,10 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
             "SwitchRuntimeButton"
         case .runRepair:
             "RunRepairButton"
+        case .connectContainerCredential:
+            "ConnectContainerCredentialButton"
+        case .runWithoutContainerCredential:
+            "RunWithoutContainerCredentialButton"
         case .reviewProviderReservations:
             "ReviewProviderReservationsButton"
         }

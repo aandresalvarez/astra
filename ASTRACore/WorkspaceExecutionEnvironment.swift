@@ -253,6 +253,9 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     public var containerVariables: [String: String]?
     public var setupCommands: [ExecutionEnvironmentSetupCommand]?
     public var leftOutItems: [ExecutionEnvironmentLeftOutItem]?
+    /// Credentials the person disconnected, by projection ID. A launch does not
+    /// connect them again.
+    public var declinedCredentialIDs: [String]?
 
     public init(
         version: Int = WorkspaceExecutionEnvironment.currentSchemaVersion,

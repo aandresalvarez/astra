@@ -762,12 +762,21 @@ enum AgentRuntimeLaunchPreflight {
         fileManager: FileManager = .default
     ) -> AgentRuntimeLaunchPreflightResult {
         let runtime = registeredLaunchRuntime(task: task, run: run)
+        ContainerCredentialLaunchGate.keepDeclinedOut(task: task, launchTask: launchTask)
         var report = ExecutionEnvironmentCredentialReadinessService.evaluate(
             task: task,
             codeDirectory: codeDirectory,
             homeDirectoryPath: homeDirectoryPath,
             fileManager: fileManager
         )
+        if let question = ContainerCredentialLaunchGate.question(
+            task: task, report: report, codeDirectory: codeDirectory, modelContext: modelContext,
+            homeDirectoryPath: homeDirectoryPath, fileManager: fileManager
+        ) {
+            return ContainerCredentialLaunchGate.ask(
+                question, task: task, run: run, runtime: runtime, modelContext: modelContext, phase: phase
+            )
+        }
         var fields = report.auditFields
         fields["phase"] = phase.rawValue
         fields["runtime"] = runtime.rawValue
@@ -858,30 +867,11 @@ enum AgentRuntimeLaunchPreflight {
         homeDirectoryPath: String,
         fileManager: FileManager
     ) -> Bool {
-        guard report.requiredProjectionIDs.contains(ExecutionEnvironmentCredentialProjection.gcpADCID) else {
-            return false
-        }
-        switch report.state {
-        case .hostCredentialAvailableButNotProjected,
-             .pinnedTaskSnapshotMissingProjection,
-             .projectedButHostCredentialMissing:
-            break
-        case .notRequired,
-             .requiredButHostCredentialMissing,
-             .ready,
-             .failed:
-            return false
-        }
-
-        let gcloudDirectory = ExecutionEnvironmentCredentialProjection
-            .defaultGCPADCHostPath(homeDirectory: homeDirectoryPath)
-        let adcFile = (gcloudDirectory as NSString)
-            .appendingPathComponent(ExecutionEnvironmentCredentialProjection.gcpADCFileName)
-        var isDirectory = ObjCBool(false)
-        guard fileManager.fileExists(atPath: adcFile, isDirectory: &isDirectory),
-              !isDirectory.boolValue else {
-            return false
-        }
+        // The same test the question before this is asked on, so nothing is
+        // connected here that the person was not asked about.
+        guard let gcloudDirectory = ContainerCredentialLaunchGate.connectableGoogleFolder(
+            report: report, homeDirectoryPath: homeDirectoryPath, fileManager: fileManager
+        ) else { return false }
 
         var environment = DockerExecutionPlanner.resolveEnvironment(for: task)
         guard environment.isContainerized else { return false }

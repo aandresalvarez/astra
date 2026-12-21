@@ -11,6 +11,16 @@ enum TaskRunStopEvidence {
             .flatMap(TaskRunLaunchBlockPayload.decode(from:))
     }
 
+    /// The question the run stopped for, while nobody has answered it: the run
+    /// asked, and nothing about it was recorded after.
+    static func containerCredentialQuestion(events: [TaskEventSnapshot], runID: UUID?) -> ContainerCredentialQuestion? {
+        guard let runID,
+              let last = events.last(where: { $0.type == ContainerCredentialTrustEvent.eventType.rawValue }),
+              last.runID == runID,
+              let event = ContainerCredentialTrustEvent.decode(last.payload), event.kind == .asked else { return nil }
+        return ContainerCredentialQuestion(subject: event.subject)
+    }
+
     /// The repair the run stopped for (a plugin sign-in expired mid-task).
     static func repair(events: [TaskEventSnapshot], runID: UUID?) -> RepairAction? {
         // The typed event owns both automatic and manual setup. A manual

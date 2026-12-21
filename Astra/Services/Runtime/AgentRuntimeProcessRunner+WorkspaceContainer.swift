@@ -109,6 +109,15 @@ extension AgentRuntimeProcessRunner {
         guard let specification = WorkspaceContainerSpecification(
             environment: plan.executionEnvironment, currentDirectory: context.workspacePath, taskID: taskID
         ), let runtime = dockerRuntimeProvider(), !runtime.usesEnvironmentLookup else { return nil }
+        if let refusal = executionOwner?.containerCredentialRefusal(for: plan.executionEnvironment) {
+            ContainerCredentialTrustService.audit(
+                "trust_missing_at_container", subject: .resolve(environment: plan.executionEnvironment, checkout: context.workspacePath),
+                taskID: taskID, level: .error
+            )
+            return AgentProcessResult(
+                exitCode: -1, error: refusal, runtimeStopReason: ContainerCredentialTrustEvent.stopReason, runtimeStopMessage: refusal
+            )
+        }
         let docker = DockerContextSnapshot(name: "", endpoint: context.executionPolicy.localDockerEndpoint).pinning(runtime)
         let image = specification.configuration.image
         let started = Date()

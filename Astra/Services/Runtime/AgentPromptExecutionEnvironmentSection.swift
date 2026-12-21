@@ -122,7 +122,14 @@ enum AgentPromptExecutionEnvironmentSection {
 
     private static func credentialProjectionLine(for environment: WorkspaceExecutionEnvironment) -> String {
         let projections = environment.effectiveCredentialProjections
-        guard !projections.isEmpty else { return "Credential projections: none." }
+        guard !projections.isEmpty else {
+            guard environment.declinedCredentialIDs?.contains(ExecutionEnvironmentCredentialProjection.gcpADCID) == true else {
+                return "Credential projections: none."
+            }
+            return "Credential projections: none. The person chose not to connect their Google credential to this container for this task. "
+                + "Do not expect Google Cloud access from inside the container, and do not ask for the credential file. "
+                + "Say what could not be checked."
+        }
         let summary = projections
             .map { "\($0.displayName) mounted \($0.access == .readOnly ? "read-only" : "read-write") at \($0.containerPath)" }
             .joined(separator: "; ")
