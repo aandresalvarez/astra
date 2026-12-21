@@ -457,7 +457,9 @@ enum DockerExecutionPlanner {
         commandFields["workspace_executor"] = "docker"
         commandFields["workspace_executor_mode"] = "host_provider_container_workspace"
         commandFields["workspace_command_placement"] = environment.workspaceCommandPlacement
-        commandFields["shell_route"] = environment.workspaceShellRoute
+        commandFields["shell_route"] = environment.shellRouteRecord(
+            for: AgentRuntimeCapabilityProfileService.profile(for: base.runtime, executablePath: base.executablePath)
+        )
         commandFields["container_image"] = image
         commandFields["container_image_digest"] = environment.imageDigest ?? ""
         commandFields["container_name"] = containerName
@@ -469,7 +471,7 @@ enum DockerExecutionPlanner {
         commandFields["container_env_key_count"] = String(containerEnv.count)
         commandFields["container_credential_projection_count"] = String(environment.effectiveCredentialProjections.count)
         commandFields["container_credential_projection_summary"] = credentialProjectionSummary(environment)
-        commandFields["container_executable_source"] = "astra_workspace_mcp"
+        commandFields["container_executable_source"] = commandFields["shell_route"]
         commandFields["os_sandbox_claim"] = "true"
 
         return AgentRuntimeProcessLaunchPlan(
@@ -1119,7 +1121,7 @@ enum DockerWorkspaceMCPProjection {
     static func supportsHostProviderWorkspaceExecutor(runtime: AgentRuntimeID, executablePath: String = "") -> Bool {
         AgentRuntimeCapabilityProfileService
             .profile(for: runtime, executablePath: executablePath)
-            .canDeliverDockerWorkspaceShellMCP
+            .canDeliverDockerWorkspaceShell
     }
 
     static func runtimeSupportToolDescriptor(for runtime: AgentRuntimeID) -> ProviderRuntimeSupportToolDescriptor? {
@@ -1127,8 +1129,7 @@ enum DockerWorkspaceMCPProjection {
     }
 
     static func runtimeSupportToolDescriptors(for runtime: AgentRuntimeID) -> [ProviderRuntimeSupportToolDescriptor] {
-        guard supportsHostProviderWorkspaceExecutor(runtime: runtime) else { return [] }
-        return runtimeSupportToolDescriptors()
+        runtimeSupportToolDescriptors(runtimeProfile: AgentRuntimeCapabilityProfileService.profile(for: runtime, executablePath: ""))
     }
 
     static func runtimeSupportToolDescriptors(
@@ -1372,7 +1373,7 @@ enum DockerWorkspaceMCPProjection {
         var role: String
     }
 
-    private static func astraWorkspaceToolPath() -> String {
+    static func astraWorkspaceToolPath() -> String {
         (RuntimePathResolver.astraToolsPath as NSString).appendingPathComponent("astra-workspace")
     }
 

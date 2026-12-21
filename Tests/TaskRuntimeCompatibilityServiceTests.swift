@@ -192,15 +192,15 @@ struct TaskRuntimeCompatibilityServiceTests {
             requiresBrowserControl: false
         )
         let result = TaskRuntimeCompatibilityService.resolve(
-            requestedRuntime: .cursorCLI,
-            defaultRuntime: .openCodeCLI,
+            requestedRuntime: .copilotCLI,
+            defaultRuntime: .copilotCLI,
             requirements: requirements,
-            candidateRuntimes: [.cursorCLI, .openCodeCLI],
-            profile: { .defaultProfile(for: $0) },
-            isRuntimeUsable: { $0 == .cursorCLI || $0 == .openCodeCLI || $0 == .copilotCLI }
+            candidateRuntimes: [.copilotCLI],
+            profile: { _ in .copilotProfile(supportsAdditionalMCPConfig: false) },
+            isRuntimeUsable: { $0 == .copilotCLI }
         )
 
-        #expect(result.selectedRuntime == .cursorCLI)
+        #expect(result.selectedRuntime == .copilotCLI)
         #expect(result.reroutedFrom == nil)
         #expect(result.launchBlock?.stopReason == "runtime_capability_incompatible")
         #expect(result.launchBlock?.stopReason != HostControlPlaneRuntimeLaunchGuard.missingHostControlMCPReason)
@@ -306,7 +306,8 @@ struct TaskRuntimeCompatibilityServiceTests {
             isRuntimeUsable: { _ in true }
         )
 
-        #expect(result.selectedRuntime == .codexCLI)
+        // The default runtime comes first, and its shell now reaches the container.
+        #expect(result.selectedRuntime == .cursorCLI)
         #expect(result.reroutedFrom == .copilotCLI)
         #expect(result.incompatibilities[.copilotCLI]?.contains(.missingDockerWorkspaceShell) == true)
     }
@@ -355,21 +356,22 @@ struct TaskRuntimeCompatibilityServiceTests {
             requiresBrowserControl: true
         )
         let result = TaskRuntimeCompatibilityService.resolve(
-            requestedRuntime: .cursorCLI,
+            requestedRuntime: .copilotCLI,
             defaultRuntime: .openCodeCLI,
             requirements: requirements,
-            candidateRuntimes: [.cursorCLI, .openCodeCLI, .codexCLI, .claudeCode],
-            profile: { .defaultProfile(for: $0) },
-            isRuntimeUsable: { _ in true }
+            candidateRuntimes: [.copilotCLI, .cursorCLI, .openCodeCLI, .codexCLI, .claudeCode],
+            profile: { $0 == .copilotCLI ? .copilotProfile(supportsAdditionalMCPConfig: false) : .defaultProfile(for: $0) },
+            isRuntimeUsable: { $0 == .copilotCLI || $0 == .cursorCLI }
         )
 
-        #expect(result.selectedRuntime == .codexCLI)
-        #expect(result.reroutedFrom == .cursorCLI)
+        #expect(result.selectedRuntime == .cursorCLI)
+        #expect(result.reroutedFrom == .copilotCLI)
+        #expect(result.incompatibilities[.copilotCLI]?.contains(.missingDockerWorkspaceShell) == true)
         #expect(result.incompatibilities[.cursorCLI]?.contains(.missingHostControlPlane(requiredTools: ["github"])) == false)
-        #expect(result.incompatibilities[.cursorCLI]?.contains(.missingDockerWorkspaceShell) == true)
+        #expect(result.incompatibilities[.cursorCLI]?.contains(.missingDockerWorkspaceShell) == false)
         #expect(result.incompatibilities[.cursorCLI]?.contains(.missingBrowserControlTransport) == false)
         #expect(result.incompatibilities[.openCodeCLI]?.contains(.missingHostControlPlane(requiredTools: ["github"])) == false)
-        #expect(result.incompatibilities[.openCodeCLI]?.contains(.missingDockerWorkspaceShell) == true)
+        #expect(result.incompatibilities[.openCodeCLI]?.contains(.missingDockerWorkspaceShell) == false)
         #expect(result.incompatibilities[.openCodeCLI]?.contains(.missingBrowserControlTransport) == false)
     }
 }

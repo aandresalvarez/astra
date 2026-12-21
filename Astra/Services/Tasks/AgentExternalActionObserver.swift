@@ -344,6 +344,8 @@ enum AgentExternalActionObserver {
     nonisolated static func recordedAction(in command: String) -> Action? {
         let text = ProviderToolSemantics.semanticShellCommand(commandText(fromSummary: command))
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        // A command for the container is what it runs there.
+        if let inner = DockerWorkspaceShellRoute.containerCommand(in: text) { return inner.isEmpty ? nil : recordedAction(in: inner) }
         guard !text.isEmpty, !LocalShellCommands.isLocal(text) else { return nil }
         // A page change in the browser is not recorded (spec decision 12): its
         // tool row already shows each click, and a row per click would bury the

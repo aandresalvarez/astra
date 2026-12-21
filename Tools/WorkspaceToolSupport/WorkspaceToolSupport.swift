@@ -37,6 +37,8 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
     public var dockerHost: String?
     /// True when ASTRA chose the container `PATH`, so the image's own is merged in.
     public var usesDefaultContainerPATH: Bool
+    /// How the caller reaches the tool, so that a refusal names what it can use.
+    public var toolNames: WorkspaceToolNames = .mcp
 
     public init(
         dockerExecutable: String,
@@ -2301,14 +2303,14 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         if command.isRecursiveScanDepthLimit {
             return [
                 "workspace command is too deeply nested to prove it avoids host control-plane CLIs.",
-                "ASTRA is failing closed because host capability metadata and credentials must be handled through ASTRA's host capability layer, not through workspace_shell.",
-                "Use workspace_shell only for project commands that belong inside the container image."
+                "ASTRA is failing closed because host capability metadata and credentials must be handled through ASTRA's host capability layer, not through \(toolNames.shell).",
+                "Use \(toolNames.shell) only for project commands that belong inside the container image."
             ].joined(separator: "\n")
         }
         return [
             "workspace command tried to run the host control-plane CLI '\(command.tool)' inside the Docker workspace.",
-            "\(command.capability) metadata and credentials must be handled through ASTRA's host capability layer, not through workspace_shell.",
-            "Use workspace_shell only for project commands that belong inside the container image. Enable or repair the \(command.capability) capability if this task needs \(command.capability) access."
+            "\(command.capability) metadata and credentials must be handled through ASTRA's host capability layer, not through \(toolNames.shell).",
+            "Use \(toolNames.shell) only for project commands that belong inside the container image. Enable or repair the \(command.capability) capability if this task needs \(command.capability) access."
         ].joined(separator: "\n")
     }
 
@@ -2424,23 +2426,23 @@ private struct WorkspaceAmbiguousMount {
     var containerPaths: [String]
 }
 
-private enum WorkspaceCommandRoutingPolicy {
+enum WorkspaceCommandRoutingPolicy {
     static let maxShortShellSeconds: TimeInterval = 120
     static let maxJobWaitSeconds: TimeInterval = 30
 
-    static func shortShellRejectionMessage(command: String, timeoutSeconds: TimeInterval) -> String? {
+    static func shortShellRejectionMessage(command: String, timeoutSeconds: TimeInterval, names: WorkspaceToolNames) -> String? {
         if timeoutSeconds > maxShortShellSeconds {
             return [
-                "workspace_shell is limited to short checks of \(Int(maxShortShellSeconds)) seconds or less.",
-                "Start long-running workspace work with workspace_job_start, then poll with workspace_job_status, workspace_job_tail, or short workspace_job_wait calls."
+                "\(names.shell) is limited to short checks of \(Int(maxShortShellSeconds)) seconds or less.",
+                "Start long-running workspace work with \(names.jobStart), then poll with \(names.jobStatus), \(names.jobTail), or short \(names.jobWait) calls."
             ].joined(separator: "\n")
         }
 
         if let command = firstLongRunningCommand(in: command) {
             return [
-                "workspace_shell received a long-running project command: \(command.displayName).",
-                "Use workspace_job_start for builds, tests, dbt runs, migrations, installs, and other commands that may run while the provider is quiet.",
-                "Then inspect progress with workspace_job_status and workspace_job_tail."
+                "\(names.shell) received a long-running project command: \(command.displayName).",
+                "Use \(names.jobStart) for builds, tests, dbt runs, migrations, installs, and other commands that may run while the provider is quiet.",
+                "Then inspect progress with \(names.jobStatus) and \(names.jobTail)."
             ].joined(separator: "\n")
         }
         return nil
@@ -2515,7 +2517,7 @@ public protocol WorkspaceCommandExecutor: AnyObject {
 /// Runs commands in the container ASTRA prepared for the task. It never makes,
 /// stops or removes one: the container serves the task's next run too.
 public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
-    private let configuration: WorkspaceToolConfiguration
+    let configuration: WorkspaceToolConfiguration
 
     public init(configuration: WorkspaceToolConfiguration) {
         self.configuration = configuration
@@ -2528,13 +2530,14 @@ public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
                 command: command,
                 exitCode: 2,
                 stdout: "",
-                stderr: "workspace_shell requires a non-empty command",
+                stderr: "\(configuration.toolNames.shell) requires a non-empty command",
                 workingDirectory: configuration.workdir
             )
         }
         if let message = WorkspaceCommandRoutingPolicy.shortShellRejectionMessage(
             command: trimmed,
-            timeoutSeconds: timeoutSeconds
+            timeoutSeconds: timeoutSeconds,
+            names: configuration.toolNames
         ) {
             return WorkspaceCommandResult(
                 command: command,
@@ -2682,7 +2685,7 @@ public final class WorkspaceToolDiagnosticsRecorder: @unchecked Sendable {
         self.fileURL = diagnosticsDirectory.appendingPathComponent("workspace_tool_activity.jsonl", isDirectory: false)
         self.taskID = configuration.taskID
         self.runID = configuration.runID
-        self.route = "docker_workspace_mcp"
+        self.route = configuration.toolNames.diagnosticsRoute
         self.subagentParentID = configuration.subagentParentID
         self.fileManager = fileManager
     }
@@ -2879,7 +2882,7 @@ public final class WorkspaceMCPServer {
         return .result([
             "content": [[
                 "type": "text",
-                "text": formatted(result)
+                "text": WorkspaceToolText.describe(result)
             ]],
             "isError": result.exitCode != 0 || result.timedOut
         ])
@@ -2929,7 +2932,7 @@ public final class WorkspaceMCPServer {
         return .result([
             "content": [[
                 "type": "text",
-                "text": formatted(tail)
+                "text": WorkspaceToolText.describe(tail)
             ]],
             "isError": false
         ])
@@ -2991,76 +2994,10 @@ public final class WorkspaceMCPServer {
         .result([
             "content": [[
                 "type": "text",
-                "text": formatted(job)
+                "text": WorkspaceToolText.describe(job)
             ]],
             "isError": job.status == .failed || job.status == .timedOut
         ])
-    }
-
-    private func formatted(_ result: WorkspaceCommandResult) -> String {
-        var lines = [
-            "command: \(result.command)",
-            "exit_code: \(result.exitCode)"
-        ]
-        if result.timedOut {
-            lines.append("timed_out: true")
-        }
-        lines += [
-            "stdout:",
-            result.stdout.isEmpty ? "<empty>" : result.stdout,
-            "stderr:",
-            result.stderr.isEmpty ? "<empty>" : result.stderr
-        ]
-        return lines.joined(separator: "\n")
-    }
-
-    private func formatted(_ job: WorkspaceManagedJobRecord) -> String {
-        var lines = [
-            "job_id: \(job.jobID)",
-            "status: \(job.status.rawValue)",
-            "runtime: \(job.runtime)",
-            "command: \(job.command)"
-        ]
-        if let label = job.label {
-            lines.append("label: \(label)")
-        }
-        if let progressProbe = job.progressProbe {
-            lines.append("progress_probe: \(progressProbe)")
-        }
-        if let exitCode = job.exitCode {
-            lines.append("exit_code: \(exitCode)")
-        }
-        if let lastHeartbeatAt = job.lastHeartbeatAt {
-            lines.append("last_heartbeat_at: \(iso8601(lastHeartbeatAt))")
-        }
-        if let lastOutputAt = job.lastOutputAt {
-            lines.append("last_output_at: \(iso8601(lastOutputAt))")
-        }
-        if let completedAt = job.completedAt {
-            lines.append("completed_at: \(iso8601(completedAt))")
-        }
-        if let message = job.message {
-            lines.append("message: \(message)")
-        }
-        lines += [
-            "stdout_log: \(job.stdoutLogPath.isEmpty ? "<unavailable>" : job.stdoutLogPath)",
-            "stderr_log: \(job.stderrLogPath.isEmpty ? "<unavailable>" : job.stderrLogPath)",
-            "heartbeat: \(job.heartbeatPath.isEmpty ? "<unavailable>" : job.heartbeatPath)",
-            "result: \(job.resultPath.isEmpty ? "<unavailable>" : job.resultPath)"
-        ]
-        return lines.joined(separator: "\n")
-    }
-
-    private func formatted(_ tail: WorkspaceManagedJobTail) -> String {
-        [
-            "job_id: \(tail.jobID)",
-            "stream: \(tail.stream)",
-            tail.text.isEmpty ? "<empty>" : tail.text
-        ].joined(separator: "\n")
-    }
-
-    private func iso8601(_ date: Date) -> String {
-        ISO8601DateFormatter().string(from: date)
     }
 
     private func toolSchemas() -> [[String: Any]] {
@@ -3180,7 +3117,11 @@ public final class WorkspaceMCPServer {
 }
 
 public enum AstraWorkspaceToolMain {
-    public static func run() {
+    public static func run(
+        arguments: [String] = Array(CommandLine.arguments.dropFirst()),
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) {
+        guard arguments.isEmpty else { return WorkspaceToolCLI.main(arguments: arguments, environment: environment) }
         do {
             let configuration = try WorkspaceToolConfiguration.fromEnvironment()
             let executor = DockerWorkspaceCommandExecutor(configuration: configuration)

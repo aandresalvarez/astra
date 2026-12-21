@@ -263,6 +263,15 @@ struct AgentRuntimePolicyGuard: Sendable {
             return nil
         }
 
+        // The container's commands from the provider's shell follow the rules
+        // the MCP tool does: the inner command is what is judged and approved.
+        if isShellTool(toolName),
+           let command = observed.command,
+           DockerWorkspaceShellRoute.isCommandLine(in: manifest.providerRender),
+           let inner = DockerWorkspaceShellRoute.containerCommand(in: command) {
+            return inner.isEmpty ? nil : validateWorkspaceShellCommand(inner, toolName: toolName)
+        }
+
         if isShellTool(toolName),
            let command = observed.command,
            HostControlCLIRelayPolicy.isEnabled(in: manifest.providerRender),
@@ -456,7 +465,7 @@ struct AgentRuntimePolicyGuard: Sendable {
         if manifest.policyLevel != .autonomous {
             // As `validateShell`: an allow-list of patterns decides when there
             // is one; otherwise the Bash tool rule (and approvals) does.
-            let patterns = manifest.providerRender.allowedShellPatterns
+            let patterns = manifest.providerRender.allowedShellPatterns.filter { $0 != HostControlCLIRelayPolicy.manifestMarker }
             let allowed = !patterns.isEmpty && !patterns.contains("*")
                 ? shellCommandAllowedByPatterns(command, patterns: patterns) || toolPatternAllowsShellCommand(command)
                 : toolMatches("Bash", command: command, candidates: effectiveAllowedToolCandidates,

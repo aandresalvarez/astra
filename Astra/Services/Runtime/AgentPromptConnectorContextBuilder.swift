@@ -129,6 +129,7 @@ enum AgentPromptConnectorContextBuilder {
 
             \(connectorAPIGuidance(
                 dockerRouted: dockerRouted,
+                usesWorkspaceCLIRelay: runtimeProfile.usesDockerWorkspaceCLIRelay,
                 usesHostControlCLIRelay: usesHostControlCLIRelay
             ))\(routedMutableService ? "\n\n" + HostControlPlanePromptGuidance.mutationUnderReviewContract(usesHostControlCLIRelay: usesHostControlCLIRelay) : "")
             """,
@@ -208,8 +209,12 @@ enum AgentPromptConnectorContextBuilder {
 
     private static func connectorAPIGuidance(
         dockerRouted: Bool,
+        usesWorkspaceCLIRelay: Bool,
         usesHostControlCLIRelay: Bool
     ) -> String {
+        if dockerRouted, usesWorkspaceCLIRelay {
+            return DockerWorkspaceRelayPromptGuidance.connectorAPIGuidance
+        }
         if dockerRouted {
             return HostControlPlanePromptGuidance.dockerConnectorAPIGuidance
         }

@@ -80,6 +80,7 @@ struct ContainerProjectMatrixTests {
         variables["ASTRA_WORKSPACE_DOCKER_CONTAINER"] = specification.containerName
         let configuration = try WorkspaceToolConfiguration.fromEnvironment(variables)
         let result = DockerWorkspaceCommandExecutor(configuration: configuration).run(command: command, timeoutSeconds: 60)
+        let relayed = try await runThroughTheCommandLine("pwd; ls -A | sort; id -u; echo $PATH", configuration: configuration, folder: folder)
         let inspected = await runner.run(
             path: docker.executablePath, args: ["inspect", configuration.containerName], timeout: 10, environment: docker.environment
         )
@@ -87,9 +88,26 @@ struct ContainerProjectMatrixTests {
             containerName: configuration.containerName, dockerRuntime: resolved, localEndpoint: context.localEndpoint
         )
         #expect(stopped == .stopped)
+        #expect(relayed.command == relayed.tool, "the command line and the tool answer the same")
         guard result.exitCode == 0 else { throw Failure(description: "\(result.exitCode): \(result.stdout)\(result.stderr)") }
         let containers = try JSONSerialization.jsonObject(with: Data(inspected.stdout.utf8)) as? [[String: Any]]
         return (result.stdout, try #require(containers?.first))
+    }
+
+    /// The same command by both ways in: ASTRA's tool, and `astra-workspace`
+    /// typed in a provider's shell, whose request ASTRA answers.
+    private func runThroughTheCommandLine(
+        _ command: String, configuration: WorkspaceToolConfiguration, folder: String
+    ) async throws -> (command: String, tool: String) {
+        let tool = DockerWorkspaceCommandExecutor(configuration: configuration).run(command: command, timeoutSeconds: 60)
+        let helper = try BuiltProductLocator.requiredExecutablePath(named: "astra-workspace")
+        let relay = try #require(WorkspaceCommandRelayBroker(configuration: configuration, helperPath: helper))
+        defer { relay.stop() }
+        let typed = await ProcessBinaryRunner().run(
+            path: "/bin/sh", args: ["-c", "cd \"$1\" && exec astra-workspace exec -- \"$2\" </dev/null", "sh", folder, command], timeout: 90,
+            environment: relay.environment(addedTo: [:], toolsPath: (helper as NSString).deletingLastPathComponent)
+        )
+        return ("\(typed.exitCode ?? -1)\n\(typed.stdout)", "\(tool.exitCode)\n\(tool.stdout)")
     }
 
     private static let app = "matrix"

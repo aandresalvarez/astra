@@ -89,6 +89,7 @@ struct AgentRuntimeCapabilityProfileTests {
             #expect(profile.usesHostControlCLIRelay)
             #expect(profile.supportsHostControlCLIRelay)
             #expect(!profile.canDeliverDockerWorkspaceShellMCP)
+            #expect(profile.canDeliverDockerWorkspaceShell)
         }
     }
 

@@ -392,7 +392,7 @@ struct CodexCLIRuntimeAdapter: AgentRuntimeAdapter {
                 "docker_workspace_executor": String(DockerWorkspaceMCPProjection.isEnabled(for: executionEnvironment)),
                 "docker_workspace_executor_supported": String(mcpProjection.dockerWorkspaceExecutorSupported),
                 "docker_workspace_executor_unsupported_detail": mcpProjection.dockerWorkspaceUnsupportedDetail,
-                "docker_workspace_tool": DockerWorkspaceMCPProjection.isEnabled(for: executionEnvironment) ? DockerWorkspaceMCPProjection.providerToolPermission : "none",
+                "docker_workspace_tool": mcpProjection.workspaceTool,
                 "docker_workspace_mcp_env_key_count": String(mcpProjection.workspaceExecutorEnvironment.count),
                 "host_control_plane_tool_count": String(HostControlPlaneMCPProjection.toolNames.count),
                 "host_control_plane_supported": String(mcpProjection.hostControlPlaneSupported),

@@ -777,7 +777,7 @@ struct AgentRuntimeProcessLaunchPlan: Equatable {
     let executablePath: String
     var arguments: [String]
     let currentDirectory: String
-    let environment: [String: String]
+    var environment: [String: String]
     let browserShimDirectory: String?
     let providerVersion: String?
     let parsesJSONLines: Bool
@@ -804,6 +804,8 @@ struct AgentRuntimeProcessLaunchPlan: Equatable {
     /// monitor uses it to distinguish a policy-denied path from an unrelated
     /// host filesystem EPERM.
     var executionSandboxBoundaryReceipt: ExecutionSandboxBoundaryReceipt?
+    /// Open for as long as this plan's run is, on a run that uses it.
+    var workspaceCommandRelay: WorkspaceCommandRelayBroker?
 
     init(
         runtime: AgentRuntimeID,

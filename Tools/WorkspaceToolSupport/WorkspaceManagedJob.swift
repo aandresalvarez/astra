@@ -800,7 +800,7 @@ public final class DockerWorkspaceJobManager: WorkspaceJobManaging {
     ) -> WorkspaceManagedJobRecord {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return failedSynthetic(command: command, message: "workspace_job_start requires a non-empty command")
+            return failedSynthetic(command: command, message: "\(configuration.toolNames.jobStart) requires a non-empty command")
         }
         let pathResolution = configuration.containerCommand(for: trimmed)
         if let errorMessage = pathResolution.errorMessage {

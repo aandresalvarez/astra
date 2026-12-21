@@ -15,6 +15,8 @@ struct AgentRuntimeCapabilityProfile: Equatable, Sendable {
     var supportsNativeContinuation: Bool
     var supportsShellToolForBrowserBridge: Bool
     var supportsHostControlCLIRelay: Bool
+    /// True when the runtime's own shell can carry `astra-workspace`.
+    var supportsDockerWorkspaceCLIRelay: Bool
     /// What the provider itself last said about running MCP servers ASTRA
     /// hands it. Defaults to `.unknown`, which behaves exactly as it did
     /// before this existed.
@@ -55,6 +57,16 @@ struct AgentRuntimeCapabilityProfile: Equatable, Sendable {
     /// server to the runtime. This is not evidence that a run projected it.
     var canDeliverDockerWorkspaceShellMCP: Bool {
         supportsTaskScopedMCPDelivery
+    }
+
+    /// True when project commands reach a container through the runtime's own
+    /// shell. MCP wins wherever the runtime takes a server from ASTRA.
+    var usesDockerWorkspaceCLIRelay: Bool {
+        !canDeliverDockerWorkspaceShellMCP && supportsDockerWorkspaceCLIRelay
+    }
+
+    var canDeliverDockerWorkspaceShell: Bool {
+        canDeliverDockerWorkspaceShellMCP || supportsDockerWorkspaceCLIRelay
     }
 
     /// Pre-render eligibility for delivering the browser bridge MCP tool. A
@@ -136,6 +148,8 @@ struct AgentRuntimeCapabilityProfile: Equatable, Sendable {
         self.supportsNativeContinuation = descriptor.supportsNativeContinuation
         self.supportsShellToolForBrowserBridge = supportsShellToolForBrowserBridge
         self.supportsHostControlCLIRelay = supportsHostControlCLIRelay
+        // The same shells carry both of ASTRA's typed commands.
+        self.supportsDockerWorkspaceCLIRelay = supportsHostControlCLIRelay
         self.providerMCPPolicy = providerMCPPolicy
         self.observedEvidence = observedEvidence
     }

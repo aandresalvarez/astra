@@ -200,7 +200,7 @@ enum TaskRuntimeCompatibilityService {
            !isHostControlBrokerAvailable {
             missing.append(.hostControlBrokerUnavailable)
         }
-        if requirements.requiresDockerWorkspaceShell && !profile.canDeliverDockerWorkspaceShellMCP {
+        if requirements.requiresDockerWorkspaceShell && !profile.canDeliverDockerWorkspaceShell {
             missing.append(.missingDockerWorkspaceShell)
         }
         if requirements.requiresBrowserControl && !profile.canUseBrowserBridgeTransport {
@@ -260,7 +260,7 @@ enum TaskRuntimeCompatibilityService {
         guard profile.providerMCPPolicy.refusesServers,
               profile.hasTaskScopedMCPDeliveryMechanism else { return nil }
         let needsMCP = (requirements.requiresHostControlPlane && !profile.supportsHostControlCLIRelay)
-            || requirements.requiresDockerWorkspaceShell
+            || (requirements.requiresDockerWorkspaceShell && !profile.supportsDockerWorkspaceCLIRelay)
         guard needsMCP else { return nil }
         return .providerMCPServersDisabled(policyName: profile.providerMCPPolicy.policyName)
     }
