@@ -70,7 +70,8 @@ struct WorkspaceContainerServiceTests {
         docker.forgetCalls()
         let steps = Steps()
         #expect(await prepare(spec, on: docker, steps: steps) == nil)
-        #expect(docker.calls.map(\.first) == ["image", "container", "start"])
+        // The last one asks whether it was made completely.
+        #expect(docker.calls.map(\.first) == ["image", "container", "start", "exec"])
         // Nothing to tell the person about.
         #expect(steps.all.isEmpty)
         #expect(spec.containerName == "astra-test-\(task.uuidString.lowercased())")
@@ -352,6 +353,13 @@ struct WorkspaceContainerServiceTests {
         docker.onExec = { _ in StatefulFakeDocker.failed("chown: not permitted") }
         #expect(await prepare(spec, on: docker) != nil)
         #expect(docker.containers.isEmpty)
+
+        // Left behind, as a quit at that moment leaves it. There is no setup
+        // to run, and it is still not ready.
+        docker.refusesRemoval = true
+        #expect(await prepare(spec, on: docker) != nil)
+        #expect(docker.containers[spec.containerName]?.isSetUp == false)
+        docker.refusesRemoval = false
 
         // The volume is there by now, and still has to be handed over.
         docker.onExec = { _ in StatefulFakeDocker.ok() }

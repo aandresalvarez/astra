@@ -811,6 +811,15 @@ public final class DockerWorkspaceJobManager: WorkspaceJobManaging {
         } catch {
             return failedSynthetic(command: command, message: error.localizedDescription)
         }
+        // A later message tells by this that the container was started again,
+        // which ends every job in it. Without it the job would show as running
+        // for good.
+        let state = executor.containerState(configuration.containerName)
+        guard let containerStart = DockerWorkspaceContainerStart.startTime(exitCode: state.exitCode, stdout: state.stdout) else {
+            return failedSynthetic(
+                command: command, message: "Docker did not say when this task's container was started, so the job was not started. Try again."
+            )
+        }
         do {
             var record = try store.create(
                 command: pathResolution.command,
@@ -821,8 +830,7 @@ public final class DockerWorkspaceJobManager: WorkspaceJobManaging {
             )
             record.status = .running
             record.containerName = configuration.containerName
-            let state = executor.containerState(configuration.containerName)
-            record.containerStart = DockerWorkspaceContainerStart.startTime(exitCode: state.exitCode, stdout: state.stdout)
+            record.containerStart = containerStart
             record.containerEndpoint = configuration.dockerHost
             record.startedAt = Date()
             record.updatedAt = record.startedAt ?? record.updatedAt

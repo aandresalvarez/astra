@@ -340,23 +340,24 @@ private struct Preparation: Sendable {
     /// A run that may not write to the checkout goes on when setup fails: a
     /// run that may gets another container, and so the whole setup.
     private func setUp(image: Image) async throws {
-        guard !specification.createCommands.isEmpty else { return }
         let name = specification.containerName
-        await report(.settingUp)
-        do {
-            try await runCommands(specification.createCommands, in: name, image: image, timeout: WorkspaceContainerService.setupTimeout)
-        } catch Problem.setupFailed where specification.isCheckoutReadOnly {
-            await report(.setupSkipped)
+        if !specification.createCommands.isEmpty {
+            await report(.settingUp)
+            do {
+                try await runCommands(specification.createCommands, in: name, image: image, timeout: WorkspaceContainerService.setupTimeout)
+            } catch Problem.setupFailed where specification.isCheckoutReadOnly {
+                await report(.setupSkipped)
+            }
         }
+        // Also with no setup to run: what came before has to have finished too.
         let marked = try await run(["exec", "--user", "0", name, "sh", "-c", ": > \(WorkspaceContainerService.setupMarker)"])
         guard marked.isSuccess else { throw Problem.docker(Self.lastLine(marked)) }
     }
 
-    /// False for a container that was left in the middle of its setup, as
-    /// after a quit.
+    /// False for a container that was left in the middle of being made or
+    /// set up, as after a quit.
     private func isSetUp(_ name: String) async throws -> Bool {
-        guard !specification.createCommands.isEmpty else { return true }
-        return try await run(["exec", "--user", "0", name, "sh", "-c", "[ -e \(WorkspaceContainerService.setupMarker) ]"]).isSuccess
+        try await run(["exec", "--user", "0", name, "sh", "-c", "[ -e \(WorkspaceContainerService.setupMarker) ]"]).isSuccess
     }
 
     private func withCheckout<Value: Sendable>(_ work: @escaping @Sendable () async throws -> Value) async throws -> Value {

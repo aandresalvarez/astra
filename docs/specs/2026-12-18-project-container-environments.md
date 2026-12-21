@@ -381,8 +381,9 @@ Not covered by PR 2, and stated so the next increments pick it up:
   the checkout, the task and a digest of everything it was made from. The service answers "what
   state is this environment in" by inspection.
 - The create commands run once in the task's own container, when it is made, as dev container
-  tools do. The container then holds a file that says its setup finished; one without it, as after
-  a failed setup or a quit, is removed and made again. An earlier version of this PR ran setup in a
+  tools do. The container then holds a file that says it was made and set up completely, also
+  when there is no setup to run; one without it, as after a failed setup or a quit, is removed and
+  made again. An earlier version of this PR ran setup in a
   container of its own and kept the result as an image that tasks shared. That saved a few seconds
   for a new task (5 s against 1 s on the reference project, with the packages already in the
   volumes), and it needed two promises that were hard to keep: that nothing of a task's ever
@@ -412,6 +413,14 @@ Not covered by PR 2, and stated so the next increments pick it up:
   two tasks one id, and so one container. Deleting one of them leaves the container while the other
   is stored, and a checkout runs one writer at a time; two such tasks in different folders would
   still take turns replacing it.
+- Known limit: preparation is not cut short by a run's time limit. A first build that outlasts the
+  limit ends that run, and the next message finds the image built; cutting it short would start
+  the build again every time.
+- Known limit: a new volume is handed to the container's user at its top folder only, and dev
+  container tools do not do that much. A project that changes its user after packages were
+  installed has to change their owner in its setup.
+- Known limit: after a quit in the middle of a run, a container on a Docker that is no longer the
+  selected one keeps running until that Docker is selected again; the launch sweep stops it then.
 - Known limit: what setup installs outside the volumes and the checkout is installed again for
   each new container. A project that installs a lot that way is better served by doing it in its
   Dockerfile, which Docker caches.

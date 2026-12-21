@@ -26,8 +26,10 @@ if [[ ! -x "$TOOL" ]]; then
 fi
 
 TMPDIR="$(mktemp -d)"
+# Its own name, never one this shell was given: that would be a task's container.
+CONTAINER="astra-workspace-smoke"
 cleanup() {
-  "$DOCKER_BIN" rm -f "${ASTRA_WORKSPACE_DOCKER_CONTAINER:-astra-workspace-smoke}" >/dev/null 2>&1 || true
+  "$DOCKER_BIN" rm -f "$CONTAINER" >/dev/null 2>&1 || true
   "$DOCKER_BIN" image rm "$TAG" >/dev/null 2>&1 || true
   rm -rf "$TMPDIR"
 }
@@ -58,7 +60,7 @@ CONTAINER_ENV_JSON='{"CLOUDSDK_CONFIG":"/root/.config/gcloud","GOOGLE_APPLICATIO
 
 export ASTRA_WORKSPACE_DOCKER_EXECUTABLE="$DOCKER_BIN"
 export ASTRA_WORKSPACE_DOCKER_IMAGE="$TAG"
-export ASTRA_WORKSPACE_DOCKER_CONTAINER="astra-workspace-smoke"
+export ASTRA_WORKSPACE_DOCKER_CONTAINER="$CONTAINER"
 export ASTRA_WORKSPACE_DOCKER_WORKDIR="/workspace"
 export ASTRA_WORKSPACE_DOCKER_NETWORK="bridge"
 export ASTRA_WORKSPACE_DOCKER_MOUNTS="$MOUNTS_JSON"
