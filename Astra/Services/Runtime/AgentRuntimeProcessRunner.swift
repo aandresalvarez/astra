@@ -374,7 +374,7 @@ final class AgentRuntimeProcessRunner {
             runID: context.runID,
             workspaceAccess: launchResourcePlan.workspaceAccess,
             additionalReadOnlyInputPaths: readOnlyInputBoundary.paths,
-            dockerRuntime: dockerRuntime
+            dockerRuntime: DockerContextSnapshot(name: "", endpoint: context.executionPolicy.localDockerEndpoint).pinning(dockerRuntime)
         ) {
         case .success(let resolvedPlan):
             plan = resolvedPlan
@@ -887,6 +887,11 @@ final class AgentRuntimeProcessRunner {
             onInteractiveAsk: onInteractiveAsk,
             onLine: onLine
         )
+        // Before this returns: a retry of the same run reuses the name.
+        if result.executionStopProof != nil {
+            await stopWorkspaceContainer(environment: plan.executionEnvironment, taskID: task.id, runID: runID,
+                localEndpoint: executionPolicy.localDockerEndpoint, dockerRuntime: dockerRuntimeProvider())
+        }
         await releaseWriterIfStopped(writerLease)
         return result
     }

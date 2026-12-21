@@ -36,7 +36,8 @@ struct CopilotMCPLaunchProjection {
         // derivation instead of independently re-deriving it. See
         // Tests/HostControlRequirementDerivationConsistencyTests.swift.
         runtimeRequirements: TaskRuntimeRequirementSet? = nil,
-        sshRoute: RemoteWorkspaceSSHRoute? = nil
+        sshRoute: RemoteWorkspaceSSHRoute? = nil,
+        localDockerEndpoint: String? = nil
     ) -> CopilotMCPLaunchProjection {
         let usesDockerWorkspaceExecutor = DockerWorkspaceMCPProjection.isEnabled(for: executionEnvironment)
         var browserServerProjected = false
@@ -91,7 +92,8 @@ struct CopilotMCPLaunchProjection {
             environment: executionEnvironment,
             currentDirectory: workspacePath,
             runID: runID,
-            workspaceAccess: workspaceAccess
+            workspaceAccess: workspaceAccess,
+            localDockerEndpoint: localDockerEndpoint
         )
         let hostControlEnvironment = HostControlPlaneMCPProjection.environmentVariables(
             task: task,

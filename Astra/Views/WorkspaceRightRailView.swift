@@ -640,6 +640,14 @@ struct WorkspaceRightRailView: View {
             }
         }
 
+        if dockerViewModel.showsImageComposer(for: workspace) {
+            RailContainerImageComposer(viewModel: dockerViewModel, workspace: workspace)
+                .id(workspace.id)
+                .padding(.leading, Self.detailLeadingPadding)
+                .padding(.trailing, 4)
+                .padding(.bottom, 8)
+        }
+
         if showsDockerEnvironment {
             WorkspaceDockerSectionView(
                 viewModel: dockerViewModel,
@@ -882,8 +890,6 @@ struct WorkspaceRightRailView: View {
         addHandler(for: action)?()
     }
 
-    /// `runInContainer` has no handler until the Environment box absorbs the
-    /// Container card, so it is left out of every menu.
     private func addHandler(for action: Rail.AddAction) -> (() -> Void)? {
         switch action {
         case .addCapability:
@@ -900,7 +906,10 @@ struct WorkspaceRightRailView: View {
         case .connectServer:
             return onNewSSHConnection
         case .runInContainer:
-            return nil
+            return {
+                collapsedBoxes.remove(.environment)
+                dockerViewModel.openImageComposer(for: workspace)
+            }
         }
     }
 

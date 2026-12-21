@@ -27,7 +27,8 @@ struct CodexMCPLaunchProjection {
         // independently re-deriving it. See
         // Tests/HostControlRequirementDerivationConsistencyTests.swift.
         runtimeRequirements: TaskRuntimeRequirementSet? = nil,
-        sshRoute: RemoteWorkspaceSSHRoute? = nil
+        sshRoute: RemoteWorkspaceSSHRoute? = nil,
+        localDockerEndpoint: String? = nil
     ) -> CodexMCPLaunchProjection {
         let usesDockerWorkspaceExecutor = DockerWorkspaceMCPProjection.isEnabled(for: executionEnvironment)
         var browserServerProjected = false
@@ -79,10 +80,12 @@ struct CodexMCPLaunchProjection {
             environment: executionEnvironment,
             currentDirectory: workspacePath,
             runID: runID,
-            workspaceAccess: workspaceAccess
+            workspaceAccess: workspaceAccess,
+            localDockerEndpoint: localDockerEndpoint
         )
+        // ASTRA's container settings win over the task's, as on Claude and Copilot.
         let explicitMCPEnvironment = taskEnvironment
-            .merging(workspaceExecutorEnvironment) { current, _ in current }
+            .merging(workspaceExecutorEnvironment) { _, projected in projected }
             .merging(hostControlEnvironment) { current, _ in current }
         let configArguments = CodexMCPConfigRenderer.configArguments(
             servers: servers,

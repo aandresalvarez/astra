@@ -698,14 +698,14 @@ final class AgentRuntimeWorker {
             return
         }
 
-        guard await AgentRuntimeLaunchPreflight.preflightDockerImageBeforeLaunch(
+        let dockerPreflight = await AgentRuntimeLaunchPreflight.preflightDockerImageBeforeLaunchResult(
             task: task,
             run: run,
             modelContext: modelContext,
             phase: auditPhase
-        ) else {
-            return
-        }
+        )
+        guard dockerPreflight.didPass else { return }
+        executionPolicy.localDockerEndpoint = dockerPreflight.localDockerEndpoint
 
         guard AgentRuntimeLaunchPreflight.preflightCredentialProjectionBeforeLaunch(
             task: task,

@@ -824,7 +824,7 @@ public final class DockerWorkspaceJobManager: WorkspaceJobManaging {
             record.updatedAt = record.startedAt ?? record.updatedAt
             try store.save(record)
 
-            let result = executor.runDockerCommand(
+            let result = executor.explainingContainerFailure(executor.runDockerCommand(
                 arguments: [
                     "exec", "-d",
                     "--workdir", configuration.workdir,
@@ -836,7 +836,7 @@ public final class DockerWorkspaceJobManager: WorkspaceJobManaging {
                 ],
                 commandLabel: "workspace_job_start \(record.jobID)",
                 timeoutSeconds: 30
-            )
+            ))
             guard result.exitCode == 0 else {
                 return try store.mark(
                     jobID: record.jobID,

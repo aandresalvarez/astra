@@ -27,6 +27,8 @@ struct AgentRuntimeLaunchPreflightResult: Sendable, Equatable {
     var reason: String?
     var detail: String?
     var auditFields: [String: String]
+    /// The local Docker endpoint the image check ran against, for a container launch.
+    var localDockerEndpoint: String? = nil
 
     var didPass: Bool {
         switch status {
@@ -979,13 +981,15 @@ enum AgentRuntimeLaunchPreflight {
             fields["result"] = "image_available"
             fields["diagnostic_result"] = AgentRuntimeLaunchPreflightResult.Status.dockerImageAvailabilityPassed.rawValue
             fields["container_image_id"] = readiness.imageID ?? "unknown"
+            fields["docker_endpoint"] = readiness.localDockerEndpoint == nil ? "default_socket" : "reported_local_socket"
             AppLogger.audit(.taskStarted, category: "Worker", taskID: task.id, fields: fields, level: .debug, fieldMaxLength: 240)
             return AgentRuntimeLaunchPreflightResult(
                 status: .dockerImageAvailabilityPassed,
                 phase: phase,
                 reason: nil,
                 detail: readiness.imageID,
-                auditFields: fields
+                auditFields: fields,
+                localDockerEndpoint: readiness.localDockerEndpoint
             )
         case .listedButUnresolvable,
              .missing,
@@ -1030,20 +1034,6 @@ enum AgentRuntimeLaunchPreflight {
                 auditFields: fields
             )
         }
-    }
-
-    static func preflightDockerImageBeforeLaunch(
-        task: AgentTask,
-        run: TaskRun,
-        modelContext: ModelContext,
-        phase: RunPhase
-    ) async -> Bool {
-        await preflightDockerImageBeforeLaunchResult(
-            task: task,
-            run: run,
-            modelContext: modelContext,
-            phase: phase
-        ).didPass
     }
 
     static func preflightCredentialProjectionBeforeLaunch(

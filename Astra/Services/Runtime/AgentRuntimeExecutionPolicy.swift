@@ -55,6 +55,10 @@ struct AgentRuntimeExecutionPolicy: Equatable {
     /// Process local: the prompt, the broker environment, and the run
     /// resource manifest all read it from here instead of deciding again.
     var remoteSSHRoute: RemoteWorkspaceSSHRoute?
+    /// The local Docker endpoint the launch's image check ran against.
+    /// Process local: the workspace tool is pointed at it so it reaches the
+    /// daemon that was checked. Nil outside a container launch.
+    var localDockerEndpoint: String?
 
     static let `default` = AgentRuntimeExecutionPolicy()
 
@@ -106,6 +110,7 @@ struct AgentRuntimeExecutionPolicy: Equatable {
         rendered.copilotCapabilityResolution = copilotCapabilityResolution
         rendered.followsUpDeliveredRequest = followsUpDeliveredRequest
         rendered.remoteSSHRoute = remoteSSHRoute
+        rendered.localDockerEndpoint = localDockerEndpoint
         return rendered
     }
 
