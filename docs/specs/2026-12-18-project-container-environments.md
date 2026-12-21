@@ -391,6 +391,9 @@ Not covered by PR 2, and stated so the next increments pick it up:
 - A run that may only read the checkout is not blocked when setup fails: the container starts from
   the project's image and the task says that setup could not run. What such a run did set up is
   kept apart and never passes for the project's whole setup.
+- A start command that fails does not stop the run, as in the dev container tools. The task says so
+  once for a container. On the reference project the start script ends in a command that needs an
+  add-on ASTRA leaves out; stopping there would have stopped every message.
 - Known limit: Docker does not keep the contents of folders an image declares as `VOLUME` when it
   saves a container, so what setup writes there is not in the setup image.
 - `astra-workspace` stops creating and removing containers. It runs commands in the one the service

@@ -648,6 +648,14 @@ final class RuntimeExecutionOwner {
         }
     }
 
+    /// Keeps an event with the task itself. A launch works on a copy of the
+    /// task, and an event given to that copy is lost with it.
+    func insertEvent(_ type: TaskEventType, payload: some Encodable) {
+        guard task.isLive, task.modelContext === context else { return }
+        context.insert(TaskEvent.structuredPayloadEvent(task: task, eventType: type, payload: payload, run: run))
+        WorkspacePersistenceCoordinator.saveWithoutAutoExport(modelContext: context)
+    }
+
     static func report(_ message: String, task: AgentTask, context: ModelContext, pause: Bool = false, autoExport: Bool = true) {
         guard task.isLive, task.modelContext === context else { return }
         if pause { TaskStateMachine.pauseForRuntimeReview(task, modelContext: context) }

@@ -757,6 +757,7 @@ enum AgentRuntimeLaunchPreflight {
         lease: [TaskResourceLockClaim]? = nil,
         workspaceAccess: TaskExecutionResourceAccess = .exclusive,
         request: TaskTurnRequest? = nil,
+        launchTask: AgentTask? = nil,
         homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path,
         fileManager: FileManager = .default
     ) -> AgentRuntimeLaunchPreflightResult {
@@ -778,6 +779,7 @@ enum AgentRuntimeLaunchPreflight {
         if report.shouldBlockLaunch,
            autoProjectRequiredDockerCredentialsIfPossible(
                task: task,
+               launchTask: launchTask,
                run: run,
                modelContext: modelContext,
                report: report,
@@ -849,6 +851,7 @@ enum AgentRuntimeLaunchPreflight {
 
     private static func autoProjectRequiredDockerCredentialsIfPossible(
         task: AgentTask,
+        launchTask: AgentTask?,
         run: TaskRun,
         modelContext: ModelContext,
         report: ExecutionEnvironmentCredentialReadinessReport,
@@ -892,6 +895,14 @@ enum AgentRuntimeLaunchPreflight {
             return false
         }
         task.executionEnvironmentSnapshotJSON = json
+        // The launch works on a copy made before this, and mounts what the copy has.
+        if let launchTask, launchTask !== task {
+            var launched = DockerExecutionPlanner.resolveEnvironment(for: launchTask)
+            launched.setCredentialProjections(projections)
+            if launched.isContainerized, let copy = ExecutionEnvironmentStore.encodeSnapshot(launched) {
+                launchTask.executionEnvironmentSnapshotJSON = copy
+            }
+        }
         task.updatedAt = Date()
         run.executionEnvironmentSnapshotJSON = json
         WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
@@ -1058,7 +1069,8 @@ enum AgentRuntimeLaunchPreflight {
         codeDirectory: String,
         lease: [TaskResourceLockClaim]? = nil,
         workspaceAccess: TaskExecutionResourceAccess = .exclusive,
-        request: TaskTurnRequest? = nil
+        request: TaskTurnRequest? = nil,
+        launchTask: AgentTask? = nil
     ) -> Bool {
         preflightCredentialProjectionBeforeLaunchResult(
             task: task,
@@ -1068,7 +1080,8 @@ enum AgentRuntimeLaunchPreflight {
             codeDirectory: codeDirectory,
             lease: lease,
             workspaceAccess: workspaceAccess,
-            request: request
+            request: request,
+            launchTask: launchTask
         ).didPass
     }
 

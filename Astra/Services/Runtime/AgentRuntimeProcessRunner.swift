@@ -61,7 +61,7 @@ final class AgentRuntimeProcessRunner {
     typealias GitCredentialContextProvider = @MainActor (AgentRuntimeProcessLaunchContext) -> GitCredentialSandboxContext
     typealias DockerRuntimeProvider = @Sendable () -> DockerRuntimeResolution?
 
-    private var executionOwner: RuntimeExecutionOwner?
+    private(set) var executionOwner: RuntimeExecutionOwner?
     @MainActor func configureExecutionOwner(_ owner: RuntimeExecutionOwner?) {
         let previous = executionOwner
         executionOwner = owner

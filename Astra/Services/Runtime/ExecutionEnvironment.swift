@@ -337,7 +337,7 @@ enum DockerExecutionPlanner {
                 base: base,
                 environment: resolvedEnvironment,
                 image: image,
-                containerName: name,
+                containerName: DockerWorkspaceMCPProjection.containerName(taskID: task.id),
                 containerCurrentDirectory: containerCurrentDirectory,
                 mounts: mounts,
                 mapper: mapper

@@ -51,8 +51,10 @@ struct WorkspaceContainerService: Sendable {
         case building
         case downloading
         case settingUp
-        /// The run may not write to the checkout, so a command that does fails.
+        /// The run may not write to the checkout, so setup that does fails.
         case setupSkipped
+        /// A start command failed. The container is used all the same.
+        case startFailed(command: String, output: String)
         /// The image has no such user.
         case userMissing(String)
     }
@@ -103,7 +105,7 @@ private struct Preparation: Sendable {
         let digest = specification.planDigest(imageID: image.id)
         let existing = try await container(name)
         if let existing, existing.plan == digest, try await start(name, isRunning: existing.isRunning) {
-            return try await runStartCommands(image: image)
+            return try await runStartCommands(image: image, isNew: false)
         }
         if existing != nil { try await remove(name) }
         do {
@@ -114,15 +116,18 @@ private struct Preparation: Sendable {
             await discard(name)
             throw error
         }
-        try await runStartCommands(image: image)
+        try await runStartCommands(image: image, isNew: true)
     }
 
-    private func runStartCommands(image: Image) async throws {
+    /// Dev container tools go on when a start command fails, and so does this:
+    /// such a script often ends in something only an editor or an add-on
+    /// provides. Said once for a container, not again with every message.
+    private func runStartCommands(image: Image, isNew: Bool) async throws {
         do {
             try await runCommands(specification.startCommands, in: specification.containerName, image: image,
                                   timeout: WorkspaceContainerService.startCommandTimeout)
-        } catch Problem.setupFailed where specification.isCheckoutReadOnly {
-            await report(.setupSkipped)
+        } catch Problem.setupFailed(let command, let output) {
+            if isNew { await report(.startFailed(command: command, output: output)) }
         }
     }
 

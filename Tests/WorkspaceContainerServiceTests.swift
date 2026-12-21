@@ -280,6 +280,23 @@ struct WorkspaceContainerServiceTests {
         #expect(docker.containers[spec.containerName]?.image == "sha256:one")
     }
 
+    @Test("A start command that fails is said once and does not stop the work")
+    func failedStartCommand() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        let spec = try specification(environment(folder, start: ["start me"]), folder: folder)
+        docker.onExec = { _ in StatefulFakeDocker.failed("sudo: command not found") }
+        let steps = Steps()
+        #expect(await prepare(spec, on: docker, steps: steps) == nil)
+        #expect(steps.all == [.startFailed(command: "start me", output: "sudo: command not found")])
+        #expect(docker.containers.count == 1)
+
+        #expect(await prepare(spec, on: docker, steps: steps) == nil)
+        #expect(steps.all.count == 1)
+        #expect(docker.commands().filter { $0 == "start me" }.count == 2)
+    }
+
     @Test("What a read-only run could set up never passes for the project's whole setup")
     func readOnlySetupIsKeptApart() async throws {
         let docker = StatefulFakeDocker()
@@ -292,7 +309,7 @@ struct WorkspaceContainerServiceTests {
         docker.onExec = { $0.last == "touch started" ? StatefulFakeDocker.failed("read-only file system") : StatefulFakeDocker.ok() }
         let steps = Steps()
         #expect(await prepare(try specification(readOnly, folder: folder), on: docker, steps: steps) == nil)
-        #expect(steps.all == [.settingUp, .setupSkipped])
+        #expect(steps.all == [.settingUp, .startFailed(command: "touch started", output: "read-only file system")])
         docker.onExec = { _ in StatefulFakeDocker.ok() }
         await prepare(try specification(readOnly, folder: folder), on: docker)
         #expect(docker.commands().filter { $0.hasPrefix("install") }.count == 1)
@@ -481,6 +498,39 @@ struct WorkspaceContainerServiceTests {
     }
 
     // MARK: - What the person reads
+
+    @Test("What a launch says while it prepares stays with the task, not with the copy the launch works on")
+    func preparationEventsStayWithTheTask() async throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let task = h.makeTask(runtime: .claudeCode, goal: "Run dbt", model: "test")
+        let owner = try #require(RuntimeExecutionOwner.acquire(task: task, context: h.context, maxRunSeconds: 60))
+        defer { owner.finish() }
+        let launch = DetachedLaunchProjection(AgentTaskLaunchSnapshot(task: task), from: task)
+        defer { withExtendedLifetime(launch) {} }
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let runtime = docker.runtime
+        let runner = AgentRuntimeProcessRunner(dockerRuntimeProvider: { runtime })
+        runner.workspaceContainerService = WorkspaceContainerService(runner: docker)
+        runner.configureExecutionOwner(owner)
+        let folder = h.workspaceURL.path
+        let plan = AgentRuntimeProcessLaunchPlan(
+            runtime: .claudeCode, executablePath: "/usr/bin/false", arguments: [], currentDirectory: folder, environment: [:],
+            browserShimDirectory: nil, providerVersion: nil, parsesJSONLines: false,
+            executionEnvironment: environment(folder, setup: ["install"])
+        )
+        let context = AgentRuntimeProcessLaunchContext(
+            prompt: "Run dbt", task: launch.task, workspacePath: folder, executablePath: "/usr/bin/false",
+            providerHomeDirectory: "", permissionPolicy: .restricted, executionPolicy: .default, permissionManifest: nil, timeoutSeconds: 5
+        )
+        #expect(await runner.prepareWorkspaceContainer(for: plan, context: context) == nil)
+        let texts = task.events.filter { $0.type == WorkspaceContainerPreparationEvent.eventType.rawValue }
+            .sorted { $0.timestamp < $1.timestamp }
+            .compactMap { WorkspaceContainerPreparationEvent.visibleText(payload: $0.payload) }
+        #expect(texts.count == 2)
+        #expect(texts.first?.contains("setup") == true)
+        #expect(texts.last?.hasPrefix("Container ready") == true)
+    }
 
     @Test("Each step has its words; a failure is told by the run's own error")
     func eventText() throws {

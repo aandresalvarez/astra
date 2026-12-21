@@ -12,6 +12,7 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
         case downloading
         case settingUp = "setting_up"
         case setupSkipped = "setup_skipped"
+        case startFailed = "start_failed"
         case userMissing = "user_missing"
         case ready
         case failed
@@ -32,6 +33,8 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
         case .settingUp: return "Running the project's container setup. This happens once for this folder."
         case .setupSkipped:
             return "The project's container setup could not run, because this run may only read the project. Some tools may be missing."
+        case .startFailed:
+            return "One of the project's start commands failed, and the work goes on without it.\(detail.map { "\n\($0)" } ?? "")"
         case .userMissing:
             return "The project asks for the container user \(detail ?? ""), which its image does not have. Commands run as the image's own user."
         case .ready: return "Container ready\(seconds.map { " after \(Self.duration($0))" } ?? "")."
@@ -58,6 +61,9 @@ extension WorkspaceContainerPreparationEvent {
         case .downloading: self.init(stage: .downloading, image: image)
         case .settingUp: self.init(stage: .settingUp, image: image)
         case .setupSkipped: self.init(stage: .setupSkipped, image: image)
+        case .startFailed(let command, let output):
+            let reason = output.split(separator: "\n").last.map(String.init) ?? ""
+            self.init(stage: .startFailed, image: image, detail: "`\(command)`: \(reason)")
         case .userMissing(let user): self.init(stage: .userMissing, image: image, detail: user)
         }
     }
@@ -81,11 +87,7 @@ extension AgentRuntimeProcessRunner {
         var announced = false
         func record(_ event: WorkspaceContainerPreparationEvent) {
             announced = true
-            guard let modelContext = context.task.modelContext else { return }
-            modelContext.insert(TaskEvent.structuredPayloadEvent(
-                task: context.task, eventType: WorkspaceContainerPreparationEvent.eventType, payload: event,
-                run: context.runID.flatMap { id in context.task.runs.first { $0.id == id } }
-            ))
+            executionOwner?.insertEvent(WorkspaceContainerPreparationEvent.eventType, payload: event)
         }
 
         let (steps, stream) = AsyncStream.makeStream(of: WorkspaceContainerService.Step.self)
