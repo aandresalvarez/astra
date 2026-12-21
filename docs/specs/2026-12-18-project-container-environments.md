@@ -320,6 +320,8 @@ opens `Review workspace` and presses `Start now`.
   proof (`RuntimeExecutionStopProof.container`).
 - "Gone" from Docker plus a clean process table on the Mac is the same proof a host run gives, and
   the run's reservation ends with the run. Neither answer stands in for the other.
+- "Gone" counts only from the Docker the run started on. The launch check follows a shared link such
+  as `/var/run/docker.sock` to the socket behind it, and a managed job records that socket.
 - No answer from Docker holds the workspace for other tasks, as today. The task itself takes the
   next message of the person, like a host task whose tools ASTRA could not confirm: the provider
   ran on the Mac and is gone, and the reservation is kept.
