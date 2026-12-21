@@ -284,8 +284,8 @@ struct DockerLocalContextTests {
         #expect(await runner.recordedHosts() == [nil, endpoint])
     }
 
-    @Test("A build whose link was moved out of the workspace folder is refused before Docker reads it")
-    func buildAfterALinkMoved() async throws {
+    @Test("A build whose definition changed while it waited is refused before Docker reads it", arguments: [true, false])
+    func buildAfterADefinitionChanged(byMovingALink: Bool) async throws {
         let project = try ContainerProjectFixture(files: [
             ".devcontainer.json": #"{ "build": { "dockerfile": "Dockerfile", "context": "context" } }"#,
             "Dockerfile": "FROM alpine:3.20\n", "inside/a.txt": "a"
@@ -298,10 +298,15 @@ struct DockerLocalContextTests {
             .first.flatMap { DockerImageBuildRequest(environment: $0.environment) })
         // The build is given the folder, not the link to it.
         #expect(request.sourcePath.hasSuffix("/project/inside"))
-        #expect(request.staysInWorkspaceFolder)
+        #expect(request.matchesItsDefinition)
 
-        try FileManager.default.removeItem(at: project.url("inside"))
-        try FileManager.default.createSymbolicLink(atPath: project.url("inside").path, withDestinationPath: outside.path)
+        if byMovingALink {
+            try FileManager.default.removeItem(at: project.url("inside"))
+            try FileManager.default.createSymbolicLink(atPath: project.url("inside").path, withDestinationPath: outside.path)
+        } else {
+            // Pinned tasks use the image under the earlier file's tag.
+            try "FROM alpine:3.20\nRUN true\n".write(to: project.url("Dockerfile"), atomically: true, encoding: .utf8)
+        }
         let runner = ScriptedDockerRunner(results: [
             .exited(code: 0, stdout: "default\tunix:///var/run/docker.sock\n", stderr: "")
         ])
@@ -309,7 +314,7 @@ struct DockerLocalContextTests {
             DockerRuntimeResolver.resolution(executablePath: "/usr/bin/docker", environment: $0)
         })
         let result = await service.buildImage(request)
-        #expect(result == .failure(.failed("The build uses files outside the workspace folder.")))
+        #expect(result == .failure(.failed("The project's container files changed before the build started. Build again.")))
         #expect(await runner.recordedArguments().allSatisfy { $0.first != "build" })
     }
 

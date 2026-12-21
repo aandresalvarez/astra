@@ -281,6 +281,30 @@ struct WorkspaceDockerDefinitionViewModelTests {
         #expect(model.dockerIssueSubtitle?.contains(reason) == true)
     }
 
+    @Test("A definition whose built image cannot be used gives its turn to the next one")
+    func unusableImageYields() async throws {
+        let project = try ContainerProjectFixture(files: [
+            ".devcontainer/a/devcontainer.json": #"{ "name": "A", "build": { "dockerfile": "Dockerfile" } }"#,
+            ".devcontainer/a/Dockerfile": "FROM scratch\n",
+            ".devcontainer/b/devcontainer.json": #"{ "name": "B", "build": { "dockerfile": "Dockerfile" } }"#,
+            ".devcontainer/b/Dockerfile": "FROM alpine:3.20\n"
+        ])
+        defer { project.remove() }
+        let docker = Docker()
+        let model = WorkspaceDockerViewModel(
+            imageInventory: docker, imageBuilder: docker, imagePreparer: docker,
+            workspacePathResolver: WorkspaceAnswer(answer: .noShell)
+        )
+        model.setWorkspaceForTesting(Workspace(name: "App", primaryPath: project.path))
+        await model.refresh()
+
+        await model.buildWorkspaceImage()
+        await model.buildWorkspaceImage()
+
+        let built = await docker.builds.map { URL(fileURLWithPath: $0.dockerfilePath).deletingLastPathComponent().lastPathComponent }
+        #expect(built == ["a", "b"])
+    }
+
     @Test("An image that was never built is offered as a build, not as a problem")
     func missingImageIsNotAProblem() async throws {
         let project = try ContainerProjectFixture("F2-one-stage")

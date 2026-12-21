@@ -281,7 +281,7 @@ enum ContainerDefinitionResolver {
     }
 
     /// Judged after following symlinks, as Docker will.
-    static func isInside(_ path: String, _ folder: String) -> Bool {
+    private static func isInside(_ path: String, _ folder: String) -> Bool {
         let path = followingLinks(path)
         let folder = followingLinks(folder)
         return path == folder || path.hasPrefix(folder + "/")

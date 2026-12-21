@@ -9,15 +9,17 @@ struct DockerImageBuildRequest: Equatable, Sendable {
     /// The stage to build. `nil` builds the last one.
     var target: String? = nil
     var buildArguments: [String: String] = [:]
-    /// The folder a project's build may not leave. `nil` when the paths are
-    /// the caller's own and not a project file's.
+    /// The folder whose definition asks for this build. `nil` when the paths
+    /// are the caller's own and not a project file's.
     var workspaceFolder: String? = nil
 
-    /// Everything in the context can end up in the image, so a link that was
-    /// moved since the definition was read must not take the build elsewhere.
-    var staysInWorkspaceFolder: Bool {
+    /// Whether the project still asks for this build. An edited file would go
+    /// under the tag of the definition it replaced, which pinned tasks use, and
+    /// a moved link could take the build outside the workspace folder.
+    var matchesItsDefinition: Bool {
         guard let workspaceFolder else { return true }
-        return [dockerfilePath, sourcePath].allSatisfy { ContainerDefinitionResolver.isInside($0, workspaceFolder) }
+        return ContainerDefinitionResolver.definitions(folder: workspaceFolder, title: "")
+            .contains { DockerImageBuildRequest(environment: $0.environment) == self }
     }
 
     var dockerArguments: [String] {
@@ -193,8 +195,8 @@ struct DockerImageBuildService: DockerImageBuilding {
 
         // Last thing before Docker reads the files: the wait for another build
         // of this image can be long.
-        guard request.staysInWorkspaceFolder else {
-            return .failure(.failed("The build uses files outside the workspace folder."))
+        guard request.matchesItsDefinition else {
+            return .failure(.failed("The project's container files changed before the build started. Build again."))
         }
         let result = await runner.run(
             path: dockerRuntime.executablePath,

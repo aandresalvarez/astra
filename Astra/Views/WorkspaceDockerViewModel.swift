@@ -157,13 +157,14 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     /// The project definition the setup row acts on: the first one without an
     /// image on this Mac, else the first one that can be built again. One that
-    /// just failed gives its turn to the next, so it cannot hide the others.
+    /// just failed, or whose image cannot be used, gives its turn to the next,
+    /// so it cannot hide the others.
     ///
     /// Never a saved copy whose files changed: building it would put the new
     /// files under the old definition's tag, which pinned tasks still use.
     var setupCandidate: DockerWorkspaceCandidate? {
         let definitions = candidates.filter { definedIDs.contains($0.id) && $0.environment.image != nil }
-        return definitions.first { !$0.isRunnable && !failedSetupIDs.contains($0.id) }
+        return definitions.first { !$0.isRunnable && !$0.didFailImageCheck && !failedSetupIDs.contains($0.id) }
             ?? definitions.first { !$0.isRunnable }
             ?? definitions.first { DockerImageBuildRequest(environment: $0.environment) != nil }
     }
