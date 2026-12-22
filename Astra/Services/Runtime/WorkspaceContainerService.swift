@@ -61,6 +61,17 @@ struct WorkspaceContainerService: Sendable {
         case startSkipped(commands: [String])
         /// The image has no such user.
         case userMissing(String)
+        /// The image of a service beside the workspace's own is not on this Mac.
+        case downloadingService(image: String)
+        /// A service beside the workspace's own did not come up. The work
+        /// goes on without it.
+        case serviceFailed(service: String, detail: String)
+    }
+
+    /// How long a service that others wait for may take to call itself healthy.
+    struct HealthWait: Equatable, Sendable {
+        var checks = 90
+        var interval: Duration = .seconds(1)
     }
 
     static let setupTimeout: TimeInterval = 30 * 60
@@ -69,6 +80,7 @@ struct WorkspaceContainerService: Sendable {
     static let dockerTimeout: TimeInterval = 60
 
     var runner: any BinaryRunner = ProcessBinaryRunner()
+    var healthWait = HealthWait()
 
     /// `docker` must already name the local Docker the launch checked. `hold`
     /// is told of a container before anything in it can run, and again once
@@ -79,7 +91,9 @@ struct WorkspaceContainerService: Sendable {
         hold: @escaping @Sendable (_ container: String, _ mayRun: Bool) async throws -> Void = { _, _ in },
         report: @escaping @Sendable (Step) async -> Void
     ) async -> Result<Void, WorkspaceContainerProblem> {
-        let preparation = Preparation(specification: specification, runner: runner, docker: docker, hold: hold, report: report)
+        let preparation = Preparation(
+            specification: specification, runner: runner, docker: docker, hold: hold, report: report, healthWait: healthWait
+        )
         // The cleanup takes the same turn, so it never removes a container
         // between the look at it and its start.
         return await DockerImageBuildLock.shared.withLock(image: Self.containerLock(specification.containerName)) {
@@ -100,6 +114,7 @@ private struct Preparation: Sendable {
     let docker: DockerRuntimeResolution
     let hold: @Sendable (_ container: String, _ mayRun: Bool) async throws -> Void
     let report: @Sendable (WorkspaceContainerService.Step) async -> Void
+    var healthWait = WorkspaceContainerService.HealthWait()
 
     private struct Image {
         var id: String
@@ -113,12 +128,28 @@ private struct Preparation: Sendable {
         let digest = specification.planDigest(imageID: image.id)
         let existing = try await container(name)
         try await hold(name, true)
-        if let existing, existing.plan == digest, try await start(name, isRunning: existing.isRunning), try await isSetUp(name) {
-            return try await runStartCommands(image: image, isNew: false)
+        // Before the task's own container: its setup may need the database.
+        let companions = WorkspaceContainerCompanions(
+            specification: specification, runner: runner, docker: docker, healthWait: healthWait, report: report
+        )
+        let made = try await companions.prepare()
+        var isNew = true
+        do {
+            if let existing, existing.plan == digest {
+                // Docker knows a network by its ID: the one of the last message is gone.
+                try await companions.connect(name, alias: specification.networkAliases.first, after: made)
+                if try await start(name, isRunning: existing.isRunning), try await isSetUp(name) { isNew = false }
+            }
+            if isNew {
+                if existing != nil { try await remove(name) }
+                try await create(image: image, digest: digest)
+            }
+        } catch {
+            // The container that failed is gone, and so is what was made or started for it.
+            await companions.discard(made)
+            throw error
         }
-        if existing != nil { try await remove(name) }
-        try await create(image: image, digest: digest)
-        try await runStartCommands(image: image, isNew: true)
+        try await runStartCommands(image: image, isNew: isNew)
     }
 
     /// Dev container tools go on when a start command fails, and so does this:
@@ -268,7 +299,7 @@ private struct Preparation: Sendable {
         for (key, value) in configuration.containerEnvironment where key != "PATH" { environment[key] = value }
         let result = try await run(DockerWorkspaceContainerStart.createArguments(
             configuration: configuration, imagePATH: image.environment["PATH"], user: user,
-            volumes: specification.volumes, labels: labels
+            volumes: specification.volumes, labels: labels, networkAliases: specification.networkAliases
         ), environment: environment)
         guard result.isSuccess else { throw Problem.docker(Self.lastLine(result)) }
         let started = try await run(["start", configuration.containerName])
@@ -421,7 +452,7 @@ private struct Preparation: Sendable {
             case .launchFailed(let reason): throw Problem.docker(reason)
             case .exited where result.isSuccess: continue
             case .exited, .timedOut:
-                let output = Self.tail(result.stdout + "\n" + result.stderr)
+                let output = WorkspaceContainerService.tail(result.stdout + "\n" + result.stderr)
                 throw Problem.setupFailed(
                     command: Self.line(command),
                     output: result.timedOut ? "It did not finish in \(Int(timeout / 60)) minutes.\n\(output)" : output
@@ -451,12 +482,6 @@ private struct Preparation: Sendable {
     private static func lastLine(_ result: RunResult) -> String {
         DockerImagePreparationService.lastLine(result.stderr.isEmpty ? result.stdout : result.stderr)
     }
-
-    /// The end of a command's output is where it says what went wrong.
-    static func tail(_ text: String, lines: Int = 30, characters: Int = 3_000) -> String {
-        let kept = text.split(whereSeparator: \.isNewline).suffix(lines).joined(separator: "\n")
-        return String(kept.suffix(characters)).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
 }
 
 extension WorkspaceContainerService {
@@ -465,6 +490,12 @@ extension WorkspaceContainerService {
     static let setupMarker = "/.astra-setup-done"
     static let setupProbe = "[ -e \(setupMarker) ] && echo ready || echo unfinished"
     static func containerLock(_ name: String) -> String { "container:\(name)" }
+
+    /// The end of a command's output is where it says what went wrong.
+    static func tail(_ text: String, lines: Int = 30, characters: Int = 3_000) -> String {
+        let kept = text.split(whereSeparator: \.isNewline).suffix(lines).joined(separator: "\n")
+        return String(kept.suffix(characters)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 /// What `docker image inspect` says about an image. The whole answer is read

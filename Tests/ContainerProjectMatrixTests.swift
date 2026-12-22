@@ -23,7 +23,9 @@ struct ContainerProjectMatrixTests {
 
     /// The definition ASTRA would offer for a folder, with its image on this Mac.
     private func prepare(_ folder: String) async throws -> WorkspaceExecutionEnvironment {
-        let candidates = DockerWorkspaceDiscoveryService.candidates(primaryPath: folder, additionalPaths: [])
+        let candidates = await DockerWorkspaceDiscoveryService.candidates(
+            primaryPath: folder, additionalPaths: [], compose: ComposeProjectReader()
+        )
         let found = try #require(candidates.first)
         if let request = DockerImageBuildRequest(environment: found.environment) {
             _ = try await DockerImageBuildService().buildImage(request).get()
@@ -93,6 +95,32 @@ struct ContainerProjectMatrixTests {
     }
 
     private static let app = "matrix"
+
+    /// What Docker itself says, for what the tool's answer cannot show.
+    private func docker(_ arguments: String...) async throws -> String {
+        let resolved = try #require(DockerRuntimeResolver.resolve())
+        let result = await ProcessBinaryRunner().run(
+            path: resolved.executablePath, args: arguments, timeout: 30, environment: resolved.environment
+        )
+        guard result.isSuccess else { throw Failure(description: "docker \(arguments.joined(separator: " ")): \(result.stderr)") }
+        return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Everything Docker holds for one task: containers, then networks.
+    private func everything(of task: AgentTask) async throws -> [String] {
+        let label = "label=\(WorkspaceContainerSpecification.Label.task)=\(task.id.uuidString)"
+        let containers = try await docker("ps", "-a", "--filter", label, "--format", "{{.Names}} {{.State}}")
+        let networks = try await docker("network", "ls", "--filter", label, "--format", "{{.Name}}")
+        return (containers.split(separator: "\n") + networks.split(separator: "\n")).map(String.init).sorted()
+    }
+
+    /// Asks a Redis for an answer by its service name, as the project's code
+    /// would reach its database. A service nobody waits for may still be starting.
+    private static let ask = """
+    ask() { for i in 1 2 3 4 5 6 7 8 9 10; do \
+    printf 'PING\\r\\nQUIT\\r\\n' | nc -w 2 "$1" 6379 2>/dev/null | grep -q PONG && { echo "$1 answered"; return; }; sleep 1; done; \
+    echo "$1 silent"; }
+    """
 
     @Test("F1: a public image is downloaded when it is missing, and runs as it is")
     func publicImage() async throws {
@@ -234,6 +262,86 @@ struct ContainerProjectMatrixTests {
         let binds = host["Binds"] as? [String] ?? []
         #expect(!binds.isEmpty)
         #expect(binds.allSatisfy { $0.contains(project.root.lastPathComponent) || $0.contains("/astra/") || $0.hasPrefix("astra-") }, "\(binds)")
+    }
+
+    @Test("F11: the app reaches its database by name on a network of the task's own, and all of it goes with the task")
+    func composeDatabase() async throws {
+        let project = try ContainerProjectFixture("F11-compose-database")
+        defer { project.remove() }
+        let environment = try await prepare(project.path)
+        #expect(environment.kind == .dockerCompose)
+        #expect(environment.companionServices?.map(\.name) == ["db"])
+        let task = AgentTask(title: "Matrix", goal: "Matrix", workspace: Workspace(name: "Matrix", primaryPath: project.path))
+        let name = DockerWorkspaceMCPProjection.containerName(taskID: task.id, app: Self.app)
+
+        // Built at the stage and with the argument the service names; the
+        // variable file inside the folder was read; the database answers.
+        let first = try await run(
+            "\(Self.ask); cat /greeting; pwd; echo $DATABASE_HOST $FROM_FILE; ask db; ask mail; echo hi > written.txt",
+            in: environment, folder: project.path, task: task
+        )
+        #expect(first.output == "hello\n/srv/app\ndb from-app-env\ndb answered\nmail silent\n")
+        #expect(try String(contentsOf: project.url("written.txt"), encoding: .utf8) == "hi\n")
+
+        // Both are ordinary containers on the task's network: no port on this
+        // Mac, no folder of this Mac for the database.
+        let host = try #require(first.container["HostConfig"] as? [String: Any])
+        #expect(host["NetworkMode"] as? String == "\(name)-net")
+        #expect(host["Privileged"] as? Bool == false)
+        #expect((host["PortBindings"] as? [String: Any] ?? [:]).isEmpty)
+        let database = try await docker(
+            "inspect", "--format",
+            "{{.HostConfig.NetworkMode}} {{.HostConfig.Privileged}} {{len .HostConfig.PortBindings}} {{len .HostConfig.Binds}} "
+                + "{{range .Mounts}}{{.Type}}:{{.Destination}} {{end}}{{.Config.Cmd}}",
+            "\(name).db"
+        )
+        #expect(database == "\(name)-net false 0 0 volume:/data [redis-server --save  --appendonly no]")
+        // After the run both are stopped and still there. The network is
+        // given back: a task that waits for its next message holds none.
+        #expect(try await everything(of: task) == ["\(name) exited", "\(name).db exited"])
+        let made = try await docker("inspect", "--format", "{{.Id}}", "\(name).db")
+
+        // The next message starts the same two again, on a network made for it.
+        let second = try await run("\(Self.ask); ask db", in: environment, folder: project.path, task: task)
+        #expect(second.output == "db answered\n")
+        #expect(second.container["Id"] as? String == first.container["Id"] as? String)
+        #expect(try await docker("inspect", "--format", "{{.Id}}", "\(name).db") == made)
+
+        // Deleting the task takes both containers and the network.
+        await WorkspaceContainerCleanup(app: Self.app).removing([name], force: true)
+        #expect(try await everything(of: task).isEmpty)
+    }
+
+    @Test("F13: a dev container that names a Compose service works in it, beside the services it asks to run")
+    func devContainerCompose() async throws {
+        let project = try ContainerProjectFixture("F13-dev-container-compose")
+        defer { project.remove() }
+        let environment = try await prepare(project.path)
+        #expect(environment.kind == .devcontainer)
+        let task = AgentTask(title: "Matrix", goal: "Matrix", workspace: Workspace(name: "Matrix", primaryPath: project.path))
+        let name = DockerWorkspaceMCPProjection.containerName(taskID: task.id, app: Self.app)
+
+        // The service's path and variable, the dev container's variable and
+        // its setup, and both services by name.
+        let result = try await run(
+            "\(Self.ask); pwd; echo $MODE $DATABASE_URL; cat /tmp/created; ask db; ask cache; ask unused; ls .devcontainer",
+            in: environment, folder: project.path, task: task
+        )
+        #expect(result.output == """
+        /workspaces/project
+        development redis://db:6379
+        created
+        db answered
+        cache answered
+        unused silent
+        compose.yaml
+        devcontainer.json
+
+        """)
+        #expect(try await everything(of: task) == ["\(name) exited", "\(name).cache exited", "\(name).db exited"])
+
+        await WorkspaceContainerCleanup(app: Self.app).removing([name], force: true)
+        #expect(try await everything(of: task).isEmpty)
     }
 
     @Test("F14: the definition's folder and the checkout each have one place")

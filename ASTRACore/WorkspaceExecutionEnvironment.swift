@@ -253,6 +253,12 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     public var containerVariables: [String: String]?
     public var setupCommands: [ExecutionEnvironmentSetupCommand]?
     public var leftOutItems: [ExecutionEnvironmentLeftOutItem]?
+    /// The services a Compose file starts beside this one, in the order they
+    /// start.
+    public var companionServices: [ExecutionEnvironmentCompanionService]?
+    /// The files `configFingerprint` was made from, in that order, when the
+    /// definition cannot be read again without Docker's Compose plugin.
+    public var definitionFiles: [String]?
 
     public init(
         version: Int = WorkspaceExecutionEnvironment.currentSchemaVersion,
@@ -283,7 +289,9 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         namedVolumes: [ExecutionEnvironmentNamedVolume] = [],
         containerVariables: [String: String] = [:],
         setupCommands: [ExecutionEnvironmentSetupCommand] = [],
-        leftOutItems: [ExecutionEnvironmentLeftOutItem] = []
+        leftOutItems: [ExecutionEnvironmentLeftOutItem] = [],
+        companionServices: [ExecutionEnvironmentCompanionService] = [],
+        definitionFiles: [String] = []
     ) {
         self.version = version
         self.id = id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "host" : id
@@ -315,6 +323,8 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         self.containerVariables = variables.isEmpty ? nil : variables
         self.setupCommands = setupCommands.isEmpty ? nil : setupCommands
         self.leftOutItems = leftOutItems.isEmpty ? nil : leftOutItems
+        self.companionServices = companionServices.isEmpty ? nil : companionServices
+        self.definitionFiles = definitionFiles.isEmpty ? nil : definitionFiles
     }
 
     public static var host: WorkspaceExecutionEnvironment {

@@ -12,12 +12,30 @@ struct DockerImageBuildRequest: Equatable, Sendable {
     /// The folder whose definition asks for this build. `nil` when the paths
     /// are the caller's own and not a project file's.
     var workspaceFolder: String? = nil
+    /// The files the definition was read from, when reading it again takes
+    /// Docker's Compose plugin, and what they held.
+    var definitionFiles: [String]? = nil
+    var definitionFingerprint: String? = nil
 
     /// Whether the project still asks for this build. An edited file would go
     /// under the tag of the definition it replaced, which pinned tasks use, and
     /// a moved link could take the build outside the workspace folder.
     var matchesItsDefinition: Bool {
         guard let workspaceFolder else { return true }
+        if let definitionFiles {
+            // The same bytes in the same files are the same definition, and
+            // the tag is the one that definition gives. A saved copy may have
+            // come with an imported workspace: without the tag check it could
+            // name any image, and the build would put the project's own under it.
+            let contents = definitionFiles.compactMap { ContainerDefinitionResolver.read($0, fileManager: .default) }
+            guard let definitionFingerprint, definitionFiles.contains(dockerfilePath), contents.count == definitionFiles.count,
+                  ContainerDefinitionFingerprint.content(contents) == definitionFingerprint,
+                  target.map(ContainerDefinitionResolver.isStageName) ?? true,
+                  buildArguments.keys.allSatisfy(DevContainerFile.isVariableName) else { return false }
+            return image == ContainerDefinitionFingerprint.image(
+                folder: workspaceFolder, fingerprint: definitionFingerprint, target: target, context: sourcePath, arguments: buildArguments
+            ) && (definitionFiles + [dockerfilePath, sourcePath]).allSatisfy { ContainerDefinitionResolver.isInside($0, workspaceFolder) }
+        }
         return ContainerDefinitionResolver.definitions(folder: workspaceFolder, title: "")
             .contains { DockerImageBuildRequest(environment: $0.environment) == self }
     }
@@ -46,7 +64,9 @@ extension DockerImageBuildRequest {
             sourcePath: contextPath,
             target: environment.buildTarget,
             buildArguments: environment.buildArguments ?? [:],
-            workspaceFolder: environment.sourcePath
+            workspaceFolder: environment.sourcePath,
+            definitionFiles: environment.definitionFiles,
+            definitionFingerprint: environment.definitionFiles == nil ? nil : environment.configFingerprint
         )
     }
 }

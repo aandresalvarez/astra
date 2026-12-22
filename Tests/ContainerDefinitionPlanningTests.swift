@@ -224,7 +224,19 @@ struct ContainerDefinitionPlanningTests {
         #expect(try refused {
             $0.mounts = [.init(hostPath: "/etc", containerPath: "/host-etc", access: .readWrite, role: .additionalPath)]
         } == .forbiddenMount("/etc"))
-        #expect(try refused { $0.kind = .dockerCompose } == .unsupportedEnvironment("docker_compose"))
+        #expect(try refused { $0.kind = .dockerContainer } == .unsupportedEnvironment("docker_container"))
+        // A Compose service is planned under the same refusals.
+        #expect(try refused { $0.kind = .dockerCompose; $0.privileged = true } == .privilegedDenied)
+        #expect(try refused { $0.kind = .dockerCompose; $0.networkMode = "host" } == .hostNetworkDenied)
+        #expect(try refused {
+            $0.kind = .dockerCompose
+            $0.mounts = [.init(hostPath: "/var/run/docker.sock", containerPath: "/s", access: .readWrite, role: .additionalPath)]
+        } == .dockerSocketDenied)
+        #expect(try refused {
+            $0.kind = .dockerCompose
+            $0.mounts = [.init(hostPath: "/etc", containerPath: "/host-etc", access: .readWrite, role: .additionalPath)]
+        } == .forbiddenMount("/etc"))
+        #expect(try refused { $0.kind = .dockerCompose; $0.containerWorkingDirectory = "/etc" } == .unusableWorkspacePath("/etc"))
     }
 
     // MARK: - Variables and prompt

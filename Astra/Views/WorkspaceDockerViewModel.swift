@@ -64,6 +64,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
     private var failedSetupIDs: [String] = []
     private let fileManager: FileManager
     private let homeDirectoryPath: String
+    private let composeReader: any ComposeProjectReading
 
     init(
         imageBuilder: any DockerImageBuilding = DockerImageBuildService(),
@@ -75,6 +76,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         self.imageBuilder = imageBuilder
         self.imagePreparer = DockerImagePreparationService()
         self.workspacePathResolver = DockerImageWorkspacePathService()
+        self.composeReader = ComposeProjectReader()
         self.fileManager = fileManager
         self.homeDirectoryPath = WorkspacePathPresentation.standardizedPath(homeDirectoryPath)
     }
@@ -89,6 +91,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         imageBuilder: any DockerImageBuilding = DockerImageBuildService(),
         imagePreparer: any DockerImagePreparing = DockerImagePreparationService(),
         workspacePathResolver: any DockerImageWorkspacePathResolving = FixedWorkspacePathResolver(),
+        composeReader: any ComposeProjectReading = MissingComposeReader(),
         fileManager: FileManager = .default,
         homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) {
@@ -97,6 +100,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         self.imageBuilder = imageBuilder
         self.imagePreparer = imagePreparer
         self.workspacePathResolver = workspacePathResolver
+        self.composeReader = composeReader
         self.fileManager = fileManager
         self.homeDirectoryPath = WorkspacePathPresentation.standardizedPath(homeDirectoryPath)
     }
@@ -123,7 +127,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         defer { isRefreshing = false }
 
         let discovered = await Self.discover(
-            primaryPath: workspace.primaryPath, additionalPaths: workspace.additionalPaths
+            primaryPath: workspace.primaryPath, additionalPaths: workspace.additionalPaths, compose: composeReader
         )
         let loadedImages = await imageInventory.listLoadedImages()
         guard self.workspace === workspace else { return }
@@ -473,15 +477,20 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     var setupActionSubtitle: String {
         guard let request = buildRequest else {
-            if let setupImage { return "Download \(setupImage), the image this project's dev container names." }
+            if let setupImage {
+                let source = setupCandidate?.environment.kind == .dockerCompose ? "Compose file" : "dev container"
+                return "Download \(setupImage), the image this project's \(source) names."
+            }
             return "Load or build a Docker image that matches this workspace."
         }
         if isBuildingImage {
             return "Docker is building \(request.image)."
         }
-        return setupCandidate?.environment.kind == .devcontainer
-            ? "Build \(request.image) from this project's dev container."
-            : "Build \(request.image) from this workspace Dockerfile."
+        switch setupCandidate?.environment.kind {
+        case .devcontainer: return "Build \(request.image) from this project's dev container."
+        case .dockerCompose: return "Build \(request.image) from this project's Compose file."
+        default: return "Build \(request.image) from this workspace Dockerfile."
+        }
     }
 
     var setupActionHelp: String {
@@ -822,7 +831,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     private func reloadDefinitions(of workspace: Workspace) async {
         let discovered = await Self.discover(
-            primaryPath: workspace.primaryPath, additionalPaths: workspace.additionalPaths
+            primaryPath: workspace.primaryPath, additionalPaths: workspace.additionalPaths, compose: composeReader
         )
         guard self.workspace === workspace else { return }
         // A definition that did not change keeps what is known about its image.
@@ -1101,10 +1110,12 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     /// Reads the project's files, so never on the main actor.
     private static func discover(
-        primaryPath: String, additionalPaths: [String]
+        primaryPath: String, additionalPaths: [String], compose: any ComposeProjectReading
     ) async -> [DockerWorkspaceCandidate] {
         await Task.detached(priority: .userInitiated) {
-            DockerWorkspaceDiscoveryService.candidates(primaryPath: primaryPath, additionalPaths: additionalPaths)
+            await DockerWorkspaceDiscoveryService.candidates(
+                primaryPath: primaryPath, additionalPaths: additionalPaths, compose: compose
+            )
         }.value
     }
 
@@ -1362,5 +1373,12 @@ private struct ListedImageReadinessChecker: DockerImageReadinessChecking {
             imageID: nil,
             detail: "Synthetic inventory marks this image as ready."
         )
+    }
+}
+
+/// Synthetic inventories have no Docker to read a Compose file with.
+struct MissingComposeReader: ComposeProjectReading {
+    func project(files: [String], folder: String) async -> Result<ComposeProject, ComposeReadFailure> {
+        .failure(.pluginMissing)
     }
 }

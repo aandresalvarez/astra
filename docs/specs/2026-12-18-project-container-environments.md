@@ -511,20 +511,106 @@ before and after.
 
 ### PR 6. Compose
 
+Built as planned. What the plan left open is decided here.
+
 - The resolver reads a Compose project through `docker compose config --format json`, which applies
-  the project's own interpolation, profiles, includes and variable files. It needs the Compose
-  plugin; without it the source is reported as unavailable with that fix.
-- The workspace service is chosen by rule (order 2 above, or the service a dev container
-  definition names). ASTRA starts that service and the services it depends on as its own
-  containers on a network private to the task, each under the same boundary. ASTRA does not hand
-  the file to `docker compose up`, because that would apply whatever the file asks for.
-- A dependency that asks beyond the boundary is left out and reported. A workspace service that
-  does is not offered as an environment, and the row says why.
+  the project's own interpolation, profiles, includes and `extends`. It needs the Compose plugin;
+  without it the source is reported as unavailable with installing it as the fix, and a Dockerfile
+  in the same folder is offered instead. Compose only reads here: it starts nothing and the daemon
+  is not asked.
+- Compose is asked twice. The first reading leaves the services' variable files closed
+  (`--no-env-resolution`) and shows where they are. The second, which opens them, happens only when
+  a service's variable files are all inside the workspace folder, and only that service takes its
+  variables from it. A service with a variable file outside the folder keeps the variables written
+  in the Compose file, and the row says the files were not read. Parts of a project that live in a
+  Git repository or a registry are switched off for both readings, so reading a project never
+  downloads anything.
+- Compose fills `${NAME}` in a file from the environment it runs in, and what it fills in becomes a
+  variable in a container. So Compose is shown where Docker is and the names a dev container file
+  may copy from the Mac (PR 2), and nothing else. A name the file asks for beyond those is left
+  empty and reported, unless the file gives a default or the project's own `.env` sets it. A
+  `.env` that is a link to a file outside the workspace folder stops the reading.
+- The workspace service is chosen by rule. For a Compose file at the folder root it is the service
+  that mounts the folder, or builds from inside it. The checkout goes where that service mounts
+  the folder, or to `/workspace`. Two such services give two environments, each named after its
+  service: that is the one choice the picker shows. A dev container definition names its service
+  itself, and its `runServices` start as well.
+- ASTRA starts the workspace service and the services it depends on as its own containers, on a
+  network that belongs to the task. Each is reached by its service name. ASTRA does not hand the
+  file to `docker compose up`, because that would apply whatever the file asks for. Services
+  nothing depends on are not started.
+- The boundary has two levels.
+  - A service that asks for privileged mode, added capabilities, security options, host
+    networking, a host namespace, devices or the Docker socket is not started. As a dependency it
+    is left out and reported. As the workspace service it is not offered, and the row says which
+    of these it asks for. `no-new-privileges` only takes away, so it is not counted as a
+    security option here.
+  - What only concerns reaching a container from the Mac is left out and the service still runs:
+    published ports, mounts from outside the workspace, secrets and configs, another container's
+    namespace or network, network aliases, and settings ASTRA does not apply. Each is reported.
+- A dependency gets its image, its own command and entry point, its variables, user, working
+  directory, health check (or none, when the file turns it off) and volumes, and nothing else. It never gets a folder of the Mac, so a
+  file it mounts from the project is left out and reported, and it never gets a credential: a
+  connected credential reaches the workspace service only. Its volumes belong to its container, so
+  its data lasts as long as that container does. One that has to be built is left out and
+  reported; only the workspace service's image is built.
+- A dependency's own command is the image doing its job and always runs. The workspace service's
+  command does not: ASTRA keeps that container waiting for the task's commands, and the row says
+  so. Setup and start commands come only from a dev container definition, and beside a credential
+  they are left out as in PR 3.
+- Nothing is stored. A dependency's container is named after the task's container and its service,
+  and carries the task's labels and a digest of what it was made from. It is reused when the digest
+  matches, replaced when it does not, and removed when the project no longer asks for it. The
+  network is found by its name; one of that name that ASTRA did not make is refused. The network
+  is there only while the task's containers run: it is removed when a run ends and made again for
+  the next message, because Docker has room for about thirty networks and a task that waits must
+  not hold one. Docker knows a network by its ID, so the stopped containers are connected to the
+  new one before they start. One that cannot be connected is made again. The task
+  container's digest covers its network and its name on it, not the dependencies, so a changed
+  database does not replace the workspace's container.
+- Dependencies start in dependency order before the task's container. One that others wait for with
+  `service_healthy` gets 90 seconds to call itself healthy. A dependency that cannot be made, stops
+  at once or stays unhealthy is reported in the task, and the work goes on without it. One that
+  nobody waits for is asked once, right after it starts, whether it still runs. A dependency of
+  an earlier message is removed only when it no longer fits the project, never because Docker
+  was slow to answer about it.
+- Lifetime follows the task's container: stopped after it when a run ends, removed with it when
+  the task is deleted or done, and swept at launch with the network. A creation that fails or is
+  cancelled removes the containers and the network it made, and stops the dependencies it started
+  again, in the same turn.
+- The build is refused when any file of the definition changed since it was read, as for a
+  Dockerfile. The files are compared by content, because reading a Compose file again takes the
+  plugin. The image's name must be the one those files, the stage, the context and the build
+  arguments give, so a saved environment cannot have the project's image built under the name of
+  another image.
+
+Limits:
+
+- `service_completed_successfully` is not waited for.
+- `network_mode: service:<name>` is not honoured. That service becomes a dependency reached by its
+  name, not as localhost.
+- Files that a Compose file includes or extends from outside the workspace folder are read by
+  Compose, and so is a variable file an `include` names. Only the services' variable files, the
+  `.env` beside the Compose file and the build files are held to the folder.
+- Compose can also fill in where Docker is (`PATH`, `DOCKER_HOST`, `DOCKER_CONTEXT`,
+  `DOCKER_CONFIG`). These are not secrets, and they are not reported.
+- A task moved from a Compose environment to another kind keeps its stopped dependencies until
+  it is deleted or done.
+- A dependency that is unhealthy on every message makes each message wait the 90 seconds again.
+- Only Compose's first standard file name in the folder is read, with its override beside it.
+  `COMPOSE_FILE`, `COMPOSE_PROFILES` and the other Compose variables of the person's shell are not
+  used.
 
 Validation: resolver tests on recorded `docker compose config` output for F11, F12, F13 and for a
-service that asks for privileged mode, host networking and the Docker socket. Service tests for
-network and dependency start order and teardown. Matrix rows F11 and F13: the app service reaches
-the database service by name, and both are gone after the task is deleted.
+project whose services ask for privileged mode, host networking, added capabilities, security
+options and the Docker socket (F11b). Tests of both readings and of the missing plugin. Service
+tests with the fake Docker runner, on the exact commands: network creation, start order, reuse,
+replacement, the network made again for the next message, a failed and a cancelled creation, the
+health wait, and that a dependency gets no folder, credential or variable of the task. Teardown, deletion and sweep tests. Planner tests
+that the privileged, host network, Docker socket and forbidden-mount refusals hold for a Compose
+environment. Matrix rows F11 and F13 against real Docker: the app service reaches the database
+service by name, the next message finds the same containers, and containers and network are gone
+after the task is deleted.
 
 ### PR 7. Dev container features
 

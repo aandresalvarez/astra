@@ -88,6 +88,12 @@ enum AgentPromptExecutionEnvironmentSection {
         if !volumes.isEmpty {
             lines.append("These folders are Docker volumes that hold the container's own Linux files, not the Mac's: \(volumes.joined(separator: ", ")). They stay between messages and are shared by the tasks of this checkout. Installing packages there does not change the project's files on the Mac.")
         }
+        let services = WorkspaceContainerSpecification.companions(of: environment)
+        if !services.isEmpty {
+            lines.append("The project's Compose file runs these services beside this container, each in a container of its own on the task's network: "
+                + services.map { "\($0.name) (\($0.image))" }.joined(separator: ", ")
+                + ". Reach each by its name as the host name, not as localhost. They start and stop with this container, and their data lasts as long as the task's containers do.")
+        }
         if WorkspaceContainerSpecification.leavesOutProjectCommands(environment) {
             let setup = (environment.setupCommands ?? []).filter { $0.phase == .create }.prefix(6).map { "`\(WorkspaceContainerSpecification.line($0))`" }
             lines.append("ASTRA did not run the project's container setup and start commands, because a credential is connected. "

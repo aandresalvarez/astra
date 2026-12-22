@@ -42,13 +42,16 @@ public enum DockerWorkspaceContainerStart {
         imagePATH: String?,
         user: String? = nil,
         volumes: [Volume] = [],
-        labels: [String: String] = [:]
+        labels: [String: String] = [:],
+        networkAliases: [String] = []
     ) -> [String] {
         var args = ["create", "-i", "--name", configuration.containerName]
         for key in labels.keys.sorted() {
             args += ["--label", "\(key)=\(labels[key] ?? "")"]
         }
         args += ["--workdir", configuration.workdir, "--network", configuration.network]
+        // The names other containers on the same network know this one by.
+        for alias in networkAliases { args += ["--network-alias", alias] }
         if let user { args += ["--user", user] }
         for mount in configuration.mounts {
             args += ["--volume", "\(mount.hostPath):\(mount.containerPath):\(mount.access)"]

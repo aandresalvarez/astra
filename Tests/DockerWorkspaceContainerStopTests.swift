@@ -101,8 +101,9 @@ struct DockerWorkspaceContainerStopTests {
         let (_, result) = await runProvider(docker)
         #expect(result.exitCode == 0)
         let calls = docker.calls().map { String($0.prefix { $0 != " " && $0 != "|" }) }
-        // The `exec` marks the container as made completely.
-        #expect(calls == ["image", "container", "run", "create", "start", "exec", "stop"])
+        // The `exec` marks the container as made completely. After the stop,
+        // Docker is asked which services of a Compose project ran beside it.
+        #expect(calls == ["image", "container", "run", "create", "start", "exec", "stop", "ps"])
 
         let refusing = try FakeDocker()
         defer { refusing.remove() }

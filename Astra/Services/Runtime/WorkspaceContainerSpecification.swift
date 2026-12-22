@@ -93,7 +93,8 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
             image: image,
             containerName: name,
             workdir: workdir,
-            network: environment.networkMode,
+            // A project with services beside this one gets a network of the task's own.
+            network: Self.companions(of: environment).isEmpty ? environment.networkMode : Self.networkName(for: name),
             taskID: taskID.uuidString,
             runID: "",
             mounts: mounts.map {
@@ -147,7 +148,8 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         configuration.image = imageID
         let environment = configuration.containerEnvironment.map { "\($0.key)=\($0.value)" }.sorted()
         return Self.digest(DockerWorkspaceContainerStart.createArguments(
-            configuration: configuration, imagePATH: nil, user: self.environment.user, volumes: volumes
+            configuration: configuration, imagePATH: nil, user: self.environment.user, volumes: volumes,
+            networkAliases: networkAliases
         ) + environment + createCommands.flatMap(\.arguments))
     }
 
