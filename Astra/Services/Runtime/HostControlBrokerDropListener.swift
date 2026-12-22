@@ -16,8 +16,8 @@ import ASTRACore
 /// claimed once, by whichever pass reaches it first.
 final class HostControlBrokerDropListener: @unchecked Sendable {
     private let token: String
-    private let authorize: (Int32, HostControlBrokerFileDrop.RequestFile) -> Bool
-    private let handle: (String) -> String
+    /// The answer to a request, or nil to refuse its writer.
+    private let answer: (String, Int32, HostControlBrokerFileDrop.RequestFile) -> String?
     private let watchQueue = DispatchQueue(label: "com.coral.astra.host-control-broker.drop-watch")
     private let workQueue = DispatchQueue(
         label: "com.coral.astra.host-control-broker.drop-work",
@@ -41,19 +41,14 @@ final class HostControlBrokerDropListener: @unchecked Sendable {
         authorize: @escaping (Int32) -> Bool,
         handle: @escaping (String) -> String
     ) {
-        self.init(token: token, authorizeWriter: { processID, _ in authorize(processID) }, handle: handle)
+        self.init(token: token, answer: { line, processID, _ in authorize(processID) ? handle(line) : nil })
     }
 
-    /// `authorizeWriter` is also given the file the request was read from, so
-    /// that it can check the process the request names is the one holding it.
-    init(
-        token: String,
-        authorizeWriter: @escaping (Int32, HostControlBrokerFileDrop.RequestFile) -> Bool,
-        handle: @escaping (String) -> String
-    ) {
+    /// `answer` is given the request, the process it names, and the file it
+    /// was read from, so that one step can check the writer and answer it.
+    init(token: String, answer: @escaping (String, Int32, HostControlBrokerFileDrop.RequestFile) -> String?) {
         self.token = token
-        self.authorize = authorizeWriter
-        self.handle = handle
+        self.answer = answer
     }
 
     /// Creates the drop directory and starts watching it. Returns the path, or
@@ -172,7 +167,7 @@ final class HostControlBrokerDropListener: @unchecked Sendable {
             return
         }
         let (payload, file) = read
-        guard authorize(payload.processID, file) else {
+        guard let reply = answer(payload.line, payload.processID, file) else {
             // The token was right and the caller was not. That is worth saying:
             // it is a real helper on a real run, and the alternative is a
             // five-minute wait for a timeout that explains nothing.
@@ -186,13 +181,15 @@ final class HostControlBrokerDropListener: @unchecked Sendable {
             )
             return
         }
-        respond(id: id, directory: directory, line: handle(payload.line))
+        respond(id: id, directory: directory, line: reply)
     }
 
     /// The request, and the file it came from: one descriptor answers both,
     /// so the file checked is the file read.
     private func readRequest(at url: URL) -> (HostControlBrokerFileDrop.Request, HostControlBrokerFileDrop.RequestFile)? {
-        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        // Non-blocking, so a FIFO of that name fails `fstat`'s check below
+        // instead of holding a worker until something writes to it.
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
         var info = stat()

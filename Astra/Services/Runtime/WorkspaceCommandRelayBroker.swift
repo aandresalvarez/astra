@@ -19,7 +19,7 @@ final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
 
     /// Nil when the folder could not be made. Only ASTRA's own helper, started
     /// below `provider` and holding open the request it names itself in, is
-    /// answered: another run's provider that learned this folder and its nonce
+    /// answered, and with the command it was started with: another run's provider that learned this folder and its nonce
     /// is then refused, even naming this run's helper. A run's provider is registered
     /// once it started; tests name one in advance with `provider`.
     init?(
@@ -30,18 +30,13 @@ final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
         let nonce = HostControlBrokerFileDrop.newToken()
         let gate = WorkspaceCommandRelayGate(container: configuration.containerName)
         let provider = WorkspaceCommandRelayProvider(fixed: providerProcessID)
-        let listener = HostControlBrokerDropListener(
-            token: nonce,
-            authorizeWriter: { caller, file in
-                guard let ancestor = provider.processID() else { return false }
-                return RemoteWorkspaceJobOwnerBinding.helper(caller, isExecutable: helperPath, startedBy: ancestor)
-                    && WorkspaceCommandRelayWriter.process(caller, holds: file)
-            },
-            handle: { line in
-                gate.admitting { WorkspaceCommandRelay.answer(line, configuration: configuration) }
-                    ?? WorkspaceCommandRelay.closedAnswer
-            }
-        )
+        let answered = WorkspaceCommandRelayAnswered()
+        let listener = HostControlBrokerDropListener(token: nonce, answer: { _, caller, file in
+            WorkspaceCommandRelayBroker.answer(
+                caller, holding: file, helperPath: helperPath, provider: provider.processID(),
+                answered: answered, gate: gate, configuration: configuration
+            )
+        })
         guard let directory = listener.start(candidateDirectory: "/tmp/astra-workspace-" + UUID().uuidString) else { return nil }
         self.directory = directory
         self.nonce = nonce
@@ -64,6 +59,27 @@ final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
     }
 
     static func == (one: WorkspaceCommandRelayBroker, other: WorkspaceCommandRelayBroker) -> Bool { one === other }
+
+    /// The answer to one call, or nil to refuse it. The request file only
+    /// rings the bell: any process of this user can rewrite a file in `/tmp`,
+    /// so the command and its folder are read from the helper process itself,
+    /// which no other process can change. Each check runs between two reads of
+    /// the process's start, so all of them are about one process, and each
+    /// helper process is answered once.
+    static func answer(
+        _ caller: Int32, holding file: HostControlBrokerFileDrop.RequestFile, helperPath: String, provider: Int32?,
+        answered: WorkspaceCommandRelayAnswered, gate: WorkspaceCommandRelayGate, configuration: WorkspaceToolConfiguration
+    ) -> String? {
+        guard let provider,
+              let call = WorkspaceCommandRelayCaller.read(caller, checking: {
+                  RemoteWorkspaceJobOwnerBinding.helper(caller, isExecutable: helperPath, startedBy: provider)
+                      && WorkspaceCommandRelayWriter.process(caller, holds: file)
+              }),
+              answered.first(call.identity) else { return nil }
+        return gate.admitting {
+            WorkspaceCommandRelay.answer(arguments: call.arguments, directory: call.directory, configuration: configuration)
+        } ?? WorkspaceCommandRelay.closedAnswer
+    }
 
     /// What the provider's shell needs to reach this run's folder.
     func environment(addedTo base: [String: String], toolsPath: String = RuntimePathResolver.astraToolsPath) -> [String: String] {
@@ -97,6 +113,66 @@ enum WorkspaceCommandRelayWriter {
             if info.pvi.vi_stat.vst_dev == file.device, info.pvi.vi_stat.vst_ino == file.inode { return true }
         }
         return false
+    }
+}
+
+/// What a helper process asks for, as the kernel reports it: its arguments and
+/// its current folder. Another process of the same user can rewrite a file but
+/// not these, short of debugging the helper.
+struct WorkspaceCommandRelayCaller {
+    let identity: RuntimeProcessIdentity
+    let arguments: [String]
+    let directory: String
+
+    /// Nil unless `checks` pass and the process is the same one before and
+    /// after: a PID reused in between would change its start.
+    static func read(_ processID: Int32, checking checks: () -> Bool) -> Self? {
+        guard let before = RuntimeProcessIdentity.read(processID), checks(),
+              let vector = arguments(processID), let directory = RuntimeProcessTable.workingDirectory(processID),
+              !directory.isEmpty, RuntimeProcessIdentity.read(processID) == before else { return nil }
+        return .init(identity: before, arguments: Array(vector.dropFirst()), directory: directory)
+    }
+
+    static func arguments(_ processID: Int32) -> [String]? {
+        var limitName = [CTL_KERN, KERN_ARGMAX]
+        var limit: Int32 = 0
+        var limitSize = MemoryLayout<Int32>.size
+        guard sysctl(&limitName, 2, &limit, &limitSize, nil, 0) == 0, limit > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: Int(limit))
+        var name = [CTL_KERN, KERN_PROCARGS2, processID]
+        var size = buffer.count
+        guard sysctl(&name, 3, &buffer, &size, nil, 0) == 0 else { return nil }
+        return vector(fromProcessArguments: Array(buffer.prefix(size)))
+    }
+
+    /// `KERN_PROCARGS2` gives the argument count, the executable's path, NUL
+    /// padding, then the arguments, each ending in NUL.
+    static func vector(fromProcessArguments bytes: [UInt8]) -> [String]? {
+        guard bytes.count > 4 else { return nil }
+        let count = Int(Int32(littleEndian: bytes.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }))
+        guard count > 0 else { return nil }
+        var offset = 4
+        while offset < bytes.count, bytes[offset] != 0 { offset += 1 }
+        while offset < bytes.count, bytes[offset] == 0 { offset += 1 }
+        var vector: [String] = []
+        while vector.count < count {
+            guard let end = bytes[offset...].firstIndex(of: 0) else { return nil }
+            vector.append(String(decoding: bytes[offset..<end], as: UTF8.self))
+            offset = end + 1
+        }
+        return vector
+    }
+}
+
+/// The helper processes a relay answered. A helper asks once, so a second
+/// bell for one (a copy of its file, say) runs nothing.
+final class WorkspaceCommandRelayAnswered: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: Set<String> = []
+
+    func first(_ process: RuntimeProcessIdentity) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return seen.insert("\(process.pid).\(process.startedSeconds).\(process.startedMicroseconds)").inserted
     }
 }
 

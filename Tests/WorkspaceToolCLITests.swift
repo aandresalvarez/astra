@@ -154,6 +154,27 @@ struct WorkspaceToolCLITests {
         #expect(rows.allSatisfy { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) != nil })
     }
 
+    @Test("A link where the activity log goes is never followed")
+    func diagnosticsFollowNoLink() throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        var configuration = fixture.configuration
+        let folder = fixture.project.appendingPathComponent("diagnostics")
+        configuration.diagnosticsHostPath = folder.path
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let outside = fixture.project.appendingPathComponent("outside.txt")
+        try Data("kept\n".utf8).write(to: outside)
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("workspace_tool_activity.jsonl"), withDestinationURL: outside)
+        WorkspaceToolDiagnosticsRecorder(configuration: configuration).recordTail(toolName: "t", jobID: "j", stream: "stdout", lines: 1)
+        #expect(try String(contentsOf: outside, encoding: .utf8) == "kept\n")
+        // Nor a linked folder.
+        let linked = fixture.project.appendingPathComponent("linked")
+        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: fixture.project.appendingPathComponent("elsewhere"))
+        try FileManager.default.createDirectory(at: fixture.project.appendingPathComponent("elsewhere"), withIntermediateDirectories: true)
+        configuration.diagnosticsHostPath = linked.path
+        WorkspaceToolDiagnosticsRecorder(configuration: configuration).recordTail(toolName: "t", jobID: "j", stream: "stdout", lines: 1)
+        #expect(!FileManager.default.fileExists(atPath: fixture.project.appendingPathComponent("elsewhere/workspace_tool_activity.jsonl").path))
+    }
+
     @Test("The most specific host folder decides where a command runs")
     func mostSpecificMount() throws {
         let fixture = try Fixture(); defer { fixture.remove() }
@@ -243,12 +264,11 @@ struct WorkspaceToolCLITests {
     @Test("A request ASTRA answers gives what the command itself would")
     func relayAnswer() throws {
         let fixture = try Fixture(); defer { fixture.remove() }
-        let request = WorkspaceCommandRelay.Request(command: .exec(command: "ls", timeoutSeconds: nil), directory: fixture.project.path)
-        let line = WorkspaceCommandRelay.answer(String(decoding: try JSONEncoder().encode(request), as: UTF8.self), configuration: fixture.configuration)
+        let line = WorkspaceCommandRelay.answer(arguments: ["exec", "--", "ls"], directory: fixture.project.path, configuration: fixture.configuration)
         let reply = try JSONDecoder().decode(WorkspaceCommandRelay.Reply.self, from: Data(line.utf8))
         #expect(reply.exitCode == 7 && reply.stdout == Data("out\n".utf8) && reply.stderr == Data("err\n".utf8))
 
-        let unreadable = WorkspaceCommandRelay.answer("{}", configuration: fixture.configuration)
+        let unreadable = WorkspaceCommandRelay.answer(arguments: ["nope"], directory: fixture.project.path, configuration: fixture.configuration)
         #expect(try JSONDecoder().decode(WorkspaceCommandRelay.Reply.self, from: Data(unreadable.utf8)).exitCode == 1)
     }
 

@@ -2773,18 +2773,35 @@ public final class WorkspaceToolDiagnosticsRecorder: @unchecked Sendable {
         }
         lock.lock()
         defer { lock.unlock() }
-        do {
-            try fileManager.createDirectory(at: diagnosticsDirectory, withIntermediateDirectories: true)
-            // One appending write: the kernel places it at the end, so two
-            // recorders on one file (concurrent relay requests) never overwrite.
-            let descriptor = open(fileURL.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o644)
-            guard descriptor >= 0 else { return }
-            defer { close(descriptor) }
-            _ = line.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
-        } catch {
-            // Diagnostics should never make the workspace tool fail. The
-            // provider-facing command result remains the source of truth.
+        // Diagnostics never make the workspace tool fail: every failure here
+        // skips the row. The provider-facing command result remains the truth.
+        // The folder, and its parents only when they are missing too.
+        if mkdir(diagnosticsDirectory.path, 0o755) != 0, errno == ENOENT {
+            try? fileManager.createDirectory(at: diagnosticsDirectory.deletingLastPathComponent(), withIntermediateDirectories: true)
+            _ = mkdir(diagnosticsDirectory.path, 0o755)
         }
+        // The folder is the container's to write, and this may run in
+        // ASTRA: follow no link at the folder or the file, and append only
+        // to a plain file with one name, so a link cannot aim it elsewhere.
+        let folder = open(diagnosticsDirectory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard folder >= 0 else { return }
+        defer { close(folder) }
+        // One appending write: the kernel places it at the end, so two
+        // recorders on one file (concurrent relay requests) never overwrite.
+        // Opening one new file this way from several threads at once can fail
+        // with ENOENT although the folder is there (macOS 27); it passes on a
+        // second try, so a few tries, never a wait.
+        var descriptor: Int32 = -1
+        for _ in 0..<8 {
+            descriptor = openat(folder, fileURL.lastPathComponent,
+                                O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o644)
+            if descriptor >= 0 || errno != ENOENT { break }
+        }
+        guard descriptor >= 0 else { return }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else { return }
+        _ = line.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
     }
 
     private static func timestamp() -> String {

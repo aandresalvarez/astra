@@ -14,6 +14,10 @@ public enum WorkspaceCommandRelay {
     /// commands it runs.
     public static let nonceKey = "ASTRA_WORKSPACE_RELAY_NONCE"
 
+    /// What the helper writes. ASTRA does not run it: a file in `/tmp` can be
+    /// rewritten by any process of the same user, so ASTRA reads the command
+    /// from the helper process itself (`answer(arguments:directory:…)`), and
+    /// the file only says that a call is waiting.
     public struct Request: Codable, Sendable {
         public var command: WorkspaceToolCLI.Command
         public var directory: String
@@ -29,11 +33,12 @@ public enum WorkspaceCommandRelay {
 
     static let maximumOutputBytes = 256 * 1024
 
-    /// Answers one request. Used by ASTRA, which holds the configuration.
-    public static func answer(_ line: String, configuration: WorkspaceToolConfiguration) -> String {
+    /// Answers one call from the helper's own arguments and folder, as the
+    /// kernel reports them. Used by ASTRA, which holds the configuration.
+    public static func answer(arguments: [String], directory: String, configuration: WorkspaceToolConfiguration) -> String {
         let output: WorkspaceToolCLI.Output
-        if let request = try? JSONDecoder().decode(Request.self, from: Data(line.utf8)), request.command.secondsAreInRange {
-            output = WorkspaceToolCLI.run(request.command, configuration: configuration, directory: request.directory)
+        if let command = try? WorkspaceToolCLI.parse(arguments), command != .help, command.secondsAreInRange {
+            output = WorkspaceToolCLI.run(command, configuration: configuration, directory: directory)
         } else {
             output = .init(exitCode: 1, stderr: "ASTRA could not read this astra-workspace command. Restart ASTRA and try again.\n")
         }

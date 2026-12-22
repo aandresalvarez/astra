@@ -494,7 +494,9 @@ How it works:
   its request in a folder made for that run, and ASTRA runs it in the task's container with the
   tool's own executor. ASTRA answers only its own helper, started below that run's provider (a headless run of each
   relay provider showed its commands start directly below the process ASTRA launched), and closes the
-  folder when the run ends. Those commands run from ASTRA, not from the provider, so the container's
+  folder when the run ends. The request only says that a call waits: any process of the same user can
+  rewrite a file in `/tmp`, so ASTRA reads the command from the helper's own arguments and current
+  folder, as the kernel reports them, and answers each helper process once. Those commands run from ASTRA, not from the provider, so the container's
   stop first closes the relay and waits for a command still running. The container's settings never
   enter the provider's environment.
 - Under a policy that asks, the inner command is judged, not the word `astra-workspace`. A call with
@@ -572,6 +574,10 @@ Validation: build-request tests for both cases. Matrix row F10 with the tool ins
   a project needs inside the container (private package registries, cloud keys) are a separate
   piece of work. GitHub, Jira and the other connectors keep working through the host.
 - Long-running managed jobs need `setsid` in the image, as today.
+- A relay answer travels back as a file in `/tmp`. Another process of the same user can rewrite it,
+  so it could show the agent output that its command did not print. That runs nothing in the
+  container. Changing which command runs would need a debugger's access to the helper, which the
+  hardened runtime refuses without root.
 - Remote Docker (a TCP or SSH endpoint) stays refused. A remote daemon reached through a socket
   file that some other program forwards to this Mac looks local and is not refused; ASTRA cannot
   tell the two apart from the endpoint.

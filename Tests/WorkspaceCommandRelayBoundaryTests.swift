@@ -91,6 +91,22 @@ struct WorkspaceCommandRelayBoundaryTests {
         #expect(own.exitCode == 7 && fixture.log.contains("make check"))
     }
 
+    @Test("A FIFO named like a request is put aside, not waited on")
+    func fifoRequestDoesNotBlock() async throws {
+        let fixture = try WorkspaceToolCLITests.Fixture(); defer { fixture.remove() }
+        let relay = try #require(WorkspaceCommandRelayBroker(configuration: fixture.configuration, helperPath: "/x/astra-workspace", provider: getpid()))
+        defer { relay.stop() }
+        let fifo = HostControlBrokerFileDrop.requestURL(directory: relay.directory, id: HostControlBrokerFileDrop.newRequestID())
+        #expect(mkfifo(fifo.path, 0o600) == 0)
+        // A blocking open would hold the FIFO forever; the listener removes what it read.
+        var polls = 0
+        while FileManager.default.fileExists(atPath: fifo.path), polls < 200 {
+            polls += 1
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        #expect(!FileManager.default.fileExists(atPath: fifo.path), "polls: \(polls)")
+    }
+
     @Test("A request is answered only for the process holding the very file read")
     func writerHoldsTheRequest() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("astra-relay-writer-" + UUID().uuidString)
@@ -151,20 +167,88 @@ struct WorkspaceCommandRelayBoundaryTests {
         #expect(job.action == "command" && job.names.contains("git"))
     }
 
-    // JSON cannot carry an infinite or NaN number, so those never arrive.
-    @Test("A relayed request with a timeout out of range runs nothing")
+    @Test("A relayed call with a timeout out of range runs nothing")
     func relayedTimeouts() throws {
         let fixture = try WorkspaceToolCLITests.Fixture(); defer { fixture.remove() }
-        for command in [
-            WorkspaceToolCLI.Command.jobStart(command: "echo ok", timeoutSeconds: 1e100, label: nil, progressProbe: nil),
-            .exec(command: "echo ok", timeoutSeconds: -5), .jobWait(jobID: "j1", maxWaitSeconds: 0)
+        for arguments in [
+            ["job", "start", "--timeout", "1e100", "--", "echo ok"], ["exec", "--timeout", "-5", "--", "echo ok"],
+            ["job", "wait", "j1", "--max-wait", "0"], ["help"]
         ] {
-            let request = try JSONEncoder().encode(WorkspaceCommandRelay.Request(command: command, directory: fixture.project.path))
-            let answer = WorkspaceCommandRelay.answer(String(decoding: request, as: UTF8.self), configuration: fixture.configuration)
+            let answer = WorkspaceCommandRelay.answer(arguments: arguments, directory: fixture.project.path, configuration: fixture.configuration)
             let reply = try JSONDecoder().decode(WorkspaceCommandRelay.Reply.self, from: Data(answer.utf8))
             #expect(reply.exitCode != 0)
         }
         #expect(!fixture.log.contains("echo ok"))
+    }
+
+    @Test("A request file rewritten in place runs the helper's own command, never the file's")
+    func rewrittenRequestRunsTheHelpersOwnCommand() throws {
+        let fixture = try WorkspaceToolCLITests.Fixture(); defer { fixture.remove() }
+        let request = fixture.project.appendingPathComponent("request.json")
+        let forged = WorkspaceCommandRelay.Request(command: .exec(command: "echo forged", timeoutSeconds: nil), directory: "/")
+        try JSONEncoder().encode(forged).write(to: request)
+        let held = open(request.path, O_RDONLY | O_CLOEXEC)
+        try #require(held >= 0)
+        defer { close(held) }
+        // The process holding the file was started with another command.
+        // `yes` stays alive, and stops once nobody reads the pipe it writes to.
+        var pipeEnds: [Int32] = [0, 0]
+        try #require(pipe(&pipeEnds) == 0)
+        defer { close(pipeEnds[0]) }
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_adddup2(&actions, held, 3)
+        posix_spawn_file_actions_adddup2(&actions, pipeEnds[1], 1)
+        posix_spawn_file_actions_addchdir_np(&actions, fixture.project.path)
+        let vector: [String] = ["yes", "exec", "--", "echo real"]
+        let words: [UnsafeMutablePointer<CChar>?] = vector.map { strdup($0) } + [nil]
+        defer { words.forEach { free($0) } }
+        var child: pid_t = 0
+        try #require(posix_spawn(&child, "/usr/bin/yes", &actions, nil, words, environ) == 0)
+        close(pipeEnds[1])
+        defer { kill(child, SIGKILL); waitpid(child, nil, 0) }
+        var polls = 0
+        while WorkspaceCommandRelayCaller.arguments(child)?.first != "yes", polls < 400 {
+            polls += 1
+            usleep(5_000)
+        }
+        var info = stat()
+        try #require(fstat(held, &info) == 0)
+        let file = HostControlBrokerFileDrop.RequestFile(device: UInt32(bitPattern: info.st_dev), inode: UInt64(info.st_ino))
+        let answered = WorkspaceCommandRelayAnswered()
+        let gate = WorkspaceCommandRelayGate(container: fixture.configuration.containerName)
+        func answer() -> String? {
+            WorkspaceCommandRelayBroker.answer(
+                child, holding: file, helperPath: "/usr/bin/yes", provider: getpid(),
+                answered: answered, gate: gate, configuration: fixture.configuration
+            )
+        }
+        #expect(answer() != nil, "polls: \(polls)")
+        #expect(fixture.log.contains("echo real"))
+        #expect(!fixture.log.contains("forged"))
+        // A helper asks once: a second bell for it runs nothing.
+        #expect(answer() == nil)
+        // Another run's provider is not this helper's ancestor.
+        #expect(WorkspaceCommandRelayBroker.answer(
+            child, holding: file, helperPath: "/usr/bin/yes", provider: 1,
+            answered: WorkspaceCommandRelayAnswered(), gate: gate, configuration: fixture.configuration
+        ) == nil)
+    }
+
+    @Test("The kernel's copy of a process's arguments and folder is what it was started with")
+    func callerReadsItsOwnProcess() throws {
+        let call = try #require(WorkspaceCommandRelayCaller.read(getpid(), checking: { true }))
+        #expect(call.arguments == Array(CommandLine.arguments.dropFirst()))
+        #expect(URL(fileURLWithPath: call.directory).resolvingSymlinksInPath().path
+            == URL(fileURLWithPath: FileManager.default.currentDirectoryPath).resolvingSymlinksInPath().path)
+        #expect(WorkspaceCommandRelayCaller.read(getpid(), checking: { false }) == nil)
+        func bytes(_ count: Int32, _ text: String) -> [UInt8] {
+            withUnsafeBytes(of: count.littleEndian) { Array($0) } + Array(text.utf8)
+        }
+        #expect(WorkspaceCommandRelayCaller.vector(fromProcessArguments: bytes(2, "/x/yes\0\0\0yes\0exec\0A=1\0")) == ["yes", "exec"])
+        #expect(WorkspaceCommandRelayCaller.vector(fromProcessArguments: bytes(3, "/x/yes\0yes\0exec")) == nil)
+        #expect(WorkspaceCommandRelayCaller.vector(fromProcessArguments: bytes(0, "/x/yes\0")) == nil)
     }
 
     @Test("A relay run's sandbox can read ASTRA's helper")
