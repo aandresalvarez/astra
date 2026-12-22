@@ -543,6 +543,12 @@ Validation: build-request tests for both cases. Matrix row F10 with the tool ins
 - Only Google Application Default Credentials are connected into a container today. Other secrets
   a project needs inside the container (private package registries, cloud keys) are a separate
   piece of work. GitHub, Jira and the other connectors keep working through the host.
+- With that credential connected, the container shell runs the project's `gcloud` and `bq`
+  commands. Every program in the container can read the credential, so refusing two tool names
+  would stop the project's commands and protect nothing. Without it they are refused with a
+  message, like `gh`, `jira` and `ssh`, whose sign-in stays on the Mac. In the container ASTRA does
+  not sort Google Cloud commands into reading and changing ones; the host Google Cloud tool still
+  allows only read-only checks.
 - Long-running managed jobs need `setsid` in the image, as today.
 - Remote Docker (a TCP or SSH endpoint) stays refused. A remote daemon reached through a socket
   file that some other program forwards to this Mac looks local and is not refused; ASTRA cannot

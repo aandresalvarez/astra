@@ -783,7 +783,7 @@ struct ExecutionEnvironmentTests {
         #expect(report.state == .ready)
         #expect(!report.shouldBlockLaunch)
         #expect(report.projectedContainerPath == ExecutionEnvironmentCredentialProjection.gcpADCContainerPath)
-        #expect(report.projectedEnvironmentKeys == ["CLOUDSDK_CONFIG", "GOOGLE_APPLICATION_CREDENTIALS"])
+        #expect(report.projectedEnvironmentKeys == ["CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", "CLOUDSDK_CONFIG", "GOOGLE_APPLICATION_CREDENTIALS"])
     }
 
     @Test("Docker credential readiness detects pinned task snapshots missing workspace credentials")
@@ -1182,10 +1182,10 @@ struct ExecutionEnvironmentTests {
         #expect(projection.hostPath == gcloudPath)
         #expect(projection.containerPath == ExecutionEnvironmentCredentialProjection.gcpADCContainerPath)
         #expect(projection.access == .readOnly)
+        let file = "\(ExecutionEnvironmentCredentialProjection.gcpADCContainerPath)/\(ExecutionEnvironmentCredentialProjection.gcpADCFileName)"
         #expect(projection.environment == [
-            "CLOUDSDK_CONFIG": ExecutionEnvironmentCredentialProjection.gcpADCContainerPath,
-            "GOOGLE_APPLICATION_CREDENTIALS": "\(ExecutionEnvironmentCredentialProjection.gcpADCContainerPath)/\(ExecutionEnvironmentCredentialProjection.gcpADCFileName)"
-        ])
+            "CLOUDSDK_CONFIG": ExecutionEnvironmentCredentialProjection.gcpADCContainerPath, "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE": file,
+            "GOOGLE_APPLICATION_CREDENTIALS": file])
     }
 
     @Test("Credential projection sanitization fails closed when the host path cannot be canonicalized")
