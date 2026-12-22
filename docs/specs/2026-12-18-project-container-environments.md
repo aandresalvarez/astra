@@ -490,7 +490,8 @@ How it works:
 
 - A provider's own sandbox can refuse Docker, so the command does not call Docker itself. It leaves
   its request in a folder made for that run, and ASTRA runs it in the task's container with the
-  tool's own executor. ASTRA answers only its own helper, started below itself, and closes the
+  tool's own executor. ASTRA answers only its own helper, started below that run's provider (Antigravity, Codex and
+  OpenCode, whose commands were seen to start there; for any other, below ASTRA), and closes the
   folder when the run ends. Those commands run from ASTRA, not from the provider, so the container's
   stop first closes the relay and waits for a command still running. The container's settings never
   enter the provider's environment.

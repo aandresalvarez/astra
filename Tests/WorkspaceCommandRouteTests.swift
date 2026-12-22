@@ -225,7 +225,7 @@ struct WorkspaceCommandRouteTests {
     func roundTrip() async throws {
         let fixture = try WorkspaceToolCLITests.Fixture(); defer { fixture.remove() }
         let helper = try BuiltProductLocator.requiredExecutablePath(named: "astra-workspace")
-        let relay = try #require(WorkspaceCommandRelayBroker(configuration: fixture.configuration, helperPath: helper))
+        let relay = try #require(WorkspaceCommandRelayBroker(configuration: fixture.configuration, helperPath: helper, provider: getpid()))
         defer { relay.stop() }
         let environment = relay.environment(addedTo: [:], toolsPath: (helper as NSString).deletingLastPathComponent)
 
@@ -310,7 +310,7 @@ struct WorkspaceCommandRouteTests {
     func refusedCallers() async throws {
         let fixture = try WorkspaceToolCLITests.Fixture(); defer { fixture.remove() }
         let helper = try BuiltProductLocator.requiredExecutablePath(named: "astra-workspace")
-        let other = try #require(WorkspaceCommandRelayBroker(configuration: fixture.configuration, helperPath: "/x/other"))
+        let other = try #require(WorkspaceCommandRelayBroker(configuration: fixture.configuration, helperPath: "/x/other", provider: getpid()))
         let command = ["exec", "--timeout", "5", "--", "make check"]
         let refused = await ProcessBinaryRunner().run(path: helper, args: command, timeout: 60, environment: other.environment(addedTo: [:]))
         #expect(refused.exitCode != 0)

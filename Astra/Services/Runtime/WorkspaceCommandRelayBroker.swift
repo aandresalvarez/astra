@@ -14,18 +14,33 @@ final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
     private let listener: HostControlBrokerDropListener
     private let gate: WorkspaceCommandRelayGate
 
+    private let provider: WorkspaceCommandRelayProvider
+
+    /// The providers whose shell commands were seen to start directly below
+    /// the process ASTRA launched (a headless run of each CLI). A relay for one
+    /// of them answers only that run's provider; any other provider's relay
+    /// answers a helper started below ASTRA, since a provider that starts its
+    /// commands from a process of its own would otherwise lose every one.
+    static let providerBoundRuntimes: Set<AgentRuntimeID> = [.antigravityCLI, .codexCLI, .openCodeCLI]
+
     /// Nil when the folder could not be made. Only ASTRA's own helper, started
-    /// below `ancestor`, is answered.
+    /// below `provider`, is answered: another run's provider that learned this
+    /// folder and its nonce is then refused. Without `provider`, the run's
+    /// provider is registered once it started; with it, that one stays.
     init?(
         configuration: WorkspaceToolConfiguration,
         helperPath: String = DockerWorkspaceMCPProjection.astraWorkspaceToolPath(),
-        ancestor: Int32 = getpid()
+        provider providerProcessID: Int32? = nil
     ) {
         let nonce = HostControlBrokerFileDrop.newToken()
         let gate = WorkspaceCommandRelayGate(container: configuration.containerName)
+        let provider = WorkspaceCommandRelayProvider(fixed: providerProcessID)
         let listener = HostControlBrokerDropListener(
             token: nonce,
-            authorize: { RemoteWorkspaceJobOwnerBinding.helper($0, isExecutable: helperPath, startedBy: ancestor) },
+            authorize: { caller in
+                guard let ancestor = provider.processID() else { return false }
+                return RemoteWorkspaceJobOwnerBinding.helper(caller, isExecutable: helperPath, startedBy: ancestor)
+            },
             handle: { line in
                 gate.admitting { WorkspaceCommandRelay.answer(line, configuration: configuration) }
                     ?? WorkspaceCommandRelay.closedAnswer
@@ -36,11 +51,14 @@ final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
         self.nonce = nonce
         self.configuration = configuration
         self.listener = listener
+        self.provider = provider
         self.gate = gate
         WorkspaceCommandRelayGate.register(gate)
     }
 
     deinit { stop() }
+
+    func registerProviderProcess(_ processID: Int32) { provider.register(processID) }
 
     /// Takes no new command. One already running finishes on its own; the
     /// container's stop waits for it (`WorkspaceCommandRelayGate.closing`).
@@ -59,6 +77,28 @@ final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
         let path = (base["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
         environment["PATH"] = ([toolsPath] + path.filter { $0 != toolsPath }).joined(separator: ":")
         return environment
+    }
+}
+
+/// The provider process a relay answers for, known once it started.
+final class WorkspaceCommandRelayProvider: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var known: Int32?
+    private let isFixed: Bool
+
+    init(fixed processID: Int32?) { known = processID; isFixed = processID != nil }
+
+    func register(_ processID: Int32) {
+        guard !isFixed else { return }
+        condition.lock(); known = processID; condition.broadcast(); condition.unlock()
+    }
+
+    /// Waits a moment for a provider that is still starting, as the
+    /// host-control broker does.
+    func processID(waiting seconds: TimeInterval = 2) -> Int32? {
+        condition.lock(); defer { condition.unlock() }
+        if known == nil { _ = condition.wait(until: Date().addingTimeInterval(seconds)) }
+        return known
     }
 }
 
@@ -137,7 +177,10 @@ extension AgentRuntimeProcessLaunchPlan {
             dockerRuntime: dockerRuntime, localDockerEndpoint: localDockerEndpoint
         ).merging(["ASTRA_WORKSPACE_DOCKER_MOUNTS": DockerWorkspaceMCPProjection.mountsJSON(executionEnvironment.mounts)]) { $1 }
         guard let configuration = try? WorkspaceToolConfiguration.fromEnvironment(variables),
-              let relay = WorkspaceCommandRelayBroker(configuration: configuration) else { return nil }
+              let relay = WorkspaceCommandRelayBroker(
+                  configuration: configuration,
+                  provider: WorkspaceCommandRelayBroker.providerBoundRuntimes.contains(runtime) ? nil : getpid()
+              ) else { return nil }
         var plan = self
         plan.environment = relay.environment(addedTo: environment)
         plan.workspaceCommandRelay = relay

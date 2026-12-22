@@ -40,7 +40,7 @@ enum DockerWorkspaceShellRoute: Equatable, Sendable {
     /// program of that name anywhere else, such as `./astra-workspace`: only
     /// the bare name, which the run's `PATH` finds in ASTRA's tools first, or
     /// the installed helper's own path, is the relay. A call with an empty
-    /// pair of quotes is not one either.
+    /// pair of quotes, an odd space or a backslash is not one either.
     static func containerCall(
         in shellCommand: String, helperPath: String = DockerWorkspaceMCPProjection.astraWorkspaceToolPath()
     ) -> ContainerCall? {
@@ -49,8 +49,9 @@ enum DockerWorkspaceShellRoute: Equatable, Sendable {
         // `''""`), which would shift what the options read. So a call with
         // an empty pair of quotes anywhere is judged as the host command it
         // is: asking too much, never too little. So is one with any space
-        // the shell would not split on (U+00A0 and the like).
-        guard !text.contains("''"), !text.contains("\"\""),
+        // the shell would not split on (U+00A0 and the like), and one with a
+        // backslash, which the splitter and the shell do not read alike.
+        guard !text.contains("''"), !text.contains("\"\""), !text.contains("\\"),
               text.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) || " \t\n".unicodeScalars.contains($0) }),
               let words = HostControlCLIRelayPolicy.shellTokens(text), let program = words.first,
               program == WorkspaceToolCLI.commandName

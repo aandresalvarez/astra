@@ -44,6 +44,7 @@ struct WorkspaceCommandRelayBoundaryTests {
             ) == nil)
         }
         #expect(DockerWorkspaceShellRoute.containerCall(in: "astra-workspace job start --label tests -- 'make test'") == .startsJob("make test"))
+        #expect(DockerWorkspaceShellRoute.containerCall(in: #"astra-workspace exec -- "echo \' && rm -rf build && echo \'""#) == nil)
         for space in ["\u{00A0}", "\u{2003}", "\u{3000}"] {
             #expect(DockerWorkspaceShellRoute.containerCall(
                 in: "astra-workspace job start --label t\(space)echo -- 'rm -rf build'"
@@ -54,6 +55,42 @@ struct WorkspaceCommandRelayBoundaryTests {
             providerID: .cursorCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
         )
         #expect(AgentRuntimePolicyGuard(manifest: manifest).disposition(toolName: "Bash", command: shifted) != .allowed)
+    }
+
+    @Test("A relay answers only the helper started below its own run's provider, once that provider is known")
+    func relayAnswersItsOwnProvider() async throws {
+        let fixture = try WorkspaceToolCLITests.Fixture(); defer { fixture.remove() }
+        let helper = try BuiltProductLocator.requiredExecutablePath(named: "astra-workspace")
+        let relay = try #require(WorkspaceCommandRelayBroker(configuration: fixture.configuration, helperPath: helper))
+        defer { relay.stop() }
+        let environment = relay.environment(addedTo: [:], toolsPath: (helper as NSString).deletingLastPathComponent)
+        let command = ["exec", "--timeout", "5", "--", "make check"]
+        // No provider yet: a helper this process started is no run's.
+        let early = await ProcessBinaryRunner().run(path: helper, args: command, timeout: 60, environment: environment)
+        #expect(early.exitCode != 0 && !fixture.log.contains("make check"))
+        // Another process is the provider: still refused.
+        relay.registerProviderProcess(1)
+        let other = await ProcessBinaryRunner().run(path: helper, args: command, timeout: 60, environment: environment)
+        #expect(other.exitCode != 0 && !fixture.log.contains("make check"))
+        relay.registerProviderProcess(getpid())
+        let own = await ProcessBinaryRunner().run(path: helper, args: command, timeout: 60, environment: environment)
+        #expect(own.exitCode == 7 && fixture.log.contains("make check"))
+    }
+
+    @Test("A provider not seen to start its commands below itself keeps a relay bound to ASTRA")
+    func unprovenProviderKeepsTheAppBinding() async throws {
+        #expect(WorkspaceCommandRelayBroker.providerBoundRuntimes == [.antigravityCLI, .codexCLI, .openCodeCLI])
+        let fixture = try WorkspaceToolCLITests.Fixture(); defer { fixture.remove() }
+        let helper = try BuiltProductLocator.requiredExecutablePath(named: "astra-workspace")
+        let relay = try #require(WorkspaceCommandRelayBroker(configuration: fixture.configuration, helperPath: helper, provider: getpid()))
+        defer { relay.stop() }
+        // The launch registers the provider for every run; this relay keeps its own.
+        relay.registerProviderProcess(1)
+        let environment = relay.environment(addedTo: [:], toolsPath: (helper as NSString).deletingLastPathComponent)
+        let answered = await ProcessBinaryRunner().run(
+            path: helper, args: ["exec", "--timeout", "5", "--", "make check"], timeout: 60, environment: environment
+        )
+        #expect(answered.exitCode == 7 && fixture.log.contains("make check"))
     }
 
     @Test("A long answer is shortened until its message fits the transport")

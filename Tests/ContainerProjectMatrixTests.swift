@@ -101,7 +101,7 @@ struct ContainerProjectMatrixTests {
     ) async throws -> (command: String, tool: String) {
         let tool = DockerWorkspaceCommandExecutor(configuration: configuration).run(command: command, timeoutSeconds: 60)
         let helper = try BuiltProductLocator.requiredExecutablePath(named: "astra-workspace")
-        let relay = try #require(WorkspaceCommandRelayBroker(configuration: configuration, helperPath: helper))
+        let relay = try #require(WorkspaceCommandRelayBroker(configuration: configuration, helperPath: helper, provider: getpid()))
         defer { relay.stop() }
         let typed = await ProcessBinaryRunner().run(
             path: "/bin/sh", args: ["-c", "cd \"$1\" && exec astra-workspace exec -- \"$2\" </dev/null", "sh", folder, command], timeout: 90,
