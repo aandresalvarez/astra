@@ -558,13 +558,83 @@ the database service by name, and both are gone after the task is deleted.
 
 ### PR 7. Dev container features
 
-- When a definition lists features and the dev container build tool is installed, ASTRA builds the
-  image with it and then runs the container itself, under the boundary. A feature that needs
-  privileged mode or the Docker socket at run time is installed but will not work, and is reported.
-- When the tool is not installed, features are reported as left out, with installing the tool as
-  the fix. ASTRA does not download it on its own.
+- When a definition lists features and the dev container build tool (`devcontainer`, from
+  `@devcontainers/cli`) is installed, ASTRA has it build the image, and then makes and starts the
+  container itself, under the boundary, like any other. The tool only builds: ASTRA starts
+  `devcontainer build`, never `up` or `exec`.
+- When the tool is not installed, the features are left out and the report says so, with the
+  install command as the fix. ASTRA does not download the tool on its own.
+- The tool is looked for in the folders installs use (`~/.local/bin`, `/opt/homebrew/bin`,
+  `/usr/local/bin`, `~/.npm-global/bin`, `~/.devcontainers/bin`) and then on the `PATH` of the
+  person's login shell, so an app opened from the Dock finds what a terminal finds. A copy inside
+  the workspace folder does not count: a project cannot supply the program ASTRA runs on the Mac.
+  The task says which path builds.
+- The tool runs on the Mac, so it is given as little as a build needs:
+  - It reads a definition ASTRA writes into a folder of its own: the image or the Dockerfile build
+    (stage, context, arguments), the features, and the users the definition names (`remoteUser`,
+    `containerUser`), which a feature's install script sets its tools up for. Nothing else. The
+    project's file is not handed over, so its commands meant for the Mac, its raw Docker options and its mounts never
+    reach the tool.
+  - Every path and name is an argument: ASTRA's folder, the definition in it, the image name, the
+    Docker program, and a folder for the tool's own data.
+  - It is started with a short list of the Mac's variables: where Docker and the person's Docker
+    sign-ins are, and how to reach the network. A token in the person's shell is not among them.
+  - A value of the Mac reaches a feature's options only by the rules PR 2 has for build arguments.
+    A definition that would still hold `${…}` text for the tool to fill in is not handed over, and
+    its features are reported as left out.
+  - What the tool downloads goes into ASTRA's folder, which is removed after the build.
+- Building with the tool downloads each feature's code from the registry the project names and
+  runs it while the image is built, inside Docker. That is the trust a Dockerfile build already
+  has: choosing Container for a project means trusting its code. The build is the same whatever is
+  connected to the container, and is never given a credential.
+- The image is found again from Docker by its name (`astra-<folder>:def-<digest>`), as a Dockerfile
+  build is; nothing records built images, and the sweep still removes no image. The name covers the
+  definition file, the Dockerfile, the image the features go on, the features with their options
+  as written, the users they are installed for, the project's feature lock file, and that the
+  features are in the image. So one definition has one image
+  without the tool and another with it, and each is its own environment: installing the tool later
+  gives a new container with the features, the way an edited definition does.
+- The project's feature lock file (`devcontainer-lock.json`), when it is inside the workspace
+  folder, pins the versions. The tool gets a copy, and the project's file is not written to.
+- The build has the time limit of any image build and ends with its task when that is cancelled;
+  the programs the tool started end with it. Docker names an image only once its build has
+  finished, so a build that does not finish leaves no image under the name.
+- After the build ASTRA reads what the image says about itself (the `devcontainer.metadata` label
+  the tool writes). A feature that asks for privileged mode, added capabilities, security options
+  or the Docker socket is installed and gets none of them, and the task says once which feature
+  will not work fully and why. The same is said of a mount, a start script or a setup command that
+  a feature brings: ASTRA makes the mounts and runs the commands the project's own definition
+  names, and no others.
 
-Validation: build-request tests for both cases. Matrix row F10 with the tool installed and without.
+Not covered by PR 7:
+
+- A feature that is a folder of the project (`./my-feature`) is left out and reported, because the
+  tool reads ASTRA's definition and not the project's folder.
+- Features in a private registry are found through the person's Docker sign-in (`docker login`). A
+  token that is only in the shell (`GITHUB_TOKEN`) is not passed to the tool.
+- The user that a feature or a base image suggests in its own metadata is not applied. The user the
+  definition names is, as before.
+- What a feature needs is known only once the image is built. It is said in the task, not in the
+  Environment box before a first build, and the agent's instructions do not carry it.
+- A task keeps the environment it is pinned to. After the tool is installed, the Environment box
+  offers the container with its features as another environment, and a task is moved to it there.
+- On a Docker without BuildKit the tool leaves one helper image of its own
+  (`dev_container_feature_content_temp`), which ASTRA does not remove.
+- A tool that is installed where only the person's shell `PATH` finds it (a Node version manager's
+  folder) is found once ASTRA has read that `PATH`, a moment after it opens. Until then the
+  Environment box can show the container without its features.
+
+Validation: build-request tests for both cases through the fake runner: the exact command, the
+variables and the definition the tool is given, and the report when it is missing. The same through
+a real process that stands in for the tool. A test that the build is the same beside a connected
+credential and names neither its folder nor its variables. A test that a feature asking for
+privileged mode or the Docker socket gets an ordinary container and is reported, and that the
+planner's refusals hold. Matrix row F10 with the tool installed and without.
+
+A check for a real project, with the real tool: a definition whose features add a user and `sudo`,
+and whose start command uses them, gets a container where the user exists, `sudo` is present and the
+start command exits 0. Without the tool the same project reports the missing user and the failed
+start command.
 
 ## Limits that hold for every project
 

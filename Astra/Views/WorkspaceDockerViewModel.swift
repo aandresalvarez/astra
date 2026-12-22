@@ -450,7 +450,8 @@ final class WorkspaceDockerViewModel: ObservableObject {
     }
 
     var buildCommand: String? {
-        guard let request = buildRequest else { return nil }
+        // The dev container build tool builds an image with features in it.
+        guard let request = buildRequest, request.features == nil else { return nil }
         // The image name is already safe and stays readable.
         return (["docker"] + request.dockerArguments.map {
             $0 == request.image || $0.hasPrefix("-") || $0 == "build" ? $0 : shellQuote($0)

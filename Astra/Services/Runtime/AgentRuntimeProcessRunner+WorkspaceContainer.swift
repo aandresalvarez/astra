@@ -9,7 +9,9 @@ import ASTRAPersistence
 struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
     enum Stage: String, Codable, Sendable {
         case building
+        case buildingFeatures = "building_features"
         case downloading
+        case featureNeeds = "feature_needs"
         case settingUp = "setting_up"
         case setupSkipped = "setup_skipped"
         case startFailed = "start_failed"
@@ -30,7 +32,13 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
     var text: String {
         switch stage {
         case .building: return "Building the project's container image. The first time can take several minutes."
+        case .buildingFeatures:
+            return "Building the project's container image with its dev container features, using the build tool at \(detail ?? "an unknown path"). "
+                + "The first time can take several minutes."
         case .downloading: return "Downloading the container image \(image)."
+        case .featureNeeds:
+            return "Parts of this container's image ask for what ASTRA does not give a container. They are installed and may not work."
+                + (detail.map { "\n\($0)" } ?? "")
         case .settingUp: return "Running the project's container setup. This happens once, when the task's container is made."
         case .setupSkipped:
             return "The project's container setup could not run, because this run may only read the project. Some tools may be missing."
@@ -62,7 +70,10 @@ extension WorkspaceContainerPreparationEvent {
     init(_ step: WorkspaceContainerService.Step, image: String) {
         switch step {
         case .building: self.init(stage: .building, image: image)
+        case .buildingFeatures(let tool): self.init(stage: .buildingFeatures, image: image, detail: tool)
         case .downloading: self.init(stage: .downloading, image: image)
+        case .featureNeeds(let needs):
+            self.init(stage: .featureNeeds, image: image, detail: needs.map { "\($0.item): \($0.reason)" }.joined(separator: "\n"))
         case .settingUp: self.init(stage: .settingUp, image: image)
         case .setupSkipped: self.init(stage: .setupSkipped, image: image)
         case .startFailed(let command, let output, _):
@@ -137,6 +148,7 @@ extension AgentRuntimeProcessRunner {
                 @MainActor func saved() -> [String] { owner?.savedPayloads(WorkspaceContainerPreparationEvent.eventType) ?? [] }
                 if case .startFailed(_, _, isNew: false) = step, event.repeatsStartFailure(in: saved()) { continue }
                 if case .startSkipped = step, event.isRepeated(in: saved()) { continue }
+                if case .featureNeeds = step, event.isRepeated(in: saved()) { continue }
                 record(event)
             }
             return await work.value

@@ -18,6 +18,9 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
     private var _containers: [String: Container] = [:]
     private var _volumes: [String: [String: String]] = [:]
     private var _environments: [[String: String]] = []
+    private var _paths: [String] = []
+    private var _definitions: [String] = []
+    private var _lockfiles: [String?] = []
     private var made = 0
 
     /// What a command inside a container, or a shell check, gives back.
@@ -30,6 +33,11 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
     var refusesRemoval = false
     /// Docker does not answer when asked whether a container is ready.
     var failsReadyProbe = false
+    /// The labels of an image the dev container build tool makes. The fake
+    /// stands in for that tool too: it is told the image's name the same way.
+    var builtLabels: [String: String] = [:]
+    /// What the dev container build tool answers instead of building.
+    var toolResult: RunResult?
 
     static func ok(_ text: String = "") -> RunResult { RunResult(outcome: .exited(code: 0), stdout: text, stderr: "") }
     static func failed(_ text: String, code: Int32 = 1) -> RunResult { RunResult(outcome: .exited(code: code), stdout: "", stderr: text) }
@@ -39,6 +47,12 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
     var containers: [String: Container] { get { lock.withLock { _containers } } set { lock.withLock { _containers = newValue } } }
     var volumes: [String: [String: String]] { get { lock.withLock { _volumes } } set { lock.withLock { _volumes = newValue } } }
     var environments: [[String: String]] { lock.withLock { _environments } }
+    /// The program each call started, in the order of `calls`.
+    var paths: [String] { lock.withLock { _paths } }
+    /// The definitions the dev container build tool was given to read.
+    var definitions: [String] { lock.withLock { _definitions } }
+    /// The feature lock file beside each of them, when there was one.
+    var lockfiles: [String?] { lock.withLock { _lockfiles } }
     func forgetCalls() { lock.withLock { _calls = [] } }
 
     /// The commands people wrote, as run in a container by the setup.
@@ -56,7 +70,15 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
     }
 
     func run(path: String, args: [String], timeout: TimeInterval, environment: [String: String]?) async -> RunResult {
-        lock.withLock { _calls.append(args); _environments.append(environment ?? [:]) }
+        lock.withLock {
+            _calls.append(args); _environments.append(environment ?? [:]); _paths.append(path)
+            // The tool's folder is gone once it returns.
+            if let config = args.firstIndex(of: "--config") {
+                _definitions.append((try? String(contentsOfFile: args[config + 1], encoding: .utf8)) ?? "")
+                let lockfile = (args[config + 1] as NSString).deletingLastPathComponent + "/devcontainer-lock.json"
+                _lockfiles.append(try? String(contentsOfFile: lockfile, encoding: .utf8))
+            }
+        }
         if Task.isCancelled { return RunResult(outcome: .cancelled, stdout: "", stderr: "") }
         if isDown { return Self.failed("Cannot connect to the Docker daemon at unix:///fake.sock. Is the docker daemon running?") }
         if ["build", "pull"].contains(args[0]) || (args[0] == "exec" && !args.contains("--user")) {
@@ -99,8 +121,12 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
             _images[tag] = nil
             return Self.ok()
         case ("build", _), ("pull", _):
+            let named = args.firstIndex(of: "--image-name").map { args[$0 + 1] }
+            if named != nil, let toolResult { return toolResult }
             made += 1
-            _images[args[0] == "pull" ? last : args[2]] = Image(id: "sha256:made\(made)")
+            _images[args[0] == "pull" ? last : named ?? args[2]] = Image(
+                id: "sha256:made\(made)", labels: named == nil ? [:] : builtLabels
+            )
             return Self.ok()
         case ("run", _): return onProbe(args)
         case ("container", "inspect"):

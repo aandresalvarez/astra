@@ -38,6 +38,21 @@ struct DevContainerFile {
     var volumes: [ExecutionEnvironmentNamedVolume] = []
     var setupCommands: [ExecutionEnvironmentSetupCommand] = []
     var leftOut: [ExecutionEnvironmentLeftOutItem] = []
+    /// The features a build tool could install. `nil` when the file lists none.
+    var features: Features?
+
+    struct Features: Equatable {
+        /// The file's `features` as JSON, keys sorted and substitutions made.
+        var json: String
+        var ids: [String]
+        var installOrder: [String]?
+        /// `remoteUser` and `containerUser`, which a feature's install script
+        /// is told. One that cannot be filled in is absent, and reported.
+        var remoteUser: String?
+        var containerUser: String?
+
+        var summary: String { DevContainerFile.summary(ids) }
+    }
 
     private var substitutions: DevContainerVariables
 
@@ -272,12 +287,69 @@ struct DevContainerFile {
         if Self.hasContent(root["postAttachCommand"]) {
             leftOut.append(.init(item: "Command postAttachCommand", reason: "It runs when an editor attaches, and ASTRA does not attach one."))
         }
-        if let features = root["features"] as? [String: Any], !features.isEmpty {
-            leftOut.append(.init(
-                item: "Features \(Self.summary(features.keys.sorted()))",
-                reason: "ASTRA does not install dev container features yet, so the tools they add are missing."
-            ))
+        readFeatures(root)
+    }
+
+    /// Features are installed by the dev container build tool or not at all:
+    /// `ContainerDefinitionResolver` decides which. The tool is handed a
+    /// definition ASTRA writes, never the project's file, so a feature that is
+    /// a folder beside that file cannot be one of them.
+    private mutating func readFeatures(_ root: [String: Any]) {
+        guard let written = root["features"] as? [String: Any], !written.isEmpty else { return }
+        var kept: [String: Any] = [:]
+        for (id, options) in written.sorted(by: { $0.key < $1.key }) {
+            let label = "Feature \(Self.clipped(id))"
+            if id.hasPrefix(".") || id.hasPrefix("/") {
+                leftOut.append(.init(
+                    item: label,
+                    reason: "It is a folder of this project. ASTRA installs only features that are published, so the tools it adds are missing."
+                ))
+                continue
+            }
+            var unresolved: DevContainerVariables.Unresolved?
+            let settled = settle(options, unresolved: &unresolved)
+            if let unresolved {
+                leftOut.append(.init(item: label, reason: unresolved.reason))
+                continue
+            }
+            kept[id] = settled
         }
+        guard !kept.isEmpty, let json = try? JSONSerialization.data(
+            withJSONObject: kept, options: [.sortedKeys, .withoutEscapingSlashes]
+        ) else { return }
+        features = Features(
+            json: String(decoding: json, as: UTF8.self),
+            ids: kept.keys.sorted(),
+            installOrder: (root["overrideFeatureInstallOrder"] as? [Any])?.compactMap { $0 as? String },
+            remoteUser: settledUser(root["remoteUser"]), containerUser: settledUser(root["containerUser"])
+        )
+    }
+
+    private func settledUser(_ written: Any?) -> String? {
+        guard let written = written as? String else { return nil }
+        let expansion = substitutions.expand(written)
+        let user = expansion.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return expansion.unresolved.isEmpty && !user.isEmpty ? user : nil
+    }
+
+    /// A feature's options with their substitutions made, whatever their shape.
+    private func settle(_ value: Any, unresolved: inout DevContainerVariables.Unresolved?) -> Any {
+        if let text = value as? String {
+            let expansion = substitutions.expand(text)
+            unresolved = unresolved ?? expansion.unresolved.first
+            return expansion.value
+        }
+        if let object = value as? [String: Any] {
+            var settled: [String: Any] = [:]
+            for (key, inner) in object { settled[key] = settle(inner, unresolved: &unresolved) }
+            return settled
+        }
+        if let list = value as? [Any] {
+            var settled: [Any] = []
+            for inner in list { settled.append(settle(inner, unresolved: &unresolved)) }
+            return settled
+        }
+        return value
     }
 
     /// `runArgs` are raw `docker run` options. The few that only describe the
