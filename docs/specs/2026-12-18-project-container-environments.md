@@ -395,16 +395,19 @@ Not covered by PR 2, and stated so the next increments pick it up:
   volumes, and setup runs in it again; what earlier runs installed into the volumes is still there.
 - A run that may only read the checkout is not blocked when setup fails: the task says that setup
   could not run and goes on. A later run that may write gets another container, and the whole setup.
-- Setup runs in the task's container, so it has what the task has, a connected credential
-  included. That is the same trust as the commands the agent runs there. The one-time question per
-  project (a separate PR, decided 2026-12-21) is what lets a person refuse it.
+- Setup runs in the task's container, so it would have what the task has, a connected credential
+  included. So beside a credential ASTRA does not run the project's setup or start commands at
+  all: the task says so once, and the agent is given the setup commands to run when the work
+  needs them. A project that needs no credential is set up as before. The one-time question per
+  project (a separate PR, decided 2026-12-21) is what will let ASTRA run them for a project the
+  person trusts.
 - A start command that fails does not stop the run, as in the dev container tools. The task says so
   once for each command, whichever message it first fails on. On the reference project the start script ends in a command that needs an
   add-on ASTRA leaves out; stopping there would have stopped every message.
-- Start commands do not run while a Google credential is connected to the container: the project
-  wrote them, and nobody is asked before they run. The task says so once, and the agent is told.
-  This is not a wall against a project that means harm: choosing Container for a project means
-  trusting its code with what is connected to it.
+- Leaving these commands out is not a wall against a project that means harm: its own image
+  decides which programs exist in the container, and the agent runs the project's commands as
+  part of the work. Choosing Container for a project means trusting its code with what is
+  connected to it.
 - Known limit: setup is serialized per checkout within one running copy of ASTRA. Two copies on the
   same data folder (two development builds side by side) that prepare the same checkout at the
   same moment can install into its volumes at once. Releasing the checkout and recovering a

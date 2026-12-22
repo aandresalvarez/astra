@@ -32,10 +32,16 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
     var createCommands: [ExecutionEnvironmentSetupCommand] {
         (environment.setupCommands ?? []).filter { $0.phase == .create }
     }
-    /// The project wrote these and nobody is asked before they run, so they do
-    /// not run beside a credential. The owner decided this on 2026-12-21.
-    static func leavesOutStartCommands(_ environment: WorkspaceExecutionEnvironment) -> Bool {
-        !environment.effectiveCredentialProjections.isEmpty && environment.setupCommands?.contains { $0.phase == .start } == true
+    /// The project wrote its setup and start commands and nobody is asked
+    /// before they run, so they do not run beside a credential. The owner
+    /// decided this on 2026-12-21, until ASTRA asks once for each project.
+    static func leavesOutProjectCommands(_ environment: WorkspaceExecutionEnvironment) -> Bool {
+        !environment.effectiveCredentialProjections.isEmpty && environment.setupCommands?.isEmpty == false
+    }
+    /// A command as the definition wrote it.
+    static func line(_ command: ExecutionEnvironmentSetupCommand) -> String {
+        command.arguments.starts(with: ["/bin/sh", "-c"]) && command.arguments.count == 3
+            ? command.arguments[2] : command.arguments.joined(separator: " ")
     }
     var startCommands: [ExecutionEnvironmentSetupCommand] {
         (environment.setupCommands ?? []).filter { $0.phase == .start }

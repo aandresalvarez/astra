@@ -37,8 +37,8 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
         case .startFailed:
             return "One of the project's start commands failed, and the work goes on without it.\(detail.map { "\n\($0)" } ?? "")"
         case .startSkipped:
-            return "ASTRA did not run the project's start commands, because your Google credential is connected to its container. "
-                + "They can still be run as part of the work.\(detail.map { "\n\($0)" } ?? "")"
+            return "ASTRA did not run the project's setup and start commands, because your Google credential is connected to its container. "
+                + "They can still be run as part of the work; until then some tools may be missing.\(detail.map { "\n\($0)" } ?? "")"
         case .userMissing:
             return "The project asks for the container user \(detail ?? ""), which its image does not have. Commands run as the image's own user."
         case .ready: return "Container ready\(seconds.map { " after \(Self.duration($0))" } ?? "")."

@@ -331,7 +331,7 @@ struct WorkspaceContainerServiceTests {
         #expect(steps.all == [.startFailed(command: "optional", output: "not here", isNew: true)])
     }
 
-    @Test("The project's start commands do not run beside a credential; its setup does")
+    @Test("Beside a credential the project's setup and start commands do not run, and the task says which")
     func startCommandsAndCredentials() async throws {
         let docker = StatefulFakeDocker()
         docker.images["project:1"] = .init(id: "sha256:one")
@@ -342,9 +342,21 @@ struct WorkspaceContainerServiceTests {
         let spec = try specification(environment, folder: folder)
         #expect(await prepare(spec, on: docker, steps: steps) == nil)
         #expect(await prepare(spec, on: docker, steps: steps) == nil)
-        #expect(docker.commands() == ["install"])
-        #expect(steps.all == [.settingUp, .startSkipped(commands: ["serve", "other"]), .startSkipped(commands: ["serve", "other"])])
-        #expect(!WorkspaceContainerSpecification.leavesOutStartCommands(self.environment(folder, start: ["serve"])))
+        #expect(docker.commands().isEmpty)
+        let leftOut = WorkspaceContainerService.Step.startSkipped(commands: ["install", "serve", "other"])
+        #expect(steps.all == [leftOut, leftOut])
+        // Made once, and ready for the work to set up itself.
+        #expect(docker.count("create") == 1 && docker.containers[spec.containerName]?.isSetUp == true)
+        #expect(!WorkspaceContainerSpecification.leavesOutProjectCommands(self.environment(folder, setup: ["install"], start: ["serve"])))
+        var onlySetup = self.environment(folder, setup: ["install"])
+        onlySetup.setCredentialProjections([.gcpADC()])
+        #expect(WorkspaceContainerSpecification.leavesOutProjectCommands(onlySetup))
+
+        // Without the credential the same task gets a container of its own, set up in full.
+        let plain = try specification(self.environment(folder, setup: ["install"], start: ["serve", "other"]), folder: folder,
+                                      task: UUID(uuidString: spec.configuration.taskID)!)
+        #expect(await prepare(plain, on: docker) == nil)
+        #expect(docker.commands() == ["install", "serve", "other"])
     }
 
     @Test("A container that was made but not finished is not used again")

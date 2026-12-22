@@ -57,6 +57,7 @@ struct WorkspaceContainerService: Sendable {
         /// says that it is the container's first start.
         case startFailed(command: String, output: String, isNew: Bool)
         /// The start commands did not run, because a credential is connected.
+        /// The project's setup and start commands, left out beside a credential.
         case startSkipped(commands: [String])
         /// The image has no such user.
         case userMissing(String)
@@ -124,8 +125,8 @@ private struct Preparation: Sendable {
     /// such a script often ends in something only an editor or an add-on
     /// provides. Whoever is told decides whether it was said before.
     private func runStartCommands(image: Image, isNew: Bool) async throws {
-        guard !WorkspaceContainerSpecification.leavesOutStartCommands(specification.environment) else {
-            return await report(.startSkipped(commands: specification.startCommands.map(Self.line)))
+        guard !WorkspaceContainerSpecification.leavesOutProjectCommands(specification.environment) else {
+            return await report(.startSkipped(commands: (specification.createCommands + specification.startCommands).map(Self.line)))
         }
         for command in specification.startCommands {
             do {
@@ -343,7 +344,9 @@ private struct Preparation: Sendable {
     /// run that may gets another container, and so the whole setup.
     private func setUp(image: Image) async throws {
         let name = specification.containerName
-        if !specification.createCommands.isEmpty {
+        // Beside a credential the project's commands are left to the work,
+        // and `runStartCommands` says so.
+        if !specification.createCommands.isEmpty, !WorkspaceContainerSpecification.leavesOutProjectCommands(specification.environment) {
             await report(.settingUp)
             do {
                 try await runCommands(specification.createCommands, in: name, image: image, timeout: WorkspaceContainerService.setupTimeout)
@@ -399,11 +402,7 @@ private struct Preparation: Sendable {
         }.value
     }
 
-    /// As the definition wrote it.
-    private static func line(_ command: ExecutionEnvironmentSetupCommand) -> String {
-        command.arguments.starts(with: ["/bin/sh", "-c"]) && command.arguments.count == 3
-            ? command.arguments[2] : command.arguments.joined(separator: " ")
-    }
+    private static func line(_ command: ExecutionEnvironmentSetupCommand) -> String { WorkspaceContainerSpecification.line(command) }
 
     private func runCommands(
         _ commands: [ExecutionEnvironmentSetupCommand], in container: String, image: Image, timeout: TimeInterval
