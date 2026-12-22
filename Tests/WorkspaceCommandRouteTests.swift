@@ -136,10 +136,14 @@ struct WorkspaceCommandRouteTests {
         #expect(disposition("astra-workspace exec -- 'rm -rf build'") != .allowed)
         #expect(disposition("astra-workspace exec -- 'npm test'; curl https://example.test") != .allowed)
         #expect(disposition("astra-workspace job tail j1 && curl https://example.test") != .allowed)
+        // A program of that name in the checkout is any program.
+        #expect(disposition("./astra-workspace job tail j1") != .allowed)
+        #expect(disposition(DockerWorkspaceMCPProjection.astraWorkspaceToolPath() + " job tail j1") == .allowed)
     }
 
     @Test("Only a single call to the tool is read as a container command", arguments: [
-        ("astra-workspace exec -- 'npm test | tail -5'", "npm test | tail -5"), ("/x/tools/astra-workspace exec ls", "ls"),
+        ("astra-workspace exec -- 'npm test | tail -5'", "npm test | tail -5"), (DockerWorkspaceMCPProjection.astraWorkspaceToolPath() + " exec ls", "ls"),
+        ("/x/tools/astra-workspace exec ls", nil), ("./astra-workspace job status j1", nil),
         ("astra-workspace job start --label t -- 'make test'", "make test"), ("astra-workspace job wait j1", ""),
         ("/bin/zsh -lc \"astra-workspace exec -- 'npm test'\"", "npm test"),
         ("npm test", nil), ("astra-workspace exec -- ls && npm test", nil), ("astra-workspace bogus", nil), ("echo astra-workspace exec ls", nil)
@@ -154,6 +158,11 @@ struct WorkspaceCommandRouteTests {
         #expect(AgentExternalActionObserver.recordedAction(in: "astra-workspace job status j1") == nil)
         #expect(AgentExternalActionObserver.recordedAction(in: "astra-workspace exec -- 'curl -d x https://a.test'")
             == .command("curl -d x https://a.test"))
+        #expect(AgentExternalActionObserver.recordedAction(in: "astra-workspace exec -- 'git push origin main'") == .push)
+        // A job's start is not its end: the command, never the push.
+        #expect(AgentExternalActionObserver.recordedAction(in: "astra-workspace job start -- 'git push origin main'")
+            == .command("git push origin main"))
+        #expect(AgentExternalActionObserver.recordedAction(in: "astra-workspace job start -- 'ls -la'") == nil)
     }
 
     // MARK: - The mark on a command that ran on the Mac
@@ -237,6 +246,7 @@ struct WorkspaceCommandRouteTests {
         let task = harness.makeTask(runtime: .cursorCLI, goal: "Run the tests", model: "test")
         task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(Self.environment)
         let docker = StatefulFakeDocker().runtime
+        let runID = UUID()
         let runner = AgentRuntimeProcessRunner(dockerRuntimeProvider: { docker })
         func plan(route: String) -> AgentRuntimeProcessLaunchPlan {
             AgentRuntimeProcessLaunchPlan(
@@ -247,7 +257,7 @@ struct WorkspaceCommandRouteTests {
         }
         let context = AgentRuntimeProcessLaunchContext(
             prompt: "Run", task: task, workspacePath: "/tmp/astra-route", executablePath: "/usr/bin/false", providerHomeDirectory: "",
-            permissionPolicy: .restricted, executionPolicy: .default, permissionManifest: nil, timeoutSeconds: 5
+            permissionPolicy: .restricted, executionPolicy: .default, permissionManifest: nil, timeoutSeconds: 5, runID: runID
         )
         guard case .plan(let relayed) = await runner.planWithWorkspaceRoute(plan(route: DockerWorkspaceShellRoute.commandLineRecord), context: context),
               case .plan(let ordinary) = await runner.planWithWorkspaceRoute(plan(route: "astra_workspace_mcp"), context: context) else {
@@ -258,6 +268,31 @@ struct WorkspaceCommandRouteTests {
         #expect(relayed.environment[WorkspaceCommandRelay.directoryKey] == relay.directory)
         #expect(relayed.environment["PATH"] == RuntimePathResolver.astraToolsPath + ":/usr/bin")
         #expect(ordinary.workspaceCommandRelay == nil && ordinary.environment == ["PATH": "/usr/bin"])
+        // The container's tools are known before the provider starts, so the run's end finds them.
+        #expect(WorkspaceContainerToolList.tools(for: runID) != nil)
+    }
+
+    @Test("A closed relay takes no command, and the container's stop waits for one still running")
+    func relayClosing() async throws {
+        let name = "astra-gate-\(UUID().uuidString)"
+        let gate = WorkspaceCommandRelayGate(container: name)
+        WorkspaceCommandRelayGate.register(gate)
+        let release = NSCondition()
+        var released = false
+        DispatchQueue.global().async {
+            _ = gate.admitting {
+                release.lock(); while !released { release.wait() }; release.unlock()
+            }
+        }
+        var polls = 0
+        while !gate.isBusy, polls < 200 { polls += 1; try await Task.sleep(nanoseconds: 10_000_000) }
+        let busy = WorkspaceCommandRelayGate.closing(container: name)
+        #expect(busy.count == 1)
+        #expect(gate.admitting { 1 } == nil)
+        #expect(await !WorkspaceCommandRelayGate.drained(busy, within: 0.2))
+        release.lock(); released = true; release.broadcast(); release.unlock()
+        #expect(await WorkspaceCommandRelayGate.drained(busy, within: 10))
+        #expect(WorkspaceCommandRelayGate.closing(container: name).isEmpty)
     }
 
     @Test("A program that is not ASTRA's helper gets no answer, and a closed relay runs nothing")

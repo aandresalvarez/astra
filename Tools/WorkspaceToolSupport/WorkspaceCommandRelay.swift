@@ -41,6 +41,12 @@ public enum WorkspaceCommandRelay {
         return (try? JSONEncoder().encode(reply)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
 
+    /// The answer of a relay that its run closed.
+    public static let closedAnswer: String = {
+        let reply = Reply(exitCode: 1, stdout: Data(), stderr: Data("This run has ended, so the command was not run.\n".utf8))
+        return (try? JSONEncoder().encode(reply)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }()
+
     /// Keeps the start and the end: the reason a command failed is usually last.
     static func shortened(_ text: String, limit: Int = maximumOutputBytes) -> Data {
         let data = Data(text.utf8)

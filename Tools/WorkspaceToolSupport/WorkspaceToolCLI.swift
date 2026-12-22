@@ -254,8 +254,10 @@ public enum WorkspaceToolCLI {
 
     private static func seconds(_ value: String?, _ option: String) throws -> Double? {
         guard let value else { return nil }
-        guard let seconds = Double(value), seconds.isFinite, seconds > 0 else {
-            throw WorkspaceToolError("\(option) must be a positive number of seconds.")
+        // The upper bound keeps every later conversion to whole seconds in range.
+        let limit = Double(RemoteWorkspaceJobManager.maximumTimeoutSeconds)
+        guard let seconds = Double(value), seconds.isFinite, seconds > 0, seconds <= limit else {
+            throw WorkspaceToolError("\(option) must be a number of seconds from 1 to \(Int(limit)).")
         }
         return max(1, seconds)
     }

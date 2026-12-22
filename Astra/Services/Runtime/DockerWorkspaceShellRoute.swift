@@ -24,18 +24,46 @@ enum DockerWorkspaceShellRoute: Equatable, Sendable {
         render.runtimeSupportTools.contains { $0.name == supportTool.name }
     }
 
-    /// The command an `astra-workspace` call runs in the container: nil when
-    /// the text is not exactly one such call, and empty for a call that runs
-    /// nothing, such as reading a job. Anything beside the call runs on the
-    /// Mac, so the whole text is then judged as the shell command it is.
-    static func containerCommand(in shellCommand: String) -> String? {
+    /// What one `astra-workspace` call does in the container.
+    enum ContainerCall: Equatable, Sendable {
+        /// Runs the command and answers with how it ended.
+        case runs(String)
+        /// Starts the command as a job: the answer says only that it started.
+        case startsJob(String)
+        /// Runs nothing, such as reading a job.
+        case runsNothing
+    }
+
+    /// The `astra-workspace` call the text is: nil when it is not exactly one
+    /// call of ASTRA's own helper. Anything beside the call runs on the Mac,
+    /// so the whole text is then judged as the shell command it is. So is a
+    /// program of that name anywhere else, such as `./astra-workspace`: only
+    /// the bare name, which the run's `PATH` finds in ASTRA's tools first, or
+    /// the installed helper's own path, is the relay.
+    static func containerCall(
+        in shellCommand: String, helperPath: String = DockerWorkspaceMCPProjection.astraWorkspaceToolPath()
+    ) -> ContainerCall? {
         let text = ProviderToolSemantics.semanticShellCommand(shellCommand)
         guard let words = HostControlCLIRelayPolicy.shellTokens(text), let program = words.first,
-              (program as NSString).lastPathComponent == WorkspaceToolCLI.commandName,
+              program == WorkspaceToolCLI.commandName
+                || (program as NSString).expandingTildeInPath == helperPath,
               let command = try? WorkspaceToolCLI.parse(Array(words.dropFirst())) else { return nil }
         switch command {
-        case .exec(let command, _), .jobStart(let command, _, _, _): return command
-        case .jobStatus, .jobTail, .jobWait, .jobCancel, .help: return ""
+        case .exec(let command, _): return .runs(command)
+        case .jobStart(let command, _, _, _): return .startsJob(command)
+        case .jobStatus, .jobTail, .jobWait, .jobCancel, .help: return .runsNothing
+        }
+    }
+
+    /// The command the call runs in the container, now or as a job; empty
+    /// for a call that runs nothing.
+    static func containerCommand(
+        in shellCommand: String, helperPath: String = DockerWorkspaceMCPProjection.astraWorkspaceToolPath()
+    ) -> String? {
+        switch containerCall(in: shellCommand, helperPath: helperPath) {
+        case .runs(let command), .startsJob(let command): return command
+        case .runsNothing: return ""
+        case nil: return nil
         }
     }
 }

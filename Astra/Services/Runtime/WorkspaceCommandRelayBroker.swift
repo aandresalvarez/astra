@@ -10,7 +10,9 @@ import WorkspaceToolSupport
 final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
     let directory: String
     let nonce: String
+    let configuration: WorkspaceToolConfiguration
     private let listener: HostControlBrokerDropListener
+    private let gate: WorkspaceCommandRelayGate
 
     /// Nil when the folder could not be made. Only ASTRA's own helper, started
     /// below `ancestor`, is answered.
@@ -20,20 +22,32 @@ final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
         ancestor: Int32 = getpid()
     ) {
         let nonce = HostControlBrokerFileDrop.newToken()
+        let gate = WorkspaceCommandRelayGate(container: configuration.containerName)
         let listener = HostControlBrokerDropListener(
             token: nonce,
             authorize: { RemoteWorkspaceJobOwnerBinding.helper($0, isExecutable: helperPath, startedBy: ancestor) },
-            handle: { WorkspaceCommandRelay.answer($0, configuration: configuration) }
+            handle: { line in
+                gate.admitting { WorkspaceCommandRelay.answer(line, configuration: configuration) }
+                    ?? WorkspaceCommandRelay.closedAnswer
+            }
         )
         guard let directory = listener.start(candidateDirectory: "/tmp/astra-workspace-" + UUID().uuidString) else { return nil }
         self.directory = directory
         self.nonce = nonce
+        self.configuration = configuration
         self.listener = listener
+        self.gate = gate
+        WorkspaceCommandRelayGate.register(gate)
     }
 
-    deinit { listener.invalidate() }
+    deinit { stop() }
 
-    func stop() { listener.invalidate() }
+    /// Takes no new command. One already running finishes on its own; the
+    /// container's stop waits for it (`WorkspaceCommandRelayGate.closing`).
+    func stop() {
+        gate.close()
+        listener.invalidate()
+    }
 
     static func == (one: WorkspaceCommandRelayBroker, other: WorkspaceCommandRelayBroker) -> Bool { one === other }
 
@@ -45,6 +59,64 @@ final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
         let path = (base["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
         environment["PATH"] = ([toolsPath] + path.filter { $0 != toolsPath }).joined(separator: ":")
         return environment
+    }
+}
+
+/// Which relay commands are running for a container. A run's relay answers
+/// from ASTRA, outside the provider's processes, so the provider's end does
+/// not end them: the container's stop closes the relay first and waits for
+/// them, and a command a closed relay was handed runs nothing.
+final class WorkspaceCommandRelayGate: @unchecked Sendable {
+    let container: String
+    private let lock = NSLock()
+    private var closed = false
+    private var running = 0
+
+    private static let registryLock = NSLock()
+    nonisolated(unsafe) private static var open: [ObjectIdentifier: WorkspaceCommandRelayGate] = [:]
+
+    init(container: String) { self.container = container }
+
+    static func register(_ gate: WorkspaceCommandRelayGate) {
+        registryLock.lock(); defer { registryLock.unlock() }
+        open[ObjectIdentifier(gate)] = gate
+    }
+
+    /// Runs `work` unless the relay is closed.
+    func admitting<T>(_ work: () -> T) -> T? {
+        lock.lock()
+        guard !closed else { lock.unlock(); return nil }
+        running += 1
+        lock.unlock()
+        defer { lock.lock(); running -= 1; lock.unlock() }
+        return work()
+    }
+
+    func close() {
+        lock.lock(); closed = true; lock.unlock()
+        Self.registryLock.lock(); Self.open[ObjectIdentifier(self)] = nil; Self.registryLock.unlock()
+    }
+
+    var isBusy: Bool { lock.lock(); defer { lock.unlock() }; return running > 0 }
+
+    /// Closes every relay of the container and returns those that still run
+    /// a command.
+    static func closing(container: String) -> [WorkspaceCommandRelayGate] {
+        registryLock.lock()
+        let gates = open.values.filter { $0.container == container }
+        registryLock.unlock()
+        gates.forEach { $0.close() }
+        return gates.filter(\.isBusy)
+    }
+
+    /// Whether every one of `gates` finished within `seconds`.
+    static func drained(_ gates: [WorkspaceCommandRelayGate], within seconds: Double) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while gates.contains(where: \.isBusy) {
+            guard Date() < deadline else { return false }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return true
     }
 }
 
@@ -69,7 +141,6 @@ extension AgentRuntimeProcessLaunchPlan {
         var plan = self
         plan.environment = relay.environment(addedTo: environment)
         plan.workspaceCommandRelay = relay
-        if let runID { WorkspaceContainerToolList.read(for: runID, configuration: configuration) }
         return plan
     }
 }
@@ -86,7 +157,13 @@ extension AgentRuntimeProcessRunner {
         if let ready = plan.openingWorkspaceCommandRelay(
             task: context.task, runID: context.runID,
             dockerRuntime: dockerRuntimeProvider() ?? .environmentLookup, localDockerEndpoint: endpoint
-        ) { return .plan(ready) }
+        ) {
+            // Read before the provider starts, so that the run's end finds it.
+            if let runID = context.runID, let relay = ready.workspaceCommandRelay {
+                await WorkspaceContainerToolList.load(for: runID, configuration: relay.configuration)
+            }
+            return .plan(ready)
+        }
         let message = "ASTRA could not open this run's way into the project's container. Restart ASTRA and send the message again."
         AppLogger.audit(.workerBlocked, category: "Worker", taskID: context.taskSnapshot.id, fields: [
             "runtime": plan.runtime.rawValue, "reason": "workspace_command_relay_unavailable"

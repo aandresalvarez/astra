@@ -52,21 +52,24 @@ struct WorkspaceHostCommandMark: Codable, Equatable, Sendable {
         """.split(whereSeparator: \.isWhitespace).map(String.init))
 }
 
-/// What each running relay run's container has on its `PATH`. Read while the
-/// container runs, used when the run ends, and lost with ASTRA: then nothing
-/// is marked.
+/// What each running relay run's container has on its `PATH`. Read once the
+/// container is ready and before the provider starts, used and dropped when
+/// the run ends, and lost with ASTRA: then nothing is marked.
 @MainActor
 enum WorkspaceContainerToolList {
     private static var toolsByRun: [UUID: Set<String>] = [:]
 
     static func note(_ tools: Set<String>, runID: UUID) { toolsByRun[runID] = tools }
 
-    /// Asks the container without holding the launch.
-    static func read(for runID: UUID, configuration: WorkspaceToolConfiguration) {
-        Task.detached(priority: .utility) {
-            let tools = DockerWorkspaceCommandExecutor(configuration: configuration).containerTools()
-            await note(tools, runID: runID)
-        }
+    static func tools(for runID: UUID) -> Set<String>? { toolsByRun[runID] }
+
+    /// Asks the container, off the main thread. One `docker exec` with its
+    /// own short timeout; a container that does not answer marks nothing.
+    static func load(for runID: UUID, configuration: WorkspaceToolConfiguration) async {
+        let tools = await Task.detached(priority: .utility) {
+            DockerWorkspaceCommandExecutor(configuration: configuration).containerTools()
+        }.value
+        note(tools, runID: runID)
     }
 
     /// Records the run's commands that belonged in its container. Returns

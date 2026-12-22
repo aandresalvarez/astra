@@ -68,6 +68,24 @@ struct WorkspaceToolCLITests {
         #expect(try WorkspaceToolCLI.parse(arguments) == expected)
     }
 
+    @Test("A timeout too long for any job is refused, not passed on", arguments: [
+        ["exec", "--timeout", "1e100", "--", "ls"], ["job", "start", "--timeout", "1e100", "--", "ls"],
+        ["job", "wait", "j1", "--max-wait", "1e300"], ["exec", "--timeout", "0", "--", "ls"]
+    ])
+    func refusesOutOfRangeTimeouts(_ arguments: [String]) {
+        #expect(throws: WorkspaceToolError.self) { try WorkspaceToolCLI.parse(arguments) }
+    }
+
+    @Test("Output without end is held at its start and its end while it runs")
+    func boundedCapture() throws {
+        let fixture = try Fixture(execute: "yes abcdefgh | head -c 5000000"); defer { fixture.remove() }
+        let output = try fixture.run("exec", "--", "make noise")
+        #expect(output.stdout.utf8.count < 2 * (1 << 20) + 200)
+        #expect(output.stdout.contains("bytes of output left out"))
+        // 5,000,000 bytes of nine-byte lines end with the first five bytes of a line.
+        #expect(output.stdout.hasPrefix("abcdefgh\n") && output.stdout.hasSuffix("\nabcde"))
+    }
+
     @Test("What cannot be read is a usage error with the forms that exist", arguments: [
         ["run", "ls"], ["exec"], ["exec", "--"], ["exec", "--", "  "], ["exec", "--shell", "bash", "--", "ls"], ["exec", "--timeout", "soon", "--", "ls"],
         ["exec", "--timeout", "0", "--", "ls"], ["job"], ["job", "stop", "j1"], ["job", "status"], ["job", "status", "a", "b"],

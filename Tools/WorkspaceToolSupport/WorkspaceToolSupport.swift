@@ -3262,9 +3262,17 @@ private enum ProcessRunner {
 /// lock; a concurrently running drain then finds the fd AND the buffer both
 /// empty and finalizes the result before the first reader's bytes were ever
 /// folded in.
+///
+/// It keeps the first and the last `keptBytesPerEnd` bytes and counts what it
+/// left out between them: a command that prints without end, such as `yes`,
+/// must not fill the memory of the process that runs it, which for the
+/// command relay is ASTRA itself.
 private final class LockedData: @unchecked Sendable {
+    static let keptBytesPerEnd = 1 << 20
     private let lock = NSLock()
     private var data = Data()
+    private var tail = Data()
+    private var leftOut = 0
 
     func append(_ chunk: Data) {
         lock.lock()
@@ -3280,13 +3288,26 @@ private final class LockedData: @unchecked Sendable {
 
     func appendLocked(_ chunk: Data) {
         guard !chunk.isEmpty else { return }
-        data.append(chunk)
+        let room = max(0, Self.keptBytesPerEnd - data.count)
+        data.append(chunk.prefix(room))
+        guard chunk.count > room else { return }
+        tail.append(chunk.dropFirst(room))
+        // Trimmed only once it is twice its size, so that each byte is copied
+        // a bounded number of times.
+        if tail.count > 2 * Self.keptBytesPerEnd {
+            leftOut += tail.count - Self.keptBytesPerEnd
+            tail = Data(tail.suffix(Self.keptBytesPerEnd))
+        }
     }
 
     var stringValue: String {
         lock.lock()
-        let snapshot = data
+        var snapshot = data
+        let end = tail.suffix(Self.keptBytesPerEnd)
+        let omitted = leftOut + tail.count - end.count
         lock.unlock()
+        if omitted > 0 { snapshot.append(Data("\n… \(omitted) bytes of output left out …\n".utf8)) }
+        snapshot.append(end)
         return String(data: snapshot, encoding: .utf8) ?? String(decoding: snapshot, as: UTF8.self)
     }
 }

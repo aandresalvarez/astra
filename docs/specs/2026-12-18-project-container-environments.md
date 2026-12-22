@@ -491,13 +491,18 @@ How it works:
 - A provider's own sandbox can refuse Docker, so the command does not call Docker itself. It leaves
   its request in a folder made for that run, and ASTRA runs it in the task's container with the
   tool's own executor. ASTRA answers only its own helper, started below itself, and closes the
-  folder when the run ends. The container's settings never enter the provider's environment.
+  folder when the run ends. Those commands run from ASTRA, not from the provider, so the container's
+  stop first closes the relay and waits for a command still running. The container's settings never
+  enter the provider's environment.
 - Under a policy that asks, the inner command is judged, not the word `astra-workspace`. A call with
-  anything beside it (`; curl …`) is judged as the host command it is.
+  anything beside it (`; curl …`) is judged as the host command it is, and so is a program of that
+  name other than ASTRA's helper (`./astra-workspace`). A `job start` is recorded as the command it
+  starts, never as its action, because its answer says only that the job started.
 - The mark compares the programs of the run's host commands with what is on the container's `PATH`,
-  read once when the run starts. It leaves out programs every system has (`ls`, `cat`) and `git`,
+  read once before the provider starts. It leaves out programs every system has (`ls`, `cat`) and `git`,
   and it is one line for the run. If ASTRA restarts during the run, nothing is marked.
-- A command's output keeps the first and last 128 KB of each stream. Input typed into the command is
+- A command's output keeps the first and last 128 KB of each stream, and no more than 1 MB of each
+  end is held while it runs. Input typed into the command is
   refused with a message, because the container would not get it.
 - A Copilot too old for an extra MCP file has no route and is still blocked, with the reason.
 
