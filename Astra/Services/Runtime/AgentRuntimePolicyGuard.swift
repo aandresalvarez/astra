@@ -170,7 +170,8 @@ struct AgentRuntimePolicyGuard: Sendable {
         // validateObservedAction returns its "unnamed tool use" deny, instead
         // of returning .ask here (which Auto would auto-approve — a bypass).
         let toolName = rawTool.trimmingCharacters(in: .whitespacesAndNewlines)
-        let command = rawCommand?.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only the spaces a shell splits on, as the observed event keeps.
+        let command = rawCommand?.trimmingCharacters(in: CharacterSet(charactersIn: " \t\n"))
         let path = ProviderToolSemantics.requiresStructuredFilePath(toolName)
             ? rawPath : rawPath?.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -269,13 +270,14 @@ struct AgentRuntimePolicyGuard: Sendable {
            let command = observed.command,
            DockerWorkspaceShellRoute.isCommandLine(in: manifest.providerRender),
            let inner = DockerWorkspaceShellRoute.containerCommand(in: command) {
-            // A denied tool rule holds for the call itself; what it runs is
-            // judged below, as every container command is.
+            // A denied tool rule or command pattern holds for the call itself;
+            // what it runs is judged below, as every container command is.
             if toolMatches(toolName, command: command, candidates: manifest.providerRender.deniedTools) {
                 return AgentRuntimePolicyViolation(
                     reason: "The tool is explicitly denied by the effective ASTRA policy", toolName: toolName, detail: observed.summary
                 )
             }
+            if let denied = validateDeniedShellCommand(command: command, toolName: toolName) { return denied }
             return inner.isEmpty ? nil : validateWorkspaceShellCommand(inner, toolName: toolName)
         }
 

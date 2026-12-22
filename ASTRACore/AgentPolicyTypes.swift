@@ -884,9 +884,10 @@ public struct PolicyObservedEvent: Codable, Equatable, Sendable, Identifiable {
         guard let input else { return nil }
         for key in keys {
             if let value = input[key] as? String {
-                // Only the spaces a shell splits on: a U+00A0 at the edge is
-                // part of what the shell runs, so the guard must see it too.
-                let trimmed = value.trimmingCharacters(in: CharacterSet(charactersIn: " \t\n\r"))
+                // Only the spaces a shell splits on: a U+00A0 or a carriage
+                // return at the edge is part of what the shell runs, so the
+                // guard must see it too.
+                let trimmed = value.trimmingCharacters(in: CharacterSet(charactersIn: " \t\n"))
                 if !trimmed.isEmpty { return trimmed }
             }
         }

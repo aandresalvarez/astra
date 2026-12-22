@@ -165,6 +165,19 @@ struct WorkspaceCommandRouteTests {
         #expect(observed(helper + " job tail j1") == nil)
         #expect(observed("\u{00A0}" + helper + " job tail j1") != nil)
         #expect(observed("/bin/sh -lc '\u{00A0}" + helper + " job tail j1'") != nil)
+        // So does a carriage return, in the live decision too.
+        #expect(observed("\r" + helper + " job tail j1") != nil)
+        #expect(disposition("\u{00A0}" + helper + " job tail j1") != .allowed)
+        #expect(disposition("\r" + helper + " job tail j1") != .allowed)
+        // A denied pattern that names the call itself holds for it.
+        let denying = AgentRuntimePolicyGuard(manifest: runtimePolicyManifest(
+            allowedTools: ["Read"], askFirstTools: ["Bash"], allowedShellPatterns: ["npm *"],
+            deniedShellPatterns: ["astra-workspace job cancel *"],
+            providerID: .openCodeCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
+        ))
+        #expect(denying.disposition(toolName: "Bash", command: "astra-workspace job cancel j1") != .allowed)
+        #expect(denying.violation(for: .toolUse(name: "Bash", id: "2", input: ["command": "astra-workspace job cancel j1"])) != nil)
+        #expect(denying.disposition(toolName: "Bash", command: "astra-workspace job tail j1") == .allowed)
     }
 
     @Test("Only a single call to the tool is read as a container command", arguments: [
