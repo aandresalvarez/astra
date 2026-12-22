@@ -91,6 +91,23 @@ struct WorkspaceCommandRelayBoundaryTests {
         #expect(own.exitCode == 7 && fixture.log.contains("make check"))
     }
 
+    @Test("A request is answered only for the process holding the very file read")
+    func writerHoldsTheRequest() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("astra-relay-writer-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("request.json")
+        let held = try HostControlBrokerFileDrop.writeHoldingOpen(Data("{}".utf8), to: url)
+        var info = stat()
+        #expect(stat(url.path, &info) == 0)
+        let file = HostControlBrokerFileDrop.RequestFile(device: UInt32(bitPattern: info.st_dev), inode: UInt64(info.st_ino))
+        #expect(WorkspaceCommandRelayWriter.process(getpid(), holds: file))
+        // Another process does not hold it, whatever a request says.
+        #expect(!WorkspaceCommandRelayWriter.process(1, holds: file))
+        close(held)
+        #expect(!WorkspaceCommandRelayWriter.process(getpid(), holds: file))
+    }
+
     @Test("A long answer is shortened until its message fits the transport")
     func answerFitsTheTransport() throws {
         let long = String(repeating: "?", count: 256 * 1024)

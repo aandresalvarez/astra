@@ -316,12 +316,12 @@ extension WorkspaceToolConfiguration {
         guard let directory, directory.hasPrefix("/") else { return workdir }
         func canonical(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
         let caller = canonical(directory)
-        return mounts.compactMap { mount -> String? in
-            let host = canonical(mount.hostPath)
-            guard caller == host || caller.hasPrefix(host + "/") else { return nil }
-            let path = mount.containerPath + caller.dropFirst(host.count)
-            return path == workdir || path.hasPrefix(workdir + "/") ? path : nil
-        }.max { $0.count < $1.count } ?? workdir
+        // The most specific host folder decides, as the path mapper does.
+        let covering = mounts.map { (mount: $0, host: canonical($0.hostPath)) }
+            .filter { caller == $0.host || caller.hasPrefix($0.host + "/") }
+        guard let best = covering.max(by: { $0.host.count < $1.host.count }) else { return workdir }
+        let path = best.mount.containerPath + caller.dropFirst(best.host.count)
+        return path == workdir || path.hasPrefix(workdir + "/") ? path : workdir
     }
 }
 

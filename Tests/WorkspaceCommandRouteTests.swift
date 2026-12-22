@@ -157,6 +157,14 @@ struct WorkspaceCommandRouteTests {
         // A program of that name in the checkout is any program.
         #expect(disposition("./astra-workspace job tail j1") != .allowed)
         #expect(disposition(DockerWorkspaceMCPProjection.astraWorkspaceToolPath() + " job tail j1") == .allowed)
+        // A U+00A0 before the name is part of it to the shell, and reaches the guard as written.
+        func observed(_ command: String) -> AgentRuntimePolicyViolation? {
+            guardUnderTest.violation(for: .toolUse(name: "Bash", id: "1", input: ["command": command]))
+        }
+        let helper = DockerWorkspaceMCPProjection.astraWorkspaceToolPath()
+        #expect(observed(helper + " job tail j1") == nil)
+        #expect(observed("\u{00A0}" + helper + " job tail j1") != nil)
+        #expect(observed("/bin/sh -lc '\u{00A0}" + helper + " job tail j1'") != nil)
     }
 
     @Test("Only a single call to the tool is read as a container command", arguments: [

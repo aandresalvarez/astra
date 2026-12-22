@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import MCPServerKit
 
@@ -2774,13 +2775,12 @@ public final class WorkspaceToolDiagnosticsRecorder: @unchecked Sendable {
         defer { lock.unlock() }
         do {
             try fileManager.createDirectory(at: diagnosticsDirectory, withIntermediateDirectories: true)
-            if !fileManager.fileExists(atPath: fileURL.path) {
-                fileManager.createFile(atPath: fileURL.path, contents: nil)
-            }
-            let handle = try FileHandle(forWritingTo: fileURL)
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-            try handle.write(contentsOf: line)
+            // One appending write: the kernel places it at the end, so two
+            // recorders on one file (concurrent relay requests) never overwrite.
+            let descriptor = open(fileURL.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o644)
+            guard descriptor >= 0 else { return }
+            defer { close(descriptor) }
+            _ = line.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
         } catch {
             // Diagnostics should never make the workspace tool fail. The
             // provider-facing command result remains the source of truth.

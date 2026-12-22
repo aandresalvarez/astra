@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import ASTRACore
 import ASTRAModels
@@ -17,8 +18,9 @@ final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
     private let provider: WorkspaceCommandRelayProvider
 
     /// Nil when the folder could not be made. Only ASTRA's own helper, started
-    /// below `provider`, is answered: another run's provider that learned this
-    /// folder and its nonce is then refused. A run's provider is registered
+    /// below `provider` and holding open the request it names itself in, is
+    /// answered: another run's provider that learned this folder and its nonce
+    /// is then refused, even naming this run's helper. A run's provider is registered
     /// once it started; tests name one in advance with `provider`.
     init?(
         configuration: WorkspaceToolConfiguration,
@@ -30,9 +32,10 @@ final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
         let provider = WorkspaceCommandRelayProvider(fixed: providerProcessID)
         let listener = HostControlBrokerDropListener(
             token: nonce,
-            authorize: { caller in
+            authorizeWriter: { caller, file in
                 guard let ancestor = provider.processID() else { return false }
                 return RemoteWorkspaceJobOwnerBinding.helper(caller, isExecutable: helperPath, startedBy: ancestor)
+                    && WorkspaceCommandRelayWriter.process(caller, holds: file)
             },
             handle: { line in
                 gate.admitting { WorkspaceCommandRelay.answer(line, configuration: configuration) }
@@ -70,6 +73,30 @@ final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
         let path = (base["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
         environment["PATH"] = ([toolsPath] + path.filter { $0 != toolsPath }).joined(separator: ":")
         return environment
+    }
+}
+
+/// Who wrote a request. The request names its writer, so the kernel is asked
+/// whether that process holds the very file read: the helper keeps it open
+/// until its answer comes, and a request written by anyone else is not open in
+/// the process it names.
+enum WorkspaceCommandRelayWriter {
+    static func process(_ processID: Int32, holds file: HostControlBrokerFileDrop.RequestFile) -> Bool {
+        let bytes = proc_pidinfo(processID, PROC_PIDLISTFDS, 0, nil, 0)
+        guard bytes > 0 else { return false }
+        let stride = MemoryLayout<proc_fdinfo>.stride
+        var descriptors = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(bytes) / stride + 8)
+        let filled = descriptors.withUnsafeMutableBytes {
+            proc_pidinfo(processID, PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count))
+        }
+        guard filled > 0 else { return false }
+        let size = Int32(MemoryLayout<vnode_fdinfo>.size)
+        for entry in descriptors.prefix(Int(filled) / stride) where entry.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) {
+            var info = vnode_fdinfo()
+            guard proc_pidfdinfo(processID, entry.proc_fd, PROC_PIDFDVNODEINFO, &info, size) == size else { continue }
+            if info.pvi.vi_stat.vst_dev == file.device, info.pvi.vi_stat.vst_ino == file.inode { return true }
+        }
+        return false
     }
 }
 

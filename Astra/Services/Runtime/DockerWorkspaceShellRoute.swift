@@ -44,7 +44,10 @@ enum DockerWorkspaceShellRoute: Equatable, Sendable {
     static func containerCall(
         in shellCommand: String, helperPath: String = DockerWorkspaceMCPProjection.astraWorkspaceToolPath()
     ) -> ContainerCall? {
-        guard let text = systemShellPayload(shellCommand) else { return nil }
+        // Checked on the text as written, before any wrapper is unwrapped or
+        // trimmed: a leading U+00A0 is part of the program's name to the shell.
+        guard shellCommand.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) || " \t\n".unicodeScalars.contains($0) }),
+              let text = systemShellPayload(shellCommand) else { return nil }
         // The shared word splitter drops an empty argument (`--label ''`,
         // `''""`), which would shift what the options read. So a call with
         // an empty pair of quotes anywhere is judged as the host command it
@@ -52,7 +55,6 @@ enum DockerWorkspaceShellRoute: Equatable, Sendable {
         // the shell would not split on (U+00A0 and the like), and one with a
         // backslash, which the splitter and the shell do not read alike.
         guard !text.contains("''"), !text.contains("\"\""), !text.contains("\\"),
-              text.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) || " \t\n".unicodeScalars.contains($0) }),
               let words = HostControlCLIRelayPolicy.shellTokens(text), let program = words.first,
               // The splitter drops quotes, and the shell expands no quoted
               // `~`, so a path spelled with one is never taken as the helper.

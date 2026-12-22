@@ -140,6 +140,35 @@ struct WorkspaceToolCLITests {
         #expect(fixture.configuration.containerDirectory(forHostDirectory: fixture.project.path + "-other") == "/workspace")
     }
 
+    @Test("Recorders of concurrent requests append to one file without overwriting")
+    func concurrentDiagnostics() throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        var configuration = fixture.configuration
+        configuration.diagnosticsHostPath = fixture.project.appendingPathComponent("diagnostics").path
+        DispatchQueue.concurrentPerform(iterations: 40) { index in
+            WorkspaceToolDiagnosticsRecorder(configuration: configuration).recordTail(toolName: "t", jobID: "j\(index)", stream: "stdout", lines: 1)
+        }
+        let file = URL(fileURLWithPath: configuration.diagnosticsHostPath).appendingPathComponent("workspace_tool_activity.jsonl")
+        let rows = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+        #expect(rows.count == 40)
+        #expect(rows.allSatisfy { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) != nil })
+    }
+
+    @Test("The most specific host folder decides where a command runs")
+    func mostSpecificMount() throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let api = fixture.project.appendingPathComponent("packages/api")
+        try FileManager.default.createDirectory(at: api, withIntermediateDirectories: true)
+        var configuration = fixture.configuration
+        configuration.mounts = [
+            WorkspaceDockerMount(hostPath: fixture.project.path, containerPath: "/workspace", access: "rw", role: "project"),
+            WorkspaceDockerMount(hostPath: api.path, containerPath: "/workspace/a", access: "rw", role: "project")
+        ]
+        #expect(configuration.containerDirectory(forHostDirectory: api.path) == "/workspace/a")
+        #expect(configuration.containerDirectory(forHostDirectory: api.appendingPathComponent("src").path) == "/workspace/a/src")
+        #expect(configuration.containerDirectory(forHostDirectory: fixture.project.appendingPathComponent("packages").path) == "/workspace/packages")
+    }
+
     @Test("A path on the Mac becomes the container's own")
     func pathMapping() throws {
         let fixture = try Fixture(); defer { fixture.remove() }
