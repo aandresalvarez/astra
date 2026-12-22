@@ -40,8 +40,8 @@ struct ContainerProjectMatrixTests {
         return ready.environment
     }
 
-    /// Runs one command the way a run does, then one `docker inspect` of the
-    /// container while it is still up.
+    /// Runs one command the way a run does: the app prepares the container, the
+    /// workspace tool runs the command in it, and the app stops it.
     private func run(
         _ command: String,
         in environment: WorkspaceExecutionEnvironment,
@@ -51,44 +51,79 @@ struct ContainerProjectMatrixTests {
     ) async throws -> (output: String, container: [String: Any]) {
         let workspace = Workspace(name: "Matrix", primaryPath: folder, additionalPaths: additionalPaths)
         let task = task ?? AgentTask(title: "Matrix", goal: "Matrix", workspace: workspace)
-        let runID = UUID()
         let base = AgentRuntimeProcessLaunchPlan(
             runtime: .claudeCode, executablePath: "/host/claude", arguments: [], currentDirectory: folder,
             environment: [:], browserShimDirectory: nil, providerVersion: nil, parsesJSONLines: false,
             commandPlannedFields: [:]
         )
-        _ = try DockerExecutionPlanner.plan(base: base, environment: environment, task: task, runID: runID).get()
+        let planned = try DockerExecutionPlanner.plan(base: base, environment: environment, task: task, runID: UUID()).get()
 
         let runner = ProcessBinaryRunner()
-        let docker = try #require(DockerRuntimeResolver.resolve())
-        guard case .local(let context) = await DockerContextProbe.resolve(runner: runner, dockerRuntime: docker) else {
+        let resolved = try #require(DockerRuntimeResolver.resolve())
+        guard case .local(let context) = await DockerContextProbe.resolve(runner: runner, dockerRuntime: resolved) else {
             throw Failure(description: "Docker on this Mac did not answer")
         }
-        let configuration = try WorkspaceToolConfiguration.fromEnvironment(DockerWorkspaceMCPProjection.environmentVariables(
-            task: task, environment: environment, currentDirectory: folder, runID: runID,
-            dockerRuntime: docker, localDockerEndpoint: context.localEndpoint
+        let docker = context.pinning(resolved)
+        // Labels of its own, so the script finds what the matrix made and no
+        // app sweeps it.
+        let specification = try #require(WorkspaceContainerSpecification(
+            environment: planned.executionEnvironment, currentDirectory: folder, taskID: task.id, app: Self.app
         ))
-        let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
-        defer { executor.cleanup() }
-        let result = executor.run(command: command, timeoutSeconds: 60)
-        guard result.exitCode == 0 else { throw Failure(description: "\(result.exitCode): \(result.stdout)\(result.stderr)") }
+        try await WorkspaceContainerService().prepare(specification, docker: docker) { _ in }.get()
+
+        var variables = DockerWorkspaceMCPProjection.environmentVariables(
+            task: task, environment: environment, currentDirectory: folder, runID: UUID(),
+            dockerRuntime: resolved, localDockerEndpoint: context.localEndpoint
+        )
+        // The tool is told the name this copy of ASTRA uses; here it is the matrix's.
+        #expect(variables["ASTRA_WORKSPACE_DOCKER_CONTAINER"] == DockerWorkspaceMCPProjection.containerName(taskID: task.id))
+        variables["ASTRA_WORKSPACE_DOCKER_CONTAINER"] = specification.containerName
+        let configuration = try WorkspaceToolConfiguration.fromEnvironment(variables)
+        let result = DockerWorkspaceCommandExecutor(configuration: configuration).run(command: command, timeoutSeconds: 60)
         let inspected = await runner.run(
             path: docker.executablePath, args: ["inspect", configuration.containerName], timeout: 10, environment: docker.environment
         )
+        let stopped = await DockerWorkspaceContainerStop().stop(
+            containerName: configuration.containerName, dockerRuntime: resolved, localEndpoint: context.localEndpoint
+        )
+        #expect(stopped == .stopped)
+        guard result.exitCode == 0 else { throw Failure(description: "\(result.exitCode): \(result.stdout)\(result.stderr)") }
         let containers = try JSONSerialization.jsonObject(with: Data(inspected.stdout.utf8)) as? [[String: Any]]
-        executor.cleanup()
-        // `--rm` removes the container shortly after it stops.
-        var isGone = false
-        for _ in 0..<20 where !isGone {
-            let left = await runner.run(
-                path: docker.executablePath, args: ["ps", "-aq", "--filter", "name=^\(configuration.containerName)$"],
-                timeout: 10, environment: docker.environment
-            )
-            isGone = left.isSuccess && left.stdout.isEmpty
-            if !isGone { try await Task.sleep(for: .milliseconds(250)) }
-        }
-        #expect(isGone, "the workspace container was left behind")
         return (result.stdout, try #require(containers?.first))
+    }
+
+    private static let app = "matrix"
+
+    @Test("F1: a public image is downloaded when it is missing, and runs as it is")
+    func publicImage() async throws {
+        let project = try ContainerProjectFixture(files: ["marker.txt": "workspace-ok\n"])
+        defer { project.remove() }
+        let environment = WorkspaceExecutionEnvironment(id: "test", kind: .dockerImage, displayName: "Public", image: "python:3.12-slim")
+        let output = try await run("python --version; cat marker.txt; echo hi > written", in: environment, folder: project.path).output
+        #expect(output.hasPrefix("Python 3.12") && output.hasSuffix("workspace-ok\n"))
+        #expect(try String(contentsOf: project.url("written"), encoding: .utf8) == "hi\n")
+    }
+
+    @Test("F4 to F6: what the image was built to do does not matter", arguments: [
+        ("application entry point", "ENTRYPOINT [\"/bin/echo\", \"i-am-an-application\"]", "echo shell-$((40+2))", "shell-42\n"),
+        ("no sleep", "RUN rm -f /bin/sleep", "command -v sleep || echo none", "none\n"),
+        ("not root", "RUN adduser -D -u 1234 app\nUSER app", "id -u; echo ok > made; cat made", "1234\nok\n"),
+        ("tools elsewhere", "ENV PATH=/opt/tooling/bin:$PATH\nRUN mkdir -p /opt/tooling/bin && ln -s /bin/true /opt/tooling/bin/mytool",
+         "command -v mytool", "/opt/tooling/bin/mytool\n")
+    ])
+    func anyImage(_ name: String, lines: String, command: String, expected: String) async throws {
+        let project = try ContainerProjectFixture(files: ["Dockerfile": "FROM alpine:3.20\n\(lines)\n"])
+        defer { project.remove() }
+        #expect(try await run(command, in: try await prepare(project.path), folder: project.path).output == expected, "\(name)")
+    }
+
+    @Test("F5: an image with no shell is refused in plain words")
+    func noShell() async throws {
+        let project = try ContainerProjectFixture(files: ["Dockerfile": "FROM scratch\nCOPY marker /marker\n", "marker": "x"])
+        defer { project.remove() }
+        await #expect { _ = try await self.run("ls", in: try await self.prepare(project.path), folder: project.path) } throws: {
+            "\($0) \($0.localizedDescription)".contains("shell")
+        }
     }
 
     @Test("F2: one stage, at the image's own empty folder; a write reaches the project")
@@ -149,6 +184,35 @@ struct ContainerProjectMatrixTests {
         """)
     }
 
+    @Test("F8: the second message finds the first one's packages and no second setup; another task sets up its own container")
+    func devContainerTwoRuns() async throws {
+        let project = try ContainerProjectFixture("F8-dev-container-build")
+        defer { project.remove() }
+        // As a person's own macOS packages would be.
+        try project.write("from the Mac\n", to: ".venv/marker")
+        let environment = try await prepare(project.path)
+        let task = AgentTask(title: "Matrix", goal: "Matrix", workspace: Workspace(name: "Matrix", primaryPath: project.path))
+
+        // Setup leaves a file of its own in the container, outside the volumes.
+        let first = try await run(
+            "id -un; ls .venv; echo kept > .venv/kept; echo tmp > /tmp/kept; echo mine >> .venv/created",
+            in: environment, folder: project.path, task: task
+        )
+        #expect(first.output == "dev\ncreated\n")
+        // A second setup would write the file again.
+        let second = try await run("cat .venv/kept /tmp/kept .venv/created", in: environment, folder: project.path, task: task)
+        #expect(second.output == "kept\ntmp\ncreated\nmine\n")
+        #expect(second.container["Id"] as? String == first.container["Id"] as? String)
+
+        // Another task of the same checkout: a container of its own, set up
+        // for itself, with the packages the volume kept.
+        let other = try await run("cat .venv/kept .venv/created; ls /tmp", in: environment, folder: project.path)
+        #expect(other.output == "kept\ncreated\n")
+        #expect(other.container["Id"] as? String != first.container["Id"] as? String)
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: project.url(".venv").path) == ["marker"])
+    }
+
     @Test("F9: a definition that asks for everything gets an ordinary container")
     func devContainerBoundary() async throws {
         let project = try ContainerProjectFixture("F9-dev-container-boundary")
@@ -169,7 +233,7 @@ struct ContainerProjectMatrixTests {
         #expect((host["PortBindings"] as? [String: Any] ?? [:]).isEmpty)
         let binds = host["Binds"] as? [String] ?? []
         #expect(!binds.isEmpty)
-        #expect(binds.allSatisfy { $0.contains(project.root.lastPathComponent) || $0.contains("/astra/") }, "\(binds)")
+        #expect(binds.allSatisfy { $0.contains(project.root.lastPathComponent) || $0.contains("/astra/") || $0.hasPrefix("astra-") }, "\(binds)")
     }
 
     @Test("F14: the definition's folder and the checkout each have one place")
@@ -184,17 +248,23 @@ struct ContainerProjectMatrixTests {
         #expect(output == "\(ContainerDefinitionMountLayout.separateCheckoutPath)\nnothing here defines a container\n.devcontainer\n")
     }
 
-    @Test("F15: a worktree takes the place of the checkout its definition came from")
+    @Test("F15: a worktree takes the place of its checkout, with packages of its own")
     func worktree() async throws {
         let fixture = try TaskWorktreeResourceScopeTests.WorktreeFixture(worktrees: ["wt-a"])
         defer { fixture.remove() }
-        try #"{ "image": "alpine:3.20", "workspaceFolder": "/srv/repo" }"#.write(
-            to: fixture.checkout.appendingPathComponent(".devcontainer.json"), atomically: true, encoding: .utf8
-        )
+        try #"""
+        { "image": "alpine:3.20", "workspaceFolder": "/srv/repo", "mounts": ["source=packages,target=/srv/repo/packages,type=volume"],
+          "postCreateCommand": "cat which.txt > packages/made-for" }
+        """#.write(to: fixture.checkout.appendingPathComponent(".devcontainer.json"), atomically: true, encoding: .utf8)
         try "from the worktree\n".write(toFile: fixture.path("wt-a/which.txt"), atomically: true, encoding: .utf8)
+        try "from the checkout\n".write(to: fixture.checkout.appendingPathComponent("which.txt"), atomically: true, encoding: .utf8)
         let environment = try await prepare(fixture.checkout.path)
         let task = fixture.task("A", pinnedTo: "wt-a", in: fixture.workspace(additionalPaths: [fixture.checkout.path]))
-        let output = try await run("pwd; cat which.txt", in: environment, folder: fixture.path("wt-a"), task: task).output
-        #expect(output == "/srv/repo\nfrom the worktree\n")
+        for _ in 1...2 {
+            let output = try await run("pwd; cat which.txt packages/made-for", in: environment, folder: fixture.path("wt-a"), task: task).output
+            #expect(output == "/srv/repo\nfrom the worktree\nfrom the worktree\n")
+        }
+        let checkout = try await run("cat packages/made-for", in: environment, folder: fixture.checkout.path).output
+        #expect(checkout == "from the checkout\n")
     }
 }

@@ -155,6 +155,8 @@ struct DevContainerFile {
     private mutating func readVariables(_ root: [String: Any], _ property: String) {
         // `remoteEnv` may refer to what the container was started with.
         substitutions.containerEnvironment = variables
+        substitutions.keepsImageVariables = true
+        defer { substitutions.keepsImageVariables = false }
         for (key, raw) in (root[property] as? [String: Any] ?? [:]).sorted(by: { $0.key < $1.key }) {
             // `null` in `remoteEnv` means "leave the container's value alone".
             guard let text = Self.scalar(raw) else { continue }
@@ -215,6 +217,8 @@ struct DevContainerFile {
     }
 
     private mutating func readSetupCommands(_ root: [String: Any]) {
+        substitutions.keepsImageVariables = true
+        defer { substitutions.keepsImageVariables = false }
         let phases: [(String, ExecutionEnvironmentSetupCommand.Phase)] = [
             ("onCreateCommand", .create), ("updateContentCommand", .create), ("postCreateCommand", .create),
             ("postStartCommand", .start)

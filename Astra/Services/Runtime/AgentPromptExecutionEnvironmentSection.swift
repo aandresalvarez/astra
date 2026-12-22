@@ -39,8 +39,7 @@ enum AgentPromptExecutionEnvironmentSection {
                 \(HostControlPlanePromptGuidance.dockerRoutingContract)
                 Path mapping: inside workspace MCP tools, the host workspace path is mounted at \(containerCodeDir). Do not run `cd /Users/...` or use other host filesystem paths inside Docker commands; use \(containerCodeDir) and the container task folder above.
                 Prefer tools installed in the image environment. Check tools by name from the container PATH, such as `command -v dbt && dbt --version`, through the ASTRA workspace MCP tool. Start long validations as managed jobs so ASTRA can track heartbeats, logs, and result files while the provider is quiet.
-                When checking cloud-backed tools, verify credential readiness from inside the container before declaring GCP ready: inspect `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`, and whether the credentials file exists, then run a non-destructive auth check such as `gcloud auth application-default print-access-token --quiet >/dev/null` only if gcloud is installed. Never print access tokens into tool output or logs. If this section says `Credential projections: none.`, report GCP credentials as not projected instead of inferring readiness from dbt parse or project files.
-                Do not use host-created virtual environments from bind-mounted workspace paths, such as `\((containerCodeDir as NSString).appendingPathComponent(".venv"))`; macOS virtualenv symlinks and compiled extensions are not portable to Linux containers.
+                When checking cloud-backed tools, verify credential readiness from inside the container before declaring GCP ready: inspect `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`, and whether the credentials file exists, then run a non-destructive auth check such as `gcloud auth application-default print-access-token --quiet >/dev/null` only if gcloud is installed. Never print access tokens into tool output or logs. If this section says `Credential projections: none.`, report GCP credentials as not projected instead of inferring readiness from dbt parse or project files.\(hostVirtualEnvironmentLine(checkout: containerCodeDir, volumes: volumePaths(for: environment, task: task, codeDir: codeDir)))
                 """,
                 sourcePointers: [codeDir, taskDir].map {
                     PromptContextSourcePointer(label: "workspace path", target: $0)
@@ -85,21 +84,40 @@ enum AgentPromptExecutionEnvironmentSection {
         for copy in copies {
             lines.append("The checkout can also be read at \(copy.containerPath), the path the project's own settings use. Write to it at the working directory above.")
         }
-        // Recorded by the resolver; nothing runs or mounts them yet. Saying so
-        // keeps the agent from assuming installed packages, and from
-        // installing Linux ones over the Mac's inside the checkout.
-        let volumes = (environment.namedVolumes ?? []).map(\.containerPath)
+        let volumes = volumePaths(for: environment, task: task, codeDir: codeDir)
         if !volumes.isEmpty {
-            lines.append("The project keeps these folders in Docker volumes, which ASTRA has not mounted: \(volumes.joined(separator: ", ")). Inside the checkout they are the Mac's own folders, so do not install packages into them.")
+            lines.append("These folders are Docker volumes that hold the container's own Linux files, not the Mac's: \(volumes.joined(separator: ", ")). They stay between messages and are shared by the tasks of this checkout. Installing packages there does not change the project's files on the Mac.")
         }
-        if environment.setupCommands?.isEmpty == false {
-            lines.append("The project's container setup commands have not been run, so packages they install may be missing.")
+        if WorkspaceContainerSpecification.leavesOutProjectCommands(environment) {
+            let setup = (environment.setupCommands ?? []).filter { $0.phase == .create }.prefix(6).map { "`\(WorkspaceContainerSpecification.line($0))`" }
+            lines.append("ASTRA did not run the project's container setup and start commands, because a credential is connected. "
+                + (setup.isEmpty ? "" : "Its setup is: \(setup.joined(separator: "; ")). If a tool or package the work needs is missing, run that first. ")
+                + "If the work needs a service the start commands start, look in the project's container definition and start only that.")
+        } else if environment.setupCommands?.contains(where: { $0.phase == .create }) == true {
+            lines.append("ASTRA runs the project's container setup commands when it first makes the container. Do not repeat them unless a package is missing or a dependency file changed since; then use the project's own command.")
         }
         let leftOut = (environment.leftOutItems ?? []).prefix(12).map(\.item)
         if !leftOut.isEmpty {
             lines.append("Asked for by the project's container definition and not applied by ASTRA: \(leftOut.joined(separator: "; ")).")
         }
         return lines.map { "\n" + $0.replacingOccurrences(of: "\n", with: " ") }.joined()
+    }
+
+    private static func volumePaths(
+        for environment: WorkspaceExecutionEnvironment, task: AgentTask, codeDir: String
+    ) -> [String] {
+        guard environment.namedVolumes != nil else { return [] }
+        var planned = environment
+        planned.mounts = DockerExecutionPlanner.mountPlan(currentDirectory: codeDir, environment: environment, task: task)
+        return WorkspaceContainerSpecification(environment: planned, currentDirectory: codeDir, taskID: task.id)?
+            .volumes.map(\.containerPath) ?? []
+    }
+
+    /// Not for a folder the container keeps in a volume of its own.
+    private static func hostVirtualEnvironmentLine(checkout: String, volumes: [String]) -> String {
+        let path = (checkout as NSString).appendingPathComponent(".venv")
+        guard !volumes.contains(path) else { return "" }
+        return "\nDo not use host-created virtual environments from bind-mounted workspace paths, such as `\(path)`; macOS virtualenv symlinks and compiled extensions are not portable to Linux containers."
     }
 
     private static func credentialProjectionLine(for environment: WorkspaceExecutionEnvironment) -> String {

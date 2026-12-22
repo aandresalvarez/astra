@@ -349,9 +349,11 @@ struct ContainerDefinitionResolverTests {
         } }
         """#)
         #expect(definition.environment.containerVariables == [
-            "HOST_HOME": "/Users/me", "WITH_DEFAULT": "none", "COUNT": "3", "FLAG": "true"
+            "HOST_HOME": "/Users/me", "WITH_DEFAULT": "none", "COUNT": "3", "FLAG": "true",
+            // Only the image can answer, so it is filled in when the container is made.
+            "FROM_IMAGE": "${containerEnv:PATH}:/x"
         ])
-        #expect(items(definition) == ["Variable FROM_IMAGE", "Variable SECRET"])
+        #expect(items(definition) == ["Variable SECRET"])
     }
 
     @Test("What the commands ask for wins over how the container starts, and may refer to it")

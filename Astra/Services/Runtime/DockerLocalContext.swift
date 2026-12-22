@@ -82,6 +82,13 @@ enum DockerContextProbe {
         return scheme + String(cString: resolved)
     }
 
+    /// The socket of the Docker in use now, or nil when none on this Mac answers.
+    static func currentLocalEndpoint() async -> String? {
+        guard let docker = DockerRuntimeResolver.resolve(),
+              case .local(let context) = await resolve(runner: ProcessBinaryRunner(), dockerRuntime: docker) else { return nil }
+        return context.localEndpoint
+    }
+
     static func resolve(
         runner: any BinaryRunner,
         dockerRuntime: DockerRuntimeResolution

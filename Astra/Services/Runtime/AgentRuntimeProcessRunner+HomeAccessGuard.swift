@@ -26,7 +26,15 @@ extension AgentRuntimeProcessRunner {
         let message = await homeAccessCheck(plan, context.nativeContinuationSessionID)
         guard !cancelled() else { return .blocked(Self.cancelledHomeLaunch) }
         if let failure = sharedConfigurationFailure(context) { return .blocked(failure) }
-        guard let message else { return .plan(plan) }
+        guard let message else {
+            // Last, so nothing is started for a run that another check blocks.
+            if let block = await prepareWorkspaceContainer(for: plan, context: context) { return .blocked(block) }
+            guard !cancelled() else {
+                return .blocked(await endingUnusedWorkspaceContainer(Self.cancelledHomeLaunch, plan: plan,
+                    taskID: context.taskSnapshot.id, localEndpoint: context.executionPolicy.localDockerEndpoint))
+            }
+            return .plan(plan)
+        }
         AppLogger.audit(.workerBlocked, category: "Worker", taskID: context.taskSnapshot.id, fields: [
             "runtime": plan.runtime.rawValue,
             "reason": RuntimeHomeAccessService.launchStopReason,
@@ -70,7 +78,7 @@ extension AgentRuntimeProcessRunner {
         return .blocked(AgentUtilityRunResult(exitCode: -1, output: "", error: message))
     }
 
-    private static var cancelledHomeLaunch: AgentProcessResult {
+    static var cancelledHomeLaunch: AgentProcessResult {
         AgentProcessResult(exitCode: -1, error: "Run cancelled before provider launch.",
                            runtimeStopReason: "cancelled", runtimeStopMessage: "Run cancelled before provider launch.")
     }

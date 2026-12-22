@@ -206,6 +206,9 @@ enum RuntimeReservationRelease {
                 recordedSSHJobs = true
                 if execution.executionID != saved.executionID { retainedJobSets.append((execution, digest)) }
             }
+            // A preparation's setup may still run in a container, which Docker
+            // is asked about (`WorkspaceContainerPreparationRecovery`).
+            if execution.preparationContainers != nil { if beforeBoot { answeredByRestart = true } else { hold(.container) } }
             guard !neverLaunched(execution) else { return }
 
             // Where it ran. A container keeps its own process table, so Docker
@@ -414,6 +417,36 @@ enum RuntimeReservationRelease {
         }
     }
 
+    /// Docker confirmed that every container of an interrupted preparation is
+    /// stopped. A receipt with nothing else open is settled as it would have
+    /// been when its run ended; the ordinary rules read any other. A deleted
+    /// task's receipt holds the checkout too, and only has no row to tell.
+    /// `stopped` asks Docker under the task's lease, which a preparation at
+    /// work holds in whichever copy of ASTRA runs it. False keeps the hold.
+    static func endPreparation(of record: RuntimeExecutionOwnerRecord, store: RuntimeExecutionOwnerStore, context: ModelContext,
+                               stopped: () async -> Bool) async throws -> Bool {
+        guard record.preparationContainers != nil else { return true }
+        let task = try owner(of: record, context: context)
+        let lease = try lease(for: record, store: store)
+        defer { withExtendedLifetime(lease) {} }
+        guard try lease.read() == record else { throw RuntimeExecutionOwnerStore.Failure.busy }
+        guard await stopped(), try lease.read() == record else { return false }
+        var ended = record
+        ended.preparationContainers = nil
+        if ended.canReplace {
+            ended.resourcesReleased = true
+            ended.providerSharedStateReleased = true
+        }
+        ended.updatedAt = Date()
+        try lease.save(ended)
+        guard let task else { return true }
+        context.insert(TaskEvent(task: task, eventType: TaskEventTypes.System.runtimeExecutionOwnership,
+            payload: TaskEvent.payloadString(ended, fallback: "{}"), run: task.runs.first { $0.id == ended.runID }))
+        try WorkspacePersistenceCoordinator.saveWithoutAutoExportOrThrow(workspace: task.workspace, modelContext: context,
+            taskID: task.id, auditFields: ["operation": "confirm_preparation_containers_stopped"])
+        return true
+    }
+
     /// Asks the rule for every saved reservation and releases those that
     /// pass. It holds the admission fence and the task lease; a live worker,
     /// a changed receipt and an unreadable one are skipped and asked again on
@@ -450,6 +483,7 @@ enum RuntimeReservationRelease {
             guard case .release(let basis) = verdict(saved, task: task, journal: lease.recordURL, store: store,
                 context: context, bootedAt: bootedAt, observe: observeOnce) else { continue }
             var released = saved
+            released.preparationContainers = nil // the rule only passes when none can run
             // Jobs that ended end the reservation. Only the exact recorded jobs,
             // withdrawn before any started, also settle the saved inventory,
             // which is what Retry's stop-proof upgrade below asks for.

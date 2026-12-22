@@ -957,7 +957,8 @@ struct AgentRuntimeLaunchPreflightTests {
             run: run,
             modelContext: context,
             phase: "run",
-            imageReadinessChecker: checker
+            imageReadinessChecker: checker,
+            localDockerEndpoint: { nil }
         )
 
         #expect(!result.didPass)
@@ -981,6 +982,35 @@ struct AgentRuntimeLaunchPreflightTests {
         #expect(launchBlock.kind == .dockerImageUnavailable)
         #expect(launchBlock.dockerImage == "astra/missing:latest")
         #expect(launchBlock.dockerReadinessState == DockerImageReadinessState.missing.rawValue)
+    }
+
+    @Test("An image that is not here yet passes: the launch builds or downloads it on the Docker found now")
+    func dockerImagePreflightLeavesAMissingImageToTheLaunch() async throws {
+        let container = try makeRuntimeComponentContainer()
+        let context = container.mainContext
+        let workspace = Workspace(name: "Docker", primaryPath: NSTemporaryDirectory())
+        let task = AgentTask(title: "Docker task", goal: "Inspect files", workspace: workspace, runtime: .claudeCode)
+        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(WorkspaceExecutionEnvironment(
+            id: "image:missing", kind: .dockerImage, displayName: "Missing Image", image: "astra/missing:latest"
+        ))
+        task.status = .running
+        let run = TaskRun(task: task)
+        context.insert(workspace)
+        context.insert(task)
+        context.insert(run)
+        let checker = RecordingDockerImageReadinessChecker(result: DockerImageReadiness(
+            image: "astra/missing:latest", state: .missing, imageID: nil, detail: "not loaded"
+        ))
+
+        let result = await AgentRuntimeLaunchPreflight.preflightDockerImageBeforeLaunchResult(
+            task: task, run: run, modelContext: context, phase: "run",
+            imageReadinessChecker: checker, localDockerEndpoint: { "unix:///tmp/here.sock" }
+        )
+
+        #expect(result.didPass)
+        #expect(result.localDockerEndpoint == "unix:///tmp/here.sock")
+        #expect(result.auditFields["result"] == "image_prepared_at_launch")
+        #expect(run.status == .running)
     }
 
     @Test("Docker image preflight classifies a listed but unresolvable tag for repair")

@@ -550,9 +550,6 @@ struct WorkspaceToolSupportTests {
         #expect(text.contains("/workspace"))
         #expect(executor.commands == ["pwd"])
         #expect(executor.timeouts == [7])
-
-        server.cleanup()
-        #expect(executor.cleanedUp)
     }
 
     @Test("Workspace MCP server persists shell diagnostics")
@@ -605,8 +602,8 @@ struct WorkspaceToolSupportTests {
         #expect(object["subagentParentID"] as? String == "parent-1")
     }
 
-    @Test("Docker workspace executor starts container and execs workspace command through Docker")
-    func dockerWorkspaceExecutorStartsContainerAndExecsCommandThroughDocker() throws {
+    @Test("Docker workspace executor execs workspace command through Docker")
+    func dockerWorkspaceExecutorExecsCommandThroughDocker() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("astra-workspace-tool-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -621,10 +618,7 @@ struct WorkspaceToolSupportTests {
         printf '%s\\n' "$*" >> "$LOG"
         case "$1" in
           inspect) exit 1 ;;
-          rm) exit 0 ;;
-          run) printf 'env CLOUDSDK_CONFIG=%s\\n' "$CLOUDSDK_CONFIG" >> "$LOG"; printf 'env DOCKER_CONFIG=%s\\n' "$DOCKER_CONFIG" >> "$LOG"; printf 'env PATH=%s\\n' "$PATH" >> "$LOG"; echo container-id; exit 0 ;;
-          exec) echo workspace-output; echo workspace-error >&2; exit 0 ;;
-          stop) exit 0 ;;
+          exec) printf 'env DOCKER_CONFIG=%s\\n' "$DOCKER_CONFIG" >> "$LOG"; printf 'env PATH=%s\\n' "$PATH" >> "$LOG"; echo workspace-output; echo workspace-error >&2; exit 0 ;;
           *) exit 99 ;;
         esac
         """.write(to: docker, atomically: true, encoding: .utf8)
@@ -653,7 +647,6 @@ struct WorkspaceToolSupportTests {
         let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
 
         let result = executor.run(command: "echo ok", timeoutSeconds: 5)
-        executor.cleanup()
 
         #expect(result.exitCode == 0)
         #expect(result.stdout.contains("workspace-output"))
@@ -661,17 +654,6 @@ struct WorkspaceToolSupportTests {
         let logLines = try String(contentsOf: log, encoding: .utf8)
             .split(separator: "\n")
             .map(String.init)
-        #expect(logLines.contains("inspect -f {{.State.Running}} astra-test"))
-        #expect(logLines.contains("rm -f astra-test"))
-        let runLine = try #require(logLines.first { $0.hasPrefix("run --rm -d -i --name astra-test") })
-        #expect(runLine.hasSuffix("--init --entrypoint sh astra/workspace:latest -c while :; do sleep 3600 || read -r _ || exit 1; done"))
-        #expect(logLines.contains { $0.contains("--volume \(root.path):/workspace:rw") })
-        #expect(logLines.contains { $0.contains("--volume \(root.appendingPathComponent("gcloud").path):/root/.config/gcloud:ro") })
-        #expect(runLine.contains("--env CLOUDSDK_CONFIG"))
-        #expect(runLine.contains("--env GOOGLE_APPLICATION_CREDENTIALS"))
-        #expect(runLine.contains("--env PATH=/opt/\(root.lastPathComponent)/.venv/bin"))
-        #expect(!runLine.contains("GOOGLE_APPLICATION_CREDENTIALS=/root/.config/gcloud/application_default_credentials.json"))
-        #expect(logLines.contains("env CLOUDSDK_CONFIG=/root/.config/gcloud"))
         let pathLine = try #require(logLines.first { $0.hasPrefix("env PATH=") })
         #expect(pathLine.hasPrefix("env PATH=\(root.path):"))
         #expect(!pathLine.contains("/opt/\(root.lastPathComponent)/.venv/bin"))
@@ -680,7 +662,6 @@ struct WorkspaceToolSupportTests {
         #expect(FileManager.default.fileExists(atPath: dockerConfig.appendingPathComponent("config.json").path))
         #expect(logLines.contains("exec -i --workdir /workspace astra-test sh -c echo ok"))
         #expect(!logLines.contains { $0.contains(" sh -lc ") })
-        #expect(logLines.contains("stop astra-test"))
     }
 
     @Test("Docker workspace executor maps host workspace path before exec")
@@ -701,10 +682,7 @@ struct WorkspaceToolSupportTests {
         printf '%s\\n' "$*" >> "$LOG"
         case "$1" in
           inspect) exit 1 ;;
-          rm) exit 0 ;;
-          run) echo container-id; exit 0 ;;
           exec) echo mapped; exit 0 ;;
-          stop) exit 0 ;;
           *) exit 99 ;;
         esac
         """.write(to: docker, atomically: true, encoding: .utf8)
@@ -725,7 +703,6 @@ struct WorkspaceToolSupportTests {
         let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
 
         let result = executor.run(command: "cd \(hostWorkspace.path) && pwd", timeoutSeconds: 5)
-        executor.cleanup()
 
         #expect(result.exitCode == 0)
         let logText = try String(contentsOf: log, encoding: .utf8)
@@ -956,11 +933,8 @@ struct WorkspaceToolSupportTests {
         LOG='\(quotedLogPath)'
         printf '%s\\n' "$*" >> "$LOG"
         case "$1" in
-          inspect) exit 1 ;;
-          rm) exit 0 ;;
-          run) echo container-id; exit 0 ;;
+          inspect) echo true 2026-12-20T10:00:00Z ;;
           exec) exit 0 ;;
-          stop) exit 0 ;;
           *) exit 99 ;;
         esac
         """.write(to: docker, atomically: true, encoding: .utf8)
@@ -990,7 +964,6 @@ struct WorkspaceToolSupportTests {
             label: "long validation",
             progressProbe: "generic-log"
         )
-        executor.cleanup()
 
         #expect(job.status == .running)
         let jobDirectory = jobRoot.appendingPathComponent(job.jobID, isDirectory: true)
@@ -1064,11 +1037,8 @@ struct WorkspaceToolSupportTests {
         LOG='\(quotedLogPath)'
         printf '%s\\n' "$*" >> "$LOG"
         case "$1" in
-          inspect) exit 1 ;;
-          rm) exit 0 ;;
-          run) echo container-id; exit 0 ;;
+          inspect) echo true 2026-12-20T10:00:00Z ;;
           exec) exit 0 ;;
-          stop) exit 0 ;;
           *) exit 99 ;;
         esac
         """.write(to: docker, atomically: true, encoding: .utf8)
@@ -1101,7 +1071,6 @@ struct WorkspaceToolSupportTests {
         let logBeforeCancel = try String(contentsOf: log, encoding: .utf8)
 
         let cancelled = manager.cancel(jobID: "../\(job.jobID)")
-        executor.cleanup()
 
         #expect(cancelled.status == .failed)
         #expect(cancelled.message?.contains("Invalid workspace job id") == true)
@@ -1607,11 +1576,8 @@ struct WorkspaceToolSupportTests {
         LOG='\(quotedLogPath)'
         printf '%s\\n' "$*" >> "$LOG"
         case "$1" in
-          inspect) exit 1 ;;
-          rm) exit 0 ;;
-          run) echo container-id; exit 0 ;;
+          inspect) echo true 2026-12-20T10:00:00Z ;;
           exec) exit 0 ;;
-          stop) exit 0 ;;
           *) exit 99 ;;
         esac
         """.write(to: docker, atomically: true, encoding: .utf8)
@@ -1637,7 +1603,6 @@ struct WorkspaceToolSupportTests {
 
         let job = manager.start(command: "sleep 60", timeoutSeconds: 7200, label: nil, progressProbe: nil)
         _ = manager.cancel(jobID: job.jobID)
-        executor.cleanup()
 
         let logLines = try String(contentsOf: log, encoding: .utf8)
         #expect(logLines.contains("pidfile='/workspace/jobs/\(job.jobID)/pid'"))
@@ -1724,11 +1689,8 @@ struct WorkspaceToolSupportTests {
         LOG='\(quotedLogPath)'
         printf '%s\\n' "$*" >> "$LOG"
         case "$1" in
-          inspect) exit 1 ;;
-          rm) exit 0 ;;
-          run) echo container-id; exit 0 ;;
+          inspect) echo true 2026-12-20T10:00:00Z ;;
           exec) exit 0 ;;
-          stop) exit 0 ;;
           *) exit 99 ;;
         esac
         """.write(to: docker, atomically: true, encoding: .utf8)
@@ -1758,7 +1720,6 @@ struct WorkspaceToolSupportTests {
             label: "dbt",
             progressProbe: "dbt"
         )
-        executor.cleanup()
 
         #expect(job.status == .running)
         #expect(job.command == "cd /workspace && dbt build")
@@ -1786,16 +1747,13 @@ struct WorkspaceToolSupportTests {
         LOG='\(quotedLogPath)'
         printf '%s\\n' "$*" >> "$LOG"
         case "$1" in
-          inspect) exit 1 ;;
-          rm) exit 0 ;;
-          run) echo container-id; exit 0 ;;
+          inspect) echo true 2026-12-20T10:00:00Z ;;
           exec)
             if [ "$2" = "-d" ]; then exit 0; fi
             echo /usr/local/bin/sqlfmt
             echo sqlfmt 0.1.0
             exit 0
             ;;
-          stop) exit 0 ;;
           *) exit 99 ;;
         esac
         """.write(to: docker, atomically: true, encoding: .utf8)
@@ -1836,7 +1794,6 @@ struct WorkspaceToolSupportTests {
         let startText = try resultText(start)
         #expect(startText.contains("status: running"))
         #expect(startText.contains("command: cd /workspace && dbt build --select +death"))
-        executor.cleanup()
 
         let logText = try String(contentsOf: log, encoding: .utf8)
         #expect(logText.contains("exec -i --workdir /workspace astra-test-mixed sh -c command -v sqlfmt && sqlfmt --version"))
@@ -1856,58 +1813,6 @@ struct WorkspaceToolSupportTests {
             $0["toolName"] as? String == "workspace_job_start" &&
                 $0["mappedCommand"] as? String == "cd /workspace && dbt build --select +death"
         })
-    }
-
-    @Test("Docker workspace executor revalidates a started container before each command")
-    func dockerWorkspaceExecutorRevalidatesStartedContainer() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("astra-workspace-tool-revalidate-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-
-        let docker = root.appendingPathComponent("docker")
-        let log = root.appendingPathComponent("docker.log")
-        let inspectCount = root.appendingPathComponent("inspect.count")
-        try """
-        #!/bin/sh
-        log_path="\(log.path)"
-        count_path="\(inspectCount.path)"
-        printf '%s\\n' "$*" >> "$log_path"
-        case "$1" in
-          inspect)
-            count=0
-            if [ -f "$count_path" ]; then count="$(cat "$count_path")"; fi
-            count=$((count + 1))
-            printf '%s' "$count" > "$count_path"
-            if [ "$count" -eq 1 ]; then exit 1; fi
-            printf 'false\\n'
-            exit 0
-            ;;
-          rm) exit 0 ;;
-          run) echo container-id; exit 0 ;;
-          exec) echo workspace-output; exit 0 ;;
-          stop) exit 0 ;;
-          *) exit 99 ;;
-        esac
-        """.write(to: docker, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: docker.path)
-
-        let executor = DockerWorkspaceCommandExecutor(configuration: dockerConfiguration(docker: docker, root: root))
-
-        let first = executor.run(command: "echo one", timeoutSeconds: 5)
-        let second = executor.run(command: "echo two", timeoutSeconds: 5)
-        executor.cleanup()
-
-        #expect(first.exitCode == 0)
-        #expect(second.exitCode == 0)
-        let logLines = try String(contentsOf: log, encoding: .utf8)
-            .split(separator: "\n")
-            .map(String.init)
-        #expect(logLines.filter { $0 == "inspect -f {{.State.Running}} astra-test" }.count == 2)
-        #expect(logLines.filter { $0 == "rm -f astra-test" }.count == 2)
-        #expect(logLines.filter { $0.hasPrefix("run --rm -d -i --name astra-test") }.count == 2)
-        #expect(logLines.contains("exec -i --workdir /workspace astra-test sh -c echo one"))
-        #expect(logLines.contains("exec -i --workdir /workspace astra-test sh -c echo two"))
     }
 
     @Test("Docker invocation uses direct executable paths only for absolute paths")
@@ -1969,11 +1874,73 @@ struct WorkspaceToolSupportTests {
     }
 }
 
+extension WorkspaceToolSupportTests {
+    private func pathMappingConfiguration() -> WorkspaceToolConfiguration {
+        WorkspaceToolConfiguration(
+            dockerExecutable: "docker", image: "golang:1.23", containerName: "astra-test", workdir: "/workspace",
+            network: "bridge", taskID: "task-1", runID: "run-1", mounts: []
+        )
+    }
+
+    @Test("A container path that looks like the Mac's is the container's")
+    func checkoutMountedAtItsMacPath() {
+        var tool = pathMappingConfiguration()
+        tool.mounts = [
+            WorkspaceDockerMount(hostPath: "/Users/me/trees/app", containerPath: "/Users/me/app", access: "rw", role: "workspace"),
+            WorkspaceDockerMount(hostPath: "/Users/me/app", containerPath: "/mnt/astra/read-only-workspace-1", access: "ro", role: "additional_path")
+        ]
+        // Not the read-only source checkout, which has that path on the Mac.
+        #expect(tool.containerCommand(for: "ls /Users/me/app/src").command == "ls /Users/me/app/src")
+        #expect(tool.containerCommand(for: "ls /Users/me/app/src").errorMessage == nil)
+        #expect(tool.containerCommand(for: "ls /Users/me/trees/app/src").command == "ls /Users/me/app/src")
+        #expect(tool.containerCommand(for: "cat /Users/me/app/a /Users/me/other").errorMessage?.contains("/Users/me/other") == true)
+        #expect(tool.containerCommand(for: "cat /Users/me/apple").errorMessage != nil)
+    }
+
+    @Test("A checkout mounted inside its own Mac path keeps the container's paths")
+    func checkoutMountedBelowItsMacPath() {
+        var tool = pathMappingConfiguration()
+        tool.mounts = [
+            WorkspaceDockerMount(hostPath: "/Users/me/app", containerPath: "/Users/me/app/container", access: "rw", role: "workspace")
+        ]
+        let kept = tool.containerCommand(for: "ls /Users/me/app/container/src '/Users/me/app/container'")
+        #expect(kept.command == "ls /Users/me/app/container/src '/Users/me/app/container'")
+        #expect(kept.mappedPaths.isEmpty)
+        #expect(kept.errorMessage == nil)
+        // The Mac's own path is still mapped, also beside the container's.
+        #expect(tool.containerCommand(for: "cp /Users/me/app/a /Users/me/app/container/b").command
+            == "cp /Users/me/app/container/a /Users/me/app/container/b")
+        #expect(tool.containerCommand(for: "ls /Users/me/app/containers").command == "ls /Users/me/app/container/containers")
+    }
+
+    @Test("A checkout that is also at its own Mac path is used there, with no choice to make")
+    func checkoutMountedTwice() {
+        var tool = pathMappingConfiguration()
+        tool.mounts = [
+            WorkspaceDockerMount(hostPath: "/Users/me/wt", containerPath: "/Users/me/wt", access: "rw", role: "workspace"),
+            WorkspaceDockerMount(hostPath: "/Users/me/wt", containerPath: "/srv/repo", access: "ro", role: "additional_path")
+        ]
+        let command = "ls /Users/me/wt/src /srv/repo/src"
+        #expect(tool.containerCommand(for: command).command == command)
+        #expect(tool.containerCommand(for: command).errorMessage == nil)
+    }
+
+    @Test("A file that is read-only at each of its paths can be named by its Mac path")
+    func readOnlyFileMountedTwice() {
+        var tool = pathMappingConfiguration()
+        tool.mounts = ["/srv/tools/a.txt", "/mnt/astra/checkout/tools/a.txt"].map {
+            WorkspaceDockerMount(hostPath: "/Users/me/tools/a.txt", containerPath: $0, access: "ro", role: "additional_path")
+        }
+        let resolution = tool.containerCommand(for: "cat /Users/me/tools/a.txt")
+        #expect(resolution.errorMessage == nil)
+        #expect(resolution.command == "cat /srv/tools/a.txt")
+    }
+}
+
 private final class RecordingWorkspaceCommandExecutor: WorkspaceCommandExecutor {
     private let result: WorkspaceCommandResult
     private(set) var commands: [String] = []
     private(set) var timeouts: [TimeInterval] = []
-    private(set) var cleanedUp = false
 
     init(result: WorkspaceCommandResult) {
         self.result = result
@@ -1983,10 +1950,6 @@ private final class RecordingWorkspaceCommandExecutor: WorkspaceCommandExecutor 
         commands.append(command)
         timeouts.append(timeoutSeconds)
         return result
-    }
-
-    func cleanup() {
-        cleanedUp = true
     }
 }
 

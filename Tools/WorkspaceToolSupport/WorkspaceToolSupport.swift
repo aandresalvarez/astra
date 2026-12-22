@@ -25,8 +25,8 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
     public var runID: String
     public var mounts: [WorkspaceDockerMount]
     public var containerEnvironment: [String: String]
-    /// Variables the project's own container definition declares. They reach
-    /// the container only, never the Docker client this tool runs.
+    /// Variables the project's own container definition declares. They go into
+    /// the container when the app makes it, never to a Docker client.
     public var projectEnvironment: [String: String]
     public var jobRootHostPath: String
     public var jobRootContainerPath: String
@@ -112,8 +112,6 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
             runID: runID,
             mounts: mounts,
             containerEnvironment: decodedContainerEnvironment,
-            projectEnvironment: clean(env["ASTRA_WORKSPACE_DOCKER_PROJECT_ENV"])
-                .flatMap { try? JSONDecoder().decode([String: String].self, from: Data($0.utf8)) } ?? [:],
             jobRootHostPath: clean(env["ASTRA_WORKSPACE_JOB_ROOT_HOST"]),
             jobRootContainerPath: clean(env["ASTRA_WORKSPACE_JOB_ROOT_CONTAINER"]),
             dockerClientConfigPath: clean(env["DOCKER_CONFIG"]),
@@ -2512,12 +2510,12 @@ public struct WorkspaceCommandResult: Equatable, Sendable {
 
 public protocol WorkspaceCommandExecutor: AnyObject {
     func run(command: String, timeoutSeconds: TimeInterval) -> WorkspaceCommandResult
-    func cleanup()
 }
 
+/// Runs commands in the container ASTRA prepared for the task. It never makes,
+/// stops or removes one: the container serves the task's next run too.
 public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
     private let configuration: WorkspaceToolConfiguration
-    private var containerStarted = false
 
     public init(configuration: WorkspaceToolConfiguration) {
         self.configuration = configuration
@@ -2557,18 +2555,6 @@ public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
                 workingDirectory: configuration.workdir
             )
         }
-        let start = ensureContainerStarted()
-        guard start.exitCode == 0 else {
-            return WorkspaceCommandResult(
-                command: command,
-                exitCode: start.exitCode,
-                stdout: start.stdout,
-                stderr: start.stderr.isEmpty ? "Failed to start Docker workspace container" : start.stderr,
-                timedOut: start.timedOut,
-                routedCommand: pathResolution.command,
-                workingDirectory: configuration.workdir
-            )
-        }
         var result = explainingContainerFailure(runDockerCommand(
             arguments: ["exec", "-i", "--workdir", configuration.workdir, configuration.containerName, "sh", "-c", pathResolution.command],
             commandLabel: command,
@@ -2579,98 +2565,30 @@ public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
         return result
     }
 
-    /// A command that never ran, because the container is gone or its image has
-    /// no shell, says why. A command that ran keeps its own output.
+    /// A command that never ran because the container is not running says so.
+    /// A command that ran keeps its own output.
     public func explainingContainerFailure(_ result: WorkspaceCommandResult) -> WorkspaceCommandResult {
-        // The command's own output can use Docker's words, so each reason is
-        // confirmed with Docker before it replaces what the command printed.
-        if result.exitCode != 0, DockerWorkspaceContainerStart.reportsRefusedShell(result.stderr) {
-            let probe = probeShell()
-            if probe.exitCode != 0, let noShell = DockerWorkspaceContainerStart.failureMessage(
-                stderr: probe.stderr, image: configuration.image
-            ) {
-                var explained = result
-                explained.stderr = noShell
-                return explained
-            }
-        }
+        // The command's own output can use Docker's words, so Docker confirms
+        // it before the reason replaces what the command printed. Only a
+        // definite answer counts.
         guard result.exitCode != 0,
               DockerWorkspaceContainerStart.reportsContainerGone(result.stderr) else { return result }
-        let state = runDockerCommand(
-            arguments: ["inspect", "-f", "{{.State.Running}}", configuration.containerName],
-            commandLabel: "docker inspect",
-            timeoutSeconds: 10
-        )
-        // Only a definite answer counts. When Docker is slow or fails, the
-        // command's output stands and `cleanup` still stops the container.
+        let state = containerState(configuration.containerName)
         guard DockerWorkspaceContainerStart.confirmsContainerGone(
             exitCode: state.exitCode, stdout: state.stdout, stderr: state.stderr
         ) else { return result }
-        containerStarted = false
-        let probe = probeShell()
         var explained = result
-        explained.stderr = DockerWorkspaceContainerStart.containerGoneMessage(
-            probeStderr: probe.stderr, probeSucceeded: probe.exitCode == 0, image: configuration.image
-        )
+        explained.stderr = DockerWorkspaceContainerStart.containerGoneMessage
         return explained
     }
 
-    private func probeShell() -> WorkspaceCommandResult {
+    /// Whether a container is running, and when Docker last started it.
+    func containerState(_ name: String) -> WorkspaceCommandResult {
         runDockerCommand(
-            arguments: DockerWorkspaceContainerStart.shellProbeArguments(image: configuration.image),
-            commandLabel: "docker run",
-            timeoutSeconds: 30
-        )
-    }
-
-    public func cleanup() {
-        guard containerStarted else { return }
-        _ = runDockerCommand(arguments: ["stop", configuration.containerName], commandLabel: "docker stop", timeoutSeconds: 10)
-        containerStarted = false
-    }
-
-    public func ensureContainerStarted() -> WorkspaceCommandResult {
-        let inspect = runDockerCommand(
-            arguments: ["inspect", "-f", "{{.State.Running}}", configuration.containerName],
+            arguments: ["inspect", "-f", "{{.State.Running}} {{.State.StartedAt}}", name],
             commandLabel: "docker inspect",
-            timeoutSeconds: 5
+            timeoutSeconds: 10
         )
-        if inspect.exitCode == 0,
-           inspect.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "true" {
-            containerStarted = true
-            return inspect
-        }
-        containerStarted = false
-
-        _ = runDockerCommand(arguments: ["rm", "-f", configuration.containerName], commandLabel: "docker rm", timeoutSeconds: 10)
-
-        // Only a `PATH` ASTRA chose is merged; one the launch set is used as is.
-        let imageEnvironment = configuration.usesDefaultContainerPATH ? runDockerCommand(
-            arguments: DockerWorkspaceContainerStart.imageEnvironmentArguments + [configuration.image],
-            commandLabel: "docker image inspect",
-            timeoutSeconds: 5
-        ) : nil
-        let args = DockerWorkspaceContainerStart.arguments(
-            configuration: configuration,
-            imagePATH: imageEnvironment.flatMap {
-                $0.exitCode == 0 ? DockerWorkspaceContainerStart.imagePATH(fromEnvironmentLines: $0.stdout) : nil
-            }
-        )
-
-        var result = runDockerCommand(
-            arguments: args,
-            commandLabel: "docker run",
-            timeoutSeconds: 30,
-            environment: dockerClientEnvironment(configuration.containerEnvironment)
-        )
-        if result.exitCode == 0 {
-            containerStarted = true
-        } else if let message = DockerWorkspaceContainerStart.failureMessage(
-            stderr: result.stderr, image: configuration.image
-        ) {
-            result.stderr = message
-        }
-        return result
     }
 
     public func runDockerCommand(
@@ -2922,10 +2840,6 @@ public final class WorkspaceMCPServer {
 
     public func handleLine(_ line: String) -> String? {
         server.handleLine(line)
-    }
-
-    public func cleanup() {
-        executor.cleanup()
     }
 
     private func handleToolCall(_ call: MCPToolCall) -> MCPServerReply {
@@ -3277,7 +3191,6 @@ public enum AstraWorkspaceToolMain {
                 jobManager: jobManager,
                 diagnosticsRecorder: recorder
             )
-            defer { server.cleanup() }
             while let line = readLine() {
                 if let response = server.handleLine(line) {
                     FileHandle.standardOutput.write(Data((response + "\n").utf8))
@@ -3304,8 +3217,6 @@ private final class FailingWorkspaceCommandExecutor: WorkspaceCommandExecutor {
     func run(command: String, timeoutSeconds _: TimeInterval) -> WorkspaceCommandResult {
         WorkspaceCommandResult(command: command, exitCode: 2, stdout: "", stderr: message)
     }
-
-    func cleanup() {}
 }
 
 public struct WorkspaceToolError: LocalizedError {

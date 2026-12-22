@@ -952,6 +952,9 @@ struct ExecutionEnvironmentTests {
         context.insert(task)
         context.insert(previousRun)
         context.insert(retryRun)
+        // A launch works on a copy made before the credential is connected.
+        let launch = DetachedLaunchProjection(AgentTaskLaunchSnapshot(task: task), from: task)
+        defer { withExtendedLifetime(launch) {} }
 
         let result = AgentRuntimeLaunchPreflight.preflightCredentialProjectionBeforeLaunchResult(
             task: task,
@@ -959,8 +962,10 @@ struct ExecutionEnvironmentTests {
             modelContext: context,
             phase: "retry",
             codeDirectory: root,
+            launchTask: launch.task,
             homeDirectoryPath: home
         )
+        #expect(DockerExecutionPlanner.resolveEnvironment(for: launch.task).effectiveCredentialProjections.map(\.hostPath) == [gcloudDirectory])
 
         #expect(result.didPass)
         #expect(result.status == .credentialProjectionPassed)

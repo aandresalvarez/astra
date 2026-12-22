@@ -26,8 +26,10 @@ if [[ ! -x "$TOOL" ]]; then
 fi
 
 TMPDIR="$(mktemp -d)"
+# Its own name, never one this shell was given: that would be a task's container.
+CONTAINER="astra-workspace-smoke"
 cleanup() {
-  "$DOCKER_BIN" rm -f astra-workspace-smoke >/dev/null 2>&1 || true
+  "$DOCKER_BIN" rm -f "$CONTAINER" >/dev/null 2>&1 || true
   "$DOCKER_BIN" image rm "$TAG" >/dev/null 2>&1 || true
   rm -rf "$TMPDIR"
 }
@@ -58,7 +60,7 @@ CONTAINER_ENV_JSON='{"CLOUDSDK_CONFIG":"/root/.config/gcloud","GOOGLE_APPLICATIO
 
 export ASTRA_WORKSPACE_DOCKER_EXECUTABLE="$DOCKER_BIN"
 export ASTRA_WORKSPACE_DOCKER_IMAGE="$TAG"
-export ASTRA_WORKSPACE_DOCKER_CONTAINER="astra-workspace-smoke"
+export ASTRA_WORKSPACE_DOCKER_CONTAINER="$CONTAINER"
 export ASTRA_WORKSPACE_DOCKER_WORKDIR="/workspace"
 export ASTRA_WORKSPACE_DOCKER_NETWORK="bridge"
 export ASTRA_WORKSPACE_DOCKER_MOUNTS="$MOUNTS_JSON"
@@ -66,6 +68,16 @@ export ASTRA_WORKSPACE_DOCKER_ENV="$CONTAINER_ENV_JSON"
 export ASTRA_WORKSPACE_TASK_ID="docker-smoke-task"
 export ASTRA_WORKSPACE_RUN_ID="docker-smoke-run"
 export DOCKER_CONFIG="$DOCKER_CONFIG_DIR"
+
+# The app makes the container and the tool runs commands in it, so the script
+# stands in for the app here. What the app makes is checked by
+# script/docker_project_definition_smoke.sh.
+"$DOCKER_BIN" run -d -i --init --name "$ASTRA_WORKSPACE_DOCKER_CONTAINER" --workdir /workspace \
+  --volume "$WORKSPACE:/workspace:rw" --volume "$GCLOUD:/root/.config/gcloud:ro" \
+  --env CLOUDSDK_CONFIG=/root/.config/gcloud \
+  --env GOOGLE_APPLICATION_CREDENTIALS=/root/.config/gcloud/application_default_credentials.json \
+  --env PATH=/opt/workspace/.venv/bin:/usr/bin:/bin \
+  --entrypoint sh "$TAG" -c 'while :; do sleep 3600; done' >/dev/null
 
 SUCCESS_COMMAND='pwd && command -v dbt && dbt --version && test -r $GOOGLE_APPLICATION_CREDENTIALS && cat /workspace/marker.txt && printf container-write > /workspace/container-write.txt && cat /workspace/container-write.txt'
 FAILURE_COMMAND='printf expected-failure >&2; exit 17'
@@ -97,6 +109,11 @@ require_output 'workspace-ok'
 require_output 'container-write'
 require_output 'exit_code: 17'
 require_output 'expected-failure'
+
+if [[ "$("$DOCKER_BIN" inspect -f '{{.State.Running}}' "$ASTRA_WORKSPACE_DOCKER_CONTAINER")" != "true" ]]; then
+  echo "docker_workspace_smoke: the tool stopped or removed a container that is not its own" >&2
+  exit 1
+fi
 
 if [[ "$(cat "$WORKSPACE/container-write.txt")" != "container-write" ]]; then
   echo "docker_workspace_smoke: container write did not reach the mounted workspace" >&2

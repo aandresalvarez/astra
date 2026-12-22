@@ -337,7 +337,7 @@ enum DockerExecutionPlanner {
                 base: base,
                 environment: resolvedEnvironment,
                 image: image,
-                containerName: name,
+                containerName: DockerWorkspaceMCPProjection.containerName(taskID: task.id),
                 containerCurrentDirectory: containerCurrentDirectory,
                 mounts: mounts,
                 mapper: mapper
@@ -1197,7 +1197,6 @@ enum DockerWorkspaceMCPProjection {
         runID: UUID?
     ) -> MCPRuntimeProjection.ResolvedServer? {
         guard isEnabled(for: environment) else { return nil }
-        let keys = environmentKeys + (environment.containerVariables == nil ? [] : [projectVariablesEnvironmentKey])
         return MCPRuntimeProjection.ResolvedServer(
             packageID: "astra-builtin",
             server: PluginMCPServer(
@@ -1206,11 +1205,11 @@ enum DockerWorkspaceMCPProjection {
                 transport: .stdio,
                 command: astraWorkspaceToolPath(),
                 arguments: [],
-                environmentKeys: keys,
+                environmentKeys: environmentKeys,
                 allowedTools: toolNames,
                 trustLevel: .high
             ),
-            permittedEnvironmentKeys: Set(keys)
+            permittedEnvironmentKeys: Set(environmentKeys)
         )
     }
 
@@ -1236,7 +1235,6 @@ enum DockerWorkspaceMCPProjection {
         )
         let mapper = ExecutionEnvironmentPathMapper(mounts: mounts)
         let workdir = mapper.containerPath(forHostPath: currentDirectory) ?? environment.containerWorkingDirectory
-        let containerName = containerName(taskID: task.id, runID: runID)
         let containerEnv = DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment)
         let jobRootHost = jobRootHostPath(task: task)
         let jobRootContainer = mapper.containerPath(forHostPath: jobRootHost)
@@ -1246,7 +1244,7 @@ enum DockerWorkspaceMCPProjection {
                 ? "docker"
                 : dockerRuntime.executablePath,
             "ASTRA_WORKSPACE_DOCKER_IMAGE": image,
-            "ASTRA_WORKSPACE_DOCKER_CONTAINER": containerName,
+            "ASTRA_WORKSPACE_DOCKER_CONTAINER": containerName(taskID: task.id),
             "ASTRA_WORKSPACE_DOCKER_WORKDIR": workdir,
             "ASTRA_WORKSPACE_DOCKER_NETWORK": environment.networkMode,
             "ASTRA_WORKSPACE_DOCKER_MOUNTS": mountsJSON(mounts),
@@ -1258,13 +1256,6 @@ enum DockerWorkspaceMCPProjection {
         ]
         if let dockerConfigDirectory = taskScopedDockerConfigDirectory(task: task, runID: runID) {
             variables["DOCKER_CONFIG"] = dockerConfigDirectory
-        }
-        // Apart from the credential variables above: those are ASTRA's, and
-        // these come from a file in the project. The tool passes them to the
-        // container by value and never sets them on its own Docker client,
-        // where a name such as `DOCKER_CERT_PATH` would mean something.
-        if let project = environment.containerVariables {
-            variables[projectVariablesEnvironmentKey] = containerEnvironmentJSON(project)
         }
         // The tool's Docker client config is empty, so on its own it would use
         // the default socket path. Naming the endpoint the launch check found
@@ -1282,13 +1273,17 @@ enum DockerWorkspaceMCPProjection {
         tools.filter { !isNativeShellTool($0) }
     }
 
-    static func containerName(taskID: UUID, runID: UUID?) -> String {
-        "astra-\(taskID.uuidString.prefix(8).lowercased())-\((runID?.uuidString.prefix(8).lowercased()) ?? "run")"
+    /// One container serves a task across its runs. An imported workspace keeps
+    /// its task IDs, so the name also says which copy of ASTRA it belongs to.
+    static func containerName(taskID: UUID, app: String = WorkspaceContainerSpecification.currentApp) -> String {
+        "astra-\(app)-\(taskID.uuidString.lowercased())"
     }
 
     /// Nil when the run's project commands do not use a container of their own.
-    static func containerName(for environment: WorkspaceExecutionEnvironment, taskID: UUID, runID: UUID?) -> String? {
-        isEnabled(for: environment) ? containerName(taskID: taskID, runID: runID) : nil
+    static func containerName(
+        for environment: WorkspaceExecutionEnvironment, taskID: UUID, app: String = WorkspaceContainerSpecification.currentApp
+    ) -> String? {
+        isEnabled(for: environment) ? containerName(taskID: taskID, app: app) : nil
     }
 
     static func providerToolPermission(for tool: String) -> String {
@@ -1369,7 +1364,6 @@ enum DockerWorkspaceMCPProjection {
     ]
 
     static let dockerEndpointEnvironmentKey = "ASTRA_WORKSPACE_DOCKER_HOST"
-    static let projectVariablesEnvironmentKey = "ASTRA_WORKSPACE_DOCKER_PROJECT_ENV"
 
     private struct MountPayload: Codable {
         var hostPath: String

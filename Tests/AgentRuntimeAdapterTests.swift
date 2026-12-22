@@ -2417,7 +2417,7 @@ struct AgentRuntimeAdapterTests {
 
         #expect(plan.executablePath == "/bin/claude")
         #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_IMAGE"] == "astra/workspace:latest")
-        #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_CONTAINER"] == DockerWorkspaceMCPProjection.containerName(taskID: task.id, runID: runID))
+        #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_CONTAINER"] == DockerWorkspaceMCPProjection.containerName(taskID: task.id))
         #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_WORKDIR"] == "/workspace")
         #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_ENV"]?.contains("GOOGLE_APPLICATION_CREDENTIALS") == true)
         let dockerConfigDirectory = try #require(plan.environment["DOCKER_CONFIG"])
@@ -2527,7 +2527,7 @@ struct AgentRuntimeAdapterTests {
 
         #expect(plan.executablePath == copilotPath)
         #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_IMAGE"] == "astra/workspace:latest")
-        #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_CONTAINER"] == DockerWorkspaceMCPProjection.containerName(taskID: task.id, runID: runID))
+        #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_CONTAINER"] == DockerWorkspaceMCPProjection.containerName(taskID: task.id))
         #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_ENV"]?.contains("GOOGLE_APPLICATION_CREDENTIALS") == true)
         let dockerConfigDirectory = try #require(plan.environment["DOCKER_CONFIG"])
         #expect(dockerConfigDirectory.contains("/.astra/tasks/"))
@@ -2621,7 +2621,7 @@ struct AgentRuntimeAdapterTests {
 
         #expect(plan.executablePath == "/bin/codex-not-present")
         #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_IMAGE"] == "astra/workspace:latest")
-        #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_CONTAINER"] == DockerWorkspaceMCPProjection.containerName(taskID: task.id, runID: runID))
+        #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_CONTAINER"] == DockerWorkspaceMCPProjection.containerName(taskID: task.id))
         #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_ENV"]?.contains("GOOGLE_APPLICATION_CREDENTIALS") == true)
         let dockerConfigDirectory = try #require(plan.environment["DOCKER_CONFIG"])
         #expect(dockerConfigDirectory.contains("/.astra/tasks/"))
