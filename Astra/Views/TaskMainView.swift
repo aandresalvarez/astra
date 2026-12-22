@@ -3126,8 +3126,7 @@ struct TaskMainView: View {
     }
 
     private func runNoticesToDisplay(_ notices: [TaskRunNotice], for run: TaskRunSnapshot) -> [TaskRunNotice] {
-        guard run.hasVPNWarning else { return notices }
-        return notices.filter { $0.type != "error" }
+        TaskRunNoticePresentationRules.displayed(notices, for: run)
     }
 
     private func networkAccessNotice() -> some View {

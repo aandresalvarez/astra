@@ -509,6 +509,10 @@ all.
   container. Connect is remembered for this project. Not now applies to this task only." For an
   image a person named, the text names the image instead. The sentence about commands is there
   only when the project's files give commands. The card's details repeat the text.
+- Nothing failed, so nothing says it did. The run that stopped reads **Paused for your answer**,
+  and its recorded error is not drawn as a red "Run stopped" block: the conversation already
+  carries the question. The second check's refusal keeps its own stop reason
+  (`container_credential_refused`) and is still shown as an error.
 - When the container would also get a folder from outside the project, the text lists it: "The
   container also gets these folders: ...". A folder a workspace file slipped in is then in front
   of the person at the moment they decide about the credential.
@@ -643,12 +647,16 @@ mount planner, which keeps saved mounts on purpose for worktrees and nested repo
   gets. An imported snapshot can therefore only withhold.
 - If the store cannot be read, the project counts as not trusted and the question is asked.
 - A second check sits before anything is started from the launch plan, whichever side the
-  provider runs on: a plan that mounts a credential for a project without a record stops the
-  launch. A launch with no task behind it is refused the same way. It should never fire; it is
-  there so that a path around the preflight fails closed.
-- A saved mount that reaches the Google credentials folder under another name (the folder, one
-  inside it, or one that holds it) is asked about like the credential itself, and "Not now" takes
-  it out of the task's environment.
+  provider runs on: a plan that holds the credential, connected or through any mount, for a
+  project without a record stops the launch. A launch with no task behind it is refused the same
+  way. It is there so that a path around the preflight fails closed.
+- A mount that reaches the Google credentials folder under another name (the folder, one inside
+  it, or one that holds it) is asked about like the credential itself, whether the environment
+  saved it or the launch plans it from the workspace's folders. The question names a folder that
+  shows more than the credential. "Not now" keeps every such mount out of the container; the
+  mount planner does it, since a workspace's folders are planned on every launch. The checkout
+  itself cannot be left out, so when it holds the credential the second check stops the launch
+  and says so. The project's commands count such a mount as a credential beside them.
 - The question is about the environment the launch will really use. A request made before the
   person answered works on an older copy of the task; that copy is what is asked about, and after
   "Not now" it loses the credential before anything reads it.

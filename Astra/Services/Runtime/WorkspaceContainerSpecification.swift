@@ -40,8 +40,12 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
     /// The project wrote its setup and start commands, so they do not run
     /// beside a credential unless the person said yes for the project
     /// (`trusted`, see `ContainerCredentialLaunchGate.runsProjectCommands`).
-    static func leavesOutProjectCommands(_ environment: WorkspaceExecutionEnvironment, trusted: Bool = false) -> Bool {
-        !trusted && !environment.effectiveCredentialProjections.isEmpty && environment.setupCommands?.isEmpty == false
+    static func leavesOutProjectCommands(
+        _ environment: WorkspaceExecutionEnvironment, trusted: Bool = false,
+        homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
+    ) -> Bool {
+        !trusted && environment.setupCommands?.isEmpty == false
+            && ContainerCredentialLaunchGate.reachesGoogleCredential(environment, homeDirectoryPath: homeDirectoryPath)
     }
     var leavesOutProjectCommands: Bool {
         Self.leavesOutProjectCommands(environment, trusted: runsProjectCommandsBesideCredential)

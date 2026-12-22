@@ -133,6 +133,17 @@ struct ContainerCredentialTrustStore: Sendable {
         var taskID: UUID?
     }
 
+    /// The answers a launch reads while it builds its prompt. It works on a
+    /// copy of the task that no SwiftData store holds, so the copy cannot
+    /// name them. Set by `reading(_:_:)`; nil means no answer is known.
+    @TaskLocal static var launch: ContainerCredentialTrustStore?
+
+    /// Runs `body` with the answers that go with `modelContext`.
+    @MainActor
+    static func reading<T>(_ modelContext: ModelContext, _ body: () throws -> T) rethrows -> T {
+        try $launch.withValue(ContainerCredentialTrustStore(for: modelContext), operation: body)
+    }
+
     let directory: URL
 
     init(directory: URL) {
@@ -239,6 +250,9 @@ struct ContainerCredentialTrustEvent: Codable, Equatable, Sendable {
     static let eventType: TaskEventType = "container.credential_trust"
     /// Why a run stopped to ask.
     static let stopReason = "container_credential_question"
+    /// Why the last check refused a launch. Its own reason: a refusal is an
+    /// error to show, and a question is not.
+    static let refusedStopReason = "container_credential_refused"
 
     var kind: Kind
     var subject: ContainerCredentialSubject
@@ -280,7 +294,8 @@ struct ContainerCredentialQuestion: Equatable, Sendable {
     /// Yes also runs the project's own setup and start commands beside the
     /// credential; without it ASTRA runs none of them there.
     var runsCommands = false
-    /// Folders from outside the project that the container would get.
+    /// Folders from outside the project that the container would get. The
+    /// text names every one: a folder left out is one nobody agreed to.
     var otherFolders: [String] = []
 
     static let title = "Connect your Google credential to this project's container?"
@@ -291,13 +306,8 @@ struct ContainerCredentialQuestion: Equatable, Sendable {
         var text = "\(subject.projectName) runs its commands in \(container). With your Google credential connected, "
         text += "any program in that container can read it, \(programs). "
         if runsCommands { text += "ASTRA then also runs the project's own setup and start commands in that container. " }
-        if !otherFolders.isEmpty { text += "The container also gets these folders: \(Self.list(otherFolders)). " }
+        if !otherFolders.isEmpty { text += "The container also gets these folders: \(otherFolders.joined(separator: ", ")). " }
         return text + "Connect is remembered for this project. Not now applies to this task only."
-    }
-
-    private static func list(_ folders: [String]) -> String {
-        let shown = folders.prefix(6).joined(separator: ", ")
-        return folders.count > 6 ? "\(shown) and \(folders.count - 6) more" : shown
     }
 }
 

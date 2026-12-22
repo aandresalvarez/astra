@@ -251,8 +251,8 @@ final class AgentRuntimeWorker {
         let selectedRuntime = runtimeConfiguration.selectedRuntime(for: launchTask)
         AgentRuntimeLaunchRuntimeResolver.reconcilePersistedRuntime(
             task: launchTask, selectedRuntime: selectedRuntime, phase: "run")
-        let planPrompt = TaskFolderInventory.whileReading(folderWalk) { approvedStep.map { AgentPromptBuilder.buildApprovedPlanStepExecutionPrompt(for: launchTask, plan: currentPlan, step: $0) }
-            ?? AgentPromptBuilder.buildApprovedPlanExecutionPrompt(for: launchTask, plan: currentPlan) }
+        let planPrompt = TaskFolderInventory.whileReading(folderWalk) { ContainerCredentialTrustStore.reading(modelContext) { approvedStep.map { AgentPromptBuilder.buildApprovedPlanStepExecutionPrompt(for: launchTask, plan: currentPlan, step: $0) }
+            ?? AgentPromptBuilder.buildApprovedPlanExecutionPrompt(for: launchTask, plan: currentPlan) } }
         let prompt = planPrompt + TaskPermissionContinuation.approvedPlanResumeGuidance(
             executionRequestID: executionRequestID, task: task, modelContext: modelContext)
         let runExecutionPolicy = Self.approvedPlanExecutionPolicy(
@@ -790,14 +790,14 @@ final class AgentRuntimeWorker {
             }
             return
         }
-        let basePrompt = TaskFolderInventory.whileReading(folderWalk) { (auditPhase == .resume && approvedPlan == nil
+        let basePrompt = TaskFolderInventory.whileReading(folderWalk) { ContainerCredentialTrustStore.reading(modelContext) { (auditPhase == .resume && approvedPlan == nil
             ? AgentPromptBuilder.buildFreshFollowUpPrompt(message: sessionMessage ?? startPayload,
                 task: executionTask, executionPolicy: executionPolicy)
             : promptOverride) ?? buildPrompt(
             for: executionTask,
             executionPolicy: executionPolicy,
             capabilityResolutionSnapshot: capabilityResolutionSnapshot
-        ) }
+        ) } }
         let policyPrompt = AskGitPullRequestWorkflowPolicy.appendingProviderGuidance(
             to: basePrompt,
             task: executionTask,

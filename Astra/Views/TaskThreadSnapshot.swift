@@ -1019,7 +1019,7 @@ struct TaskThreadSnapshot: Sendable {
             let act = activity[run.id] ?? .empty
             let outputPres = outputPresByRunID[run.id] ?? .empty
 
-            let displayNotices = run.hasVPNWarning ? act.notices.filter { $0.type != "error" } : act.notices
+            let displayNotices = TaskRunNoticePresentationRules.displayed(act.notices, for: run)
             let actionableNotices = displayNotices.filter { TaskRunNoticePresentationRules.shouldShowInline($0, for: run) }
 
             let operations = RunOperationsPresentation(run: run, events: eventsByRunID[run.id] ?? [], historyIsPartial: omittedEventCount > 0)

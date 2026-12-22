@@ -121,7 +121,7 @@ extension AgentRuntimeProcessRunner {
             taskID: context.taskSnapshot.id, level: .error
         )
         return AgentProcessResult(
-            exitCode: -1, error: refusal, runtimeStopReason: ContainerCredentialTrustEvent.stopReason, runtimeStopMessage: refusal
+            exitCode: -1, error: refusal, runtimeStopReason: ContainerCredentialTrustEvent.refusedStopReason, runtimeStopMessage: refusal
         )
     }
 

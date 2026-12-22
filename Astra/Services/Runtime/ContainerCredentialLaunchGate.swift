@@ -11,7 +11,7 @@ import ASTRAPersistence
 /// whether a project's code may hold a credential, not what the agent does.
 @MainActor
 enum ContainerCredentialLaunchGate {
-    private static let credentialID = ExecutionEnvironmentCredentialProjection.gcpADCID
+    private nonisolated static let credentialID = ExecutionEnvironmentCredentialProjection.gcpADCID
 
     /// The Google credentials folder a launch connects on its own, or nil when
     /// it would not: nothing asks for it, or this Mac does not have it.
@@ -54,26 +54,71 @@ enum ContainerCredentialLaunchGate {
         }
     }
 
-    private static func isDeclined(_ environment: WorkspaceExecutionEnvironment) -> Bool {
+    private nonisolated static func isDeclined(_ environment: WorkspaceExecutionEnvironment) -> Bool {
         environment.declinedCredentialIDs?.contains(credentialID) == true
     }
 
     /// Whether the container this environment describes would hold the Google
-    /// credential: as a connected credential, or through a saved mount that
-    /// reaches the same folder under another name.
-    static func reachesGoogleCredential(_ environment: WorkspaceExecutionEnvironment, homeDirectoryPath: String) -> Bool {
-        !environment.effectiveCredentialProjections.isEmpty
-            || environment.mounts.contains { reachesGoogleFolder($0, homeDirectoryPath: homeDirectoryPath) }
+    /// credential: as a connected credential, or through a mount that reaches
+    /// the same folder under another name. A saved environment names only some
+    /// of its mounts; ask with the planned ones to know what a launch gets.
+    nonisolated static func reachesGoogleCredential(
+        _ environment: WorkspaceExecutionEnvironment,
+        homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
+    ) -> Bool {
+        if !environment.effectiveCredentialProjections.isEmpty { return true }
+        guard !environment.mounts.isEmpty else { return false }
+        // A folder that would hold the credential holds nothing to read while
+        // this Mac has none.
+        let folder = ExecutionEnvironmentCredentialProjection.defaultGCPADCHostPath(homeDirectory: homeDirectoryPath)
+        return FileManager.default.fileExists(atPath: folder)
+            && environment.mounts.contains { reachesGoogleFolder($0, homeDirectoryPath: homeDirectoryPath) }
     }
 
-    /// Whether a saved mount is the Google credentials folder, lies inside it
-    /// or holds it.
-    static func reachesGoogleFolder(_ mount: ExecutionEnvironmentMount, homeDirectoryPath: String) -> Bool {
-        let folder = ContainerCredentialProject.canonical(
-            ExecutionEnvironmentCredentialProjection.defaultGCPADCHostPath(homeDirectory: homeDirectoryPath)
+    /// Whether a mount is the Google credentials folder, lies inside it or
+    /// holds it.
+    nonisolated static func reachesGoogleFolder(_ mount: ExecutionEnvironmentMount, homeDirectoryPath: String) -> Bool {
+        let paths = canonicalPaths(mount, homeDirectoryPath: homeDirectoryPath)
+        return isInside(paths.mount, paths.google) || isInside(paths.google, paths.mount)
+    }
+
+    /// Whether a mount shows nothing but the Google credentials folder, or a
+    /// part of it. One that holds the folder also shows what lies beside it.
+    private nonisolated static func isOnlyGoogleFolder(_ mount: ExecutionEnvironmentMount, homeDirectoryPath: String) -> Bool {
+        let paths = canonicalPaths(mount, homeDirectoryPath: homeDirectoryPath)
+        return isInside(paths.mount, paths.google)
+    }
+
+    private nonisolated static func canonicalPaths(
+        _ mount: ExecutionEnvironmentMount, homeDirectoryPath: String
+    ) -> (mount: String, google: String) {
+        let google = ExecutionEnvironmentCredentialProjection.defaultGCPADCHostPath(homeDirectory: homeDirectoryPath)
+        return (
+            ContainerCredentialProject.canonical((mount.hostPath as NSString).expandingTildeInPath),
+            ContainerCredentialProject.canonical(google)
         )
-        let path = ContainerCredentialProject.canonical((mount.hostPath as NSString).expandingTildeInPath)
-        return path == folder || path.hasPrefix(folder + "/") || folder.hasPrefix(path.hasSuffix("/") ? path : path + "/")
+    }
+
+    private nonisolated static func isInside(_ path: String, _ folder: String) -> Bool {
+        path == folder || path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
+    }
+
+    /// What a container gets once the person said "not now": no mount that
+    /// reaches the credential, wherever the plan took it from. A workspace's
+    /// folders are planned on every launch, so taking them out of the saved
+    /// environment is not enough. The checkout stays, since there is no
+    /// container without it; `refusal` stops a launch whose checkout holds
+    /// the credential.
+    nonisolated static func keepingDeclinedOut(
+        _ mounts: [ExecutionEnvironmentMount], environment: WorkspaceExecutionEnvironment,
+        currentDirectory: String, homeDirectoryPath: String
+    ) -> [ExecutionEnvironmentMount] {
+        guard isDeclined(environment) else { return mounts }
+        let checkout = ContainerCredentialProject.canonical(currentDirectory)
+        return mounts.filter {
+            !reachesGoogleFolder($0, homeDirectoryPath: homeDirectoryPath)
+                || ContainerCredentialProject.canonical($0.hostPath) == checkout
+        }
     }
 
     /// Whether this launch must stop to ask. True also for a credential the
@@ -93,10 +138,15 @@ enum ContainerCredentialLaunchGate {
         let environment = DockerExecutionPlanner.resolveEnvironment(for: launchTask ?? task)
         guard environment.isContainerized else { return nil }
         let carries = reachesGoogleCredential(environment, homeDirectoryPath: homeDirectoryPath)
+        var planned = environment
+        planned.mounts = DockerExecutionPlanner.mountPlan(
+            currentDirectory: codeDirectory, environment: environment, task: launchTask ?? task, homeDirectoryPath: homeDirectoryPath
+        )
         // "Not now" withholds a credential ASTRA would connect. It does not
         // let through one that is already in the plan.
         if isDeclined(environment), !carries { return nil }
         guard carries || connectableGoogleFolder(report: report, homeDirectoryPath: homeDirectoryPath, fileManager: fileManager) != nil
+            || reachesGoogleCredential(planned, homeDirectoryPath: homeDirectoryPath)
         else { return nil }
         let subject = ContainerCredentialSubject.resolve(environment: environment, checkout: codeDirectory)
         guard !ContainerCredentialTrustService.isTrusted(subject, modelContext: modelContext) else { return nil }
@@ -104,7 +154,7 @@ enum ContainerCredentialLaunchGate {
             subject: subject,
             runsCommands: ContainerCredentialSubject.commandsAreTheProjects(environment, checkout: codeDirectory),
             otherFolders: foldersFromOutside(
-                task: launchTask ?? task, environment: environment, checkout: codeDirectory,
+                task: launchTask ?? task, planned: planned.mounts, checkout: codeDirectory,
                 project: subject.project, homeDirectoryPath: homeDirectoryPath
             )
         )
@@ -114,15 +164,13 @@ enum ContainerCredentialLaunchGate {
     /// nor to the task, as the person would name them. A workspace file can
     /// name any folder of this Mac, and this is where the person sees it.
     static func foldersFromOutside(
-        task: AgentTask, environment: WorkspaceExecutionEnvironment, checkout: String, project: String, homeDirectoryPath: String
+        task: AgentTask, planned: [ExecutionEnvironmentMount], checkout: String, project: String, homeDirectoryPath: String
     ) -> [String] {
-        let planned = DockerExecutionPlanner.mountPlan(currentDirectory: checkout, environment: environment, task: task)
         let checkout = ContainerCredentialProject.canonical(checkout)
         let taskFolder = ContainerCredentialProject.canonical(TaskWorkspaceAccess(task: task).taskFolder)
         let home = ContainerCredentialProject.canonical(homeDirectoryPath)
-        func isInside(_ path: String, _ folder: String) -> Bool { path == folder || path.hasPrefix(folder + "/") }
         var folders: [String] = []
-        for mount in planned where !reachesGoogleFolder(mount, homeDirectoryPath: homeDirectoryPath) {
+        for mount in planned where !isOnlyGoogleFolder(mount, homeDirectoryPath: homeDirectoryPath) {
             let path = ContainerCredentialProject.canonical((mount.hostPath as NSString).expandingTildeInPath)
             guard !isInside(path, checkout), !isInside(path, taskFolder), !isInside(path, project),
                   ContainerCredentialProject.identity(ofFolder: path).project != project else { continue }
@@ -140,12 +188,19 @@ enum ContainerCredentialLaunchGate {
     static func runsProjectCommands(
         environment: WorkspaceExecutionEnvironment, checkout: String, modelContext: ModelContext?
     ) -> Bool {
-        guard environment.isContainerized, let modelContext,
-              WorkspaceContainerSpecification.leavesOutProjectCommands(environment),
-              ContainerCredentialSubject.commandsAreTheProjects(environment, checkout: checkout) else { return false }
-        return ContainerCredentialTrustService.isTrusted(
-            ContainerCredentialSubject.resolve(environment: environment, checkout: checkout), modelContext: modelContext
+        runsProjectCommands(
+            environment: environment, checkout: checkout, answers: modelContext.map(ContainerCredentialTrustStore.init(for:))
         )
+    }
+
+    static func runsProjectCommands(
+        environment: WorkspaceExecutionEnvironment, checkout: String, answers: ContainerCredentialTrustStore?,
+        homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
+    ) -> Bool {
+        guard environment.isContainerized, let answers,
+              WorkspaceContainerSpecification.leavesOutProjectCommands(environment, homeDirectoryPath: homeDirectoryPath),
+              ContainerCredentialSubject.commandsAreTheProjects(environment, checkout: checkout) else { return false }
+        return answers.holds(ContainerCredentialSubject.resolve(environment: environment, checkout: checkout))
     }
 
     /// Stops the run before anything is mounted and leaves the question on the
@@ -185,18 +240,23 @@ enum ContainerCredentialLaunchGate {
         )
     }
 
-    /// The last check, where the container is made: a plan that mounts a
-    /// credential for a project the person did not say yes to. The preflight
-    /// above should make this unreachable; it is here so that a path around
-    /// the preflight fails closed.
+    /// The last check, where the container is made: a plan that holds the
+    /// credential, connected or through any mount, for a project the person
+    /// did not say yes to. The preflight above should make this unreachable,
+    /// but for "not now" where the checkout itself holds the credential; it is
+    /// here so that a path around the preflight fails closed.
     static func refusal(
-        environment: WorkspaceExecutionEnvironment, checkout: String, modelContext: ModelContext?
+        environment: WorkspaceExecutionEnvironment, checkout: String, modelContext: ModelContext?,
+        homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) -> String? {
-        guard environment.isContainerized, !environment.effectiveCredentialProjections.isEmpty else { return nil }
+        guard environment.isContainerized, reachesGoogleCredential(environment, homeDirectoryPath: homeDirectoryPath) else { return nil }
         if let modelContext,
            ContainerCredentialTrustService.isTrusted(
                ContainerCredentialSubject.resolve(environment: environment, checkout: checkout), modelContext: modelContext
            ) { return nil }
+        if isDeclined(environment), environment.effectiveCredentialProjections.isEmpty {
+            return "ASTRA did not start this project's container. You chose not to connect your Google credential, and the folder this task works in holds it, so it cannot be left out. Run the task on this Mac instead, or start a new task and connect the credential."
+        }
         return "ASTRA did not start this project's container, because it would have held your Google credential and you were not asked first. Retry the task."
     }
 }
