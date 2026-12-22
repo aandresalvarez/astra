@@ -52,7 +52,8 @@ enum DevContainerBuildTool {
 ///
 /// - Only its `build` command, with every path and name as an argument.
 /// - A definition ASTRA writes into a folder of its own, holding the image or
-///   Dockerfile build and the features and nothing else. The project's file is
+///   Dockerfile build, the features and the users they are installed for, and
+///   nothing else. The project's file is
 ///   never handed over, so nothing else it says (commands meant for this Mac,
 ///   raw Docker options, mounts) reaches the tool.
 /// - A short list of this Mac's variables: where Docker and the person's Docker
@@ -99,6 +100,9 @@ struct DevContainerFeatureBuild: Equatable, Sendable {
               !listed.isEmpty else { return nil }
         root["features"] = listed
         if let order = features.installOrder, !order.isEmpty { root["overrideFeatureInstallOrder"] = order }
+        // A feature's install script sets its tools up for these users.
+        if let user = features.remoteUser { root["remoteUser"] = user }
+        if let user = features.containerUser { root["containerUser"] = user }
         guard let data = try? JSONSerialization.data(
             withJSONObject: root, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
         ) else { return nil }

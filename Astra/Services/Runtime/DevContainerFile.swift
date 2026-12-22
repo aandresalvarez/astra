@@ -46,6 +46,10 @@ struct DevContainerFile {
         var json: String
         var ids: [String]
         var installOrder: [String]?
+        /// `remoteUser` and `containerUser`, which a feature's install script
+        /// is told. One that cannot be filled in is absent, and reported.
+        var remoteUser: String?
+        var containerUser: String?
 
         var summary: String { DevContainerFile.summary(ids) }
     }
@@ -316,8 +320,16 @@ struct DevContainerFile {
         features = Features(
             json: String(decoding: json, as: UTF8.self),
             ids: kept.keys.sorted(),
-            installOrder: (root["overrideFeatureInstallOrder"] as? [Any])?.compactMap { $0 as? String }
+            installOrder: (root["overrideFeatureInstallOrder"] as? [Any])?.compactMap { $0 as? String },
+            remoteUser: settledUser(root["remoteUser"]), containerUser: settledUser(root["containerUser"])
         )
+    }
+
+    private func settledUser(_ written: Any?) -> String? {
+        guard let written = written as? String else { return nil }
+        let expansion = substitutions.expand(written)
+        let user = expansion.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return expansion.unresolved.isEmpty && !user.isEmpty ? user : nil
     }
 
     /// A feature's options with their substitutions made, whatever their shape.

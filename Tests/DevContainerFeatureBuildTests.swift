@@ -260,6 +260,48 @@ struct DevContainerFeatureBuildTests {
         #expect(!environment.privileged && environment.networkMode == "bridge" && environment.mounts.isEmpty)
     }
 
+    @Test("The tool is told the users the definition names, so a feature sets its tools up for them")
+    func users() throws {
+        func handed(_ rest: String) throws -> [String: Any] {
+            let project = try project(#"{ "image": "alpine:3.20", "features": { "\#(Self.hello)": {} }\#(rest) }"#)
+            defer { project.remove() }
+            let environment = try #require(ContainerDefinitionResolver.definitions(
+                folder: project.path, title: "Sample", hostEnvironment: ["USER": "sam"], featureTool: true
+            ).first).environment
+            let written = try #require(DockerImageBuildRequest(environment: environment)?.featureBuild?.definition)
+            return try #require(JSONSerialization.jsonObject(with: Data(written.utf8)) as? [String: Any])
+        }
+        #expect(try handed("").keys.sorted() == ["features", "image"])
+
+        let both = try handed(#", "remoteUser": "${localEnv:USER}", "containerUser": "builder""#)
+        #expect(both["remoteUser"] as? String == "sam")
+        #expect(both["containerUser"] as? String == "builder")
+        #expect(both.keys.sorted() == ["containerUser", "features", "image", "remoteUser"])
+
+        // A user that cannot be filled in is not handed over as text for the tool to fill in.
+        #expect(try handed(#", "remoteUser": "${localEnv:SECRET_NAME}""#).keys.sorted() == ["features", "image"])
+    }
+
+    @Test("Another image under the features, or another user to set up, is another image")
+    func identityOfTheBuild() throws {
+        // One folder and one file each time: only what `${localEnv:USER}` stands for differs.
+        func images(_ json: String) throws -> [String] {
+            let project = try project(json)
+            defer { project.remove() }
+            return try ["sam", "kim"].map { user in
+                let environment = try #require(ContainerDefinitionResolver.definitions(
+                    folder: project.path, title: "Sample", hostEnvironment: ["USER": user], featureTool: true
+                ).first).environment
+                #expect(environment.featureBuild != nil)
+                return try #require(environment.image)
+            }
+        }
+        let based = try images(#"{ "image": "registry.example/${localEnv:USER}/dev:1", "features": { "\#(Self.hello)": {} } }"#)
+        #expect(based[0] != based[1])
+        let usered = try images(#"{ "image": "alpine:3.20", "remoteUser": "${localEnv:USER}", "features": { "\#(Self.hello)": {} } }"#)
+        #expect(usered[0] != usered[1])
+    }
+
     @Test("A value of this Mac reaches a feature only by ASTRA's own rules, never by the tool's")
     func substitutions() throws {
         let allowed = try project(#"""

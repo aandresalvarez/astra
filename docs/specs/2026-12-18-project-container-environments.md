@@ -541,8 +541,9 @@ the database service by name, and both are gone after the task is deleted.
   The task says which path builds.
 - The tool runs on the Mac, so it is given as little as a build needs:
   - It reads a definition ASTRA writes into a folder of its own: the image or the Dockerfile build
-    (stage, context, arguments) and the features, and nothing else. The project's file is not
-    handed over, so its commands meant for the Mac, its raw Docker options and its mounts never
+    (stage, context, arguments), the features, and the users the definition names (`remoteUser`,
+    `containerUser`), which a feature's install script sets its tools up for. Nothing else. The
+    project's file is not handed over, so its commands meant for the Mac, its raw Docker options and its mounts never
     reach the tool.
   - Every path and name is an argument: ASTRA's folder, the definition in it, the image name, the
     Docker program, and a folder for the tool's own data.
@@ -558,8 +559,9 @@ the database service by name, and both are gone after the task is deleted.
   connected to the container, and is never given a credential.
 - The image is found again from Docker by its name (`astra-<folder>:def-<digest>`), as a Dockerfile
   build is; nothing records built images, and the sweep still removes no image. The name covers the
-  definition file, the Dockerfile, the features with their options as written, the project's
-  feature lock file, and that the features are in the image. So one definition has one image
+  definition file, the Dockerfile, the image the features go on, the features with their options
+  as written, the users they are installed for, the project's feature lock file, and that the
+  features are in the image. So one definition has one image
   without the tool and another with it, and each is its own environment: installing the tool later
   gives a new container with the features, the way an edited definition does.
 - The project's feature lock file (`devcontainer-lock.json`), when it is inside the workspace

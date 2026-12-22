@@ -66,12 +66,30 @@ public struct ExecutionEnvironmentFeatureBuild: Codable, Equatable, Hashable, Se
     public var installOrder: [String]?
     /// The project's lock file for its features, which pins their versions.
     public var lockfilePath: String?
+    /// The definition's `remoteUser` and `containerUser`, substitutions made.
+    /// A feature's install script is told them, and sets up its tools for
+    /// that user.
+    public var remoteUser: String?
+    public var containerUser: String?
 
-    public init(baseImage: String? = nil, features: String, installOrder: [String]? = nil, lockfilePath: String? = nil) {
+    public init(
+        baseImage: String? = nil, features: String, installOrder: [String]? = nil, lockfilePath: String? = nil,
+        remoteUser: String? = nil, containerUser: String? = nil
+    ) {
         self.baseImage = baseImage
         self.features = features
         self.installOrder = installOrder
         self.lockfilePath = lockfilePath
+        self.remoteUser = remoteUser
+        self.containerUser = containerUser
+    }
+
+    /// Everything the image is built from besides the project's files, as one
+    /// text that is the same for the same build.
+    public var identity: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? features
     }
 }
 

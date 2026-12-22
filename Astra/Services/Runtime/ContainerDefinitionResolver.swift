@@ -39,7 +39,8 @@ enum ContainerDefinitionFingerprint {
         folder: String, fingerprint: String, target: String?, context: String, arguments: [String: String],
         features: String? = nil
     ) -> String {
-        // With features in it, the image is another one than without.
+        // With features in it, the image is another one than without, and
+        // another one for another image under them or another user to set up.
         let parts = [fingerprint, folder, target ?? "", context]
             + arguments.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] }
             + (features.map { ["features", $0] } ?? [])
@@ -239,7 +240,8 @@ enum ContainerDefinitionResolver {
                 image: image,
                 features: ExecutionEnvironmentFeatureBuild(
                     baseImage: dockerfile == nil ? image : nil, features: features.json,
-                    installOrder: features.installOrder, lockfilePath: lock?.path
+                    installOrder: features.installOrder, lockfilePath: lock?.path,
+                    remoteUser: features.remoteUser, containerUser: features.containerUser
                 ),
                 dockerfilePath: dockerfile, contextPath: context, target: build?.target, arguments: build?.arguments ?? [:]
             )
@@ -262,7 +264,7 @@ enum ContainerDefinitionResolver {
                 fingerprint = ContainerDefinitionFingerprint.content(files)
                 image = ContainerDefinitionFingerprint.image(
                     folder: folder, fingerprint: fingerprint, target: build?.target, context: context ?? "",
-                    arguments: build?.arguments ?? [:], features: features.json
+                    arguments: build?.arguments ?? [:], features: plan.features.identity
                 )
                 featureBuild = plan.features
             }
