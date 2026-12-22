@@ -51,6 +51,14 @@ struct WorkspaceCommandRelayBoundaryTests {
             #expect(DockerWorkspaceShellRoute.containerCall(in: "\(tilde) job status j1", helperPath: NSHomeDirectory() + "/.astra/tools/astra-workspace") == nil)
         }
         #expect(DockerWorkspaceShellRoute.containerCall(in: "'/x/astra-workspace' job status j1", helperPath: "/x/astra-workspace") == .runsNothing)
+        // Only the system's shells are unwrapped: `./bash` is a program in the checkout.
+        for wrapper in ["./bash", "'./bash'", "/tmp/x/zsh", "bin/sh"] {
+            #expect(DockerWorkspaceShellRoute.containerCall(in: "\(wrapper) -lc 'astra-workspace job status j1'") == nil, "\(wrapper)")
+        }
+        for wrapper in ["bash", "/bin/zsh", "/usr/bin/bash"] {
+            #expect(DockerWorkspaceShellRoute.containerCall(in: "\(wrapper) -lc 'astra-workspace job status j1'") == .runsNothing, "\(wrapper)")
+        }
+        #expect(DockerWorkspaceShellRoute.containerCall(in: #"bash -lc "./sh -lc 'astra-workspace job status j1'""#) == nil)
         for space in ["\u{00A0}", "\u{2003}", "\u{3000}"] {
             #expect(DockerWorkspaceShellRoute.containerCall(
                 in: "astra-workspace job start --label t\(space)echo -- 'rm -rf build'"

@@ -44,7 +44,7 @@ enum DockerWorkspaceShellRoute: Equatable, Sendable {
     static func containerCall(
         in shellCommand: String, helperPath: String = DockerWorkspaceMCPProjection.astraWorkspaceToolPath()
     ) -> ContainerCall? {
-        let text = ProviderToolSemantics.semanticShellCommand(shellCommand)
+        guard let text = systemShellPayload(shellCommand) else { return nil }
         // The shared word splitter drops an empty argument (`--label ''`,
         // `''""`), which would shift what the options read. So a call with
         // an empty pair of quotes anywhere is judged as the host command it
@@ -63,6 +63,24 @@ enum DockerWorkspaceShellRoute: Equatable, Sendable {
         case .jobStart(let command, _, _, _): return .startsJob(command)
         case .jobStatus, .jobTail, .jobWait, .jobCancel, .help: return .runsNothing
         }
+    }
+
+    /// The launchers a relay call may be wrapped in (`bash -lc '…'`): the
+    /// system's own shells, by bare name or in `/bin` and `/usr/bin`.
+    private static let systemShells: Set<String> = Set(["sh", "bash", "zsh"].flatMap { [$0, "/bin/" + $0, "/usr/bin/" + $0] })
+
+    /// The text inside any `-lc` wrappers, or nil when a wrapper is not a
+    /// system shell (`./bash -lc …` runs a program in the checkout).
+    private static func systemShellPayload(_ shellCommand: String) -> String? {
+        let semantic = ProviderToolSemantics.semanticShellCommand(shellCommand)
+        var layer = shellCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        for _ in 0..<4 where layer != semantic {
+            guard let marker = layer.range(of: " -lc "),
+                  systemShells.contains(String(layer[..<marker.lowerBound]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")))
+            else { return nil }
+            layer = String(layer[marker.upperBound...].dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return layer == semantic ? semantic : nil
     }
 
     /// The command the call runs in the container, now or as a job; empty
