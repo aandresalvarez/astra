@@ -48,8 +48,10 @@ enum DockerWorkspaceShellRoute: Equatable, Sendable {
         // The shared word splitter drops an empty argument (`--label ''`,
         // `''""`), which would shift what the options read. So a call with
         // an empty pair of quotes anywhere is judged as the host command it
-        // is: asking too much, never too little.
+        // is: asking too much, never too little. So is one with any space
+        // the shell would not split on (U+00A0 and the like).
         guard !text.contains("''"), !text.contains("\"\""),
+              text.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) || " \t\n".unicodeScalars.contains($0) }),
               let words = HostControlCLIRelayPolicy.shellTokens(text), let program = words.first,
               program == WorkspaceToolCLI.commandName
                 || (program as NSString).expandingTildeInPath == helperPath,

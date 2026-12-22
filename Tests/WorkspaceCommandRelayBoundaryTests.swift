@@ -44,6 +44,11 @@ struct WorkspaceCommandRelayBoundaryTests {
             ) == nil)
         }
         #expect(DockerWorkspaceShellRoute.containerCall(in: "astra-workspace job start --label tests -- 'make test'") == .startsJob("make test"))
+        for space in ["\u{00A0}", "\u{2003}", "\u{3000}"] {
+            #expect(DockerWorkspaceShellRoute.containerCall(
+                in: "astra-workspace job start --label t\(space)echo -- 'rm -rf build'"
+            ) == nil)
+        }
         let manifest = runtimePolicyManifest(
             allowedTools: ["Read", "Bash"], deniedTools: ["Bash(rm:*)"], allowedShellPatterns: ["echo *"],
             providerID: .cursorCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
