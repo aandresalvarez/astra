@@ -171,6 +171,9 @@ extension ComposeService {
         let named = (json["networks"] as? [String: Any] ?? [:]).values.contains {
             (($0 as? [String: Any])?["aliases"] as? [Any])?.isEmpty == false
         }
+        // Timing for the image's own check, with no command of the file's: not passed on.
+        if let check = json["healthcheck"] as? [String: Any], !check.isEmpty, (check["test"] as? [Any]) == nil,
+           check["disable"] as? Bool != true { other.append("healthcheck timing") }
         // `docker create` has no way to say "no command" beside an image's own entry point.
         if (json["command"] as? [Any])?.isEmpty == true, (json["entrypoint"] as? [Any]) == nil { other.append("command: []") }
         otherSettings = (other + (named ? ["network aliases"] : [])).sorted()

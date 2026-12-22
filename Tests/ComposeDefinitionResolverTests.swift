@@ -306,6 +306,10 @@ struct ComposeDefinitionResolverTests {
         #expect(try service(#"{"image":"a","healthcheck":{"test":["NONE"]}}"#).healthCheck?.command == "")
         #expect(try service(#"{"image":"a","healthcheck":{"test":["CMD","true"]}}"#).healthCheck?.command.isEmpty == false)
         #expect(try service(#"{"image":"a"}"#).healthCheck == nil)
+        // Timing for the image's own check is not passed on, and is said.
+        let timed = try service(#"{"image":"a","healthcheck":{"interval":"5s","retries":2}}"#)
+        #expect(timed.healthCheck == nil && timed.otherSettings == ["healthcheck timing"])
+        #expect(try service(#"{"image":"a","healthcheck":{"test":["CMD","true"],"interval":"5s"}}"#).otherSettings.isEmpty)
     }
 
     @Test("A variable the file takes from this Mac is left empty and named, never copied")

@@ -72,6 +72,8 @@ struct WorkspaceContainerService: Sendable {
     struct HealthWait: Equatable, Sendable {
         var checks = 90
         var interval: Duration = .seconds(1)
+        /// No check begins after this long, however slow Docker's answers were.
+        var limit: Duration = .seconds(90)
     }
 
     static let setupTimeout: TimeInterval = 30 * 60

@@ -594,7 +594,13 @@ Limits:
 - A health check is given to Docker as a shell line, because `docker create` takes no other form.
   A dependency whose image has no shell is then never healthy, and what waits for it is told so.
 - `command: []` beside an image's own entry point cannot be said to `docker create`. The image's
-  own command runs, and the row says so.
+  own command runs, and the row says so. Timing given for an image's own health check, with no
+  check of the file's, is not passed on, and the row says so.
+- A dev container whose `workspaceFolder` is made of a variable that only its Compose service
+  sets is not offered: the folder is read before the service is.
+- A network with the name ASTRA gives a task's network (the app and the task's ID are in it),
+  which this copy of ASTRA did not make, is never used. It is still removed with the task once
+  nothing runs on it.
 - The build is checked against the Compose files, the Dockerfile, the stage, the context and the
   build arguments. A file that Compose includes is not compared: if it changes what is built, the
   project shows a new environment, and a task pinned to the old one keeps building the old one.

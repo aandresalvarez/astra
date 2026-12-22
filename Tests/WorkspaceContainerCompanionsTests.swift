@@ -62,10 +62,11 @@ struct WorkspaceContainerCompanionsTests {
 
     @discardableResult
     private func prepare(
-        _ specification: WorkspaceContainerSpecification, on docker: StatefulFakeDocker, steps: Steps = Steps()
+        _ specification: WorkspaceContainerSpecification, on docker: StatefulFakeDocker, steps: Steps = Steps(),
+        waitLimit: Duration = .seconds(90)
     ) async -> WorkspaceContainerProblem? {
         var service = WorkspaceContainerService(runner: docker)
-        service.healthWait = .init(checks: 3, interval: .zero)
+        service.healthWait = .init(checks: 3, interval: .zero, limit: waitLimit)
         let result = await service.prepare(specification, docker: docker.runtime) { steps.add($0) }
         guard case .failure(let problem) = result else { return nil }
         return problem
@@ -241,6 +242,16 @@ struct WorkspaceContainerCompanionsTests {
         #expect(await prepare(spec, on: docker, steps: steps) == nil)
         #expect(asked.all.count == 3)
         #expect(steps.all.isEmpty)
+
+        // The wait is one length however slow Docker's answers are: once it
+        // is over, no further check begins.
+        let slow = try specification(environment(folder, services: [database]), folder: folder)
+        let before = asked.all.count
+        docker.health = { _ in asked.add(.building); return "starting" }
+        let late = Steps()
+        #expect(await prepare(slow, on: docker, steps: late, waitLimit: .zero) == nil)
+        #expect(asked.all.count == before + 1)
+        #expect(late.all.count == 1)
     }
 
     @Test("One that never is, or stops at once, is reported and the work goes on without it")

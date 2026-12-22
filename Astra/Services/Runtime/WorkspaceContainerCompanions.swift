@@ -261,11 +261,11 @@ struct WorkspaceContainerCompanions: Sendable {
             if existing.plan == labels[WorkspaceContainerSpecification.Label.plan] {
                 if existing.isRunning { return nil }
                 try await connect(name, alias: service.name, after: made)
+                // Noted before Docker is asked, as a creation is.
+                made.started.append(name)
                 let started = try await run(["start", name])
-                if started.isSuccess {
-                    made.started.append(name)
-                    return nil
-                }
+                if started.isSuccess { return nil }
+                made.started.removeAll { $0 == name }
                 // It keeps its data unless it can never start again: Docker
                 // lost the network it was made on and could not give it this one.
                 let words = started.stderr.lowercased()
@@ -319,8 +319,13 @@ struct WorkspaceContainerCompanions: Sendable {
     /// service declare no check. Otherwise what to tell the person. A service
     /// nobody waits for is only asked whether it is still there.
     private func unhealthy(_ name: String, waits: Bool) async throws -> String? {
+        let start = ContinuousClock.now
         for check in 0..<(waits ? max(1, healthWait.checks) : 1) {
-            if check > 0 { try? await Task.sleep(for: healthWait.interval) }
+            if check > 0 {
+                // Docker's own answers take time too, and the wait is one length however slow they are.
+                guard start.duration(to: .now) < healthWait.limit else { break }
+                try? await Task.sleep(for: healthWait.interval)
+            }
             let result = try await run(
                 ["container", "inspect", "--format", "{{.State.Running}}\t{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}", name],
                 timeout: 10
