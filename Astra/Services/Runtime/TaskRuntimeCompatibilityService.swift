@@ -44,6 +44,15 @@ enum TaskRuntimeIncompatibility: Equatable, Sendable {
         runtime: AgentRuntimeID,
         suggestedRuntime: AgentRuntimeID?
     ) -> (message: String, remediation: String)? {
+        if case .missingDockerWorkspaceShell = self, runtime == .cursorCLI {
+            // Cursor's way into a container waits for a check of where its
+            // commands start (`dockerWorkspaceRelayRuntimes`).
+            return (
+                message: "Cursor cannot run commands in the project's container yet.",
+                remediation: suggestedRuntime.map { "Run this task on \($0.displayName), or switch the workspace to Host." }
+                    ?? "Choose another provider, or switch the workspace to Host."
+            )
+        }
         guard case .providerMCPServersDisabled(let policyName) = self else { return nil }
         let policy = policyName.map { "your organization's Codex policy (\"\($0)\")" }
             ?? "your organization's Codex policy"

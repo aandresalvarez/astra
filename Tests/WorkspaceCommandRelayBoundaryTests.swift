@@ -16,7 +16,7 @@ struct WorkspaceCommandRelayBoundaryTests {
     func deniedToolRules() {
         let manifest = runtimePolicyManifest(
             allowedTools: ["Read", "Bash"], deniedTools: ["Bash(rm:*)"], allowedShellPatterns: ["rm *", "npm *"],
-            providerID: .cursorCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
+            providerID: .openCodeCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
         )
         let guardUnderTest = AgentRuntimePolicyGuard(manifest: manifest)
         #expect(guardUnderTest.disposition(toolName: "Bash", command: "astra-workspace exec -- 'rm -rf build'") == .denied)
@@ -27,7 +27,7 @@ struct WorkspaceCommandRelayBoundaryTests {
     func urlRules() {
         let manifest = runtimePolicyManifest(
             allowedTools: ["Read", "Bash"], allowedShellPatterns: ["curl *"], deniedURLPatterns: ["https://blocked.test/*"],
-            providerID: .cursorCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
+            providerID: .openCodeCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
         )
         let guardUnderTest = AgentRuntimePolicyGuard(manifest: manifest)
         #expect(guardUnderTest.disposition(toolName: "Bash", command: "astra-workspace exec -- 'curl https://blocked.test/data'") == .denied)
@@ -52,7 +52,7 @@ struct WorkspaceCommandRelayBoundaryTests {
         }
         let manifest = runtimePolicyManifest(
             allowedTools: ["Read", "Bash"], deniedTools: ["Bash(rm:*)"], allowedShellPatterns: ["echo *"],
-            providerID: .cursorCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
+            providerID: .openCodeCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
         )
         #expect(AgentRuntimePolicyGuard(manifest: manifest).disposition(toolName: "Bash", command: shifted) != .allowed)
     }
@@ -75,22 +75,6 @@ struct WorkspaceCommandRelayBoundaryTests {
         relay.registerProviderProcess(getpid())
         let own = await ProcessBinaryRunner().run(path: helper, args: command, timeout: 60, environment: environment)
         #expect(own.exitCode == 7 && fixture.log.contains("make check"))
-    }
-
-    @Test("A provider not seen to start its commands below itself keeps a relay bound to ASTRA")
-    func unprovenProviderKeepsTheAppBinding() async throws {
-        #expect(WorkspaceCommandRelayBroker.providerBoundRuntimes == [.antigravityCLI, .codexCLI, .openCodeCLI])
-        let fixture = try WorkspaceToolCLITests.Fixture(); defer { fixture.remove() }
-        let helper = try BuiltProductLocator.requiredExecutablePath(named: "astra-workspace")
-        let relay = try #require(WorkspaceCommandRelayBroker(configuration: fixture.configuration, helperPath: helper, provider: getpid()))
-        defer { relay.stop() }
-        // The launch registers the provider for every run; this relay keeps its own.
-        relay.registerProviderProcess(1)
-        let environment = relay.environment(addedTo: [:], toolsPath: (helper as NSString).deletingLastPathComponent)
-        let answered = await ProcessBinaryRunner().run(
-            path: helper, args: ["exec", "--timeout", "5", "--", "make check"], timeout: 60, environment: environment
-        )
-        #expect(answered.exitCode == 7 && fixture.log.contains("make check"))
     }
 
     @Test("A long answer is shortened until its message fits the transport")
@@ -175,7 +159,7 @@ struct WorkspaceCommandRelayBoundaryTests {
     @Test("A call refused permission is not marked as having run on the Mac")
     func deniedCallsAreNotMarked() throws {
         let harness = try HeadlessChatHarness(); defer { harness.cleanup() }
-        let task = harness.makeTask(runtime: .cursorCLI, goal: "Run the tests", model: "test")
+        let task = harness.makeTask(runtime: .openCodeCLI, goal: "Run the tests", model: "test")
         let run = TaskRun(task: task)
         harness.context.insert(run)
         let refused = TaskEvent(task: task, type: TaskEventTypes.Tool.use.rawValue, payload: "Using tool: Bash: npm test", run: run)

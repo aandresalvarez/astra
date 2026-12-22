@@ -89,7 +89,8 @@ struct AgentRuntimeCapabilityProfileTests {
             #expect(profile.usesHostControlCLIRelay)
             #expect(profile.supportsHostControlCLIRelay)
             #expect(!profile.canDeliverDockerWorkspaceShellMCP)
-            #expect(profile.canDeliverDockerWorkspaceShell)
+            // Cursor has no way into a container yet.
+            #expect(profile.canDeliverDockerWorkspaceShell == (runtime != .cursorCLI), "\(runtime.rawValue)")
         }
     }
 

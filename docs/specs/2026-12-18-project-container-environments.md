@@ -477,9 +477,11 @@ Validation:
   `astra-workspace job start|status|tail|wait|cancel`, on the same executor, path mapping and
   host-command refusals. It is put on the provider's `PATH` the way `astra-host-control` is.
 - The capability profile gains a workspace relay beside the host-control relay. A provider that
-  takes MCP keeps MCP. One that does not (Antigravity, Cursor, OpenCode, and Codex where the
+  takes MCP keeps MCP. One that does not (Antigravity, OpenCode, and Codex where the
   organization refuses MCP servers) gets the relay, and `missingDockerWorkspaceShell` no longer
-  blocks it.
+  blocks it. Cursor does not get it yet: the relay answers only a helper started below the run's own
+  provider, and where Cursor starts its commands could not be checked without a signed-in Cursor. A
+  Cursor task in Container mode stays blocked, as before, and the task says so in one sentence.
 - The prompt section states the one route the run has, as the host-control contract does.
 - A relay run keeps the provider's own shell, because the relay is called through it. ASTRA cannot
   stop such a provider from running a project command on the host; it can say so and show it. The
@@ -490,8 +492,8 @@ How it works:
 
 - A provider's own sandbox can refuse Docker, so the command does not call Docker itself. It leaves
   its request in a folder made for that run, and ASTRA runs it in the task's container with the
-  tool's own executor. ASTRA answers only its own helper, started below that run's provider (Antigravity, Codex and
-  OpenCode, whose commands were seen to start there; for any other, below ASTRA), and closes the
+  tool's own executor. ASTRA answers only its own helper, started below that run's provider (a headless run of each
+  relay provider showed its commands start directly below the process ASTRA launched), and closes the
   folder when the run ends. Those commands run from ASTRA, not from the provider, so the container's
   stop first closes the relay and waits for a command still running. The container's settings never
   enter the provider's environment.

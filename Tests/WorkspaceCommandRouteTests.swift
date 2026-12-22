@@ -49,7 +49,7 @@ struct WorkspaceCommandRouteTests {
     @Test("Every known provider has a route, and the ones that take a server keep it")
     func routeOfEachProvider() {
         let expected: [AgentRuntimeID: DockerWorkspaceShellRoute] = [
-            .claudeCode: .mcp, .codexCLI: .mcp, .antigravityCLI: .commandLine, .cursorCLI: .commandLine, .openCodeCLI: .commandLine
+            .claudeCode: .mcp, .codexCLI: .mcp, .antigravityCLI: .commandLine, .openCodeCLI: .commandLine
         ]
         for (runtime, route) in expected {
             let profile = AgentRuntimeCapabilityProfile.defaultProfile(for: runtime)
@@ -60,7 +60,23 @@ struct WorkspaceCommandRouteTests {
         #expect(copilot.dockerWorkspaceShellRoute == .mcp)
         #expect(blocks(.copilotCLI, copilot).isEmpty)
         // A provider ASTRA learns about later has to be given a route here.
-        #expect(Set(expected.keys).union([.copilotCLI]) == Set(AgentRuntimeAdapterRegistry.descriptors.map(\.id)))
+        #expect(Set(expected.keys).union([.copilotCLI, .cursorCLI]) == Set(AgentRuntimeAdapterRegistry.descriptors.map(\.id)))
+    }
+
+    @Test("Cursor has no way into the container yet, so its Container task is blocked as before")
+    func cursorHasNoRelay() {
+        let cursor = AgentRuntimeCapabilityProfile.defaultProfile(for: .cursorCLI)
+        #expect(cursor.supportsHostControlCLIRelay)
+        #expect(!cursor.supportsDockerWorkspaceCLIRelay)
+        #expect(cursor.dockerWorkspaceShellRoute == nil)
+        #expect(Self.environment.shellRouteRecord(for: cursor) != DockerWorkspaceShellRoute.commandLineRecord)
+        #expect(blocks(.cursorCLI, cursor).contains(.missingDockerWorkspaceShell))
+        let block = TaskRuntimeCompatibilityService.launchBlock(
+            for: .cursorCLI, requirements: Self.needsContainer, incompatibilities: blocks(.cursorCLI, cursor), suggestedRuntime: .claudeCode
+        )
+        #expect(block.message == "Cursor cannot run commands in the project's container yet.")
+        #expect(block.remediation.contains("Claude Code"))
+        #expect(AgentRuntimeCapabilityProfile.dockerWorkspaceRelayRuntimes == [.antigravityCLI, .codexCLI, .openCodeCLI])
     }
 
     @Test("Codex whose organization refuses servers uses the command line instead of being blocked")
@@ -98,7 +114,7 @@ struct WorkspaceCommandRouteTests {
         func text(_ profile: AgentRuntimeCapabilityProfile) throws -> String {
             try #require(AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: "/tmp/astra-route", runtimeProfile: profile)).text
         }
-        for profile in [AgentRuntimeCapabilityProfile.defaultProfile(for: .cursorCLI), Self.refused] {
+        for profile in [AgentRuntimeCapabilityProfile.defaultProfile(for: .openCodeCLI), Self.refused] {
             let relay = try text(profile)
             #expect(relay.contains("astra-workspace exec -- "))
             #expect(relay.contains("astra-workspace job start"))
@@ -106,13 +122,15 @@ struct WorkspaceCommandRouteTests {
         }
         let mcp = try text(.defaultProfile(for: .claudeCode))
         #expect(mcp.contains("workspace_shell") && !mcp.contains("astra-workspace exec"))
+        // Cursor is not told about a helper it has no relay for.
+        #expect(!(try text(.defaultProfile(for: .cursorCLI))).contains("astra-workspace"))
     }
 
     // MARK: - What is allowed
 
     @Test("A relay run keeps its shell, and its policy says how project commands run")
     func policyRender() throws {
-        let ask = try Self.render(.cursorCLI)
+        let ask = try Self.render(.openCodeCLI)
         #expect(DockerWorkspaceShellRoute.isCommandLine(in: ask.providerRender))
         #expect(ask.providerRender.askFirstTools.contains("Bash"))
         #expect(!ask.providerRender.deniedTools.contains("Bash"))
@@ -125,7 +143,7 @@ struct WorkspaceCommandRouteTests {
     func policyGuard() {
         let manifest = runtimePolicyManifest(
             allowedTools: ["Read"], askFirstTools: ["Bash"], allowedShellPatterns: ["npm *"], deniedShellPatterns: ["rm *"],
-            providerID: .cursorCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
+            providerID: .openCodeCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
         )
         let guardUnderTest = AgentRuntimePolicyGuard(manifest: manifest)
         func disposition(_ command: String) -> AgentRuntimePolicyGuard.CommandDisposition {
@@ -180,7 +198,7 @@ struct WorkspaceCommandRouteTests {
     @Test("The mark is one grey line, written once for the run")
     func markIsRecorded() throws {
         let harness = try HeadlessChatHarness(); defer { harness.cleanup() }
-        let task = harness.makeTask(runtime: .cursorCLI, goal: "Run the tests", model: "test")
+        let task = harness.makeTask(runtime: .openCodeCLI, goal: "Run the tests", model: "test")
         let run = TaskRun(task: task)
         harness.context.insert(run)
         for command in ["astra-workspace exec -- 'npm test'", "npm test"] {
@@ -243,14 +261,14 @@ struct WorkspaceCommandRouteTests {
     @Test("A launch on a relay opens it last, for that run only")
     func launchOpensTheRelay() async throws {
         let harness = try HeadlessChatHarness(); defer { harness.cleanup() }
-        let task = harness.makeTask(runtime: .cursorCLI, goal: "Run the tests", model: "test")
+        let task = harness.makeTask(runtime: .openCodeCLI, goal: "Run the tests", model: "test")
         task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(Self.environment)
         let docker = StatefulFakeDocker().runtime
         let runID = UUID()
         let runner = AgentRuntimeProcessRunner(dockerRuntimeProvider: { docker })
         func plan(route: String) -> AgentRuntimeProcessLaunchPlan {
             AgentRuntimeProcessLaunchPlan(
-                runtime: .cursorCLI, executablePath: "/usr/bin/false", arguments: [], currentDirectory: "/tmp/astra-route",
+                runtime: .openCodeCLI, executablePath: "/usr/bin/false", arguments: [], currentDirectory: "/tmp/astra-route",
                 environment: ["PATH": "/usr/bin"], browserShimDirectory: nil, providerVersion: nil, parsesJSONLines: false,
                 commandPlannedFields: ["shell_route": route], executionEnvironment: Self.environment
             )

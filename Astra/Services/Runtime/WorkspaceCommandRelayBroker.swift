@@ -16,17 +16,10 @@ final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
 
     private let provider: WorkspaceCommandRelayProvider
 
-    /// The providers whose shell commands were seen to start directly below
-    /// the process ASTRA launched (a headless run of each CLI). A relay for one
-    /// of them answers only that run's provider; any other provider's relay
-    /// answers a helper started below ASTRA, since a provider that starts its
-    /// commands from a process of its own would otherwise lose every one.
-    static let providerBoundRuntimes: Set<AgentRuntimeID> = [.antigravityCLI, .codexCLI, .openCodeCLI]
-
     /// Nil when the folder could not be made. Only ASTRA's own helper, started
     /// below `provider`, is answered: another run's provider that learned this
-    /// folder and its nonce is then refused. Without `provider`, the run's
-    /// provider is registered once it started; with it, that one stays.
+    /// folder and its nonce is then refused. A run's provider is registered
+    /// once it started; tests name one in advance with `provider`.
     init?(
         configuration: WorkspaceToolConfiguration,
         helperPath: String = DockerWorkspaceMCPProjection.astraWorkspaceToolPath(),
@@ -177,10 +170,7 @@ extension AgentRuntimeProcessLaunchPlan {
             dockerRuntime: dockerRuntime, localDockerEndpoint: localDockerEndpoint
         ).merging(["ASTRA_WORKSPACE_DOCKER_MOUNTS": DockerWorkspaceMCPProjection.mountsJSON(executionEnvironment.mounts)]) { $1 }
         guard let configuration = try? WorkspaceToolConfiguration.fromEnvironment(variables),
-              let relay = WorkspaceCommandRelayBroker(
-                  configuration: configuration,
-                  provider: WorkspaceCommandRelayBroker.providerBoundRuntimes.contains(runtime) ? nil : getpid()
-              ) else { return nil }
+              let relay = WorkspaceCommandRelayBroker(configuration: configuration) else { return nil }
         var plan = self
         plan.environment = relay.environment(addedTo: environment)
         plan.workspaceCommandRelay = relay

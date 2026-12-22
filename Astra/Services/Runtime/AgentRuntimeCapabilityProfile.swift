@@ -148,8 +148,10 @@ struct AgentRuntimeCapabilityProfile: Equatable, Sendable {
         self.supportsNativeContinuation = descriptor.supportsNativeContinuation
         self.supportsShellToolForBrowserBridge = supportsShellToolForBrowserBridge
         self.supportsHostControlCLIRelay = supportsHostControlCLIRelay
-        // The same shells carry both of ASTRA's typed commands.
+        // The same shells carry both of ASTRA's typed commands, for the
+        // providers whose commands are known to start below their own process.
         self.supportsDockerWorkspaceCLIRelay = supportsHostControlCLIRelay
+            && Self.dockerWorkspaceRelayRuntimes.contains(descriptor.id)
         self.providerMCPPolicy = providerMCPPolicy
         self.observedEvidence = observedEvidence
     }
@@ -169,6 +171,13 @@ struct AgentRuntimeCapabilityProfile: Equatable, Sendable {
     /// only reaches for the relay once the provider has said it will not run
     /// the server. Without this the refusal has no second route to fall to,
     /// and a connector turn on Codex fails having never left ASTRA.
+    /// The providers whose shell commands a headless run of each CLI showed to
+    /// start directly below the process ASTRA launched, which the relay's
+    /// binding to that process needs. Cursor is left out until a signed-in
+    /// Cursor shows where its commands start; until then a Cursor task in
+    /// Container mode is blocked, as before the relay.
+    static let dockerWorkspaceRelayRuntimes: Set<AgentRuntimeID> = [.antigravityCLI, .codexCLI, .openCodeCLI]
+
     private static func defaultHostControlCLIRelaySupport(for runtime: AgentRuntimeID) -> Bool {
         [.cursorCLI, .openCodeCLI, .antigravityCLI, .codexCLI].contains(runtime)
     }

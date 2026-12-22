@@ -306,8 +306,7 @@ struct TaskRuntimeCompatibilityServiceTests {
             isRuntimeUsable: { _ in true }
         )
 
-        // The default runtime comes first, and its shell now reaches the container.
-        #expect(result.selectedRuntime == .cursorCLI)
+        #expect(result.selectedRuntime == .codexCLI)
         #expect(result.reroutedFrom == .copilotCLI)
         #expect(result.incompatibilities[.copilotCLI]?.contains(.missingDockerWorkspaceShell) == true)
     }
@@ -357,18 +356,19 @@ struct TaskRuntimeCompatibilityServiceTests {
         )
         let result = TaskRuntimeCompatibilityService.resolve(
             requestedRuntime: .copilotCLI,
-            defaultRuntime: .openCodeCLI,
+            defaultRuntime: .cursorCLI,
             requirements: requirements,
             candidateRuntimes: [.copilotCLI, .cursorCLI, .openCodeCLI, .codexCLI, .claudeCode],
             profile: { $0 == .copilotCLI ? .copilotProfile(supportsAdditionalMCPConfig: false) : .defaultProfile(for: $0) },
-            isRuntimeUsable: { $0 == .copilotCLI || $0 == .cursorCLI }
+            isRuntimeUsable: { $0 != .codexCLI && $0 != .claudeCode }
         )
 
-        #expect(result.selectedRuntime == .cursorCLI)
+        // Cursor has no way into the container yet; OpenCode's shell has one.
+        #expect(result.selectedRuntime == .openCodeCLI)
         #expect(result.reroutedFrom == .copilotCLI)
         #expect(result.incompatibilities[.copilotCLI]?.contains(.missingDockerWorkspaceShell) == true)
         #expect(result.incompatibilities[.cursorCLI]?.contains(.missingHostControlPlane(requiredTools: ["github"])) == false)
-        #expect(result.incompatibilities[.cursorCLI]?.contains(.missingDockerWorkspaceShell) == false)
+        #expect(result.incompatibilities[.cursorCLI]?.contains(.missingDockerWorkspaceShell) == true)
         #expect(result.incompatibilities[.cursorCLI]?.contains(.missingBrowserControlTransport) == false)
         #expect(result.incompatibilities[.openCodeCLI]?.contains(.missingHostControlPlane(requiredTools: ["github"])) == false)
         #expect(result.incompatibilities[.openCodeCLI]?.contains(.missingDockerWorkspaceShell) == false)
