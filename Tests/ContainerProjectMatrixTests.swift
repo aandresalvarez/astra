@@ -6,6 +6,13 @@ import ASTRAPersistence
 @testable import ASTRA
 @testable import WorkspaceToolSupport
 
+/// The dev container build tool for the matrix: the one the person running it
+/// names, or the one that is installed.
+private let matrixFeatureTool: String? = {
+    let named = ProcessInfo.processInfo.environment["ASTRA_DEVCONTAINER_TOOL"] ?? ""
+    return named.isEmpty ? DevContainerBuildTool.locate() : named
+}()
+
 /// The fixture projects end to end against a real Docker: the resolver, the
 /// build, the image's own path, the launch plan and the workspace tool, with
 /// nothing faked between them.
@@ -23,10 +30,24 @@ struct ContainerProjectMatrixTests {
 
     /// The definition ASTRA would offer for a folder, with its image on this Mac.
     private func prepare(_ folder: String) async throws -> WorkspaceExecutionEnvironment {
-        let candidates = DockerWorkspaceDiscoveryService.candidates(primaryPath: folder, additionalPaths: [])
+        try await prepare(DockerWorkspaceDiscoveryService.candidates(primaryPath: folder, additionalPaths: []), builder: DockerImageBuildService())
+    }
+
+    /// The same for a definition with features, on a Mac with the dev container
+    /// build tool at `tool`, or on one without it.
+    private func prepare(_ folder: String, featureTool tool: String?) async throws -> WorkspaceExecutionEnvironment {
+        let candidates = ContainerDefinitionResolver.definitions(folder: folder, title: "Matrix", featureTool: tool != nil).map {
+            DockerWorkspaceCandidate(environment: $0.environment, isRunnable: false, issue: $0.issue)
+        }
+        return try await prepare(candidates, builder: DockerImageBuildService(featureTool: { _ in tool }))
+    }
+
+    private func prepare(
+        _ candidates: [DockerWorkspaceCandidate], builder: DockerImageBuildService
+    ) async throws -> WorkspaceExecutionEnvironment {
         let found = try #require(candidates.first)
         if let request = DockerImageBuildRequest(environment: found.environment) {
-            _ = try await DockerImageBuildService().buildImage(request).get()
+            _ = try await builder.buildImage(request).get()
         } else {
             _ = try await DockerImagePreparationService().prepareImage(try #require(found.environment.image)).get()
         }
@@ -234,6 +255,40 @@ struct ContainerProjectMatrixTests {
         let binds = host["Binds"] as? [String] ?? []
         #expect(!binds.isEmpty)
         #expect(binds.allSatisfy { $0.contains(project.root.lastPathComponent) || $0.contains("/astra/") || $0.hasPrefix("astra-") }, "\(binds)")
+    }
+
+    @Test("F10 without the tool: the image runs as it is, and the feature's command is missing and reported")
+    func featuresWithoutTheTool() async throws {
+        let project = try ContainerProjectFixture("F10-dev-container-features")
+        defer { project.remove() }
+        let environment = try await prepare(project.path, featureTool: nil)
+        #expect(environment.image == "alpine:3.20")
+        #expect(environment.leftOutItems?.map(\.item) == ["Features ghcr.io/devcontainers/feature-starter/hello:1"])
+        let output = try await run("pwd; command -v hello || echo no-hello", in: environment, folder: project.path).output
+        #expect(output == "/work\nno-hello\n")
+    }
+
+    @Test(
+        "F10 with the tool: the tool builds the image, ASTRA runs the container, and the feature's command works",
+        .enabled(if: matrixFeatureTool != nil, "The dev container build tool is not installed. Name it in ASTRA_DEVCONTAINER_TOOL.")
+    )
+    func featuresWithTheTool() async throws {
+        let project = try ContainerProjectFixture("F10-dev-container-features")
+        defer { project.remove() }
+        let environment = try await prepare(project.path, featureTool: matrixFeatureTool)
+        #expect(environment.featureBuild != nil && environment.leftOutItems == nil)
+        #expect(ContainerDefinitionFingerprint.isDefinitionTag(String(environment.image?.split(separator: ":").last ?? "")))
+
+        let result = try await run("pwd; hello", in: environment, folder: project.path)
+        #expect(result.output.hasPrefix("/work\n") && result.output.contains("Hello from a feature"), "\(result.output)")
+        // The container is ASTRA's own, made the way it makes any other.
+        let host = try #require(result.container["HostConfig"] as? [String: Any])
+        #expect(host["Privileged"] as? Bool == false)
+        #expect(host["NetworkMode"] as? String == "bridge")
+        let labels = (result.container["Config"] as? [String: Any])?["Labels"] as? [String: String]
+        #expect(labels?[WorkspaceContainerSpecification.Label.app] == Self.app)
+        // The tool wrote nothing into the project.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: project.url(".devcontainer").path) == ["devcontainer.json"])
     }
 
     @Test("F14: the definition's folder and the checkout each have one place")

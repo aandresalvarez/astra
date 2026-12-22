@@ -49,7 +49,12 @@ struct WorkspaceContainerService: Sendable {
     /// A step worth telling the person about, because it can take minutes.
     enum Step: Equatable, Sendable {
         case building
+        /// The dev container build tool at this path builds the image, with
+        /// the definition's features in it.
+        case buildingFeatures(tool: String)
         case downloading
+        /// What the image's features ask of a container and do not get.
+        case featureNeeds([ExecutionEnvironmentLeftOutItem])
         case settingUp
         /// The run may not write to the checkout, so setup that does fails.
         case setupSkipped
@@ -69,6 +74,8 @@ struct WorkspaceContainerService: Sendable {
     static let dockerTimeout: TimeInterval = 60
 
     var runner: any BinaryRunner = ProcessBinaryRunner()
+    /// The dev container build tool, looked for outside the given workspace folder.
+    var featureTool: @Sendable (String?) -> String? = { DevContainerBuildTool.locate(outside: $0) }
 
     /// `docker` must already name the local Docker the launch checked. `hold`
     /// is told of a container before anything in it can run, and again once
@@ -79,7 +86,9 @@ struct WorkspaceContainerService: Sendable {
         hold: @escaping @Sendable (_ container: String, _ mayRun: Bool) async throws -> Void = { _, _ in },
         report: @escaping @Sendable (Step) async -> Void
     ) async -> Result<Void, WorkspaceContainerProblem> {
-        let preparation = Preparation(specification: specification, runner: runner, docker: docker, hold: hold, report: report)
+        let preparation = Preparation(
+            specification: specification, runner: runner, docker: docker, featureTool: featureTool, hold: hold, report: report
+        )
         // The cleanup takes the same turn, so it never removes a container
         // between the look at it and its start.
         return await DockerImageBuildLock.shared.withLock(image: Self.containerLock(specification.containerName)) {
@@ -98,6 +107,7 @@ private struct Preparation: Sendable {
     let specification: WorkspaceContainerSpecification
     let runner: any BinaryRunner
     let docker: DockerRuntimeResolution
+    let featureTool: @Sendable (String?) -> String?
     let hold: @Sendable (_ container: String, _ mayRun: Bool) async throws -> Void
     let report: @Sendable (WorkspaceContainerService.Step) async -> Void
 
@@ -105,10 +115,12 @@ private struct Preparation: Sendable {
         var id: String
         var environment: [String: String]
         var user: String
+        var needs: [ExecutionEnvironmentLeftOutItem] = []
     }
 
     func run() async throws {
         let image = try await image()
+        if !image.needs.isEmpty { await report(.featureNeeds(image.needs)) }
         let name = specification.containerName
         let digest = specification.planDigest(imageID: image.id)
         let existing = try await container(name)
@@ -144,7 +156,7 @@ private struct Preparation: Sendable {
         let name = specification.configuration.image
         if let image = try await inspectImage(name) { return image }
         let request = DockerImageBuildRequest(environment: specification.environment)
-        if request?.matchesItsDefinition != false { await report(request == nil ? .downloading : .building) }
+        if request?.matchesItsDefinition != false { await report(Self.step(for: request, tool: featureTool)) }
         // Tasks that need the same image wait for the first one's work.
         let outcome = await DockerImageBuildLock.shared.withLock(image: "container-image:\(name)") {
             () -> Result<Image, Problem> in
@@ -154,6 +166,14 @@ private struct Preparation: Sendable {
         }
         guard let outcome else { throw Problem.cancelled }
         return try outcome.get()
+    }
+
+    private static func step(
+        for request: DockerImageBuildRequest?, tool: (String?) -> String?
+    ) -> WorkspaceContainerService.Step {
+        guard let request else { return .downloading }
+        guard request.features != nil, let tool = tool(request.workspaceFolder) else { return .building }
+        return .buildingFeatures(tool: tool)
     }
 
     private func obtainImage(_ name: String) async throws -> Image {
@@ -166,7 +186,9 @@ private struct Preparation: Sendable {
                         + "In the Environment box, move the task to the project's current container, then retry."
                 )
             }
-            let service = DockerImageBuildService(runner: runner, environment: docker.environment, resolveDockerRuntime: resolve)
+            let service = DockerImageBuildService(
+                runner: runner, environment: docker.environment, resolveDockerRuntime: resolve, featureTool: featureTool
+            )
             if case .failure(let error) = await service.buildImage(request) {
                 throw error == .cancelled ? Problem.cancelled : .imageUnavailable(error.localizedDescription)
             }
@@ -195,7 +217,10 @@ private struct Preparation: Sendable {
             guard let equals = line.firstIndex(of: "=") else { return nil }
             return (String(line[..<equals]), String(line[line.index(after: equals)...]))
         }
-        return Image(id: image.id, environment: Dictionary(pairs) { _, last in last }, user: image.config?.user ?? "")
+        return Image(
+            id: image.id, environment: Dictionary(pairs) { _, last in last }, user: image.config?.user ?? "",
+            needs: DevContainerImageMetadata.unmetNeeds(labels: image.config?.labels)
+        )
     }
 
     // MARK: - Container

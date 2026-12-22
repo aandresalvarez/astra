@@ -10,7 +10,8 @@ struct ContainerDefinitionResolverTests {
     private let host = ["HOME": "/Users/me", "USER": "me", "FIXTURE_TOKEN": "a-secret"]
 
     private func definitions(_ project: ContainerProjectFixture) -> [ResolvedContainerDefinition] {
-        ContainerDefinitionResolver.definitions(folder: project.path, title: "App", hostEnvironment: host)
+        // As on a Mac without the dev container build tool; with it: `DevContainerFeatureBuildTests`.
+        ContainerDefinitionResolver.definitions(folder: project.path, title: "App", hostEnvironment: host, featureTool: false)
     }
 
     private func only(_ project: ContainerProjectFixture) throws -> ResolvedContainerDefinition {

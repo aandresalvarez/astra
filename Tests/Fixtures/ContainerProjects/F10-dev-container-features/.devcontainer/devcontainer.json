@@ -1,0 +1,9 @@
+// A tool that comes from a feature and not from the image. The feature is the
+// small public example of the dev container project: it adds a `hello` command.
+{
+  "image": "alpine:3.20",
+  "workspaceFolder": "/work",
+  "features": {
+    "ghcr.io/devcontainers/feature-starter/hello:1": { "greeting": "Hello from a feature" }
+  }
+}

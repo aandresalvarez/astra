@@ -53,6 +53,28 @@ public struct ExecutionEnvironmentLeftOutItem: Codable, Equatable, Hashable, Sen
     }
 }
 
+/// The dev container features a definition lists, when the dev container build
+/// tool installs them into the image. Absent when the definition lists none,
+/// or when the tool was not on this Mac and the features were left out.
+public struct ExecutionEnvironmentFeatureBuild: Codable, Equatable, Hashable, Sendable {
+    /// The image the features go on. `nil` when the definition builds a
+    /// Dockerfile, which `dockerfilePath` names.
+    public var baseImage: String?
+    /// The definition's `features` as JSON, keys sorted and substitutions made.
+    public var features: String
+    /// `overrideFeatureInstallOrder`, as written.
+    public var installOrder: [String]?
+    /// The project's lock file for its features, which pins their versions.
+    public var lockfilePath: String?
+
+    public init(baseImage: String? = nil, features: String, installOrder: [String]? = nil, lockfilePath: String? = nil) {
+        self.baseImage = baseImage
+        self.features = features
+        self.installOrder = installOrder
+        self.lockfilePath = lockfilePath
+    }
+}
+
 extension WorkspaceExecutionEnvironment {
     /// The environment comes from files in the project, so `sourcePath` names
     /// the folder those files describe.
@@ -72,14 +94,15 @@ extension WorkspaceExecutionEnvironment {
             var variables: [String: String]?
             var setup: [ExecutionEnvironmentSetupCommand]?
             var leftOut: [ExecutionEnvironmentLeftOutItem]?
+            var features: ExecutionEnvironmentFeatureBuild?
         }
-        guard buildTarget != nil || buildContextPath != nil || buildArguments != nil || namedVolumes != nil
+        guard featureBuild != nil || buildTarget != nil || buildContextPath != nil || buildArguments != nil || namedVolumes != nil
                 || containerVariables != nil || setupCommands != nil || leftOutItems != nil else { return nil }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let fields = Fields(
             target: buildTarget, context: buildContextPath, arguments: buildArguments, volumes: namedVolumes,
-            variables: containerVariables, setup: setupCommands, leftOut: leftOutItems
+            variables: containerVariables, setup: setupCommands, leftOut: leftOutItems, features: featureBuild
         )
         guard let data = try? encoder.encode(fields) else { return nil }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
