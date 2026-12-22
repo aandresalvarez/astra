@@ -100,6 +100,50 @@ struct ComposeDefinitionResolverTests {
         #expect(ComposeDefinitionResolver.files(in: project.path) == [file, project.url("compose.override.yaml").path])
     }
 
+    @Test("Compose is started so that it cannot open a file outside the workspace folder, whatever the project names")
+    func readerIsHeldToTheFolder() async throws {
+        let project = try ContainerProjectFixture("F11-compose-database")
+        let outside = try ContainerProjectFixture(files: ["secrets.env": "TOKEN=a-secret\n"])
+        defer { project.remove(); outside.remove() }
+        let compose = try RecordedCompose("F11-compose-database", for: project)
+        _ = await definitions(project, compose: compose.reader)
+        // Both readings.
+        #expect(compose.paths == ["/usr/bin/sandbox-exec", "/usr/bin/sandbox-exec"])
+
+        // macOS's own answer, with `cat` in Docker's place: GitHub's runners
+        // have no Docker, and the limit is not Compose's to keep.
+        try FileManager.default.createSymbolicLink(
+            atPath: project.url("linked.env").path, withDestinationPath: outside.url("secrets.env").path
+        )
+        func read(_ path: String) async -> RunResult {
+            let command = ComposeReaderSandbox.command(
+                docker: "/bin/cat", arguments: [path], folder: project.path, environment: ["HOME": outside.path]
+            )
+            return await ProcessBinaryRunner().run(path: command.path, args: command.arguments, timeout: 20, environment: [:])
+        }
+        // Compose lists the folders above the one it was started in.
+        let listing = ComposeReaderSandbox.command(
+            docker: "/bin/ls", arguments: [outside.path], folder: project.path, environment: ["HOME": outside.path]
+        )
+        #expect(await ProcessBinaryRunner().run(path: listing.path, args: listing.arguments, timeout: 20, environment: [:]).isSuccess)
+        let own = await read(project.url("app.env").path)
+        #expect(own.isSuccess && own.stdout.contains("from-app-env"))
+        for path in [outside.url("secrets.env").path, project.url("linked.env").path, "/etc/hosts"] {
+            let held = await read(path)
+            #expect(!held.isSuccess && held.stdout.isEmpty && held.stderr.contains("Operation not permitted"), "\(path)")
+        }
+    }
+
+    @Test("A project that names a file outside the folder is not offered, and the row says why")
+    func fileOutsideTheFolder() async throws {
+        let project = try ContainerProjectFixture("F11-compose-database")
+        defer { project.remove() }
+        let refusing = RefusingCompose(words: "open /elsewhere/.env: operation not permitted")
+        let found = await definitions(project, compose: refusing.reader)
+        #expect(!found.contains { $0.isUsable && $0.environment.kind == .dockerCompose })
+        #expect(found.contains { $0.issue?.contains("reads a file outside this workspace folder") == true })
+    }
+
     @Test("One variable file outside the folder keeps every service's files closed, and each service says so")
     func variableFileOutside() async throws {
         let project = try ContainerProjectFixture("F11-compose-database")

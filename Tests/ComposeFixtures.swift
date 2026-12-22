@@ -11,6 +11,7 @@ final class RecordedCompose: BinaryRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var _calls: [[String]] = []
     private var _environments: [[String: String]] = []
+    private var _paths: [String] = []
     /// The first reading's answer. A test may change it.
     var structure: String
     private let withVariableFiles: String?
@@ -42,6 +43,8 @@ final class RecordedCompose: BinaryRunner, @unchecked Sendable {
 
     var calls: [[String]] { lock.withLock { _calls } }
     var environments: [[String: String]] { lock.withLock { _environments } }
+    /// The program each call started.
+    var paths: [String] { lock.withLock { _paths } }
 
     var reader: ComposeProjectReader {
         ComposeProjectReader(runner: self, runtime: {
@@ -57,7 +60,9 @@ final class RecordedCompose: BinaryRunner, @unchecked Sendable {
     }
 
     func run(path: String, args: [String], timeout: TimeInterval, environment: [String: String]?) async -> RunResult {
-        lock.withLock { _calls.append(args); _environments.append(environment ?? [:]) }
+        // What Docker is asked, without the sandbox it is asked in.
+        let asked = args.firstIndex(of: "/fake/docker").map { Array(args[($0 + 1)...]) } ?? args
+        lock.withLock { _calls.append(asked); _environments.append(environment ?? [:]); _paths.append(path) }
         if !args.contains("--no-env-resolution"), let variableFilesFailure {
             return RunResult(outcome: .exited(code: 1), stdout: "", stderr: variableFilesFailure)
         }

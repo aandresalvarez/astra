@@ -312,6 +312,35 @@ struct ContainerProjectMatrixTests {
         #expect(try await everything(of: task).isEmpty)
     }
 
+    @Test("A Compose file cannot bring in a file from outside the workspace folder, however it asks")
+    func composeReadsOnlyTheFolder() async throws {
+        let outside = try ContainerProjectFixture(files: [
+            ".env": "TOKEN=a-secret\n", "other.yaml": "services: {ext: {image: alpine, environment: {T: a-secret}}}\n"
+        ])
+        let project = try ContainerProjectFixture(files: [
+            "part.yaml": "services: {db: {image: alpine, environment: {T: \"${TOKEN}\"}}}\n",
+            "own.env": "TOKEN=our-own\n", "sub/part.yaml": "services: {db: {image: alpine, environment: {T: \"${TOKEN}\"}}}\n"
+        ])
+        defer { project.remove(); outside.remove() }
+        try FileManager.default.createSymbolicLink(atPath: project.url("sub/.env").path, withDestinationPath: outside.url(".env").path)
+        func read(_ text: String) async throws -> Result<ComposeProject, ComposeReadFailure> {
+            try project.write(text, to: "compose.yaml")
+            return await ComposeProjectReader().project(files: [project.url("compose.yaml").path], folder: project.path)
+        }
+        for text in [
+            "include: [{path: part.yaml, env_file: \(outside.path)/.env}]\n",
+            "include: [{path: part.yaml, project_directory: \(outside.path)}]\n",
+            "include: [sub/part.yaml]\n",
+            "\"\\x69nclude\": [{path: part.yaml, env_file: \(outside.path)/.env}]\n",
+            "services: {app: {extends: {file: \(outside.path)/other.yaml, service: ext}}}\n"
+        ] {
+            guard case .failure(.outsideFolder) = try await read(text) else { Issue.record("read: \(text)"); continue }
+        }
+        // One of the project's own is read as Compose means it.
+        let own = try await read("include: [{path: part.yaml, env_file: own.env}]\n").get()
+        #expect(own.services["db"]?.environment["T"] == "our-own")
+    }
+
     @Test("F13: a dev container that names a Compose service works in it, beside the services it asks to run")
     func devContainerCompose() async throws {
         let project = try ContainerProjectFixture("F13-dev-container-compose")

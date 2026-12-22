@@ -531,6 +531,11 @@ Built as planned. What the plan left open is decided here.
   may copy from the Mac (PR 2), and nothing else. A name the file asks for beyond those is left
   empty and reported, unless the file gives a default or the project's own `.env` sets it. A
   `.env` that is a link to a file outside the workspace folder stops the reading.
+- Compose follows `include` and `extends` before it answers, and what it reads there can become a
+  variable in a container whose image the same file names. So Compose runs in a macOS sandbox
+  (`ComposeReaderSandbox`) that can open the workspace folder and Docker's own programs and
+  settings file, and nothing else. The limit is on the process and not on the file's text, which
+  can spell a name in ways a search misses.
 - The workspace service is chosen by rule. For a Compose file at the folder root it is the service
   that mounts the folder, or builds from inside it. The checkout goes where that service mounts
   the folder, or to `/workspace`. Two such services give two environments, each named after its
@@ -606,9 +611,12 @@ Limits:
   project shows a new environment, and a task pinned to the old one keeps building the old one.
 - `network_mode: service:<name>` is not honoured. That service becomes a dependency reached by its
   name, not as localhost.
-- Files that a Compose file includes or extends from outside the workspace folder are read by
-  Compose, and so is a variable file an `include` names. Only the services' variable files, the
-  `.env` beside the Compose file and the build files are held to the folder.
+- A project that includes, extends or takes variables from a file outside the workspace folder is
+  not offered, and the row says so. Docker installed somewhere other than `/Applications`,
+  Homebrew or `/usr/local` may be reported as having no Compose plugin.
+- Docker's settings file stays readable, because it says where plugins are. A project that names it
+  as a variable file always fails, but Compose's error can quote its first line, which may hold a
+  registry login, in the row on this Mac. No container gets it.
 - Compose can also fill in where Docker is (`PATH`, `DOCKER_HOST`, `DOCKER_CONTEXT`,
   `DOCKER_CONFIG`). These are not secrets, and they are not reported.
 - A task moved from a Compose environment to another kind keeps its stopped dependencies until

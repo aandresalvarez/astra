@@ -255,6 +255,8 @@ extension ComposeService {
 enum ComposeReadFailure: Error, Equatable, Sendable {
     case dockerMissing
     case pluginMissing
+    /// The project names a file outside the workspace folder.
+    case outsideFolder(String)
     /// Compose's own words, for example about a mistake in the file.
     case invalid(String)
 
@@ -265,6 +267,8 @@ enum ComposeReadFailure: Error, Equatable, Sendable {
         case .pluginMissing:
             return "ASTRA reads Compose files with Docker's Compose plugin, which this Mac's Docker does not have. "
                 + "Install Docker Compose, then refresh."
+        case .outsideFolder(let detail):
+            return "The project's Compose file reads a file outside this workspace folder, which ASTRA does not allow. \(detail)"
         case .invalid(let detail):
             return "Docker Compose could not read the project's Compose file. \(detail.isEmpty ? "It gave no reason." : detail)"
         }
@@ -323,10 +327,11 @@ struct ComposeProjectReader: ComposeProjectReading {
         guard let docker = runtime() else { return .failure(.dockerMissing) }
         let environment = Self.environment(from: docker.environment)
         func read(_ readsVariableFiles: Bool) async -> Result<ComposeProject, ComposeReadFailure> {
-            let result = await runner.run(
-                path: docker.executablePath, args: Self.arguments(files: files, readsVariableFiles: readsVariableFiles),
-                timeout: Self.timeout, environment: environment
+            let command = ComposeReaderSandbox.command(
+                docker: docker.executablePath, arguments: Self.arguments(files: files, readsVariableFiles: readsVariableFiles),
+                folder: folder, environment: environment
             )
+            let result = await runner.run(path: command.path, args: command.arguments, timeout: Self.timeout, environment: environment)
             guard result.isSuccess else { return .failure(Self.failure(result)) }
             guard var project = ComposeProject(json: Data(result.stdout.utf8)) else {
                 return .failure(.invalid("Its answer was not the project."))
@@ -353,6 +358,9 @@ struct ComposeProjectReader: ComposeProjectReading {
             || lower.contains("unknown shorthand flag") {
             return .pluginMissing
         }
-        return .invalid(DockerImagePreparationService.lastLine(text))
+        let words = DockerImagePreparationService.lastLine(text)
+        if lower.contains("sandbox-exec: execvp") { return .dockerMissing }
+        // What macOS answers when `ComposeReaderSandbox` holds a file back.
+        return lower.contains("operation not permitted") ? .outsideFolder(words) : .invalid(words)
     }
 }
