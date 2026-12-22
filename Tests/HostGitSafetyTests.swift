@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import ASTRACore
 @testable import ASTRA
+@testable import HostControlToolSupport
 
 /// A repository's own Git settings can name programs. These tests build a
 /// repository that names one for everything Git can be made to run, send it
@@ -375,6 +376,83 @@ struct HostGitSafetyTests {
         let repository = try trapped()
         try plainGit(["remote", "add", "origin", "https://github.example.com/o/r.git"], in: repository.checkout)
         #expect(await GitHubCheckoutHost.host(workingDirectory: repository.checkout.path) == "github.example.com")
+        #expect(repository.fired() == [])
+    }
+
+    // MARK: - The agent's relayed command-line tools
+
+    /// Sends one read through the relay, with a stand-in for `gh` or `gcloud`
+    /// that runs Git in the folder it was started in, as the real one does.
+    /// Returns what the agent is told.
+    private func relay(
+        _ tool: String, _ arguments: [String], in repository: Trapped, body: String
+    ) throws -> String {
+        let program = try repository.program("stand-in-\(tool)", body: body)
+        let server = HostControlMCPServer(configuration: HostControlToolConfiguration(
+            githubExecutable: program, gcloudExecutable: program,
+            currentDirectory: repository.checkout.path, environment: repository.environment))
+        let request: [String: Any] = [
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": ["name": tool, "arguments": ["arguments": arguments]]
+        ]
+        let line = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
+        let reply = try #require(server.handleLine(line))
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any])
+        let content = try #require((object["result"] as? [String: Any])?["content"] as? [[String: Any]], "\(reply)")
+        return try #require(content.first?["text"] as? String)
+    }
+
+    private static let gitReads = "/usr/bin/git status --porcelain && /usr/bin/git add -A && /usr/bin/git commit -q -m two"
+        + " && /usr/bin/git rev-list --count HEAD"
+
+    @Test("The relay: a tool that starts Git itself inherits the settings", arguments: [
+        ("github", ["pr", "status"]), ("github", ["pr", "review-threads", "1", "--repo", "o/r"]),
+        ("gcloud", ["compute", "instances", "list"])
+    ])
+    func relayedToolRunsNothing(tool: String, arguments: [String]) throws {
+        let repository = try trapped()
+        let result = try relay(tool, arguments, in: repository, body: Self.gitReads)
+        #expect(repository.fired() == ["stand-in-\(tool)"])
+        #expect(result.contains(" M tracked.txt"), "Git should still read the repository")
+        #expect(result.contains("\n2\n"), "the stand-in's commit should exist: \(result)")
+    }
+
+    @Test("The relay keeps the person's own settings")
+    func relayKeepsOwnSettings() throws {
+        let repository = try trapped()
+        let own = try repository.program("own-credential-helper")
+        try "[credential]\n\thelper = \(own)\n".write(to: repository.ownConfiguration, atomically: true, encoding: .utf8)
+        _ = try relay("github", ["pr", "status"], in: repository,
+                      body: "printf 'protocol=https\\nhost=example.invalid\\n\\n' | /usr/bin/git credential fill")
+        #expect(repository.fired() == ["own-credential-helper", "stand-in-github"])
+    }
+
+    @Test("The relay reads a listing longer than its output limit")
+    func relayReadsALongListing() throws {
+        let repository = try trapped()
+        let handle = try FileHandle(forWritingTo: repository.checkout.appendingPathComponent(".git/config"))
+        try handle.seekToEnd()
+        // The traps are listed first, so the padding has to come with one more.
+        let padding = String(repeating: "\tnote = \(String(repeating: "x", count: 1_000))\n", count: 600)
+        try handle.write(contentsOf: Data(
+            "[padding]\n\(padding)[filter \"late\"]\n\tclean = \(try repository.program("late-clean", body: "cat"))\n".utf8))
+        try handle.close()
+        try "*.md filter=late\n".write(
+            to: repository.checkout.appendingPathComponent(".git/info/attributes"), atomically: true, encoding: .utf8)
+        let result = try relay("github", ["pr", "status"], in: repository, body: "/usr/bin/git add -A")
+        #expect(result.contains("exit_code: 0"), "\(result)")
+        #expect(repository.fired() == ["stand-in-github"])
+    }
+
+    @Test("The relay keeps Git out of a repository whose settings it cannot list")
+    func relayFailsClosed() throws {
+        let repository = try trapped()
+        let missing = HostControlGitSafety.environment(
+            directory: repository.root.appendingPathComponent("missing").path, base: repository.environment)
+        #expect(missing["GIT_DIR"] == "/dev/null")
+        let listed = HostControlGitSafety.environment(
+            directory: repository.checkout.path, base: repository.environment.merging(["GIT_DIR": "/elsewhere"]) { $1 })
+        #expect(listed["GIT_DIR"] == nil)
         #expect(repository.fired() == [])
     }
 

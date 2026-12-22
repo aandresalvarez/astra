@@ -1,3 +1,4 @@
+import ASTRAGitContracts
 import Darwin
 import Foundation
 import MCPServerKit
@@ -439,7 +440,8 @@ public final class HostControlProcessRunner: HostControlProcessRunning {
     ) -> HostControlCommandResult {
         let invocation = commandInvocation(executablePath: executablePath, arguments: arguments)
 
-        var processEnvironment = ProcessInfo.processInfo.environment
+        // An inherited `GIT_DIR` would outrank `currentDirectory`.
+        var processEnvironment = GitLocalEnvironment.scrubbing(ProcessInfo.processInfo.environment)
         for (key, value) in environment {
             processEnvironment[key] = value
         }
@@ -957,7 +959,11 @@ public final class HostControlMCPServer {
             executablePath: executable,
             arguments: executionArguments,
             timeoutSeconds: timeout,
-            environment: configuration.environment,
+            // `gh` starts Git in the workspace folder, and so do some gcloud commands.
+            environment: HostControlGitSafety.environment(
+                directory: configuration.currentDirectory,
+                base: ProcessInfo.processInfo.environment.merging(configuration.environment) { $1 }
+            ),
             currentDirectory: configuration.currentDirectory
         )
         let redacted = redactedResult(result)
