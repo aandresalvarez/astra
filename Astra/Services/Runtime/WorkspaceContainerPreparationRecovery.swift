@@ -61,6 +61,9 @@ enum WorkspaceContainerPreparationRecovery {
                 "event": "workspace_container_preparation", "result": stopped ? "confirmed_stopped" : "unconfirmed"
             ], level: .debug)
         }
-        return isDone
+        // A hold taken while Docker was being asked belongs to this pass too:
+        // its own request to start found this one at work and started nothing.
+        guard isDone, let now = try? store.records() else { return false }
+        return !now.contains { $0.preparationContainers != nil }
     }
 }

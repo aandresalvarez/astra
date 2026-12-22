@@ -105,6 +105,33 @@ struct WorkspaceContainerPreparationHoldTests {
         #expect(docker.environments.map { $0["DOCKER_HOST"] } == ["unix:///first.sock"])
     }
 
+    @Test("A hold taken while Docker was being asked keeps the recovery going")
+    func holdTakenDuringAPass() async throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let first = h.makeTask(runtime: .claudeCode, goal: "Run", model: "test")
+        let second = h.makeTask(runtime: .claudeCode, goal: "Run too", model: "test")
+        try h.context.save()
+        let two = try #require(RuntimeExecutionOwner.acquire(task: second, context: h.context, maxRunSeconds: 60, resourceClaims: []))
+        let one = try #require(RuntimeExecutionOwner.acquire(task: first, context: h.context, maxRunSeconds: 60, resourceClaims: []))
+        try one.holdPreparation(container: "astra-task-x", endpoint: nil, mayRun: true)
+        one.finish()
+
+        let docker = StatefulFakeDocker()
+        let runtime = docker.runtime
+        var cleanup = WorkspaceContainerCleanup(runner: docker)
+        cleanup.localDocker = {
+            await MainActor.run { try? two.holdPreparation(container: "astra-task-y", endpoint: nil, mayRun: true) }
+            return runtime
+        }
+        #expect(await !WorkspaceContainerPreparationRecovery.confirm(in: h.context, cleanup: cleanup))
+        #expect(two.record.preparationContainers?.count == 1)
+
+        try two.holdPreparation(container: "astra-task-y", endpoint: nil, mayRun: false)
+        two.finish()
+        cleanup.localDocker = { runtime }
+        #expect(await WorkspaceContainerPreparationRecovery.confirm(in: h.context, cleanup: cleanup))
+    }
+
     @Test("A preparation another copy of ASTRA runs is not stopped from here")
     func otherCopyOfASTRA() async throws {
         let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
