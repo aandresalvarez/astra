@@ -792,7 +792,7 @@ public struct PolicyObservedEvent: Codable, Equatable, Sendable, Identifiable {
                 ? Self.firstString(in: normalizedInput, keys: ["arguments", "input", "args", "summary"])
                 : nil
             let patchPath = patchText.flatMap { Self.patchFilePaths(in: $0).first }
-            let command = Self.firstString(in: normalizedInput, keys: ["command", "cmd"])
+            let command = Self.firstString(in: normalizedInput, keys: ["command", "cmd", "CommandLine"])
                 ?? (Self.isShellTool(name) ? Self.firstString(in: normalizedInput, keys: ["summary"]) : nil)
             let path: String?
             if ProviderToolSemantics.requiresStructuredFilePath(name) {

@@ -269,6 +269,12 @@ struct AgentRuntimePolicyGuard: Sendable {
            let command = observed.command,
            DockerWorkspaceShellRoute.isCommandLine(in: manifest.providerRender),
            let inner = DockerWorkspaceShellRoute.containerCommand(in: command) {
+            // A denied tool rule (`Bash(rm:*)`) holds for the call and for what it runs.
+            if [command, inner].contains(where: { toolMatches(toolName, command: $0, candidates: manifest.providerRender.deniedTools) }) {
+                return AgentRuntimePolicyViolation(
+                    reason: "The tool is explicitly denied by the effective ASTRA policy", toolName: toolName, detail: observed.summary
+                )
+            }
             return inner.isEmpty ? nil : validateWorkspaceShellCommand(inner, toolName: toolName)
         }
 

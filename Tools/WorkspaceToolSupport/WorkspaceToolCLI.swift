@@ -45,6 +45,19 @@ public enum WorkspaceToolCLI {
             default: return WorkspaceCommandRoutingPolicy.maxJobWaitSeconds + 60
             }
         }
+
+        /// Whether each of its seconds is one the parser accepts. A command
+        /// that reaches ASTRA through the relay is decoded, not parsed, so
+        /// this is checked again there.
+        var secondsAreInRange: Bool {
+            let seconds: Double?
+            switch self {
+            case .exec(_, let value), .jobStart(_, let value, _, _), .jobWait(_, let value): seconds = value
+            case .jobStatus, .jobTail, .jobCancel, .help: seconds = nil
+            }
+            guard let seconds else { return true }
+            return seconds.isFinite && seconds >= 1 && seconds <= Double(RemoteWorkspaceJobManager.maximumTimeoutSeconds)
+        }
     }
 
     public struct Output: Equatable, Sendable {

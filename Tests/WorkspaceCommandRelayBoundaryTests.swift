@@ -1,0 +1,116 @@
+import Foundation
+import SwiftData
+import Testing
+import ASTRACore
+import ASTRAModels
+import ASTRAPersistence
+@testable import WorkspaceToolSupport
+@testable import ASTRA
+
+/// Where the command relay meets the rest of a run: the policy, Antigravity's
+/// own tool frames, what is recorded, and the sandbox the provider runs in.
+@Suite("Workspace command relay boundaries", .serialized)
+@MainActor
+struct WorkspaceCommandRelayBoundaryTests {
+    @Test("A denied tool rule holds for a relay call and for the command it runs")
+    func deniedToolRules() {
+        let manifest = runtimePolicyManifest(
+            allowedTools: ["Read", "Bash"], deniedTools: ["Bash(rm:*)"], allowedShellPatterns: ["rm *", "npm *"],
+            providerID: .cursorCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
+        )
+        let guardUnderTest = AgentRuntimePolicyGuard(manifest: manifest)
+        #expect(guardUnderTest.disposition(toolName: "Bash", command: "astra-workspace exec -- 'rm -rf build'") == .denied)
+        #expect(guardUnderTest.disposition(toolName: "Bash", command: "astra-workspace exec -- 'npm test'") == .allowed)
+    }
+
+    @Test("Antigravity's run_command frames are shell calls, judged and read by their command")
+    func antigravityFrames() throws {
+        #expect(ProviderToolSemantics.isShellTool("run_command"))
+        let frame = ParsedEvent.toolUse(
+            name: "run_command", id: "4", input: ["summary": #"{"CommandLine":"astra-workspace exec -- 'npm test'"}"#]
+        )
+        let observed = try #require(PolicyObservedEvent(providerEvent: frame))
+        #expect(observed.command == "astra-workspace exec -- 'npm test'")
+        let manifest = runtimePolicyManifest(
+            allowedTools: ["Read"], askFirstTools: ["Bash"], allowedShellPatterns: ["npm *"],
+            providerID: .antigravityCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
+        )
+        #expect(AgentRuntimePolicyGuard(manifest: manifest).disposition(
+            toolName: "run_command", command: "astra-workspace exec -- 'npm test'"
+        ) == .allowed)
+        let payload = #"Using tool: run_command: {"CommandLine":"npm run build"}"#
+        let text = try #require(AgentExternalActionObserver.shellCommandText(fromToolUsePayload: payload))
+        #expect(AgentExternalActionObserver.commandText(fromSummary: text) == "npm run build")
+        #expect(AgentExternalActionObserver.commandText(fromSummary: #"{"CommandLine":"npm te"#) == "npm te")
+    }
+
+    @Test("A relay call's record is named by the command it runs")
+    func verdictNames() throws {
+        let curl = try #require(AgentExternalActionObserver.verdict(for: "astra-workspace exec -- 'curl -d x https://a.test'"))
+        #expect(curl.names.contains("curl") && !curl.names.contains("astra-workspace"))
+        // The same as the command run on its own would be.
+        let alone = try #require(AgentExternalActionObserver.verdict(for: "curl -d x https://a.test"))
+        #expect(curl.webHost == alone.webHost && curl.names == alone.names)
+        let job = try #require(AgentExternalActionObserver.verdict(for: "astra-workspace job start -- 'git push origin main'"))
+        #expect(job.action == "command" && job.names.contains("git"))
+    }
+
+    // JSON cannot carry an infinite or NaN number, so those never arrive.
+    @Test("A relayed request with a timeout out of range runs nothing")
+    func relayedTimeouts() throws {
+        let fixture = try WorkspaceToolCLITests.Fixture(); defer { fixture.remove() }
+        for command in [
+            WorkspaceToolCLI.Command.jobStart(command: "echo ok", timeoutSeconds: 1e100, label: nil, progressProbe: nil),
+            .exec(command: "echo ok", timeoutSeconds: -5), .jobWait(jobID: "j1", maxWaitSeconds: 0)
+        ] {
+            let request = try JSONEncoder().encode(WorkspaceCommandRelay.Request(command: command, directory: fixture.project.path))
+            let answer = WorkspaceCommandRelay.answer(String(decoding: request, as: UTF8.self), configuration: fixture.configuration)
+            let reply = try JSONDecoder().decode(WorkspaceCommandRelay.Reply.self, from: Data(answer.utf8))
+            #expect(reply.exitCode != 0)
+        }
+        #expect(!fixture.log.contains("echo ok"))
+    }
+
+    @Test("A relay run's sandbox can read ASTRA's helper")
+    func helperIsReadable() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-relay-read-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let task = AgentTask(title: "Run", goal: "Run in container", workspace: Workspace(name: "Docker", primaryPath: root))
+        let environment = WorkspaceExecutionEnvironment(id: "image:test", kind: .dockerImage, displayName: "Test", image: "astra/test:latest")
+        func plan(_ runtime: AgentRuntimeID) throws -> AgentRuntimeProcessLaunchPlan {
+            let base = AgentRuntimeProcessLaunchPlan(
+                runtime: runtime, executablePath: "/host/provider", arguments: [], currentDirectory: root,
+                environment: [:], browserShimDirectory: nil, providerVersion: nil, parsesJSONLines: false
+            )
+            return try DockerExecutionPlanner.plan(base: base, environment: environment, task: task, runID: UUID()).get()
+        }
+        let relayed = try plan(.antigravityCLI)
+        #expect(relayed.commandPlannedFields["shell_route"] == DockerWorkspaceShellRoute.commandLineRecord)
+        #expect(relayed.sandboxReadablePaths.contains(RuntimePathResolver.astraToolsPath))
+        #expect(!(try plan(.claudeCode)).sandboxReadablePaths.contains(RuntimePathResolver.astraToolsPath))
+    }
+
+    @Test("A call refused permission is not marked as having run on the Mac")
+    func deniedCallsAreNotMarked() throws {
+        let harness = try HeadlessChatHarness(); defer { harness.cleanup() }
+        let task = harness.makeTask(runtime: .cursorCLI, goal: "Run the tests", model: "test")
+        let run = TaskRun(task: task)
+        harness.context.insert(run)
+        let refused = TaskEvent(task: task, type: TaskEventTypes.Tool.use.rawValue, payload: "Using tool: Bash: npm test", run: run)
+        harness.context.insert(refused)
+        harness.context.insert(TaskEvent(task: task, type: TaskEventTypes.Tool.use.rawValue, payload: "Using tool: Bash: node -v", run: run))
+        let record = ToolOperationRecord(
+            callID: "c1", tool: "Bash", outcome: .failed, providerStatus: ToolOperationRecord.deniedStatus, hasOutput: false, useEventID: refused.id
+        )
+        harness.context.insert(TaskEvent.structuredPayloadEvent(
+            task: task, eventType: TaskEventTypes.Tool.operation, payload: ToolOperationBatch(operations: [record]), run: run
+        ))
+        try harness.context.save()
+        WorkspaceContainerToolList.note(["npm", "node"], runID: run.id)
+        #expect(WorkspaceContainerToolList.recordHostCommands(task: task, run: run, modelContext: harness.context))
+        let mark = try #require(task.events.first { $0.type == WorkspaceHostCommandMark.eventType.rawValue })
+        let payload = try JSONDecoder().decode(WorkspaceHostCommandMark.self, from: Data(mark.payload.utf8))
+        #expect(payload.tools == ["node"])
+    }
+}

@@ -32,7 +32,7 @@ public enum WorkspaceCommandRelay {
     /// Answers one request. Used by ASTRA, which holds the configuration.
     public static func answer(_ line: String, configuration: WorkspaceToolConfiguration) -> String {
         let output: WorkspaceToolCLI.Output
-        if let request = try? JSONDecoder().decode(Request.self, from: Data(line.utf8)) {
+        if let request = try? JSONDecoder().decode(Request.self, from: Data(line.utf8)), request.command.secondsAreInRange {
             output = WorkspaceToolCLI.run(request.command, configuration: configuration, directory: request.directory)
         } else {
             output = .init(exitCode: 1, stderr: "ASTRA could not read this astra-workspace command. Restart ASTRA and try again.\n")

@@ -77,8 +77,10 @@ enum AgentExternalActionObserver {
     }
 
     nonisolated static func verdict(for command: String) -> Verdict? {
-        let text = ProviderToolSemantics.semanticShellCommand(commandText(fromSummary: command))
-        let enterprise = enterpriseGitHub(in: command)
+        let outer = ProviderToolSemantics.semanticShellCommand(commandText(fromSummary: command))
+        // A relay call is named by the command it runs in the container.
+        let text = DockerWorkspaceShellRoute.containerCommand(in: outer).flatMap { $0.isEmpty ? nil : $0 } ?? outer
+        let enterprise = enterpriseGitHub(in: text == outer ? command : text)
         if let action = recordedAction(in: command) {
             return Verdict(action: encode(action), names: commandNames(text), webHost: firstWebURL(in: text),
                            gitHubURL: firstGitHubURL(in: text, host: enterprise?.host),
@@ -461,14 +463,14 @@ enum AgentExternalActionObserver {
         guard trimmed.hasPrefix("{") else { return trimmed }
         if let data = trimmed.data(using: .utf8),
            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            for key in ["command", "cmd"] {
+            for key in ["command", "cmd", "CommandLine"] {
                 if let value = object[key] as? String { return value }
                 if let parts = object[key] as? [String] { return parts.joined(separator: " ") }
             }
             return trimmed
         }
         // Truncated JSON: read the command string up to where it stops.
-        guard let range = trimmed.range(of: #""(?:command|cmd)"\s*:\s*""#, options: .regularExpression) else {
+        guard let range = trimmed.range(of: #""(?:command|cmd|CommandLine)"\s*:\s*""#, options: .regularExpression) else {
             return trimmed
         }
         var value = ""

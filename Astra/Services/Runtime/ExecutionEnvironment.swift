@@ -484,7 +484,9 @@ enum DockerExecutionPlanner {
             providerVersion: base.providerVersion,
             parsesJSONLines: base.parsesJSONLines,
             directoriesToCreate: base.directoriesToCreate,
-            sandboxReadablePaths: base.sandboxReadablePaths,
+            // A relay run calls ASTRA's helper from its own shell, inside its sandbox.
+            sandboxReadablePaths: base.sandboxReadablePaths + (commandFields["shell_route"] == DockerWorkspaceShellRoute.commandLineRecord
+                ? [RuntimePathResolver.astraToolsPath] : []),
             sandboxHomeStateAccess: base.sandboxHomeStateAccess,
             sandboxProtectedWriteDenyPaths: base.sandboxProtectedWriteDenyPaths,
             providerDetectedFields: base.providerDetectedFields,

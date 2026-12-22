@@ -77,8 +77,14 @@ enum WorkspaceContainerToolList {
     @discardableResult
     static func recordHostCommands(task: AgentTask, run: TaskRun, modelContext: ModelContext) -> Bool {
         guard let containerTools = toolsByRun.removeValue(forKey: run.id), !containerTools.isEmpty else { return false }
-        let commands = TaskHistoryRead.events(for: task, runID: run.id)
-            .filter { $0.type == TaskEventTypes.Tool.use.rawValue }
+        let events = TaskHistoryRead.events(for: task, runID: run.id)
+        // A call refused permission did not run.
+        let denied = Set(events.filter { $0.type == ToolOperationRecord.eventType }
+            .flatMap { ToolOperationBatch.decode(from: $0.payload)?.operations ?? [] }
+            .filter { $0.providerStatus == ToolOperationRecord.deniedStatus }
+            .compactMap(\.useEventID))
+        let commands = events
+            .filter { $0.type == TaskEventTypes.Tool.use.rawValue && !denied.contains($0.id) }
             .sorted { $0.timestamp < $1.timestamp }
             .compactMap { AgentExternalActionObserver.shellCommandText(fromToolUsePayload: $0.payload) }
             .map(AgentExternalActionObserver.commandText(fromSummary:))
