@@ -473,9 +473,10 @@ final class WorkspaceDockerViewModel: ObservableObject {
             }
             details += googleCloudDetail(environment)
             for item in environment.leftOutItems ?? [] { details.append(Detail(key: "Left out", value: item.item, note: item.reason)) }
-            if WorkspaceContainerSpecification.leavesOutStartCommands(environment) {
+            if WorkspaceContainerSpecification.leavesOutProjectCommands(environment) {
                 details.append(Detail(
-                    key: "Left out", value: "Start commands", note: "They do not run while Google Cloud is connected to the container."
+                    key: "Left out", value: "Setup and start commands",
+                    note: "They do not run while Google Cloud is connected to the container. Each task says so, and its agent can run them."
                 ))
             }
         }
