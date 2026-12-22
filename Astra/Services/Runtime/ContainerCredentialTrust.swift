@@ -102,6 +102,23 @@ extension ContainerCredentialSubject {
             credentialID: credentialID, project: identity.project, projectName: identity.name, source: source.key
         )
     }
+
+    /// Whether the project's own files give, now, exactly the setup and start
+    /// commands this environment carries, for the image it carries. A saved
+    /// environment is not proof of that: a workspace file can add a command to
+    /// one that points at a project the person said yes to, and the project
+    /// may have changed its commands since. An image a person named has no
+    /// commands of its own.
+    static func commandsAreTheProjects(_ environment: WorkspaceExecutionEnvironment, checkout: String) -> Bool {
+        guard environment.isProjectDefinition, let commands = environment.setupCommands, !commands.isEmpty,
+              let folder = environment.sourcePath,
+              ContainerCredentialProject.identity(ofFolder: folder).project
+                == ContainerCredentialProject.identity(ofFolder: checkout).project
+        else { return false }
+        return ContainerDefinitionResolver.definitions(folder: folder, title: "").contains {
+            $0.isUsable && $0.environment.image == environment.image && $0.environment.setupCommands == commands
+        }
+    }
 }
 
 /// The projects the person said may hold a credential in their container.
@@ -225,11 +242,20 @@ struct ContainerCredentialTrustEvent: Codable, Equatable, Sendable {
 
     var kind: Kind
     var subject: ContainerCredentialSubject
+    /// With `asked`: whether yes also runs the project's own commands.
+    var runsCommands: Bool? = nil
+    /// With `asked`: folders from outside the project the container would get.
+    var otherFolders: [String]? = nil
+
+    /// The question an `asked` event put to the person.
+    var question: ContainerCredentialQuestion {
+        ContainerCredentialQuestion(subject: subject, runsCommands: runsCommands ?? false, otherFolders: otherFolders ?? [])
+    }
 
     var text: String? {
         switch kind {
         case .asked:
-            return "Before this run starts, ASTRA needs your answer. \(ContainerCredentialQuestion(subject: subject).summary)"
+            return "Before this run starts, ASTRA needs your answer. \(question.summary)"
         case .connected:
             return "Your Google credential is connected to this project's container. ASTRA will not ask again for \(subject.projectName). "
                 + "To take that back, disconnect the credential in the Environment box."
@@ -251,15 +277,27 @@ struct ContainerCredentialTrustEvent: Codable, Equatable, Sendable {
 /// The question as the task's decision card shows it.
 struct ContainerCredentialQuestion: Equatable, Sendable {
     var subject: ContainerCredentialSubject
+    /// Yes also runs the project's own setup and start commands beside the
+    /// credential; without it ASTRA runs none of them there.
+    var runsCommands = false
+    /// Folders from outside the project that the container would get.
+    var otherFolders: [String] = []
 
     static let title = "Connect your Google credential to this project's container?"
 
     var summary: String {
         let container = subject.namedImage.map { "a container made from the image \($0)" } ?? "a container the project defines"
         let programs = subject.namedImage == nil ? "including code the project brings with it" : "including whatever that image brings with it"
-        return "\(subject.projectName) runs its commands in \(container). With your Google credential connected, "
-            + "any program in that container can read it, \(programs). "
-            + "Connect is remembered for this project. Not now applies to this task only."
+        var text = "\(subject.projectName) runs its commands in \(container). With your Google credential connected, "
+        text += "any program in that container can read it, \(programs). "
+        if runsCommands { text += "ASTRA then also runs the project's own setup and start commands in that container. " }
+        if !otherFolders.isEmpty { text += "The container also gets these folders: \(Self.list(otherFolders)). " }
+        return text + "Connect is remembered for this project. Not now applies to this task only."
+    }
+
+    private static func list(_ folders: [String]) -> String {
+        let shown = folders.prefix(6).joined(separator: ", ")
+        return folders.count > 6 ? "\(shown) and \(folders.count - 6) more" : shown
     }
 }
 

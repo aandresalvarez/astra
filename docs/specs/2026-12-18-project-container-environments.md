@@ -491,9 +491,12 @@ Google Cloud and has setup commands (dbt with BigQuery, for example) is not set 
 the agent is told the commands and runs them when asked. The answer to this question is what
 turns them on. This PR is therefore a visible function, not only a safeguard.
 
-Status: asking, remembering, "Not now", forgetting and the second check are built and tested on
-the branch. Running the commands of a trusted project, and the rule for saved settings, are
-designed here and are built once PR 3 has merged, on top of it.
+Status: built on top of the merged PR 3, except the rule for saved mounts, which is designed here
+and left for a change of its own (see "Settings that came from a workspace file").
+
+PR 3 says that choosing Container for a project means trusting its code with what is connected to
+its container. This question is where the person decides whether a credential is connected at
+all.
 
 #### One question, one answer
 
@@ -505,7 +508,8 @@ designed here and are built once PR 3 has merged, on top of it.
   Google credential connected, any program in that container can read it, including code the
   project brings with it. ASTRA then also runs the project's own setup and start commands in that
   container. Connect is remembered for this project. Not now applies to this task only." For an
-  image a person named, the text names the image instead. The card's details repeat the text.
+  image a person named, the text names the image instead. The sentence about commands is there
+  only when the project's files give commands. The card's details repeat the text.
 - When the container would also get a folder from outside the project, the text lists it: "The
   container also gets these folders: ...". A folder a workspace file slipped in is then in front
   of the person at the moment they decide about the credential.
@@ -545,9 +549,11 @@ credential and any command.
   with a credential mount.
 - PR 3's rule stays as the fallback and gets one exception. The project's commands run beside a
   credential only when the store holds the project's answer and the commands are the ones the
-  project's files give now (see "Settings that came from a workspace file"). The runner asks
-  `ContainerCredentialTrustService` on the main actor and hands the result to the specification
-  as a value; with no task behind the launch, or no record, the result is "leave them out".
+  project's files give now (see "Settings that came from a workspace file"):
+  `ContainerCredentialLaunchGate.runsProjectCommands`. The runner asks it through the run's owner
+  on the main actor and hands the result to the specification as a value
+  (`runsProjectCommandsBesideCredential`), never through the environment, which a workspace file
+  can write. With no task behind the launch, or no record, the result is "leave them out".
 - One value, three readers: the service that runs the commands, the plan's digest, and the
   agent's instructions (which must not say "setup was not run" for a trusted project).
 - **The digest must carry the answer.** A container made under PR 3's rule has the credential,
@@ -592,29 +598,33 @@ credential and any command.
 
 A saved environment is JSON in the workspace, and `Import Workspace` reads it from a file that
 can travel with a repository. It can carry setup and start commands, mounts of any folder of the
-Mac, and a credential. None of that is an answer, and two rules keep it from riding on an answer
-the person gave to the real project:
+Mac, and a credential. None of that is an answer, and one rule keeps a saved command from riding
+on an answer the person gave to the real project:
 
 - **Beside a credential, saved commands count only when the project's files say the same now.**
   The commands that run beside a credential are the ones the project's own definition gives at
-  that moment. Commands in a saved environment that the project's files do not give (an import's,
-  or ones the project has since changed) are left out, by PR 3's rule and with PR 3's notice,
-  which also gives the way to fix it: choose the environment again, which reads the project's
-  files. A named image has no commands of its own, so commands saved beside a named image never
+  that moment, for the image the environment carries
+  (`ContainerCredentialSubject.commandsAreTheProjects`). Commands in a saved environment that
+  the project's files do not give (an import's, or ones the project has since changed) are left
+  out by PR 3's rule. The task says so once, with the reason and the way to fix it: move the task
+  to the project's current container in the Environment box. The agent is given the commands, as
+  in PR 3. A named image has no commands of its own, so commands saved beside a named image never
   run beside a credential.
-- **A saved mount counts only when it is the project's checkout, a folder of the workspace, or
-  something the definition asks for.** Any other saved mount is left out, with or without a
-  credential, and the task says so once.
-- So a hostile file cannot add a command or a folder to a project the person trusts, and there is
-  no second question for it. A credential the file carries is asked about like any other.
+- So a hostile file cannot add a command beside the credential of a project the person trusts,
+  and there is no second question for it. A credential the file carries is asked about like any
+  other.
 
-What this does not close: folders outside the imported root. The import takes a file's
-`additionalPaths` as written, so a file can name a folder anywhere on the Mac. Those are folders
-of the workspace, host mode hands them to the agent just as container mode mounts them, and a
-project without a credential runs its commands beside them without a question. A container rule
-alone does not close that; it belongs to `Import Workspace`. What this design does is list such
-folders in the question when there is one. The rest is open question 3.
-`Astra/Services/Persistence/` is a code-owner path and is not changed here.
+What this does not close: folders a workspace file brings. A saved environment can carry a mount
+of any folder, and the import takes a file's `additionalPaths` as written, so a file can name a
+folder anywhere on the Mac. Host mode hands those folders to the agent just as container mode
+mounts them, and a project without a credential runs its commands beside them without a
+question. A rule about credentials does not close that; it is about what `Import Workspace`
+accepts. What this PR does is list every folder from outside the project in the question, when
+there is one. The designed rule for the rest (a saved mount counts only when it is the project's
+checkout, a folder of the workspace, or something the definition asks for; the import keeps only
+folders inside the imported root) is open question 3 and a change of its own: it touches the
+mount planner, which keeps saved mounts on purpose for worktrees and nested repositories, and
+`Astra/Services/Persistence/`, a code-owner path.
 
 #### Where the answer lives
 
@@ -662,15 +672,12 @@ folders in the question when there is one. The rest is open question 3.
 
 #### Known gaps in what is built
 
-An independent review of the built part found these. The first two are closed by the rules in
-"Settings that came from a workspace file", which are not built yet.
+An independent review of the first part found these, besides what was fixed.
 
-- Saved setup commands ride on a project's answer. The answer covers the project and its image,
-  not the commands a saved environment adds, so an imported environment that points at a trusted
-  project can add a setup command. Once a trusted project's commands run beside the credential,
-  that command runs where the credential is. The two halves therefore land together.
+- Closed since: saved setup commands rode on a project's answer. The rule in "Settings that came
+  from a workspace file" leaves them out.
 - Saved mounts of other folders (anything but the Google credentials folder) are mounted without
-  a question.
+  a question. They are listed in the question when there is one. Open question 3.
 - After a normal Connect, the old Environment box has no direct way to forget: the credential is
   written to the task, and the box's row for that task only says it is connected. It works from
   the workspace-level row, in two clicks. PR 5's Disconnect in the expanded detail is the real
@@ -693,16 +700,16 @@ second check with a fake Docker, with and without a task behind the launch, for 
 of the provider. The gate takes no permission level, so there is no branch for Auto to test. The
 two real-Docker scripts still pass.
 
-To add when the commands are turned on: a trusted project's setup and start commands run beside
-the credential, and its instructions do not say they were left out; a container that was made
-with the credential and marked ready without setup is replaced after Connect, and setup runs once
-in the new one; a container of a project without a credential keeps its digest; after Not now the
-container has no credential and its setup runs; with a credential in the plan and no record,
-nothing is started; with no task behind the launch the commands are left out; saved commands that
-the project's files do not give are left out beside a credential, in a trusted project too, with
-the notice; commands beside a named image are left out beside a credential; a saved mount of a
-folder outside the workspace is left out; a real-Docker row that shows setup ran once in a
-trusted project's container and did not run again on the next start.
+For the commands: beside a credential they run only after yes, not without a credential in the
+plan (nothing is left out there), and not with no store to ask; the agent's instructions say
+"runs" for a trusted project and give the commands otherwise; a command a workspace file added to
+a trusted project's environment is left out; commands beside a named image are left out; commands
+the project has since changed are left out. A service test: a container made with the credential
+and marked ready without setup is replaced once the specification carries the yes, setup runs
+once, the next start runs only the start command, and a plan without a credential keeps its
+digest. The same through the runner with a run's owner and the store. The question's text says
+that yes also runs the commands and lists a folder of the workspace from outside the project; a
+named image with neither gets neither sentence.
 
 #### Open questions for the owner
 
@@ -710,10 +717,13 @@ trusted project's container and did not run again on the next start.
 2. Should "Not now" on a project the person never intends to trust stop asking in new tasks? A
    third answer ("Never for this project") would do it, at the cost of one more decision in the
    card. Recommendation: no, until the repeated question proves annoying in use.
-3. `Import Workspace` takes folders outside the imported root as the file names them. The
-   recommendation is to keep only folders inside the imported root and to show the others as a
-   list the person adds by hand. That change is in `Astra/Services/Persistence/`, a code-owner
-   path, and it affects host mode too, so it waits for the owner's go-ahead and is its own PR.
+3. A workspace file can bring folders: `Import Workspace` takes folders outside the imported
+   root as the file names them, and a saved environment can carry a mount of any folder. The
+   recommendation is that the import keeps only folders inside the imported root and shows the
+   others as a list the person adds by hand, and that a saved mount counts only when ASTRA would
+   plan it itself. That change is in `Astra/Services/Persistence/`, a code-owner path, and in the
+   mount planner; it affects host mode too, so it waits for the owner's go-ahead and is its own
+   PR.
 
 Answered on 2026-12-21: a trusted project's start commands run, together with its setup commands.
 Without the answer PR 3 runs neither beside a credential.

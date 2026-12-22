@@ -99,8 +99,53 @@ enum ContainerCredentialLaunchGate {
         guard carries || connectableGoogleFolder(report: report, homeDirectoryPath: homeDirectoryPath, fileManager: fileManager) != nil
         else { return nil }
         let subject = ContainerCredentialSubject.resolve(environment: environment, checkout: codeDirectory)
-        return ContainerCredentialTrustService.isTrusted(subject, modelContext: modelContext)
-            ? nil : ContainerCredentialQuestion(subject: subject)
+        guard !ContainerCredentialTrustService.isTrusted(subject, modelContext: modelContext) else { return nil }
+        return ContainerCredentialQuestion(
+            subject: subject,
+            runsCommands: ContainerCredentialSubject.commandsAreTheProjects(environment, checkout: codeDirectory),
+            otherFolders: foldersFromOutside(
+                task: launchTask ?? task, environment: environment, checkout: codeDirectory,
+                project: subject.project, homeDirectoryPath: homeDirectoryPath
+            )
+        )
+    }
+
+    /// The folders the container would get that belong neither to the project
+    /// nor to the task, as the person would name them. A workspace file can
+    /// name any folder of this Mac, and this is where the person sees it.
+    static func foldersFromOutside(
+        task: AgentTask, environment: WorkspaceExecutionEnvironment, checkout: String, project: String, homeDirectoryPath: String
+    ) -> [String] {
+        let planned = DockerExecutionPlanner.mountPlan(currentDirectory: checkout, environment: environment, task: task)
+        let checkout = ContainerCredentialProject.canonical(checkout)
+        let taskFolder = ContainerCredentialProject.canonical(TaskWorkspaceAccess(task: task).taskFolder)
+        let home = ContainerCredentialProject.canonical(homeDirectoryPath)
+        func isInside(_ path: String, _ folder: String) -> Bool { path == folder || path.hasPrefix(folder + "/") }
+        var folders: [String] = []
+        for mount in planned where !reachesGoogleFolder(mount, homeDirectoryPath: homeDirectoryPath) {
+            let path = ContainerCredentialProject.canonical((mount.hostPath as NSString).expandingTildeInPath)
+            guard !isInside(path, checkout), !isInside(path, taskFolder), !isInside(path, project),
+                  ContainerCredentialProject.identity(ofFolder: path).project != project else { continue }
+            let shown = isInside(path, home) && path != home ? "~" + String(path.dropFirst(home.count)) : path
+            if !folders.contains(shown) { folders.append(shown) }
+        }
+        return folders.sorted()
+    }
+
+    /// Whether the project's own setup and start commands run beside the
+    /// credential in the container this environment describes. Only when the
+    /// person said yes for the project, and only the commands the project's
+    /// files give now. False without a credential: nothing is left out then,
+    /// so there is nothing to turn on.
+    static func runsProjectCommands(
+        environment: WorkspaceExecutionEnvironment, checkout: String, modelContext: ModelContext?
+    ) -> Bool {
+        guard environment.isContainerized, let modelContext,
+              WorkspaceContainerSpecification.leavesOutProjectCommands(environment),
+              ContainerCredentialSubject.commandsAreTheProjects(environment, checkout: checkout) else { return false }
+        return ContainerCredentialTrustService.isTrusted(
+            ContainerCredentialSubject.resolve(environment: environment, checkout: checkout), modelContext: modelContext
+        )
     }
 
     /// Stops the run before anything is mounted and leaves the question on the
@@ -115,7 +160,9 @@ enum ContainerCredentialLaunchGate {
     ) -> AgentRuntimeLaunchPreflightResult {
         modelContext.insert(TaskEvent.structuredPayloadEvent(
             task: task, eventType: ContainerCredentialTrustEvent.eventType,
-            payload: ContainerCredentialTrustEvent(kind: .asked, subject: question.subject), run: run
+            payload: ContainerCredentialTrustEvent(
+                kind: .asked, subject: question.subject, runsCommands: question.runsCommands, otherFolders: question.otherFolders
+            ), run: run
         ))
         AgentRuntimeCapabilityBlockRecorder.apply(
             TaskRuntimeCompatibilityLaunchBlock(

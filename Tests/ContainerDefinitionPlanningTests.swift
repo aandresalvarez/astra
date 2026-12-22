@@ -271,11 +271,11 @@ struct ContainerDefinitionPlanningTests {
         #expect(text.contains("not applied by ASTRA: Privileged mode."))
         #expect(!text.contains("/workspace/"))
 
-        // Beside a credential nothing of the project's ran, and the agent is given the setup to run.
+        // Beside a credential nobody said yes to, nothing of the project's ran, and the agent is given the setup to run.
         environment.setCredentialProjections([.gcpADC()])
         task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(environment)
         let beside = try #require(AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: project.path)).text
-        #expect(beside.contains("ASTRA did not run the project's container setup and start commands"))
+        #expect(beside.contains("ASTRA did not run the container setup and start commands saved with this task"))
         #expect(beside.contains("Its setup is: `echo created > .venv/created"))
         #expect(!beside.contains("ASTRA runs the project's container setup commands"))
     }

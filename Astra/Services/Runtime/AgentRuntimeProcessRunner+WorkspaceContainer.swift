@@ -37,8 +37,10 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
         case .startFailed:
             return "One of the project's start commands failed, and the work goes on without it.\(detail.map { "\n\($0)" } ?? "")"
         case .startSkipped:
-            return "ASTRA did not run the project's setup and start commands, because your Google credential is connected to its container. "
-                + "They can still be run as part of the work; until then some tools may be missing.\(detail.map { "\n\($0)" } ?? "")"
+            return "ASTRA did not run the setup and start commands saved with this task beside your Google credential, "
+                + "because the project's own files do not give the same commands now. They can still be run as part of the work; "
+                + "until then some tools may be missing. To have ASTRA run them, move the task to the project's current container "
+                + "in the Environment box.\(detail.map { "\n\($0)" } ?? "")"
         case .userMissing:
             return "The project asks for the container user \(detail ?? ""), which its image does not have. Commands run as the image's own user."
         case .ready: return "Container ready\(seconds.map { " after \(Self.duration($0))" } ?? "")."
@@ -133,7 +135,8 @@ extension AgentRuntimeProcessRunner {
         let taskID = context.taskSnapshot.id
         if let block = containerCredentialBlock(for: plan, context: context) { return block }
         guard let specification = WorkspaceContainerSpecification(
-            environment: plan.executionEnvironment, currentDirectory: context.workspacePath, taskID: taskID
+            environment: plan.executionEnvironment, currentDirectory: context.workspacePath, taskID: taskID,
+            runsProjectCommandsBesideCredential: executionOwner?.runsContainerProjectCommands(for: plan.executionEnvironment) ?? false
         ), let runtime = dockerRuntimeProvider(), !runtime.usesEnvironmentLookup else { return nil }
         let docker = DockerContextSnapshot(name: "", endpoint: context.executionPolicy.localDockerEndpoint).pinning(runtime)
         let image = specification.configuration.image

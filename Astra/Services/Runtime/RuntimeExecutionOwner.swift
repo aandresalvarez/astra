@@ -699,6 +699,14 @@ final class RuntimeExecutionOwner {
         )
     }
 
+    /// Whether the project's own setup and start commands run beside the
+    /// credential in this run's container.
+    func runsContainerProjectCommands(for environment: WorkspaceExecutionEnvironment) -> Bool {
+        task.isLive && ContainerCredentialLaunchGate.runsProjectCommands(
+            environment: environment, checkout: TaskWorkspaceAccess(task: task).codeWorkingDirectory, modelContext: context
+        )
+    }
+
     /// Keeps an event with the task itself. A launch works on a copy of the
     /// task, and an event given to that copy is lost with it.
     func insertEvent(_ type: TaskEventType, payload: some Encodable) {

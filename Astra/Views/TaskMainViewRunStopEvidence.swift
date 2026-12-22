@@ -18,7 +18,7 @@ enum TaskRunStopEvidence {
               let last = events.last(where: { $0.type == ContainerCredentialTrustEvent.eventType.rawValue }),
               last.runID == runID,
               let event = ContainerCredentialTrustEvent.decode(last.payload), event.kind == .asked else { return nil }
-        return ContainerCredentialQuestion(subject: event.subject)
+        return event.question
     }
 
     /// The repair the run stopped for (a plugin sign-in expired mid-task).

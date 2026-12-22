@@ -125,7 +125,7 @@ private struct Preparation: Sendable {
     /// such a script often ends in something only an editor or an add-on
     /// provides. Whoever is told decides whether it was said before.
     private func runStartCommands(image: Image, isNew: Bool) async throws {
-        guard !WorkspaceContainerSpecification.leavesOutProjectCommands(specification.environment) else {
+        guard !specification.leavesOutProjectCommands else {
             return await report(.startSkipped(commands: (specification.createCommands + specification.startCommands).map(Self.line)))
         }
         for command in specification.startCommands {
@@ -346,7 +346,7 @@ private struct Preparation: Sendable {
         let name = specification.containerName
         // Beside a credential the project's commands are left to the work,
         // and `runStartCommands` says so.
-        if !specification.createCommands.isEmpty, !WorkspaceContainerSpecification.leavesOutProjectCommands(specification.environment) {
+        if !specification.createCommands.isEmpty, !specification.leavesOutProjectCommands {
             await report(.settingUp)
             do {
                 try await runCommands(specification.createCommands, in: name, image: image, timeout: WorkspaceContainerService.setupTimeout)
