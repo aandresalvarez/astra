@@ -612,8 +612,8 @@ Limits:
 - `network_mode: service:<name>` is not honoured. That service becomes a dependency reached by its
   name, not as localhost.
 - A project that includes, extends or takes variables from a file outside the workspace folder is
-  not offered, and the row says so. Docker installed somewhere other than `/Applications`,
-  Homebrew or `/usr/local` may be reported as having no Compose plugin.
+  not offered, and the row says so. A Compose plugin that is not in Docker's
+  app, `~/.docker/cli-plugins`, Homebrew or `/usr/local` may be reported as missing.
 - Docker's settings file stays readable, because it says where plugins are. A project that names it
   as a variable file always fails, but Compose's error can quote its first line, which may hold a
   registry login, in the row on this Mac. No container gets it.

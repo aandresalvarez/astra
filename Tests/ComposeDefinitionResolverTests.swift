@@ -128,6 +128,22 @@ struct ComposeDefinitionResolverTests {
         #expect(await ProcessBinaryRunner().run(path: listing.path, args: listing.arguments, timeout: 20, environment: [:]).isSuccess)
         let own = await read(project.url("app.env").path)
         #expect(own.isSuccess && own.stdout.contains("from-app-env"))
+        // Of the installed apps only Docker's own is open.
+        #expect(ComposeReaderSandbox.installation(of: "/Applications/Docker.app/Contents/Resources/bin/docker") == "/Applications/Docker.app")
+        #expect(ComposeReaderSandbox.installation(of: "/bin/cat") == "/bin/cat")
+        try outside.write("KEY=a-secret\n", to: "Other.app/Contents/app.env")
+        try outside.write("own", to: "Docker.app/Contents/plugin")
+        let bundled = ComposeReaderSandbox.command(
+            docker: outside.url("Docker.app/Contents/docker").path, arguments: [], folder: project.path, environment: ["HOME": outside.path]
+        ).arguments.dropLast()
+        func readBeside(_ path: String) async -> RunResult {
+            await ProcessBinaryRunner().run(
+                path: "/usr/bin/sandbox-exec", args: bundled + ["/usr/bin/head", "-c", "100", outside.url(path).path], timeout: 20, environment: [:]
+            )
+        }
+        #expect(await readBeside("Docker.app/Contents/plugin").stdout == "own")
+        #expect(await !readBeside("Other.app/Contents/app.env").isSuccess)
+
         for path in [outside.url("secrets.env").path, project.url("linked.env").path, "/etc/hosts"] {
             let held = await read(path)
             #expect(!held.isSuccess && held.stdout.isEmpty && held.stderr.contains("Operation not permitted"), "\(path)")

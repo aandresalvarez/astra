@@ -14,7 +14,7 @@ enum ComposeReaderSandbox {
     /// Where macOS and the usual Docker installations keep programs. Nothing
     /// of the person's is in these.
     private static let programFolders = [
-        "/System", "/usr/lib", "/usr/share", "/usr/libexec", "/dev", "/private/var/db/dyld", "/private/var/db/timezone", "/Applications",
+        "/System", "/usr/lib", "/usr/share", "/usr/libexec", "/dev", "/private/var/db/dyld", "/private/var/db/timezone",
         "/opt/homebrew/bin", "/opt/homebrew/lib/docker", "/opt/homebrew/Cellar",
         "/usr/local/bin", "/usr/local/lib/docker", "/usr/local/libexec/docker", "/usr/local/Cellar"
     ]
@@ -28,10 +28,18 @@ enum ComposeReaderSandbox {
     (deny file-read-data)
     (allow file-read-data (vnode-type DIRECTORY)
     \(programFolders.map { "  (subpath \"\($0)\")" }.joined(separator: "\n"))
-      (literal (param "DOCKER")) (literal (param "PLUGIN"))
+      (subpath (param "DOCKER")) (literal (param "PLUGIN"))
       (literal (param "SETTINGS")) (subpath (param "PLUGINS"))
       (subpath (param "FOLDER")))
     """
+
+    /// The app `docker` is part of, which holds its plugins too, or `docker`
+    /// itself. No other app is opened: one may keep a variable file of its own.
+    static func installation(of docker: String) -> String {
+        let real = ExecutionSandbox.canonicalize(docker) ?? docker
+        guard let app = real.range(of: ".app/") else { return real }
+        return String(real[..<app.upperBound].dropLast())
+    }
 
     /// `docker arguments…`, able to open files of `folder` and what Docker
     /// itself needs, and no others. Of Docker's own folder that is the
@@ -43,7 +51,7 @@ enum ComposeReaderSandbox {
         let settings = environment["DOCKER_CONFIG"] ?? (home as NSString).appendingPathComponent(".docker")
         let plugins = (settings as NSString).appendingPathComponent("cli-plugins")
         let parameters = [
-            ("DOCKER", docker), ("PLUGIN", (plugins as NSString).appendingPathComponent("docker-compose")),
+            ("DOCKER", installation(of: docker)), ("PLUGIN", (plugins as NSString).appendingPathComponent("docker-compose")),
             ("SETTINGS", (settings as NSString).appendingPathComponent("config.json")), ("PLUGINS", plugins), ("FOLDER", folder)
         ]
         // The kernel judges a file by its real path.
