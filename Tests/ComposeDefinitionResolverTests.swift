@@ -100,6 +100,41 @@ struct ComposeDefinitionResolverTests {
         #expect(ComposeDefinitionResolver.files(in: project.path) == [file, project.url("compose.override.yaml").path])
     }
 
+    @Test("One variable file outside the folder keeps every service's files closed, and each service says so")
+    func variableFileOutside() async throws {
+        let project = try ContainerProjectFixture("F11-compose-database")
+        defer { project.remove() }
+        let compose = try RecordedCompose("F11-compose-database", for: project)
+        let recorded = compose.structure
+        compose.structure = recorded.replacingOccurrences(
+            of: #""image": "redis:7-alpine","#, with: #""image": "redis:7-alpine", "env_file": [{"path": "/etc/db.env"}],"#
+        )
+        #expect(compose.structure != recorded)
+        let found = try #require(await definitions(project, compose: compose.reader).first)
+
+        // Compose opens every service's files or none, so it is not asked to.
+        #expect(compose.calls.count == 1 && compose.calls[0].contains("--no-env-resolution"))
+        #expect(found.isUsable)
+        #expect(found.environment.containerVariables?["DATABASE_HOST"] == "db")
+        #expect(found.environment.containerVariables?["FROM_FILE"] == nil)
+        let reason = "A variable file of this project is outside this workspace folder, so ASTRA read none of them."
+        #expect(self.reason("Variable files", in: found) == reason)
+        #expect(self.reason("Service db: variable files", in: found) == reason)
+    }
+
+    @Test("A variable file inside the folder that Compose cannot open is the project's mistake, in Compose's words")
+    func variableFileThatCannotBeRead() async throws {
+        let project = try ContainerProjectFixture("F11-compose-database")
+        defer { project.remove() }
+        let compose = try RecordedCompose("F11-compose-database", for: project)
+        compose.variableFilesFailure = "env file app.env not found: no such file or directory"
+        let found = await definitions(project, compose: compose.reader)
+
+        // Not offered without the variables the project means it to have.
+        #expect(found.contains { !$0.isUsable && $0.issue?.contains("env file app.env not found") == true })
+        #expect(!found.contains { $0.isUsable && $0.environment.kind == .dockerCompose })
+    }
+
     @Test("F11: the build is refused once any file of the definition has changed")
     func composeBuildFollowsItsFiles() async throws {
         let project = try ContainerProjectFixture("F11-compose-database")
@@ -262,6 +297,11 @@ struct ComposeDefinitionResolverTests {
         #expect(aliased.otherSettings == ["network aliases"])
         #expect(try service(#"{"image":"a","networks":{"default":null},"pid":""}"#).otherSettings.isEmpty)
 
+        // Docker cannot be told "no command" beside an image's own entry point.
+        #expect(try service(#"{"image":"a","command":[]}"#).otherSettings == ["command: []"])
+        #expect(try service(#"{"image":"a","command":[],"entrypoint":["/bin/server"]}"#).otherSettings.isEmpty)
+        #expect(try service(#"{"image":"a","command":null}"#).otherSettings.isEmpty)
+
         #expect(try service(#"{"image":"a","healthcheck":{"disable":true}}"#).healthCheck?.command == "")
         #expect(try service(#"{"image":"a","healthcheck":{"test":["NONE"]}}"#).healthCheck?.command == "")
         #expect(try service(#"{"image":"a","healthcheck":{"test":["CMD","true"]}}"#).healthCheck?.command.isEmpty == false)
@@ -377,6 +417,29 @@ struct ComposeDefinitionResolverTests {
         try project.write(#"{ "dockerComposeFile": "compose.yaml" }"#, to: ".devcontainer/devcontainer.json")
         let unnamed = await definitions(project, compose: compose.reader)
         #expect(unnamed.first?.issue == "The dev container file names a Compose file and no service to work in.")
+    }
+
+    @Test("What a dev container file says about its container means the Compose service's checkout and variables")
+    func devContainerSubstitutions() async throws {
+        let project = try ContainerProjectFixture("F13-dev-container-compose")
+        defer { project.remove() }
+        let compose = try RecordedCompose("F13-dev-container-compose", for: project)
+        // No workspace folder of its own: the service says where the checkout is.
+        try project.write(#"""
+        {
+          "dockerComposeFile": "compose.yaml", "service": "app",
+          "remoteEnv": { "COPY": "${containerEnv:MODE}", "HERE": "${containerWorkspaceFolder}" },
+          "postCreateCommand": "ls ${containerWorkspaceFolder}"
+        }
+        """#, to: ".devcontainer/devcontainer.json")
+        let found = try #require(await definitions(project, compose: compose.reader).first)
+
+        #expect(found.isUsable)
+        #expect(found.environment.containerWorkingDirectory == "/workspaces/project")
+        #expect(found.environment.containerVariables?["COPY"] == "development")
+        #expect(found.environment.containerVariables?["HERE"] == "/workspaces/project")
+        let commands = (found.environment.setupCommands ?? []).map { $0.arguments.joined(separator: " ") }
+        #expect(commands.count == 1 && commands[0].hasSuffix("ls /workspaces/project"))
     }
 
     // MARK: - Compose's own notation

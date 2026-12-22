@@ -51,7 +51,9 @@ struct DevContainerFile {
         text: String,
         workspaceFolder: String,
         definitionPath: String,
-        hostEnvironment: [String: String]
+        hostEnvironment: [String: String],
+        checkoutPath: String? = nil,
+        serviceVariables: [String: String] = [:]
     ) throws {
         // JSON5 is a superset of what these files may hold: comments and
         // trailing commas.
@@ -65,11 +67,12 @@ struct DevContainerFile {
             devcontainerID: String(ContainerDefinitionFingerprint.digest([definitionPath]).prefix(52)),
             hostEnvironment: hostEnvironment
         )
+        substitutions.serviceEnvironment = serviceVariables
         source = .none
         name = (root["name"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         if name?.isEmpty == true { name = nil }
 
-        readWorkspacePath(root, workspaceFolder: workspaceFolder)
+        readWorkspacePath(root, workspaceFolder: workspaceFolder, checkoutPath: checkoutPath)
         readSource(root)
         // As Docker starts the container: what `runArgs` sets is there before
         // `remoteEnv`, which is only for the commands, and which wins.
@@ -85,8 +88,10 @@ struct DevContainerFile {
 
     // MARK: - Applied parts
 
-    private mutating func readWorkspacePath(_ root: [String: Any], workspaceFolder: String) {
-        let standard = "/workspaces/\((workspaceFolder as NSString).lastPathComponent)"
+    /// `checkoutPath` is where a Compose service mounts the folder, when the
+    /// definition works in one: the checkout's place is then that service's to say.
+    private mutating func readWorkspacePath(_ root: [String: Any], workspaceFolder: String, checkoutPath: String?) {
+        let standard = checkoutPath ?? "/workspaces/\((workspaceFolder as NSString).lastPathComponent)"
         var path: String?
         var folderToOpen: String?
         if let written = root["workspaceFolder"] as? String {

@@ -102,8 +102,8 @@ struct WorkspaceContainerPreparationHoldTests {
         #expect(await !WorkspaceContainerPreparationRecovery.confirm(in: h.context, cleanup: cleanup))
         try FileManager.default.removeItem(at: unreadable)
         #expect(await WorkspaceContainerPreparationRecovery.confirm(in: h.context, cleanup: cleanup))
-        // The stop, and the question about services that ran beside the container.
-        #expect(docker.calls.map(\.first) == ["stop", "ps"])
+        // The stop, and the network a Compose project's services would have had.
+        #expect(docker.calls.map(\.first) == ["stop", "network"])
         #expect(docker.environments.map { $0["DOCKER_HOST"] } == ["unix:///first.sock", "unix:///first.sock"])
     }
 

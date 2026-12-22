@@ -285,6 +285,43 @@ struct WorkspaceContainerCompanionsTests {
         #expect(Set(docker.containers.keys) == [spec.containerName, "\(spec.containerName).cache"])
     }
 
+    @Test("When no service could be made, the network made for them still goes when the run ends")
+    func networkWithoutServices() async throws {
+        let docker = docker()
+        docker.onCreate = { $0.contains("-i") ? StatefulFakeDocker.ok() : StatefulFakeDocker.failed("Error: no such image") }
+        let folder = try folder()
+        let steps = Steps()
+        let spec = try specification(environment(folder, services: [database, cache]), folder: folder)
+
+        #expect(await prepare(spec, on: docker, steps: steps) == nil)
+        #expect(steps.all.count == 2)
+        #expect(Array(docker.containers.keys) == [spec.containerName] && docker.networks.count == 1)
+
+        docker.forgetCalls()
+        _ = await DockerWorkspaceContainerStop(runner: docker)
+            .stop(containerName: spec.containerName, dockerRuntime: docker.runtime, localEndpoint: nil)
+        #expect(docker.calls.map { $0.prefix(2).joined(separator: " ") } == ["stop --time", "network rm"])
+        #expect(docker.networks.isEmpty)
+    }
+
+    @Test("A service of an earlier message that Docker cannot start keeps its data, and is reported")
+    func serviceThatCannotStartAgain() async throws {
+        let docker = docker()
+        let folder = try folder()
+        let spec = try specification(environment(folder, services: [database]), folder: folder)
+        let name = spec.containerName
+        await prepare(spec, on: docker)
+        _ = await DockerWorkspaceContainerStop(runner: docker).stop(containerName: name, dockerRuntime: docker.runtime, localEndpoint: nil)
+        docker.onStart = { $0.hasSuffix(".db") ? StatefulFakeDocker.failed("Error: OCI runtime create failed") : StatefulFakeDocker.ok() }
+        docker.forgetCalls()
+        let steps = Steps()
+
+        #expect(await prepare(spec, on: docker, steps: steps) == nil)
+        #expect(steps.all == [.serviceFailed(service: "db", detail: "Error: OCI runtime create failed")])
+        #expect(docker.count("rm") == 0 && creates(docker).isEmpty)
+        #expect(docker.containers["\(name).db"] != nil)
+    }
+
     @Test("A service that was there before keeps its data when Docker is slow to answer about it")
     func slowAnswerKeepsAnExistingService() async throws {
         let docker = docker()
@@ -342,7 +379,10 @@ struct WorkspaceContainerCompanionsTests {
         let folder = try folder()
         let task = UUID()
         await prepare(try specification(environment(folder, services: [database]), folder: folder, task: task), on: docker)
-        let alone = try specification(environment(folder, services: []), folder: folder, task: task)
+        // Also for a dev container that works in a Compose service.
+        var withoutServices = environment(folder, services: [])
+        withoutServices.kind = .devcontainer
+        let alone = try specification(withoutServices, folder: folder, task: task)
         _ = await DockerWorkspaceContainerStop(runner: docker)
             .stop(containerName: alone.containerName, dockerRuntime: docker.runtime, localEndpoint: nil)
         #expect(docker.containers.count == 2)
@@ -491,9 +531,12 @@ struct WorkspaceContainerCompanionsTests {
             .stop(containerName: name, dockerRuntime: docker.runtime, localEndpoint: nil)
 
         #expect(outcome == .stopped)
+        // Docker refuses to remove the network while a service runs on it,
+        // which is how a task with services is told from one without.
         #expect(docker.calls == [
             ["stop", "--time", "5", name],
-            ["ps", "-a", "--filter", "label=\(CompanionLabel.owner)=\(name)", "--format", "{{.Names}}"],
+            ["network", "rm", "\(name)-net"],
+            ["ps", "--filter", "label=\(CompanionLabel.owner)=\(name)", "--format", "{{.Names}}"],
             ["stop", "--time", "5", "\(name).cache", "\(name).db"],
             ["network", "rm", "\(name)-net"]
         ])

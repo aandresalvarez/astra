@@ -11,10 +11,13 @@ final class RecordedCompose: BinaryRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var _calls: [[String]] = []
     private var _environments: [[String: String]] = []
-    private let structure: String
+    /// The first reading's answer. A test may change it.
+    var structure: String
     private let withVariableFiles: String?
     /// What Compose prints beside its answer.
     var warnings = ""
+    /// Compose's words when it cannot open a service's variable file.
+    var variableFilesFailure: String?
 
     /// `name` is the recording's file name without `.json`. The reading that
     /// opens the services' variable files is beside it, when the fixture has
@@ -55,6 +58,9 @@ final class RecordedCompose: BinaryRunner, @unchecked Sendable {
 
     func run(path: String, args: [String], timeout: TimeInterval, environment: [String: String]?) async -> RunResult {
         lock.withLock { _calls.append(args); _environments.append(environment ?? [:]) }
+        if !args.contains("--no-env-resolution"), let variableFilesFailure {
+            return RunResult(outcome: .exited(code: 1), stdout: "", stderr: variableFilesFailure)
+        }
         let answer = args.contains("--no-env-resolution") ? structure : withVariableFiles ?? structure
         return RunResult(outcome: .exited(code: 0), stdout: answer, stderr: warnings)
     }

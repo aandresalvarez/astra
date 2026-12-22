@@ -141,7 +141,7 @@ struct WorkspaceContainerCompanions: Sendable {
     func prepare() async throws -> Made {
         guard let network = specification.networkName else {
             // A project whose file no longer names a service beside its own.
-            if specification.environment.kind == .dockerCompose {
+            if specification.environment.composeService != nil {
                 await Self.remove(of: specification.containerName, force: true) { [self] arguments, timeout in
                     await runner.run(path: docker.executablePath, args: arguments, timeout: timeout, environment: docker.environment)
                 }
@@ -156,8 +156,9 @@ struct WorkspaceContainerCompanions: Sendable {
                 try await remove(name)
             }
             if try await !hasNetwork(network) {
-                try await createNetwork(network)
+                // Noted before Docker is asked, as for a container below.
                 made.network = network
+                try await createNetwork(network)
             }
             for service in specification.companions {
                 let name = specification.companionName(service.name)
@@ -217,16 +218,23 @@ struct WorkspaceContainerCompanions: Sendable {
         return result.stdout.split(whereSeparator: \.isNewline).map(String.init).filter { $0.hasPrefix(owner + ".") }.sorted()
     }
 
-    /// Stops the services beside one task's container, and gives the task's
-    /// network back. They hold no folder of this Mac, so nothing waits for
-    /// Docker's answer about them. Docker keeps the network while a
-    /// container on it still runs.
+    /// Gives the task's network back and stops the services beside its
+    /// container. They hold no folder of this Mac, so nothing waits for
+    /// Docker's answer about them.
+    ///
+    /// The network is tried first. A task without services has none, which
+    /// ends this with one call; and one whose services could all not be made
+    /// has only the network. Docker refuses while a service still runs on it.
     static func stop(of owner: String, run: ([String], TimeInterval) async -> RunResult) async {
         let timeout = WorkspaceContainerService.dockerTimeout
-        guard let names = try? await containers(of: owner, all: true, run: { await run($0, timeout) }), !names.isEmpty else { return }
+        let network = ["network", "rm", WorkspaceContainerSpecification.networkName(for: owner)]
+        let removed = await run(network, timeout)
+        let words = removed.stderr.lowercased()
+        guard !removed.isSuccess, !words.contains("not found"), !words.contains("no such network") else { return }
+        guard let names = try? await containers(of: owner, all: false, run: { await run($0, timeout) }), !names.isEmpty else { return }
         let grace = DockerWorkspaceContainerStop.graceSeconds
         _ = await run(["stop", "--time", String(grace)] + names, DockerWorkspaceContainerStop.timeout + Double(grace * names.count))
-        _ = await run(["network", "rm", WorkspaceContainerSpecification.networkName(for: owner)], timeout)
+        _ = await run(network, timeout)
     }
 
     /// Removes them and the task's network, after the task's own container.
@@ -253,10 +261,15 @@ struct WorkspaceContainerCompanions: Sendable {
             if existing.plan == labels[WorkspaceContainerSpecification.Label.plan] {
                 if existing.isRunning { return nil }
                 try await connect(name, alias: service.name, after: made)
-                if try await run(["start", name]).isSuccess {
+                let started = try await run(["start", name])
+                if started.isSuccess {
                     made.started.append(name)
                     return nil
                 }
+                // It keeps its data unless it can never start again: Docker
+                // lost the network it was made on and could not give it this one.
+                let words = started.stderr.lowercased()
+                guard words.contains("network"), words.contains("not found") else { throw Problem.docker(Self.lastLine(started)) }
             }
             try await remove(name)
         }

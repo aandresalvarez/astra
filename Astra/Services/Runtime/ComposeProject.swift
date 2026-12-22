@@ -59,6 +59,8 @@ struct ComposeProject: Equatable, Sendable {
     /// unset, and filled with nothing. ASTRA shows Compose only a few of this
     /// Mac's variables, so a token the file asks for is among these.
     var unsetVariables: [String] = []
+    /// Whether the services' variable files were opened.
+    var readVariableFiles = false
 
     init(services: [ComposeService]) {
         self.services = Dictionary(services.map { ($0.name, $0) }) { first, _ in first }
@@ -73,16 +75,19 @@ struct ComposeProject: Equatable, Sendable {
         })
     }
 
-    /// Whether a second reading, with the services' variable files, would add
-    /// anything ASTRA may use.
+    /// Whether a second reading, with the services' variable files, is
+    /// allowed and would add anything. Compose opens every service's files
+    /// or none, so one file outside the folder keeps them all closed.
     func usesVariableFiles(inside folder: String) -> Bool {
-        services.values.contains { $0.readsVariableFiles(inside: folder) }
+        let files = services.values.flatMap(\.variableFiles)
+        return !files.isEmpty && files.allSatisfy { ContainerDefinitionResolver.isInside($0, folder) }
     }
 
     /// The same project with the variables of `resolved`, which was read with
     /// the variable files, for each service whose files are all in the folder.
     func takingVariables(from resolved: ComposeProject, inside folder: String) -> ComposeProject {
         var project = self
+        project.readVariableFiles = true
         for (name, service) in services where service.readsVariableFiles(inside: folder) {
             if let read = resolved.services[name] { project.services[name]?.environment = read.environment }
         }
@@ -166,6 +171,8 @@ extension ComposeService {
         let named = (json["networks"] as? [String: Any] ?? [:]).values.contains {
             (($0 as? [String: Any])?["aliases"] as? [Any])?.isEmpty == false
         }
+        // `docker create` has no way to say "no command" beside an image's own entry point.
+        if (json["command"] as? [Any])?.isEmpty == true, (json["entrypoint"] as? [Any]) == nil { other.append("command: []") }
         otherSettings = (other + (named ? ["network aliases"] : [])).sorted()
         boundaryRequests = Self.boundaryRequests(json, mounts: mounts)
     }
@@ -326,10 +333,10 @@ struct ComposeProjectReader: ComposeProjectReading {
         }
         let first = await read(false)
         guard case .success(let project) = first else { return first }
-        guard project.usesVariableFiles(inside: folder), case .success(let resolved) = await read(true) else {
-            return .success(project)
-        }
-        return .success(project.takingVariables(from: resolved, inside: folder))
+        guard project.usesVariableFiles(inside: folder) else { return .success(project) }
+        // A variable file that is missing or cannot be read is the project's
+        // mistake, and Compose's words say which.
+        return await read(true).map { project.takingVariables(from: $0, inside: folder) }
     }
 
     static func failure(_ result: RunResult) -> ComposeReadFailure {

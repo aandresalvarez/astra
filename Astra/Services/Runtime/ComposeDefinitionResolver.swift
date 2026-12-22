@@ -256,7 +256,7 @@ enum ComposeDefinitionResolver {
                 service.leftOut.append(.init(item: label, reason: "ASTRA does not create mounts of type \(mount.type)."))
             }
         }
-        service.variables = variables(of: written, folder: folder, prefix: "", leftOut: &service.leftOut)
+        service.variables = variables(of: written, in: project, prefix: "", leftOut: &service.leftOut)
         let command = (written.entrypoint ?? []) + (written.command ?? [])
         if !command.isEmpty {
             service.leftOut.append(.init(
@@ -303,7 +303,7 @@ enum ComposeDefinitionResolver {
         for dependency in workspace.dependencies { visit(dependency.name) }
         for name in extra { visit(name) }
         let awaited = Set(([workspace] + order).flatMap(\.dependencies).filter(\.waitsUntilHealthy).map(\.name))
-        return order.map { companion($0, waitsUntilHealthy: awaited.contains($0.name), folder: folder, leftOut: &leftOut) }
+        return order.map { companion($0, waitsUntilHealthy: awaited.contains($0.name), in: project, leftOut: &leftOut) }
     }
 
     /// Why ASTRA does not start a service beside the workspace's own.
@@ -319,7 +319,7 @@ enum ComposeDefinitionResolver {
     }
 
     private static func companion(
-        _ service: ComposeService, waitsUntilHealthy: Bool, folder: String, leftOut: inout [LeftOut]
+        _ service: ComposeService, waitsUntilHealthy: Bool, in project: ComposeProject, leftOut: inout [LeftOut]
     ) -> ExecutionEnvironmentCompanionService {
         let prefix = "Service \(service.name): "
         var volumePaths: [String] = []
@@ -344,7 +344,7 @@ enum ComposeDefinitionResolver {
         if let mode = service.networkMode, !["bridge", "default"].contains(mode) {
             leftOut.append(.init(item: "\(prefix)network mode \(mode)", reason: "ASTRA puts every service of a task on one network of the task's own."))
         }
-        let variables = variables(of: service, folder: folder, prefix: prefix, leftOut: &leftOut)
+        let variables = variables(of: service, in: project, prefix: prefix, leftOut: &leftOut)
         reportRest(of: service, prefix: prefix, leftOut: &leftOut)
         return ExecutionEnvironmentCompanionService(
             name: service.name,
@@ -364,7 +364,7 @@ enum ComposeDefinitionResolver {
     // MARK: - Shared
 
     private static func variables(
-        of service: ComposeService, folder: String, prefix: String, leftOut: inout [LeftOut]
+        of service: ComposeService, in project: ComposeProject, prefix: String, leftOut: inout [LeftOut]
     ) -> [String: String] {
         var variables: [String: String] = [:]
         for (key, value) in service.environment.sorted(by: { $0.key < $1.key }) {
@@ -372,10 +372,10 @@ enum ComposeDefinitionResolver {
                 leftOut.append(.init(item: "\(prefix)\(prefix.isEmpty ? "Variable" : "variable") \(key)", reason: "Its name is not one a shell accepts."))
             }
         }
-        if !service.variableFiles.isEmpty, !service.readsVariableFiles(inside: folder) {
+        if !service.variableFiles.isEmpty, !project.readVariableFiles {
             leftOut.append(.init(
                 item: "\(prefix)\(prefix.isEmpty ? "Variable" : "variable") files",
-                reason: "One of them is outside this workspace folder, so ASTRA read none of them."
+                reason: "A variable file of this project is outside this workspace folder, so ASTRA read none of them."
             ))
         }
         return variables
@@ -547,17 +547,25 @@ extension ContainerDefinitionResolver {
         case .failure(let refusal): return stop(refusal.issue, leftOut: refusal.leftOut)
         case .success(let read): service = read
         }
-        // The service says where it mounts the folder. The definition's own
-        // path is where an editor opens, which can be a folder inside it.
-        guard let written = service.workspacePath ?? file.workspacePath,
+        // The service says where it mounts the folder and which variables
+        // its container has, so the file is read again with both: that is
+        // what `${containerWorkspaceFolder}` and `${containerEnv:NAME}` mean.
+        // The definition's own path is where an editor opens, which can be a
+        // folder inside the checkout.
+        let definition = (try? DevContainerFile(
+            text: text, workspaceFolder: folder, definitionPath: path, hostEnvironment: hostEnvironment,
+            checkoutPath: service.workspacePath, serviceVariables: service.variables
+        )) ?? file
+        guard let written = service.workspacePath ?? definition.workspacePath,
               let workspacePath = ContainerWorkspacePath.normalized(written) else {
-            return stop("The dev container file puts the workspace at \(file.workspacePath ?? "an unknown path"), where ASTRA cannot mount it.")
+            return stop("The dev container file puts the workspace at \(definition.workspacePath ?? "an unknown path"), where ASTRA cannot mount it.")
         }
         var environment = ComposeDefinitionResolver.environment(
             kind: .devcontainer, displayName: displayName, folder: folder, service: service, serviceName: serviceName,
             files: [path] + files, contents: contents, composeFile: files[0], workspacePath: workspacePath,
-            user: file.user, variables: file.variables, volumes: file.volumes.filter { $0.containerPath != workspacePath },
-            setupCommands: file.setupCommands, leftOut: file.leftOut
+            user: definition.user, variables: definition.variables,
+            volumes: definition.volumes.filter { $0.containerPath != workspacePath },
+            setupCommands: definition.setupCommands, leftOut: definition.leftOut
         )
         environment.id = identifier("devcontainer", path: path, fingerprint: resolvedFingerprint(environment))
         return ResolvedContainerDefinition(environment: environment, issue: nil)

@@ -520,9 +520,10 @@ Built as planned. What the plan left open is decided here.
   is not asked.
 - Compose is asked twice. The first reading leaves the services' variable files closed
   (`--no-env-resolution`) and shows where they are. The second, which opens them, happens only when
-  a service's variable files are all inside the workspace folder, and only that service takes its
-  variables from it. A service with a variable file outside the folder keeps the variables written
-  in the Compose file, and the row says the files were not read. Parts of a project that live in a
+  every variable file of the project is inside the workspace folder: Compose opens all of them or
+  none. With one outside, each service keeps the variables written in the Compose file, and the
+  row says the files were not read. A file inside the folder that Compose cannot open is the
+  project's mistake: the source is reported as unusable, in Compose's words. Parts of a project that live in a
   Git repository or a registry are switched off for both readings, so reading a project never
   downloads anything.
 - Compose fills `${NAME}` in a file from the environment it runs in, and what it fills in becomes a
@@ -534,7 +535,9 @@ Built as planned. What the plan left open is decided here.
   that mounts the folder, or builds from inside it. The checkout goes where that service mounts
   the folder, or to `/workspace`. Two such services give two environments, each named after its
   service: that is the one choice the picker shows. A dev container definition names its service
-  itself, and its `runServices` start as well.
+  itself, and its `runServices` start as well. What that definition says about its container
+  (`${containerWorkspaceFolder}`, `${containerEnv:NAME}`) means the service's checkout path and
+  the service's variables.
 - ASTRA starts the workspace service and the services it depends on as its own containers, on a
   network that belongs to the task. Each is reached by its service name. ASTRA does not hand the
   file to `docker compose up`, because that would apply whatever the file asks for. Services
@@ -572,8 +575,9 @@ Built as planned. What the plan left open is decided here.
   `service_healthy` gets 90 seconds to call itself healthy. A dependency that cannot be made, stops
   at once or stays unhealthy is reported in the task, and the work goes on without it. One that
   nobody waits for is asked once, right after it starts, whether it still runs. A dependency of
-  an earlier message is removed only when it no longer fits the project, never because Docker
-  was slow to answer about it.
+  an earlier message is removed only when it no longer fits the project, or when Docker lost the
+  network it was made on and cannot put it on the new one. It is never removed because Docker
+  was slow to answer or could not start it: that is reported, and its data stays.
 - Lifetime follows the task's container: stopped after it when a run ends, removed with it when
   the task is deleted or done, and swept at launch with the network. A creation that fails or is
   cancelled removes the containers and the network it made, and stops the dependencies it started
@@ -587,6 +591,13 @@ Built as planned. What the plan left open is decided here.
 Limits:
 
 - `service_completed_successfully` is not waited for.
+- A health check is given to Docker as a shell line, because `docker create` takes no other form.
+  A dependency whose image has no shell is then never healthy, and what waits for it is told so.
+- `command: []` beside an image's own entry point cannot be said to `docker create`. The image's
+  own command runs, and the row says so.
+- The build is checked against the Compose files, the Dockerfile, the stage, the context and the
+  build arguments. A file that Compose includes is not compared: if it changes what is built, the
+  project shows a new environment, and a task pinned to the old one keeps building the old one.
 - `network_mode: service:<name>` is not honoured. That service becomes a dependency reached by its
   name, not as localhost.
 - Files that a Compose file includes or extends from outside the workspace folder are read by
