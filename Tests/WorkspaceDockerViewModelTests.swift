@@ -161,6 +161,8 @@ struct WorkspaceDockerViewModelTests {
         let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
         await box.open()
         try box.choose("Container")
+        // While it downloads the row shows only that, whichever task is open.
+        try await box.until("the image") { box.line == "Run new tasks in · Container · Ready" }
         let workspaceJSON = box.workspace.activeExecutionEnvironmentJSON
         let draft = box.task()
         await box.open(draft)
