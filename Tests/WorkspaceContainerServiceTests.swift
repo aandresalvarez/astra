@@ -400,6 +400,44 @@ struct WorkspaceContainerServiceTests {
         #expect(docker.volumes.count == 1 && docker.count("volume", "create") == 1)
     }
 
+    @Test("A container that is ready is kept when Docker does not say whether it is")
+    func readyProbeWithoutAnAnswer() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        let spec = try specification(environment(folder, setup: ["install"]), folder: folder)
+        #expect(await prepare(spec, on: docker) == nil)
+        docker.failsReadyProbe = true
+        #expect(await prepare(spec, on: docker) != nil)
+        #expect(docker.containers[spec.containerName]?.isSetUp == true && docker.count("create") == 1)
+        docker.failsReadyProbe = false
+        #expect(await prepare(spec, on: docker) == nil)
+        #expect(docker.commands() == ["install"])
+    }
+
+    @Test("A cancelled setup's container is gone before the checkout's next task makes its own")
+    func cancelledSetupKeepsItsTurn() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        docker.workTime = .seconds(30)
+        let folder = try folder()
+        let volumes = [ExecutionEnvironmentNamedVolume(name: "packages", containerPath: "/workspace/.venv")]
+        let first = try specification(environment(folder, setup: ["install"], volumes: volumes), folder: folder)
+        let second = try specification(environment(folder, setup: ["install"], volumes: volumes), folder: folder)
+        let one = Task { await prepare(first, on: docker) }
+        for _ in 0..<500 where docker.commands().isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let two = Task { await prepare(second, on: docker) }
+        try await Task.sleep(for: .milliseconds(50))
+        docker.workTime = .zero
+        one.cancel()
+        #expect(await one.value == .cancelled)
+        #expect(await two.value == nil)
+        let calls = docker.calls
+        let removed = try #require(calls.firstIndex(of: ["rm", "-f", "-v", first.containerName]))
+        let made = try #require(calls.firstIndex { $0.first == "create" && $0.contains(second.containerName) })
+        #expect(removed < made)
+    }
+
     @Test("Cancelling during setup stops it and removes its container")
     func cancelledSetup() async throws {
         let docker = StatefulFakeDocker()

@@ -116,13 +116,7 @@ private struct Preparation: Sendable {
             return try await runStartCommands(image: image, isNew: false)
         }
         if existing != nil { try await remove(name) }
-        do {
-            try await create(image: image, digest: digest)
-        } catch {
-            // A later run must not find one whose setup failed.
-            await discard(name)
-            throw error
-        }
+        try await create(image: image, digest: digest)
         try await runStartCommands(image: image, isNew: true)
     }
 
@@ -238,14 +232,22 @@ private struct Preparation: Sendable {
     private func create(image: Image, digest: String) async throws {
         let user = try await usableUser(of: image)
         try await withCheckout {
-            try await createMissingVolumes()
-            var labels = specification.labels
-            labels[Label.task] = specification.configuration.taskID
-            labels[Label.plan] = digest
-            try await make(specification, from: image.id, image: image, user: user, labels: labels)
-            try await shareWithUser(user ?? image.user, credentials: !specification.environment.effectiveCredentialProjections.isEmpty,
-                                    in: specification.containerName)
-            try await setUp(image: image)
+            do {
+                try await createMissingVolumes()
+                var labels = specification.labels
+                labels[Label.task] = specification.configuration.taskID
+                labels[Label.plan] = digest
+                try await make(specification, from: image.id, image: image, user: user, labels: labels)
+                try await shareWithUser(user ?? image.user, credentials: !specification.environment.effectiveCredentialProjections.isEmpty,
+                                        in: specification.containerName)
+                try await setUp(image: image)
+            } catch {
+                // A later run must not find one whose setup failed. Removed
+                // before the checkout's next task has its turn: what a failed
+                // or cancelled setup left at work would share its volumes.
+                await discard(specification.containerName)
+                throw error
+            }
         }
     }
 
@@ -362,8 +364,15 @@ private struct Preparation: Sendable {
 
     /// False for a container that was left in the middle of being made or
     /// set up, as after a quit.
+    /// It says which: a Docker that did not answer is not a "no", and a
+    /// container that is ready is not thrown away for it.
     private func isSetUp(_ name: String) async throws -> Bool {
-        try await run(["exec", "--user", "0", name, "sh", "-c", "[ -e \(WorkspaceContainerService.setupMarker) ]"]).isSuccess
+        let result = try await run(["exec", "--user", "0", name, "sh", "-c", WorkspaceContainerService.setupProbe])
+        switch result.stdout.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "ready" where result.isSuccess: return true
+        case "unfinished" where result.isSuccess: return false
+        default: throw Problem.docker(Self.lastLine(result))
+        }
     }
 
     private func withCheckout<Value: Sendable>(_ work: @escaping @Sendable () async throws -> Value) async throws -> Value {
@@ -455,6 +464,7 @@ extension WorkspaceContainerService {
     /// A container whose setup finished has this file. It is the container's
     /// own, so it goes when the container does.
     static let setupMarker = "/.astra-setup-done"
+    static let setupProbe = "[ -e \(setupMarker) ] && echo ready || echo unfinished"
     static func containerLock(_ name: String) -> String { "container:\(name)" }
 }
 

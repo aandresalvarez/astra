@@ -28,6 +28,8 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
     var workTime: Duration = .zero
     var isDown = false
     var refusesRemoval = false
+    /// Docker does not answer when asked whether a container is ready.
+    var failsReadyProbe = false
 
     static func ok(_ text: String = "") -> RunResult { RunResult(outcome: .exited(code: 0), stdout: text, stderr: "") }
     static func failed(_ text: String, code: Int32 = 1) -> RunResult { RunResult(outcome: .exited(code: code), stdout: "", stderr: text) }
@@ -156,7 +158,10 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
             let name = args[(args.firstIndex { _containers[$0] != nil }) ?? 0]
             guard _containers[name]?.isRunning == true else { return Self.failed("Error: container is not running") }
             if last == ": > \(WorkspaceContainerService.setupMarker)" { _containers[name]?.isSetUp = true; return Self.ok() }
-            if last == "[ -e \(WorkspaceContainerService.setupMarker) ]" { return _containers[name]?.isSetUp == true ? Self.ok() : Self.failed("") }
+            if last == WorkspaceContainerService.setupProbe {
+                if failsReadyProbe { return Self.failed("Cannot connect to the Docker daemon") }
+                return Self.ok(_containers[name]?.isSetUp == true ? "ready\n" : "unfinished\n")
+            }
             return onExec(args)
         default: return Self.failed("unknown command: \(args.joined(separator: " "))", code: 125)
         }

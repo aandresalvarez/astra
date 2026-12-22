@@ -60,6 +60,12 @@ struct WorkspaceContainerPreparationHoldTests {
         let held = try #require(store.records().first)
         #expect(held.state == .notStarted && !held.canReplace && RuntimeResourceOwnership.retainsResources(held))
         #expect(RuntimeExecutionOwner.acquire(task: task, context: h.context, maxRunSeconds: 60) == nil)
+        // Nor does the person's next message, which may follow an attempt that never launched.
+        let followUp = try #require(try TaskTurnRequestRepository.request(
+            id: ExecutionRequestSubmissionService.submitFollowUp(message: "Again", for: task, into: h.context).get().requestID, in: h.context
+        ))
+        #expect(RuntimeExecutionOwner.acquire(task: task, context: h.context, maxRunSeconds: 60, newUserTurn: true, userRequest: followUp) == nil)
+        #expect(try store.records().first?.preparationContainers == held.preparationContainers)
 
         let runtime = docker.runtime
         var cleanup = WorkspaceContainerCleanup(runner: docker)

@@ -208,6 +208,13 @@ final class RuntimeExecutionOwner {
                 }
             }
             if let previous {
+                // A container of an earlier attempt that Docker has not
+                // confirmed stopped holds the checkout for every kind of next
+                // attempt, a follow-up to an attempt that never launched too.
+                guard previous.preparationContainers == nil else {
+                    report(replacementBlockedMessage(previous, inspection: .inspect(previous, ownedHere: false)), task: task, context: context, pause: true)
+                    return nil
+                }
                 if previous.cancellationRequested == true, previous.resourcesReleased != true,
                    !previous.canReplace, !previous.canRecoverPreparation, !continuesOwner {
                     report("The cancelled execution still owns resources because its tools have not been confirmed stopped.",
