@@ -474,16 +474,15 @@ Validation:
 
 ### PR 3b. Ask once per project before a credential is connected to its container
 
-**For the owner to confirm.** The standing rule is that Auto asks nothing and that credential
-boundaries are not prompts. This question is shown at every permission level, Auto included. The
-reasoning: the rule is about what the agent does in a run, and the person has already given that
-order. This is a different decision, about a project. Its image and its commands decide which
-programs exist in the container, nobody reviewed them, and with the credential connected one of
-them can read it and send it away. In Auto nobody else would make that decision, so the level
-cannot answer it. It is asked once per project and never per run, and it does not go through
-`ExternalActionPolicy`, so the level still decides everything the agent does. If the owner prefers
-that Auto goes on without asking, the change is one branch in the gate; an Auto task then gets no
-credential and, by PR 3's rule, a project that needs one is not set up.
+**Confirmed by the owner on 2026-12-22: the question is shown in Auto too.** The standing rule is
+that Auto asks nothing and that credential boundaries are not prompts. This question is the one
+exception, and it is shown at every permission level. The reasoning: the rule is about what the
+agent does in a run, and the person has already given that order. This is a different decision,
+about a project. Its image and its commands decide which programs exist in the container, nobody
+reviewed them, and with the credential connected one of them can read it and send it away. In
+Auto nobody else would make that decision, so the level cannot answer it. It is asked once per
+project and never per run, and it does not go through `ExternalActionPolicy`, so the level still
+decides everything the agent does.
 
 **What this PR turns on.** By the owner's decision of 2026-12-21, PR 3 runs none of the project's
 setup or start commands beside a connected credential. So until this PR, a project that needs
@@ -622,7 +621,7 @@ question. A rule about credentials does not close that; it is about what `Import
 accepts. What this PR does is list every folder from outside the project in the question, when
 there is one. The designed rule for the rest (a saved mount counts only when it is the project's
 checkout, a folder of the workspace, or something the definition asks for; the import keeps only
-folders inside the imported root) is open question 3 and a change of its own: it touches the
+folders inside the imported root) was approved on 2026-12-22 as a change of its own: it touches the
 mount planner, which keeps saved mounts on purpose for worktrees and nested repositories, and
 `Astra/Services/Persistence/`, a code-owner path.
 
@@ -677,7 +676,8 @@ An independent review of the first part found these, besides what was fixed.
 - Closed since: saved setup commands rode on a project's answer. The rule in "Settings that came
   from a workspace file" leaves them out.
 - Saved mounts of other folders (anything but the Google credentials folder) are mounted without
-  a question. They are listed in the question when there is one. Open question 3.
+  a question. They are listed in the question when there is one. Closed by the approved
+  change to imported folders, which is not built yet.
 - After a normal Connect, the old Environment box has no direct way to forget: the credential is
   written to the task, and the box's row for that task only says it is connected. It works from
   the workspace-level row, in two clicks. PR 5's Disconnect in the expanded detail is the real
@@ -711,22 +711,22 @@ digest. The same through the runner with a run's owner and the store. The questi
 that yes also runs the commands and lists a folder of the workspace from outside the project; a
 named image with neither gets neither sentence.
 
-#### Open questions for the owner
+#### Answered by the owner
 
-1. Confirm that the question is shown in Auto (see the top of this section).
-2. Should "Not now" on a project the person never intends to trust stop asking in new tasks? A
-   third answer ("Never for this project") would do it, at the cost of one more decision in the
-   card. Recommendation: no, until the repeated question proves annoying in use.
-3. A workspace file can bring folders: `Import Workspace` takes folders outside the imported
-   root as the file names them, and a saved environment can carry a mount of any folder. The
-   recommendation is that the import keeps only folders inside the imported root and shows the
-   others as a list the person adds by hand, and that a saved mount counts only when ASTRA would
-   plan it itself. That change is in `Astra/Services/Persistence/`, a code-owner path, and in the
-   mount planner; it affects host mode too, so it waits for the owner's go-ahead and is its own
-   PR.
-
-Answered on 2026-12-21: a trusted project's start commands run, together with its setup commands.
-Without the answer PR 3 runs neither beside a credential.
+- 2026-12-21: a trusted project's start commands run, together with its setup commands. Without
+  the answer PR 3 runs neither beside a credential.
+- 2026-12-22: the question is shown in Auto (see the top of this section).
+- 2026-12-22: no third answer ("Never for this project") for now. "Not now" keeps applying to one
+  task, and a new task asks again. To look at again if the repeated question proves annoying.
+- 2026-12-22: a workspace file may not bring folders unseen. `Import Workspace` keeps only folders
+  inside the imported root and shows the others as a list the person adds by hand, and a saved
+  mount counts only when ASTRA would plan it itself. Approved as its own PR, because it changes
+  `Astra/Services/Persistence/` (a code-owner path) and the mount planner, and affects host mode
+  too. Not built yet.
+- 2026-12-22: two choices made here stand. This PR lists saved mounts from outside the project in
+  the question and does not filter them. A task that started before its project changed its setup
+  commands runs none of them beside a credential until it is moved to the project's current
+  container.
 
 ### PR 4. Container commands for every provider
 
