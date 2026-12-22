@@ -12,9 +12,11 @@ import Foundation
 /// any file outside the folder, whatever asked for it.
 enum ComposeReaderSandbox {
     /// Where macOS and the usual Docker installations keep programs. Nothing
-    /// of the person's is in these.
+    /// of the person's is in these. Not all of `/System`: the volume with the
+    /// person's files is mounted inside it too.
     private static let programFolders = [
-        "/System", "/usr/lib", "/usr/share", "/usr/libexec", "/dev", "/private/var/db/dyld", "/private/var/db/timezone",
+        "/System/Library", "/System/Cryptexes", "/System/Volumes/Preboot/Cryptexes",
+        "/usr/lib", "/usr/share", "/usr/libexec", "/dev", "/private/var/db/dyld", "/private/var/db/timezone",
         "/opt/homebrew/bin", "/opt/homebrew/lib/docker", "/opt/homebrew/Cellar",
         "/usr/local/bin", "/usr/local/lib/docker", "/usr/local/libexec/docker", "/usr/local/Cellar"
     ]

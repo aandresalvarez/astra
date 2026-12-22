@@ -144,7 +144,11 @@ struct ComposeDefinitionResolverTests {
         #expect(await readBeside("Docker.app/Contents/plugin").stdout == "own")
         #expect(await !readBeside("Other.app/Contents/app.env").isSuccess)
 
-        for path in [outside.url("secrets.env").path, project.url("linked.env").path, "/etc/hosts"] {
+        // The same file by its other name, on the volume mounted inside `/System`.
+        let secret = try #require(ExecutionSandbox.canonicalize(outside.url("secrets.env").path))
+        let alias = "/System/Volumes/Data" + secret
+        #expect(FileManager.default.isReadableFile(atPath: alias))
+        for path in [secret, alias, project.url("linked.env").path, "/etc/hosts"] {
             let held = await read(path)
             #expect(!held.isSuccess && held.stdout.isEmpty && held.stderr.contains("Operation not permitted"), "\(path)")
         }
