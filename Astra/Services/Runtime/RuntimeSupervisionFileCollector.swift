@@ -8,14 +8,21 @@ import ASTRAPersistence
 enum RuntimeSupervisionFileCollector {
     static func captureWorkspace(root: String) async -> RuntimeSupervisionFiles {
         guard root.hasPrefix("/"), root != "/", !Task.isCancelled else { return .init(unavailable: "No authorized workspace.") }
-        let prefixResult = await ProcessBinaryRunner().run(path: "/usr/bin/git", args: ["rev-parse", "--show-prefix"],
-            timeout: 2, environment: nil, currentDirectory: root, maximumOutputBytes: 4_096, terminateProcessGroup: true)
+        let prefixCommand = await HostGitSafety.prepared(checkout: root, arguments: ["rev-parse", "--show-prefix"])
+        let prefixResult = await ProcessBinaryRunner().run(path: "/usr/bin/git", args: prefixCommand.arguments,
+            timeout: 2, environment: prefixCommand.environment, currentDirectory: root,
+            maximumOutputBytes: 4_096, terminateProcessGroup: true)
         guard prefixResult.isSuccess, !prefixResult.stdoutTruncated else { return await capture(root: root) }
         let prefix = prefixResult.stdout.trimmingCharacters(in: .newlines)
+        // The file monitor stays off here whatever the person set: this
+        // capture has three seconds and must not wait on a daemon.
+        let statusCommand = await HostGitSafety.prepared(checkout: root, arguments: [
+            "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+            "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."
+        ])
         let status = await ProcessBinaryRunner().run(path: "/usr/bin/git",
-            args: ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
-                   "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."],
-            timeout: 3, environment: nil, currentDirectory: root,
+            args: statusCommand.arguments,
+            timeout: 3, environment: statusCommand.environment, currentDirectory: root,
             maximumOutputBytes: 65_536, terminateProcessGroup: true)
         guard status.isSuccess, !status.stdoutTruncated else {
             // A small non-Git workspace still has useful artifact evidence.

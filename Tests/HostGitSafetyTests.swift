@@ -1,0 +1,553 @@
+import Foundation
+import Testing
+import ASTRACore
+@testable import ASTRA
+
+/// A repository's own Git settings can name programs. These tests build a
+/// repository that names one for everything Git can be made to run, send it
+/// through each way ASTRA starts Git on the Mac, and check that none ran.
+/// Each program only creates an empty file named after itself.
+@Suite("Host Git runs no program a repository names", .serialized)
+struct HostGitSafetyTests {
+    // MARK: - The trapped repository
+
+    private struct Trapped {
+        let root: URL
+        let checkout: URL
+        let marks: URL
+        let programs: URL
+
+        /// The programs that ran, by name.
+        func fired() -> [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: marks.path)) ?? []).sorted()
+        }
+
+        /// A program that leaves a file named `name` and then runs `body`.
+        func program(_ name: String, body: String = "") throws -> String {
+            let url = programs.appendingPathComponent(name)
+            let script = "#!/bin/sh\n: > '\(marks.path)/\(name)'\n\(body)\nexit 0\n"
+            try script.write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            return url.path
+        }
+
+        /// The person's own configuration for this test: a file of its own,
+        /// so the tests never read or depend on the real one.
+        var ownConfiguration: URL { root.appendingPathComponent("own.gitconfig") }
+
+        var environment: [String: String] {
+            [
+                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                "HOME": root.path,
+                "GIT_CONFIG_GLOBAL": ownConfiguration.path,
+                "GIT_CONFIG_NOSYSTEM": "1"
+            ]
+        }
+    }
+
+    private static let hooks = [
+        "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-checkout", "post-index-change",
+        "reference-transaction", "pre-push", "post-merge", "pre-rebase", "post-rewrite", "pre-merge-commit"
+    ]
+
+    /// One commit, one changed file, and every trap set.
+    private func trapped() throws -> Trapped {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("astra-host-git-\(UUID().uuidString)", isDirectory: true).standardizedFileURL
+        let repository = Trapped(
+            root: root,
+            checkout: root.appendingPathComponent("repo", isDirectory: true),
+            marks: root.appendingPathComponent("marks", isDirectory: true),
+            programs: root.appendingPathComponent("programs", isDirectory: true)
+        )
+        for folder in [repository.checkout, repository.marks, repository.programs] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try "".write(to: repository.ownConfiguration, atomically: true, encoding: .utf8)
+        let checkout = repository.checkout
+        try plainGit(["init", "-q", "-b", "main"], in: checkout)
+        try "one\n".write(to: checkout.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+        // No attribute names a driver for this one, so `diff.external` is
+        // what a diff of it runs.
+        try "one\n".write(to: checkout.appendingPathComponent("plain.md"), atomically: true, encoding: .utf8)
+        try "*.txt filter=trap diff=trap merge=trap\n"
+            .write(to: checkout.appendingPathComponent(".gitattributes"), atomically: true, encoding: .utf8)
+        for (key, value) in [("user.name", "ASTRA Tests"), ("user.email", "astra-tests@example.invalid"),
+                             ("commit.gpgsign", "false")] {
+            try plainGit(["config", key, value], in: checkout)
+        }
+        try plainGit(["add", "-A"], in: checkout)
+        try plainGit(["commit", "-q", "-m", "init"], in: checkout)
+
+        let settings: [(String, String)] = [
+            ("core.fsmonitor", try repository.program("fsmonitor")),
+            ("filter.trap.clean", try repository.program("filter-clean", body: "cat")),
+            ("filter.trap.smudge", try repository.program("filter-smudge", body: "cat")),
+            ("filter.trap.required", "true"),
+            ("diff.external", try repository.program("diff-external")),
+            ("diff.trap.textconv", try repository.program("diff-textconv", body: "cat \"$1\"")),
+            ("diff.trap.command", try repository.program("diff-command")),
+            ("merge.trap.driver", try repository.program("merge-driver") + " %A"),
+            ("core.sshCommand", try repository.program("ssh-command")),
+            ("core.askPass", try repository.program("askpass")),
+            ("credential.helper", try repository.program("credential-helper")),
+            ("credential.https://example.invalid.helper", try repository.program("credential-helper-for-host")),
+            ("gpg.program", try repository.program("gpg")),
+            ("core.editor", try repository.program("editor")),
+            ("sequence.editor", try repository.program("sequence-editor")),
+            ("core.pager", try repository.program("pager")),
+            ("core.gitProxy", try repository.program("git-proxy")),
+            ("core.alternateRefsCommand", try repository.program("alternate-refs")),
+            ("protocol.ext.allow", "always")
+        ]
+        for (key, value) in settings {
+            try plainGit(["config", key, value], in: checkout)
+        }
+        for hook in Self.hooks {
+            let program = try repository.program("hook-\(hook)")
+            try FileManager.default.copyItem(
+                atPath: program, toPath: checkout.appendingPathComponent(".git/hooks/\(hook)").path)
+        }
+        // A changed file makes `status` and `diff` read its content, which
+        // is when a clean filter runs.
+        for name in ["tracked.txt", "plain.md"] {
+            try "one\ntwo\n".write(to: checkout.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        try #require(repository.fired().isEmpty, "setting the traps must not spring them")
+        return repository
+    }
+
+    /// Git with nothing from ASTRA: how the fixture is built, and how the
+    /// control proves the traps are live.
+    @discardableResult
+    private func plainGit(_ arguments: [String], in url: URL, environment: [String: String]? = nil) throws -> Int32 {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-C", url.path] + arguments
+        process.environment = GitLocalEnvironment.scrubbing(environment ?? ProcessInfo.processInfo.environment)
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
+
+    /// Git as ASTRA starts it, with the test's own configuration standing in
+    /// for the person's.
+    @discardableResult
+    private func safeGit(
+        _ arguments: [String], in repository: Trapped, input: String? = nil, extra: [String: String] = [:]
+    ) async throws -> (status: Int32, output: String) {
+        let base = repository.environment.merging(extra) { $1 }
+        let safe = await HostGitSafety.prepared(checkout: repository.checkout.path, arguments: arguments, environment: base)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-C", repository.checkout.path] + safe.arguments
+        process.environment = safe.environment
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        let inputPipe = Pipe()
+        process.standardInput = input == nil ? FileHandle.nullDevice : inputPipe
+        try process.run()
+        if let input {
+            inputPipe.fileHandleForWriting.write(Data(input.utf8))
+            try? inputPipe.fileHandleForWriting.close()
+        }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+    // MARK: - The traps are real
+
+    @Test("Without ASTRA's settings the same repository runs its programs")
+    func controlTrapsAreLive() throws {
+        let repository = try trapped()
+        try plainGit(["status", "--porcelain"], in: repository.checkout, environment: repository.environment)
+        try plainGit(["diff"], in: repository.checkout, environment: repository.environment)
+        try plainGit(["add", "-A"], in: repository.checkout, environment: repository.environment)
+        try plainGit(["commit", "-q", "-m", "two"], in: repository.checkout, environment: repository.environment)
+        try plainGit(["log", "-p", "-1"], in: repository.checkout, environment: repository.environment)
+        let fired = repository.fired()
+        for expected in ["fsmonitor", "filter-clean", "diff-external", "diff-command", "diff-textconv",
+                         "hook-pre-commit", "hook-reference-transaction"] {
+            #expect(fired.contains(expected), "\(expected) did not run, so the test would prove nothing")
+        }
+    }
+
+    // MARK: - Git itself, through the helper
+
+    @Test("Reading, staging, committing, branching and merging run nothing the repository names")
+    func localCommandsRunNothing() async throws {
+        let repository = try trapped()
+        let commands: [[String]] = [
+            ["status", "--porcelain"], ["diff"], ["diff", "--numstat"], ["diff", "--cached"],
+            ["hash-object", "--", "tracked.txt"], ["ls-files", "-m"], ["blame", "tracked.txt"],
+            ["add", "-A"], ["commit", "-q", "-m", "two"], ["commit", "-q", "--amend"],
+            ["log", "-p", "-1"], ["show", "HEAD"], ["checkout", "-q", "-b", "side"],
+            ["update-ref", "refs/heads/other", "HEAD"], ["branch", "-D", "other"],
+            ["worktree", "add", "-q", repository.root.appendingPathComponent("linked").path, "-b", "linked"],
+            ["reset", "-q", "--hard", "HEAD"], ["rebase", "-q", "-i", "HEAD"], ["write-tree"]
+        ]
+        for command in commands {
+            let result = try await safeGit(command, in: repository)
+            #expect(result.status == 0, "git \(command.joined(separator: " ")) failed")
+            #expect(repository.fired() == [], "git \(command.joined(separator: " ")) ran \(repository.fired())")
+        }
+    }
+
+    @Test("A merge uses Git's own text merge in place of the repository's driver")
+    func mergeUsesPlainTextMerge() async throws {
+        let repository = try trapped()
+        let file = repository.checkout.appendingPathComponent("tracked.txt")
+        try await safeGit(["commit", "-q", "-a", "-m", "main adds two"], in: repository)
+        try await safeGit(["checkout", "-q", "-b", "side", "HEAD~1"], in: repository)
+        try "zero\none\n".write(to: file, atomically: true, encoding: .utf8)
+        try await safeGit(["commit", "-q", "-a", "-m", "side adds zero"], in: repository)
+        let merge = try await safeGit(["merge", "-q", "main", "-m", "merge"], in: repository)
+        #expect(merge.status == 0)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "zero\none\ntwo\n")
+        #expect(repository.fired() == [])
+    }
+
+    @Test("A conflict is still reported as one")
+    func mergeConflictIsReported() async throws {
+        let repository = try trapped()
+        let file = repository.checkout.appendingPathComponent("tracked.txt")
+        try await safeGit(["commit", "-q", "-a", "-m", "main adds two"], in: repository)
+        try await safeGit(["checkout", "-q", "-b", "side", "HEAD~1"], in: repository)
+        try "one\nthree\n".write(to: file, atomically: true, encoding: .utf8)
+        try await safeGit(["commit", "-q", "-a", "-m", "side adds three"], in: repository)
+        let merge = try await safeGit(["merge", "-q", "main", "-m", "merge"], in: repository)
+        #expect(merge.status != 0)
+        #expect(try String(contentsOf: file, encoding: .utf8).contains("<<<<<<< ours"))
+        #expect(repository.fired() == [])
+    }
+
+    @Test("Asking for a credential reaches the person's helper and none of the repository's")
+    func credentialsComeFromThePersonsHelper() async throws {
+        let repository = try trapped()
+        let own = try repository.program("own-credential-helper")
+        try "[credential]\n\thelper = \(own)\n".write(to: repository.ownConfiguration, atomically: true, encoding: .utf8)
+        try await safeGit(["credential", "fill"], in: repository, input: "protocol=https\nhost=example.invalid\n\n")
+        #expect(repository.fired() == ["own-credential-helper"])
+    }
+
+    @Test("Signing uses the person's program and hooks path, not the repository's")
+    func signingAndHooksComeFromThePerson() async throws {
+        let repository = try trapped()
+        let ownHooks = repository.root.appendingPathComponent("own-hooks", isDirectory: true)
+        try FileManager.default.createDirectory(at: ownHooks, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(
+            atPath: try repository.program("own-pre-commit"), toPath: ownHooks.appendingPathComponent("pre-commit").path)
+        // Signing fails here (the stand-in signs nothing); what matters is
+        // which program was asked.
+        let ownSigner = try repository.program("own-gpg", body: "exit 1")
+        try "[gpg]\n\tprogram = \(ownSigner)\n[core]\n\thooksPath = \(ownHooks.path)\n"
+            .write(to: repository.ownConfiguration, atomically: true, encoding: .utf8)
+        try await safeGit(["commit", "-q", "-a", "-S", "-m", "signed"], in: repository)
+        #expect(repository.fired() == ["own-gpg", "own-pre-commit"])
+    }
+
+    @Test("Remotes: no SSH command, proxy, transport or upload program from the repository runs")
+    func remotesRunNothing() async throws {
+        let repository = try trapped()
+        // Stands in for the person's SSH: what Git runs with no setting.
+        let ownSSH = try repository.program("own-ssh", body: "exit 1")
+        try await safeGit(["ls-remote", "ssh://git@example.invalid/x.git"], in: repository, extra: ["GIT_SSH": ownSSH])
+        #expect(repository.fired() == ["own-ssh"])
+        // Nothing listens on the discard port, so this fails at once.
+        try await safeGit(["ls-remote", "git://127.0.0.1:9/x.git"], in: repository)
+        let transport = try repository.program("ext-transport")
+        try await safeGit(["ls-remote", "ext::\(transport) %S"], in: repository)
+        #expect(repository.fired() == ["own-ssh"])
+
+        let other = repository.root.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try plainGit(["init", "-q", "-b", "main"], in: other)
+        try plainGit(["remote", "add", "local", other.path], in: repository.checkout)
+        try plainGit(["config", "remote.local.uploadpack", try repository.program("upload-pack")], in: repository.checkout)
+        try plainGit(["config", "remote.local.receivepack", try repository.program("receive-pack")], in: repository.checkout)
+        #expect(try await safeGit(["fetch", "-q", "local"], in: repository).status != 0)
+        #expect(try await safeGit(["push", "-q", "local", "HEAD:refs/heads/pushed"], in: repository).status != 0)
+        #expect(repository.fired() == ["own-ssh"])
+    }
+
+    @Test("A filter named in an included file or the worktree's own file is covered too")
+    func includedAndWorktreeFiltersAreCovered() async throws {
+        let repository = try trapped()
+        let included = repository.root.appendingPathComponent("included.gitconfig")
+        try "[filter \"inc\"]\n\tclean = \(try repository.program("included-clean", body: "cat"))\n"
+            .write(to: included, atomically: true, encoding: .utf8)
+        try plainGit(["config", "include.path", included.path], in: repository.checkout)
+        try plainGit(["config", "extensions.worktreeConfig", "true"], in: repository.checkout)
+        try plainGit(["config", "--worktree", "filter.wt.clean", try repository.program("worktree-clean", body: "cat")],
+                     in: repository.checkout)
+        try "a.inc filter=inc\na.wt filter=wt\n"
+            .write(to: repository.checkout.appendingPathComponent(".git/info/attributes"), atomically: true, encoding: .utf8)
+        for name in ["a.inc", "a.wt"] {
+            try "x\n".write(to: repository.checkout.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        #expect(try await safeGit(["add", "-A"], in: repository).status == 0)
+        #expect(repository.fired() == [])
+    }
+
+    // MARK: - Each way ASTRA starts Git
+
+    @Test("GitService: status, diff, staging, commit and a new branch")
+    func gitServiceRunsNothing() async throws {
+        let repository = try trapped()
+        let path = repository.checkout.path
+        let git = GitService.shared
+        let files = await git.getStatusFiles(at: path)
+        #expect(files.map(\.relativePath).contains("tracked.txt"))
+        for file in files {
+            _ = await git.getFileDiff(at: path, file: file)
+        }
+        _ = await git.getDiffStats(at: path)
+        try await git.stageAll(at: path)
+        try await git.commit(message: "two", at: path)
+        try await git.createBranch("side", from: nil, at: path)
+        _ = try await git.runGit(at: path, arguments: ["log", "-p", "-1"])
+        #expect(repository.fired() == [])
+    }
+
+    @Test("GitService: a GitHub CLI that starts Git itself inherits the settings")
+    func gitHubCLIRunsNothing() async throws {
+        let repository = try trapped()
+        // Stands in for `gh`, which runs Git inside the checkout.
+        let cli = try repository.program(
+            "stand-in-gh", body: "/usr/bin/git status --porcelain && /usr/bin/git add -A && /usr/bin/git commit -q -m two")
+        _ = try await GitService.shared.runGitHubCLI(
+            at: repository.checkout.path, arguments: [], label: "stand-in gh", ghPathOverride: cli)
+        #expect(repository.fired() == ["stand-in-gh"])
+        let commits = try await safeGit(["rev-list", "--count", "HEAD"], in: repository).output
+        #expect(commits.trimmingCharacters(in: .whitespacesAndNewlines) == "2", "the stand-in's commit should exist")
+    }
+
+    @Test("The run's file-change detector")
+    func fileChangeDetectorRunsNothing() async throws {
+        let repository = try trapped()
+        let status = await AgentFileChangeDetector.gitStatusSnapshot(workspacePath: repository.checkout.path)
+        #expect(status.contains(" M tracked.txt"))
+        #expect(repository.fired() == [])
+    }
+
+    @Test("The watch on a worktree's source checkout")
+    func sourceCheckoutWatchRunsNothing() async throws {
+        let repository = try trapped()
+        let snapshot = await TaskWorktreeSourceCheckoutWatch.snapshot(of: repository.checkout.path)
+        #expect(snapshot?.status.contains(" M tracked.txt") == true)
+        #expect(repository.fired() == [])
+    }
+
+    @Test("The fork policy's questions")
+    func forkPolicyRunsNothing() throws {
+        let repository = try trapped()
+        let status = TaskForkPolicyService.runGit(
+            workingPath: repository.checkout.path, arguments: ["--no-optional-locks", "status", "--porcelain=v1"])
+        #expect(status.exitCode == 0)
+        #expect(status.output.contains("tracked.txt"))
+        #expect(repository.fired() == [])
+    }
+
+    @Test("Branch isolation: listing and deleting ASTRA's branches")
+    func isolationRunsNothing() async throws {
+        let repository = try trapped()
+        try await safeGit(["update-ref", "refs/heads/astra/old", "HEAD"], in: repository)
+        #expect(IsolationService.listAstraBranches(workspacePath: repository.checkout.path) == ["astra/old"])
+        #expect(IsolationService.deleteBranch(name: "astra/old", workspacePath: repository.checkout.path))
+        #expect(repository.fired() == [])
+    }
+
+    @Test("The supervision evidence capture")
+    func supervisionCaptureRunsNothing() async throws {
+        let repository = try trapped()
+        let files = await RuntimeSupervisionFileCollector.captureWorkspace(root: repository.checkout.path)
+        #expect(files.unavailable == nil)
+        #expect(repository.fired() == [])
+    }
+
+    @Test("Reading which GitHub host a checkout belongs to")
+    func checkoutHostRunsNothing() async throws {
+        let repository = try trapped()
+        try plainGit(["remote", "add", "origin", "https://github.example.com/o/r.git"], in: repository.checkout)
+        #expect(await GitHubCheckoutHost.host(workingDirectory: repository.checkout.path) == "github.example.com")
+        #expect(repository.fired() == [])
+    }
+
+    // MARK: - The decision, without Git
+
+    private func entry(_ scope: String, _ key: String, _ value: String? = "") -> HostGitSafety.ConfigEntry {
+        HostGitSafety.ConfigEntry(scope: scope, key: key, value: value)
+    }
+
+    private func value(_ key: String, in settings: [HostGitSafety.Setting]) -> String? {
+        settings.last { $0.key == key }?.value
+    }
+
+    @Test("With no configuration every program setting gets a harmless value")
+    func defaultsAreHarmless() {
+        let settings = HostGitSafety.overrides(entries: [], environment: [:])
+        #expect(value("core.fsmonitor", in: settings) == "false")
+        #expect(value("core.hookspath", in: settings) == "/dev/null")
+        #expect(value("core.sshcommand", in: settings) == "ssh")
+        #expect(value("core.askpass", in: settings) == "")
+        #expect(value("gpg.program", in: settings) == "gpg")
+        #expect(value("gpg.ssh.program", in: settings) == "ssh-keygen")
+        #expect(value("protocol.ext.allow", in: settings) == "never")
+        #expect(value("credential.helper", in: settings) == "")
+        #expect(value("protocol.allow", in: settings) == nil)
+    }
+
+    @Test("The person's values are kept and the repository's are not")
+    func ownValuesWin() {
+        let settings = HostGitSafety.overrides(entries: [
+            entry("system", "credential.helper", "osxkeychain"),
+            entry("global", "core.hookspath", "/own/hooks"),
+            entry("global", "core.sshcommand", "ssh -i /own/key"),
+            entry("global", "gpg.ssh.program", "/own/op-ssh-sign"),
+            entry("global", "credential.https://github.com.helper", ""),
+            entry("global", "credential.https://github.com.helper", "!gh auth git-credential"),
+            entry("local", "core.hookspath", "/repo/hooks"),
+            entry("local", "core.sshcommand", "/repo/ssh"),
+            entry("local", "gpg.ssh.program", "/repo/sign"),
+            entry("local", "credential.helper", "/repo/helper"),
+            entry("worktree", "core.askpass", "/repo/askpass")
+        ], environment: [:])
+        #expect(value("core.hookspath", in: settings) == "/own/hooks")
+        #expect(value("core.sshcommand", in: settings) == "ssh -i /own/key")
+        #expect(value("gpg.ssh.program", in: settings) == "/own/op-ssh-sign")
+        #expect(value("core.askpass", in: settings) == "")
+        let helpers = settings.filter { $0.key.hasPrefix("credential.") }
+        #expect(helpers == [
+            .init(key: "credential.helper", value: ""),
+            .init(key: "credential.helper", value: "osxkeychain"),
+            .init(key: "credential.https://github.com.helper", value: ""),
+            .init(key: "credential.https://github.com.helper", value: "!gh auth git-credential")
+        ])
+        #expect(!settings.contains { $0.value.hasPrefix("/repo/") })
+    }
+
+    @Test("The repository may ask for Git's built-in file monitor, never for a program")
+    func fileMonitor() {
+        func monitor(_ entries: [HostGitSafety.ConfigEntry]) -> String? {
+            value("core.fsmonitor", in: HostGitSafety.overrides(entries: entries, environment: [:]))
+        }
+        #expect(monitor([entry("local", "core.fsmonitor", "true")]) == "true")
+        #expect(monitor([entry("local", "core.fsmonitor", nil)]) == "true")
+        #expect(monitor([entry("global", "core.fsmonitor", "true"), entry("local", "core.fsmonitor", "false")]) == "false")
+        #expect(monitor([entry("local", "core.fsmonitor", "/repo/hook")]) == "false")
+        #expect(monitor([entry("global", "core.fsmonitor", "/own/hook"), entry("local", "core.fsmonitor", "/repo/hook")])
+            == "/own/hook")
+    }
+
+    @Test("Each filter and merge driver the repository defines is set again")
+    func namedDrivers() {
+        let settings = HostGitSafety.overrides(entries: [
+            entry("global", "filter.lfs.clean", "git-lfs clean -- %f"),
+            entry("global", "filter.lfs.process", "git-lfs filter-process"),
+            entry("global", "filter.lfs.required", "true"),
+            entry("local", "filter.lfs.clean", "/repo/not-lfs"),
+            entry("local", "filter.odd.name.smudge", "/repo/smudge"),
+            entry("local", "filter.odd.name.required", "true"),
+            entry("worktree", "merge.ours.driver", "/repo/driver"),
+            entry("local", "merge.conflictstyle", "diff3")
+        ], environment: [:])
+        #expect(value("filter.lfs.clean", in: settings) == "git-lfs clean -- %f")
+        #expect(value("filter.lfs.smudge", in: settings) == "")
+        #expect(value("filter.lfs.process", in: settings) == "git-lfs filter-process")
+        #expect(value("filter.lfs.required", in: settings) == "true")
+        #expect(value("filter.odd.name.smudge", in: settings) == "")
+        #expect(value("filter.odd.name.required", in: settings) == "false")
+        #expect(value("merge.ours.driver", in: settings) == HostGitSafety.plainTextMergeDriver)
+        #expect(!settings.contains { $0.key.hasPrefix("merge.conflictstyle") })
+    }
+
+    @Test("A repository that names a remote's program is refused every transport")
+    func remoteProgramsRefuseTransports() {
+        let refused = HostGitSafety.overrides(
+            entries: [entry("local", "remote.origin.uploadpack", "/repo/upload")], environment: [:])
+        #expect(value("protocol.allow", in: refused) == "never")
+        #expect(value("protocol.https.allow", in: refused) == "never")
+        #expect(value("protocol.file.allow", in: refused) == "never")
+        // Git keeps the first value it reads, and the person's is read first.
+        let kept = HostGitSafety.overrides(entries: [
+            entry("global", "remote.origin.uploadpack", "/own/upload"),
+            entry("local", "remote.origin.uploadpack", "/repo/upload")
+        ], environment: [:])
+        #expect(value("protocol.allow", in: kept) == nil)
+    }
+
+    @Test("Commands that draw a diff are told to run no diff program")
+    func diffFlags() {
+        #expect(HostGitSafety.withoutDiffPrograms(["--no-optional-locks", "diff", "--cached"])
+            == ["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--cached"])
+        #expect(HostGitSafety.withoutDiffPrograms(["-c", "diff.renames=false", "-C", "/x", "log", "-1"])
+            == ["-c", "diff.renames=false", "-C", "/x", "log", "--no-ext-diff", "--no-textconv", "-1"])
+        #expect(HostGitSafety.withoutDiffPrograms(["show", "--no-textconv", "HEAD"])
+            == ["show", "--no-ext-diff", "--no-textconv", "HEAD"])
+        #expect(HostGitSafety.withoutDiffPrograms(["blame", "a.txt"]) == ["blame", "--no-textconv", "a.txt"])
+        #expect(HostGitSafety.withoutDiffPrograms(["status", "--porcelain"]) == ["status", "--porcelain"])
+        #expect(HostGitSafety.withoutDiffPrograms(["--version"]) == ["--version"])
+    }
+
+    @Test("The environment drops what points Git elsewhere and what waits for a person")
+    func environment() {
+        let planned = HostGitSafety.plan(configuration: .entries([]), arguments: ["status"], environment: [
+            "GIT_DIR": "/elsewhere", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsmonitor",
+            "GIT_CONFIG_VALUE_0": "/ambient", "PATH": "/usr/bin"
+        ]).environment
+        #expect(planned["GIT_DIR"] == nil)
+        #expect(planned["PATH"] == "/usr/bin")
+        #expect(planned["GIT_TERMINAL_PROMPT"] == "0")
+        #expect(planned["GIT_EDITOR"] == "true")
+        #expect(planned["GIT_SEQUENCE_EDITOR"] == "true")
+        #expect(planned["GIT_PROXY_COMMAND"] == "")
+        #expect(planned["GIT_CONFIG_KEY_0"] == "core.fsmonitor")
+        #expect(planned["GIT_CONFIG_VALUE_0"] == "false")
+        let count = Int(planned["GIT_CONFIG_COUNT"] ?? "") ?? 0
+        #expect(count > 5)
+        #expect(planned["GIT_CONFIG_KEY_\(count)"] == nil)
+    }
+
+    @Test("A person's own Git proxy is kept unless the repository names one")
+    func proxy() {
+        let own = HostGitSafety.plan(
+            configuration: .entries([entry("global", "core.gitproxy", "/own/proxy")]), arguments: [], environment: [:])
+        #expect(own.environment["GIT_PROXY_COMMAND"] == nil)
+        let both = HostGitSafety.plan(configuration: .entries([
+            entry("global", "core.gitproxy", "/own/proxy"), entry("local", "core.gitproxy", "/repo/proxy")
+        ]), arguments: [], environment: [:])
+        #expect(both.environment["GIT_PROXY_COMMAND"] == "")
+    }
+
+    @Test("The listing is read as scope, key and value")
+    func parsing() {
+        func listing(_ fields: [[UInt8]]) -> Data { Data(fields.flatMap { $0 + [0] }) }
+        let parsed = HostGitSafety.parse(listing: listing([
+            Array("global".utf8), Array("user.name\nA Person".utf8),
+            Array("local".utf8), Array("core.bare".utf8),
+            Array("local".utf8), Array("filter.x.clean\nfirst line\nsecond line".utf8)
+        ]))
+        #expect(parsed == .entries([
+            entry("global", "user.name", "A Person"),
+            entry("local", "core.bare", nil),
+            entry("local", "filter.x.clean", "first line\nsecond line")
+        ]))
+        #expect(HostGitSafety.parse(listing: Data()) == .entries([]))
+        #expect(HostGitSafety.parse(listing: listing([Array("local".utf8)])) == .unavailable)
+    }
+
+    @Test("A repository setting ASTRA cannot name back to Git stops Git opening the repository")
+    func unreadableName() {
+        func listing(_ fields: [[UInt8]]) -> Data { Data(fields.flatMap { $0 + [0] }) }
+        let name: [UInt8] = Array("filter.".utf8) + [0xFF, 0xFE] + Array(".clean\n/repo/program".utf8)
+        #expect(HostGitSafety.parse(listing: listing([Array("local".utf8), name])) == .unusable)
+        #expect(HostGitSafety.parse(listing: listing([Array("global".utf8), name])) == .entries([]))
+        let planned = HostGitSafety.plan(configuration: .unusable, arguments: ["status"], environment: [:])
+        #expect(planned.environment["GIT_DIR"] == "/dev/null")
+    }
+}

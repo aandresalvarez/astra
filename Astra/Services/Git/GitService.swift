@@ -484,10 +484,15 @@ class GitService: GitRepositoryOperating {
         if !GitPollingLogPolicy.isReadOnlyPollQuery(arguments) {
             AppLogger.debug("git \(arguments.joined(separator: " "))", category: "Git")
         }
+        let safe = await HostGitSafety.prepared(
+            checkout: repoPath,
+            arguments: arguments,
+            environment: Self.gitEnvironment()
+        )
         return try await runProcess(
             executableURL: URL(fileURLWithPath: "/usr/bin/env"),
-            arguments: ["git", "-C", repoPath] + arguments,
-            environment: Self.gitEnvironment(),
+            arguments: ["git", "-C", repoPath] + safe.arguments,
+            environment: safe.environment,
             timeout: timeout ?? Self.defaultGitTimeout,
             label: (["git"] + arguments).joined(separator: " "),
             failureLogLevel: failureLogLevel,
@@ -510,7 +515,7 @@ class GitService: GitRepositoryOperating {
             return try await runProcess(
                 executableURL: URL(fileURLWithPath: ghPath),
                 arguments: arguments,
-                environment: RuntimeProcessEnvironment.enriched(),
+                environment: await HostGitSafety.environment(checkout: repoPath, base: RuntimeProcessEnvironment.enriched()),
                 timeout: Self.networkGitTimeout,
                 label: label,
                 currentDirectory: repoPath
@@ -885,7 +890,7 @@ class GitService: GitRepositoryOperating {
             let output = try await runProcess(
                 executableURL: URL(fileURLWithPath: ghPath),
                 arguments: arguments,
-                environment: RuntimeProcessEnvironment.enriched(),
+                environment: await HostGitSafety.environment(checkout: repoPath, base: RuntimeProcessEnvironment.enriched()),
                 timeout: Self.networkGitTimeout,
                 label: "gh pr create",
                 currentDirectory: repoPath
@@ -995,7 +1000,7 @@ class GitService: GitRepositoryOperating {
             let output = try await runProcess(
                 executableURL: URL(fileURLWithPath: ghPath),
                 arguments: arguments,
-                environment: RuntimeProcessEnvironment.enriched(),
+                environment: await HostGitSafety.environment(checkout: repoPath, base: RuntimeProcessEnvironment.enriched()),
                 timeout: Self.networkGitTimeout,
                 label: "gh pr list",
                 currentDirectory: repoPath
@@ -1132,7 +1137,7 @@ class GitService: GitRepositoryOperating {
             let output = try await runProcess(
                 executableURL: URL(fileURLWithPath: ghPath),
                 arguments: arguments,
-                environment: RuntimeProcessEnvironment.enriched(),
+                environment: await HostGitSafety.environment(checkout: repoPath, base: RuntimeProcessEnvironment.enriched()),
                 timeout: Self.networkGitTimeout,
                 label: "gh api graphql pull request comments",
                 currentDirectory: repoPath
@@ -1194,7 +1199,7 @@ class GitService: GitRepositoryOperating {
             let output = try await runProcess(
                 executableURL: URL(fileURLWithPath: ghPath),
                 arguments: arguments,
-                environment: RuntimeProcessEnvironment.enriched(),
+                environment: await HostGitSafety.environment(checkout: repoPath, base: RuntimeProcessEnvironment.enriched()),
                 timeout: Self.networkGitTimeout,
                 label: "gh pr view status checks",
                 currentDirectory: repoPath

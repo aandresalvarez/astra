@@ -15,15 +15,19 @@ import ASTRACore
 /// an SSH alias (no dot), or the remotes name more than one host.
 enum GitHubCheckoutHost {
     static func host(workingDirectory: String, runner: BinaryRunner = ProcessBinaryRunner()) async -> String? {
-        var environment = GitLocalEnvironment.scrubbing(ProcessInfo.processInfo.environment)
+        var environment = ProcessInfo.processInfo.environment
         environment["GIT_CONFIG_NOSYSTEM"] = "1"
         environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
-        environment["GIT_TERMINAL_PROMPT"] = "0"
+        let safe = await HostGitSafety.prepared(
+            checkout: workingDirectory,
+            arguments: ["config", "--local", "--null", "--get-regexp", #"^(remote\..*\.url|url\..*)$"#],
+            environment: environment
+        )
         let result = await runner.run(
             path: "/usr/bin/git",
-            args: ["-C", workingDirectory, "config", "--local", "--null", "--get-regexp", #"^(remote\..*\.url|url\..*)$"#],
+            args: ["-C", workingDirectory] + safe.arguments,
             timeout: 3,
-            environment: environment
+            environment: safe.environment
         )
         guard result.isSuccess else { return nil }
         return host(fromConfig: result.stdout)

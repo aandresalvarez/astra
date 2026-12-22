@@ -207,24 +207,32 @@ enum TaskForkPolicyService {
             .path
     }
 
-    private static func runGit(workingPath: String, arguments: [String]) -> GitCommandResult {
-        let process = Process()
-        let output = Pipe()
-        let error = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = ["-C", workingPath] + arguments
-        process.standardOutput = output
-        process.standardError = error
-        do {
-            try process.run()
-            process.waitUntilExit()
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            return GitCommandResult(
-                output: String(data: data, encoding: .utf8) ?? "",
-                exitCode: process.terminationStatus
-            )
-        } catch {
-            return GitCommandResult(output: "", exitCode: -1)
+    static func runGit(workingPath: String, arguments: [String]) -> GitCommandResult {
+        // One launcher for the configuration listing and the command.
+        let launch: ([String], [String: String]) -> (output: Data, exitCode: Int32) = { arguments, environment in
+            let process = Process()
+            let output = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = arguments
+            process.environment = environment
+            process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+                // Drain before waiting: output larger than the pipe would
+                // otherwise stop Git for good.
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                return (data, process.terminationStatus)
+            } catch {
+                return (Data(), -1)
+            }
         }
+        let safe = HostGitSafety.invocation(checkout: workingPath, arguments: arguments) { arguments, environment in
+            let listed = launch(arguments, environment)
+            return listed.exitCode == 0 ? listed.output : nil
+        }
+        let result = launch(["-C", workingPath] + safe.arguments, safe.environment)
+        return GitCommandResult(output: String(data: result.output, encoding: .utf8) ?? "", exitCode: result.exitCode)
     }
 }

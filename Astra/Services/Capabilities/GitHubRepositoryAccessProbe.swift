@@ -260,12 +260,16 @@ struct GitHubRepositoryAccessProbe: Sendable {
     }
 
     private func runGit(at workingDirectory: String, arguments: [String]) async -> RunResult {
-        let gitEnvironment = GitLocalEnvironment.scrubbing(environment())
+        let safe = await HostGitSafety.prepared(
+            checkout: workingDirectory,
+            arguments: arguments,
+            environment: environment()
+        )
         return await runner.run(
             path: "/usr/bin/git",
-            args: ["-C", workingDirectory] + arguments,
+            args: ["-C", workingDirectory] + safe.arguments,
             timeout: 5,
-            environment: gitEnvironment
+            environment: safe.environment
         )
     }
 
