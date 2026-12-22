@@ -346,6 +346,12 @@ private struct Preparation: Sendable {
             do {
                 try await runCommands(specification.createCommands, in: name, image: image, timeout: WorkspaceContainerService.setupTimeout)
             } catch Problem.setupFailed where specification.isCheckoutReadOnly {
+                // A command that ran out of time, or what it started, can still
+                // be at work in the container. The checkout's next task must
+                // not meet it in the volumes they share.
+                guard try await start(name, isRunning: true) else {
+                    throw Problem.docker("Docker did not restart the container after its setup was cut short.")
+                }
                 await report(.setupSkipped)
             }
         }

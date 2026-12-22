@@ -903,7 +903,7 @@ struct HostControlToolSupportTests {
         LOG='\(quotedDockerLogPath)'
         printf '%s\\n' "$*" >> "$LOG"
         case "$1" in
-          inspect) exit 1 ;;
+          inspect) echo true 2026-12-20T10:00:00Z ;;
           exec)
             if [ "$2" = "-d" ]; then exit 0; fi
             echo /usr/local/bin/sqlfmt

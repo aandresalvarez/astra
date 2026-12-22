@@ -287,6 +287,10 @@ struct WorkspaceContainerServiceTests {
         let steps = Steps()
         #expect(await prepare(try specification(readOnly, folder: folder, task: task), on: docker, steps: steps) == nil)
         #expect(steps.all == [.settingUp, .setupSkipped])
+        // Whatever setup left at work is stopped before another task can meet it.
+        let name = try specification(readOnly, folder: folder, task: task).containerName
+        let restarted = try #require(docker.calls.firstIndex(of: ["restart", "--time", "5", name]))
+        #expect(restarted < (try #require(docker.calls.firstIndex { $0.last == ": > \(WorkspaceContainerService.setupMarker)" })))
         // Not tried again with every message.
         #expect(await prepare(try specification(readOnly, folder: folder, task: task), on: docker, steps: steps) == nil)
         #expect(docker.commands() == ["install"] && steps.all.count == 2)
