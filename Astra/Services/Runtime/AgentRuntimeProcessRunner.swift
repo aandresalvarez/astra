@@ -1280,10 +1280,9 @@ final class AgentRuntimeProcessRunner {
                 do { try owner?.launched(process) }
                 catch { process.terminate() } // never return while the original child can still execute
                 hostControlBrokerSessionManager.registerProviderProcess(
-                    taskID: taskID,
-                    runID: runID,
-                    processID: process.processIdentifier
+                    taskID: taskID, runID: runID, processID: process.processIdentifier
                 )
+                plan.workspaceCommandRelay?.registerProviderProcess(process.processIdentifier)
             } catch {
                 owner?.didNotLaunch()
                 Self.cleanupBrowserToolShim(at: plan.browserShimDirectory, taskID: taskID)

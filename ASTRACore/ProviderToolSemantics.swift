@@ -10,7 +10,7 @@ public enum ProviderToolSemantics {
             return "bash"
         }
         switch lower {
-        case "shell", "command_execution", "shelltoolcall":
+        case "shell", "command_execution", "shelltoolcall", "run_command":
             return "bash"
         case "view", "read_file":
             return "read"

@@ -170,7 +170,8 @@ struct AgentRuntimePolicyGuard: Sendable {
         // validateObservedAction returns its "unnamed tool use" deny, instead
         // of returning .ask here (which Auto would auto-approve — a bypass).
         let toolName = rawTool.trimmingCharacters(in: .whitespacesAndNewlines)
-        let command = rawCommand?.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only the spaces a shell splits on, as the observed event keeps.
+        let command = rawCommand?.trimmingCharacters(in: CharacterSet(charactersIn: " \t\n"))
         let path = ProviderToolSemantics.requiresStructuredFilePath(toolName)
             ? rawPath : rawPath?.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -261,6 +262,23 @@ struct AgentRuntimePolicyGuard: Sendable {
                 return validateWorkspaceShellCommand(command, toolName: toolName)
             }
             return nil
+        }
+
+        // The container's commands from the provider's shell follow the rules
+        // the MCP tool does: the inner command is what is judged and approved.
+        if isShellTool(toolName),
+           let command = observed.command,
+           DockerWorkspaceShellRoute.isCommandLine(in: manifest.providerRender),
+           let inner = DockerWorkspaceShellRoute.containerCommand(in: command) {
+            // A denied tool rule or command pattern holds for the call itself;
+            // what it runs is judged below, as every container command is.
+            if toolMatches(toolName, command: command, candidates: manifest.providerRender.deniedTools) {
+                return AgentRuntimePolicyViolation(
+                    reason: "The tool is explicitly denied by the effective ASTRA policy", toolName: toolName, detail: observed.summary
+                )
+            }
+            if let denied = validateDeniedShellCommand(command: command, toolName: toolName) { return denied }
+            return inner.isEmpty ? nil : validateWorkspaceShellCommand(inner, toolName: toolName)
         }
 
         if isShellTool(toolName),
@@ -453,10 +471,24 @@ struct AgentRuntimePolicyGuard: Sendable {
     /// shell — before the external-action gate, approved as a shell command.
     private func validateWorkspaceShellCommand(_ command: String, toolName: String) -> AgentRuntimePolicyViolation? {
         if let denied = validateDeniedShellCommand(command: command, toolName: toolName) { return denied }
+        // The denials a Bash command meets, for the same command run in the
+        // container: a denied rule that names a command (`Bash(rm:*)`) and
+        // the URL rules. A bare `Bash` denial is not one: an MCP container
+        // run is given it to withdraw the host shell, not the container's.
+        let commandRules = manifest.providerRender.deniedTools.filter { $0.contains("(") }
+        if toolMatches("Bash", command: command, candidates: commandRules) {
+            return AgentRuntimePolicyViolation(
+                reason: "The tool is explicitly denied by the effective ASTRA policy", toolName: toolName, detail: command
+            )
+        }
+        if !Self.allURLs(in: command).isEmpty || command.lowercased().contains("curl "),
+           let violation = validateNetwork(urls: Self.allURLs(in: command), toolName: toolName) {
+            return violation
+        }
         if manifest.policyLevel != .autonomous {
             // As `validateShell`: an allow-list of patterns decides when there
             // is one; otherwise the Bash tool rule (and approvals) does.
-            let patterns = manifest.providerRender.allowedShellPatterns
+            let patterns = manifest.providerRender.allowedShellPatterns.filter { $0 != HostControlCLIRelayPolicy.manifestMarker }
             let allowed = !patterns.isEmpty && !patterns.contains("*")
                 ? shellCommandAllowedByPatterns(command, patterns: patterns) || toolPatternAllowsShellCommand(command)
                 : toolMatches("Bash", command: command, candidates: effectiveAllowedToolCandidates,

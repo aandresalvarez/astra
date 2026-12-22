@@ -186,6 +186,7 @@ extension AgentRuntimeProcessRunner {
     func endingUnusedWorkspaceContainer(
         _ result: AgentProcessResult, plan: AgentRuntimeProcessLaunchPlan, taskID: UUID, localEndpoint: String?
     ) async -> AgentProcessResult {
+        plan.workspaceCommandRelay?.stop()
         if result.executionStopProof == nil,
            let name = DockerWorkspaceMCPProjection.containerName(for: plan.executionEnvironment, taskID: taskID) {
             await stopWorkspaceContainer(name, localEndpoint: localEndpoint)

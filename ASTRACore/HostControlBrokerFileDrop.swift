@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Security
 
@@ -160,6 +161,41 @@ public enum HostControlBrokerFileDrop {
         try FileManager.default.moveItem(at: staging, to: url)
     }
 
+    /// The file a request was read from, as the kernel names it.
+    public struct RequestFile: Equatable, Sendable {
+        public let device: UInt32
+        public let inode: UInt64
+
+        public init(device: UInt32, inode: UInt64) {
+            self.device = device
+            self.inode = inode
+        }
+    }
+
+    /// Writes a request as `writeAtomically` does, and returns a descriptor on
+    /// the file it wrote, opened before the file is in place. The writer keeps
+    /// it open until it has its answer, so a broker can ask the kernel whether
+    /// the process a request names is the one holding that file.
+    public static func writeHoldingOpen(_ data: Data, to url: URL) throws -> Int32 {
+        let staging = url.deletingLastPathComponent()
+            .appendingPathComponent(url.lastPathComponent + stagingSuffix)
+        try data.write(to: staging, options: [.atomic])
+        try FileManager.default.setAttributes(
+            [.posixPermissions: NSNumber(value: Int16(0o600))],
+            ofItemAtPath: staging.path
+        )
+        let descriptor = open(staging.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { throw HostControlBrokerFileDropError.unavailable }
+        do {
+            _ = try? FileManager.default.removeItem(at: url)
+            try FileManager.default.moveItem(at: staging, to: url)
+        } catch {
+            close(descriptor)
+            throw error
+        }
+        return descriptor
+    }
+
     /// Constant-time so a token cannot be recovered a byte at a time by timing
     /// rejected requests. The drop directory is not reachable at that volume,
     /// but the comparison costs nothing and the alternative has to be argued.
@@ -207,11 +243,13 @@ public enum HostControlBrokerFileDropClient {
         guard data.count <= HostControlBrokerFileDrop.maximumMessageBytes else {
             throw HostControlBrokerFileDropError.replyTooLarge
         }
+        let held: Int32
         do {
-            try HostControlBrokerFileDrop.writeAtomically(data, to: requestURL)
+            held = try HostControlBrokerFileDrop.writeHoldingOpen(data, to: requestURL)
         } catch {
             throw HostControlBrokerFileDropError.unavailable
         }
+        defer { close(held) }
 
         let deadline = Date().addingTimeInterval(timeout)
         var interval = initialPollMicroseconds

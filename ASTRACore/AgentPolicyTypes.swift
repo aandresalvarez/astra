@@ -792,7 +792,7 @@ public struct PolicyObservedEvent: Codable, Equatable, Sendable, Identifiable {
                 ? Self.firstString(in: normalizedInput, keys: ["arguments", "input", "args", "summary"])
                 : nil
             let patchPath = patchText.flatMap { Self.patchFilePaths(in: $0).first }
-            let command = Self.firstString(in: normalizedInput, keys: ["command", "cmd"])
+            let command = Self.firstString(in: normalizedInput, keys: ["command", "cmd", "CommandLine"])
                 ?? (Self.isShellTool(name) ? Self.firstString(in: normalizedInput, keys: ["summary"]) : nil)
             let path: String?
             if ProviderToolSemantics.requiresStructuredFilePath(name) {
@@ -884,7 +884,10 @@ public struct PolicyObservedEvent: Codable, Equatable, Sendable, Identifiable {
         guard let input else { return nil }
         for key in keys {
             if let value = input[key] as? String {
-                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                // Only the spaces a shell splits on: a U+00A0 or a carriage
+                // return at the edge is part of what the shell runs, so the
+                // guard must see it too.
+                let trimmed = value.trimmingCharacters(in: CharacterSet(charactersIn: " \t\n"))
                 if !trimmed.isEmpty { return trimmed }
             }
         }

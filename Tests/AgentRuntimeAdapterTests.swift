@@ -2661,13 +2661,13 @@ struct AgentRuntimeAdapterTests {
         #expect(envVars.contains("DOCKER_CONFIG"))
     }
 
-    @Test("Docker workspace executor support follows MCP runtime capability")
-    func dockerWorkspaceExecutorSupportFollowsMCPRuntimeCapability() {
+    @Test("Docker workspace executor support follows the runtime's route into a container")
+    func dockerWorkspaceExecutorSupportFollowsRuntimeRoute() {
         for descriptor in AgentRuntimeAdapterRegistry.descriptors {
             let profile = AgentRuntimeCapabilityProfile.defaultProfile(for: descriptor.id)
             #expect(
                 DockerWorkspaceMCPProjection.supportsHostProviderWorkspaceExecutor(runtime: descriptor.id)
-                    == profile.canDeliverDockerWorkspaceShellMCP
+                    == profile.canDeliverDockerWorkspaceShell
             )
             #expect(
                 HostControlPlaneMCPProjection.supportsHostControlPlane(runtime: descriptor.id)

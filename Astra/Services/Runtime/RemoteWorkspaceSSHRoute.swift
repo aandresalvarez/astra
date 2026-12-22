@@ -97,8 +97,10 @@ struct RemoteWorkspaceSSHRoute: Codable, Equatable, Sendable {
                 environment: environment,
                 permissionPolicy: manifest.providerRender.launchPermissionPolicy,
                 requiredTools: requirements.hostControlTools,
-                usesHostControlCLIRelay: !requirements.offeredHostControlTools.isEmpty
-                    && runtimeCapabilityProfile.usesHostControlCLIRelay
+                usesCLIRelay: (!requirements.offeredHostControlTools.isEmpty
+                    && runtimeCapabilityProfile.usesHostControlCLIRelay)
+                    || (DockerWorkspaceMCPProjection.isEnabled(for: environment)
+                        && runtimeCapabilityProfile.usesDockerWorkspaceCLIRelay)
             ),
             shellReachesNetwork: manifest.nativeShellReachesNetwork,
             sshClientAvailable: sshClientAvailable,

@@ -5,7 +5,9 @@ import ASTRAPersistence
 
 @MainActor
 enum AgentPromptExecutionEnvironmentSection {
-    static func section(for task: AgentTask, codeDir: String) -> PromptContextSection? {
+    static func section(
+        for task: AgentTask, codeDir: String, runtimeProfile: AgentRuntimeCapabilityProfile? = nil
+    ) -> PromptContextSection? {
         let environment = DockerExecutionPlanner.resolveEnvironment(for: task)
         guard environment.isContainerized else { return nil }
 
@@ -26,6 +28,8 @@ enum AgentPromptExecutionEnvironmentSection {
         let containerTaskDir = mapper.containerPath(forHostPath: taskDir) ?? "/astra/task"
         let credentialLine = credentialProjectionLine(for: environment)
         if environment.workspaceCommandsRunInsideContainer {
+            let profile = runtimeProfile ?? AgentRuntimeCapabilityProfileService.detectedProfile(for: task.resolvedRuntimeID)
+            let usesRelay = profile.dockerWorkspaceShellRoute == .commandLine
             return PromptContextSection(
                 kind: .supportingContext,
                 text: """
@@ -35,10 +39,7 @@ enum AgentPromptExecutionEnvironmentSection {
                 Container working directory: \(containerCodeDir)
                 Container task output folder: \(containerTaskDir)
                 \(credentialLine)\(definitionLines(for: environment, task: task, codeDir: codeDir, copies: copiesOfCheckout))
-                Run project commands with the ASTRA workspace MCP tool; it executes inside the Docker container. Use `workspace_shell` only for short checks; synchronous shell calls are intentionally bounded and will reject long-running build/test/dbt commands. For long-running commands such as `dbt build`, `docker build`, test suites, migrations, or cloud operations, use `workspace_job_start`, then inspect progress with `workspace_job_status`, `workspace_job_tail`, and short `workspace_job_wait` polling windows. Claude-style and Codex runtimes call these as `mcp__astra_workspace__<tool>`; the short shell tool is `mcp__astra_workspace__workspace_shell`, and durable jobs start with `mcp__astra_workspace__workspace_job_start`. GitHub Copilot CLI displays the same tools as `astra_workspace-<tool>`, including `astra_workspace-workspace_shell` and `astra_workspace-workspace_job_start`. Do not use native host Bash for project commands in this workspace. Host workspace files are bind-mounted into the container; use the container paths above while running commands and report host paths in final summaries when relevant.
-                \(HostControlPlanePromptGuidance.dockerRoutingContract)
-                Path mapping: inside workspace MCP tools, the host workspace path is mounted at \(containerCodeDir). Do not run `cd /Users/...` or use other host filesystem paths inside Docker commands; use \(containerCodeDir) and the container task folder above.
-                Prefer tools installed in the image environment. Check tools by name from the container PATH, such as `command -v dbt && dbt --version`, through the ASTRA workspace MCP tool. Start long validations as managed jobs so ASTRA can track heartbeats, logs, and result files while the provider is quiet.
+                \(commandRouteLines(usesRelay: usesRelay, containerCodeDir: containerCodeDir))
                 When checking cloud-backed tools, verify credential readiness from inside the container before declaring GCP ready: inspect `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`, and whether the credentials file exists, then run a non-destructive auth check such as `gcloud auth application-default print-access-token --quiet >/dev/null` only if gcloud is installed. Never print access tokens into tool output or logs. If this section says `Credential projections: none.`, report GCP credentials as not projected instead of inferring readiness from dbt parse or project files.\(hostVirtualEnvironmentLine(checkout: containerCodeDir, volumes: volumePaths(for: environment, task: task, codeDir: codeDir)))
                 """,
                 sourcePointers: [codeDir, taskDir].map {
@@ -60,6 +61,25 @@ enum AgentPromptExecutionEnvironmentSection {
                 PromptContextSourcePointer(label: "workspace path", target: $0)
             }
         )
+    }
+
+    /// How this run's agent reaches the container. A run has one way in, and
+    /// this names no other.
+    private static func commandRouteLines(usesRelay: Bool, containerCodeDir: String) -> String {
+        if usesRelay {
+            return """
+            \(DockerWorkspaceRelayPromptGuidance.route)
+            \(DockerWorkspaceRelayPromptGuidance.hostContract)
+            \(DockerWorkspaceRelayPromptGuidance.pathMapping) The host workspace path is mounted at \(containerCodeDir). Do not run `cd /Users/...` or use other host filesystem paths inside Docker commands; use \(containerCodeDir) and the container task folder above.
+            Prefer tools installed in the image environment. Check a tool by name in the container, such as `astra-workspace exec -- 'command -v dbt && dbt --version'`, before you say it is missing.
+            """
+        }
+        return """
+        Run project commands with the ASTRA workspace MCP tool; it executes inside the Docker container. Use `workspace_shell` only for short checks; synchronous shell calls are intentionally bounded and will reject long-running build/test/dbt commands. For long-running commands such as `dbt build`, `docker build`, test suites, migrations, or cloud operations, use `workspace_job_start`, then inspect progress with `workspace_job_status`, `workspace_job_tail`, and short `workspace_job_wait` polling windows. Claude-style and Codex runtimes call these as `mcp__astra_workspace__<tool>`; the short shell tool is `mcp__astra_workspace__workspace_shell`, and durable jobs start with `mcp__astra_workspace__workspace_job_start`. GitHub Copilot CLI displays the same tools as `astra_workspace-<tool>`, including `astra_workspace-workspace_shell` and `astra_workspace-workspace_job_start`. Do not use native host Bash for project commands in this workspace. Host workspace files are bind-mounted into the container; use the container paths above while running commands and report host paths in final summaries when relevant.
+        \(HostControlPlanePromptGuidance.dockerRoutingContract)
+        Path mapping: inside workspace MCP tools, the host workspace path is mounted at \(containerCodeDir). Do not run `cd /Users/...` or use other host filesystem paths inside Docker commands; use \(containerCodeDir) and the container task folder above.
+        Prefer tools installed in the image environment. Check tools by name from the container PATH, such as `command -v dbt && dbt --version`, through the ASTRA workspace MCP tool. Start long validations as managed jobs so ASTRA can track heartbeats, logs, and result files while the provider is quiet.
+        """
     }
 
     /// What the agent needs to know about a container the project defines for

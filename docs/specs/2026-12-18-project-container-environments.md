@@ -1,7 +1,7 @@
 # Project container environments
 
-Status: written 2026-12-18. PR 1 is built in the PR that adds this file, and PR 2 in the one after
-it; the other increments are not. The four recommendations in "Decisions for the owner" are the basis for the work. Each
+Status: written 2026-12-18. PR 1 is built in the PR that adds this file; PR 2, PR 3 and PR 4 are
+built, each in its own; the other increments are not. The four recommendations in "Decisions for the owner" are the basis for the work. Each
 increment is its own PR.
 
 This plan is for any project that uses Docker, not for one repository. A production workspace is
@@ -477,14 +477,44 @@ Validation:
   `astra-workspace job start|status|tail|wait|cancel`, on the same executor, path mapping and
   host-command refusals. It is put on the provider's `PATH` the way `astra-host-control` is.
 - The capability profile gains a workspace relay beside the host-control relay. A provider that
-  takes MCP keeps MCP. One that does not (Antigravity, Cursor, OpenCode, and Codex where the
+  takes MCP keeps MCP. One that does not (Antigravity, OpenCode, and Codex where the
   organization refuses MCP servers) gets the relay, and `missingDockerWorkspaceShell` no longer
-  blocks it.
+  blocks it. Cursor does not get it yet: the relay answers only a helper started below the run's own
+  provider, and where Cursor starts its commands could not be checked without a signed-in Cursor. A
+  Cursor task in Container mode stays blocked, as before, and the task says so in one sentence.
 - The prompt section states the one route the run has, as the host-control contract does.
 - A relay run keeps the provider's own shell, because the relay is called through it. ASTRA cannot
   stop such a provider from running a project command on the host; it can say so and show it. The
   run is recorded with `shell_route=astra_workspace_cli_relay`, and a host shell command that names
   a tool the container provides is marked in the transcript.
+
+How it works:
+
+- A provider's own sandbox can refuse Docker, so the command does not call Docker itself. It leaves
+  its request in a folder made for that run, and ASTRA runs it in the task's container with the
+  tool's own executor. ASTRA answers only its own helper, started below that run's provider (a headless run of each
+  relay provider showed its commands start directly below the process ASTRA launched), and closes the
+  folder when the run ends. The request only says that a call waits: any process of the same user can
+  rewrite a file in `/tmp`, so ASTRA reads the command from the helper's own arguments and current
+  folder, as the kernel reports them, and answers each helper process once. Those commands run from ASTRA, not from the provider, so the container's
+  stop first closes the relay and waits for a command still running. The container's settings never
+  enter the provider's environment.
+- Under a policy that asks, the inner command is judged, not the word `astra-workspace`. A call with
+  anything beside it (`; curl …`) is judged as the host command it is, and so is a program of that
+  name other than ASTRA's helper (`./astra-workspace`). A `job start` is recorded as the command it
+  starts, never as its action, because its answer says only that the job started.
+- The mark compares the programs of the run's host commands with what is on the container's `PATH`,
+  read once before the provider starts. It leaves out programs every system has (`ls`, `cat`) and `git`,
+  and it is one line for the run. If ASTRA restarts during the run, nothing is marked.
+- A command's output keeps the first and last 128 KB of each stream, less when both streams are long
+  so that the answer fits ASTRA's 1 MB message, and no more than 1 MB of each end is held while it
+  runs. Input typed into the command is
+  refused with a message, because the container would not get it.
+- A Copilot too old for an extra MCP file has no route and is still blocked, with the reason.
+
+A long preparation does not hold up other Antigravity tasks. An Antigravity run waits for a writer
+that came before it, but it writes no shared launch state, so it holds no lease while its container
+is built.
 
 Validation: compatibility tests giving each known provider profile its route (MCP, relay, or
 blocked with the reason), including Codex with MCP refused. Command-line parsing and output tests
@@ -614,6 +644,10 @@ start command.
   a project needs inside the container (private package registries, cloud keys) are a separate
   piece of work. GitHub, Jira and the other connectors keep working through the host.
 - Long-running managed jobs need `setsid` in the image, as today.
+- A relay answer travels back as a file in `/tmp`. Another process of the same user can rewrite it,
+  so it could show the agent output that its command did not print. That runs nothing in the
+  container. Changing which command runs would need a debugger's access to the helper, which the
+  hardened runtime refuses without root.
 - Remote Docker (a TCP or SSH endpoint) stays refused. A remote daemon reached through a socket
   file that some other program forwards to this Mac looks local and is not refused; ASTRA cannot
   tell the two apart from the endpoint.
