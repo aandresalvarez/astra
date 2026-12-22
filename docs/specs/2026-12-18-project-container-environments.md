@@ -472,68 +472,60 @@ Validation:
   - Deleting the task removes the container.
 - Launch time of message 2 against today's per-run container, reported in the PR.
 
-### PR 3b. Ask once before a project's code runs on its own or gets a credential
+### PR 3b. Ask once per project before a credential is connected to its container
 
-**For the owner to confirm.** Two things.
+**For the owner to confirm.** The standing rule is that Auto asks nothing and that credential
+boundaries are not prompts. This question is shown at every permission level, Auto included. The
+reasoning: the rule is about what the agent does in a run, and the person has already given that
+order. This is a different decision, about a project. Its image and its commands decide which
+programs exist in the container, nobody reviewed them, and with the credential connected one of
+them can read it and send it away. In Auto nobody else would make that decision, so the level
+cannot answer it. It is asked once per project and never per run, and it does not go through
+`ExternalActionPolicy`, so the level still decides everything the agent does. If the owner prefers
+that Auto goes on without asking, the change is one branch in the gate; an Auto task then gets no
+credential and, by PR 3's rule, a project that needs one is not set up.
 
-1. The standing rule is that Auto asks nothing and that credential boundaries are not prompts.
-   This question is shown at every permission level, Auto included. The reasoning: the rule is
-   about what the agent does in a run, and the person has already given that order. This is a
-   different decision, about a project. Its image and its setup decide which programs exist in the
-   container, nobody reviewed them, and with the credential connected one of them can read it and
-   send it away. In Auto nobody else would make that decision, so the level cannot answer it. It
-   is asked once per project and never per run, and it does not go through
-   `ExternalActionPolicy`, so the level still decides everything the agent does. If the owner
-   prefers that Auto goes on without asking, the change is one branch in the gate; the hole
-   described in PR 3 then stays open for Auto tasks.
-2. Since 2026-12-21 the same question also covers the project's setup commands (see "One
-   question, two things" below). That makes it wider than first decided: a project with a dev
-   container that has setup commands is asked once at its first use, also when it needs no
-   credential.
+**What this PR turns on.** By the owner's decision of 2026-12-21, PR 3 runs none of the project's
+setup or start commands beside a connected credential. So until this PR, a project that needs
+Google Cloud and has setup commands (dbt with BigQuery, for example) is not set up automatically:
+the agent is told the commands and runs them when asked. The answer to this question is what
+turns them on. This PR is therefore a visible function, not only a safeguard.
 
-Status: the credential half is built and tested on the branch. The setup half and the wording
-below are designed here and are built on top of the simplified PR 3, once that has merged.
+Status: asking, remembering, "Not now", forgetting and the second check are built and tested on
+the branch. Running the commands of a trusted project, and the rule for saved settings, are
+designed here and are built once PR 3 has merged, on top of it.
 
-#### One question, two things
+#### One question, one answer
 
-PR 3 now runs the project's setup commands inside the task's own container, the one that also
-holds a connected credential. So two things happen without anyone asking, and both let project
-code act for the person: setup commands run, and a credential is connected. One answer per project
-covers both.
-
-- The first time a task in container mode would run the project's setup or start commands, or
-  would get the Google credential, the launch stops before the container is made and the task's
-  decision card asks: **Trust this project in its container?** Two buttons: **Trust** and
-  **Not now**.
+- The first time a task in container mode would get the person's Google credential, the launch
+  stops before a container is made and the task's decision card asks: **Connect your Google
+  credential to this project's container?** Two buttons: **Connect** and **Not now**.
 - The card is one line, so the conversation carries the explanation, written by the run that
-  stopped: "`<project folder>` runs its commands in a container the project defines. If you trust
-  it, ASTRA runs the project's own setup commands when the container is made, and connects your
-  Google credential when the project needs it. Any program in that container can read a connected
-  credential. Trust is remembered for this project. Not now applies to this task only." For an
-  image a person named, the text names the image instead of the project's definition. The card's
-  details repeat the same text.
-- When the container would get a folder from outside the project, the text lists it: "The
-  container also gets these folders: ...". A workspace file that slipped in a folder is then in
-  front of the person at the one moment they decide.
-- The text names the credential even when the project does not need one today. One question then
-  stays one question: a project trusted for its setup is not asked a second time on the day it
-  starts to need Google Cloud.
-- **Trust** is remembered for the project. The run starts again: setup runs, the credential is
-  connected if the project needs it, and no later task of that project is asked. The conversation
-  says so once.
-- **Not now** starts the run again with a plain container: made from the project's image, with
-  the project's checkout and the task's own folder and nothing else from the Mac. No credential,
-  no credential variables, no setup commands, no start commands, no other workspace folder. The
-  conversation says so once. The agent's instructions say that setup was not run and that the
-  credential is not connected, that it may run the setup commands when the person asks for it,
-  and that it reports what it could not check.
+  stopped: "`<project folder>` runs its commands in a container the project defines. With your
+  Google credential connected, any program in that container can read it, including code the
+  project brings with it. ASTRA then also runs the project's own setup and start commands in that
+  container. Connect is remembered for this project. Not now applies to this task only." For an
+  image a person named, the text names the image instead. The card's details repeat the text.
+- When the container would also get a folder from outside the project, the text lists it: "The
+  container also gets these folders: ...". A folder a workspace file slipped in is then in front
+  of the person at the moment they decide about the credential.
+- **Connect** is remembered for the project. The run starts again with the credential, and the
+  project's setup and start commands run beside it. No later task of that project is asked. The
+  conversation says so once.
+- **Not now** starts the run again without the credential: no mount, no credential variables. The
+  project's commands run as they do for any project that has no credential, because nothing of
+  the person's is beside them. The conversation says so once, and the agent's instructions say
+  that the credential is not connected and that it reports what it could not check.
 - **Not now holds for the task**, across its messages and retries. A new task of the project asks
   again. "Not now" is about the work at hand, and a task is that unit. Asking with every message
   would nag; never asking again would turn "not now" into "never", with the way back hidden in a
   detail row.
-- A trusted project launches with no question. A project with nothing to gate (a plain image, no
-  commands, no credential needed) is never asked. Host mode does not change: nothing is mounted
-  there and nothing is asked.
+- One answer, not two. There is no "connect the credential but do not run the project's commands".
+  A program the agent runs for the task (the project's own tools) reads the credential just as a
+  setup command would, so the second switch would be a decision with no protection behind it.
+- A trusted project launches with no question. A project that needs no credential is never asked,
+  and PR 3 runs its commands as before. Host mode does not change: nothing is mounted there and
+  nothing is asked.
 - A project whose saved environment already carries the credential, connected before this change,
   is asked once on its next launch.
 - A task nobody is watching waits for the answer, like any other question in a task.
@@ -541,21 +533,36 @@ covers both.
   else: no credential, no other folder. PR 2 already refuses a build that is not the one the
   project's files ask for.
 
-Where the gate sits, in PR 3's simplified shape (setup runs once in the task's own container when
-`WorkspaceContainerService` makes it, and the plan's digest covers the mounts and the create
-commands):
+#### How the answer reaches the container
+
+PR 3 gives the shape: setup runs once in the task's own container when `WorkspaceContainerService`
+makes it, every container is marked ready (`/.astra-setup-done`) whether or not setup ran, and
+`WorkspaceContainerSpecification.leavesOutProjectCommands` is true for an environment with a
+credential and any command.
 
 - The question is asked in the launch preflight, at the point where the credential would be added
   to the environment and before any container is made. Without an answer there is no container
-  with a credential mount and no create command has run.
-- "Not now" is one marker on the task's environment snapshot. With it,
-  `WorkspaceContainerSpecification` gives no create and no start commands and the plan has no
-  credential and no outside folder, so the service makes a plain container and has nothing to
-  run. The marker is its own field, not `declinedCredentialIDs`: PR 5 uses that one for
-  Disconnect, which must not switch a trusted project's setup off.
-- After **Trust**, the plan has the credential and the commands. That is another digest than a
-  plain container's, so a container made earlier without them is replaced, and setup runs once in
-  the new one. The credential is visible to that setup, which is what the question says.
+  with a credential mount.
+- PR 3's rule stays as the fallback and gets one exception. The project's commands run beside a
+  credential only when the store holds the project's answer and the commands are the ones the
+  project's files give now (see "Settings that came from a workspace file"). The runner asks
+  `ContainerCredentialTrustService` on the main actor and hands the result to the specification
+  as a value; with no task behind the launch, or no record, the result is "leave them out".
+- One value, three readers: the service that runs the commands, the plan's digest, and the
+  agent's instructions (which must not say "setup was not run" for a trusted project).
+- **The digest must carry the answer.** A container made under PR 3's rule has the credential,
+  was marked ready without setup, and has the same mounts and commands as the trusted plan. With
+  the same digest it would be reused and setup would never run. So a mark is added to the plan's
+  digest when the project's commands run beside a credential. The earlier container then has
+  another digest and is replaced, and setup runs once in the new one. Containers of projects
+  without a credential keep their digest and are not replaced by this change.
+- "Not now" is `declinedCredentialIDs` on the task's environment snapshot, as built. PR 5 uses the
+  same field for Disconnect, and both now mean the same thing: this task's container gets no
+  credential. Without the mount the plan has another digest, so the container is made anew and
+  its setup runs without the credential.
+- The second check (below) still refuses a plan that carries a credential for a project without a
+  record, so "credential connected, project not trusted" is not a state a container is made in.
+  PR 3's rule covers it all the same, in case a path gets around both.
 
 #### What "project" means
 
@@ -585,28 +592,29 @@ commands):
 
 A saved environment is JSON in the workspace, and `Import Workspace` reads it from a file that
 can travel with a repository. It can carry setup and start commands, mounts of any folder of the
-Mac, and a credential. None of that is an answer, and one more rule keeps it from riding on an
-answer the person gave to the real project:
+Mac, and a credential. None of that is an answer, and two rules keep it from riding on an answer
+the person gave to the real project:
 
-- **Saved commands and saved mounts count only when the project's files say the same now.** At
-  launch, the setup and start commands that run are the ones the project's own definition gives
-  at that moment. Commands in a saved environment that the project's files do not give (an
-  import's, or ones the project has since changed) are not run, and a saved mount that is neither
-  the project's checkout, a folder of the workspace, nor something the definition asks for is left
-  out. The task says so once, with the way to fix it: choose the environment again, which reads
-  the project's files.
+- **Beside a credential, saved commands count only when the project's files say the same now.**
+  The commands that run beside a credential are the ones the project's own definition gives at
+  that moment. Commands in a saved environment that the project's files do not give (an import's,
+  or ones the project has since changed) are left out, by PR 3's rule and with PR 3's notice,
+  which also gives the way to fix it: choose the environment again, which reads the project's
+  files. A named image has no commands of its own, so commands saved beside a named image never
+  run beside a credential.
+- **A saved mount counts only when it is the project's checkout, a folder of the workspace, or
+  something the definition asks for.** Any other saved mount is left out, with or without a
+  credential, and the task says so once.
 - So a hostile file cannot add a command or a folder to a project the person trusts, and there is
-  no second question for it. For a project the person has not answered for, the one question
-  stands in front of everything.
-- A named image has no commands of its own. Commands saved beside a named image are never run.
+  no second question for it. A credential the file carries is asked about like any other.
 
-Folders outside the imported root belong to `Import Workspace`, not to this question. The import
-takes a file's `additionalPaths` as written, so a file can name a folder anywhere on the Mac, and
-host mode hands those folders to the agent just as container mode mounts them. A container rule
-alone does not close that. What this design does: an untrusted project's container never gets
-them ("Not now" above), and the question lists them before the person trusts. What it leaves
-open is open question 4. `Astra/Services/Persistence/` is a code-owner path and is not changed
-here.
+What this does not close: folders outside the imported root. The import takes a file's
+`additionalPaths` as written, so a file can name a folder anywhere on the Mac. Those are folders
+of the workspace, host mode hands them to the agent just as container mode mounts them, and a
+project without a credential runs its commands beside them without a question. A container rule
+alone does not close that; it belongs to `Import Workspace`. What this design does is list such
+folders in the question when there is one. The rest is open question 3.
+`Astra/Services/Persistence/` is a code-owner path and is not changed here.
 
 #### Where the answer lives
 
@@ -623,13 +631,12 @@ here.
   happened and an `execution_environment.changed` audit record. The events are the visible
   record; only the store is authority. An imported event grants nothing.
 - "Not now" is kept on the task's environment snapshot, the owner of what that task's container
-  gets. The built half uses `declinedCredentialIDs` for it; the setup half moves it to the marker
-  described above. An imported snapshot can therefore only withhold.
+  gets. An imported snapshot can therefore only withhold.
 - If the store cannot be read, the project counts as not trusted and the question is asked.
 - A second check sits before anything is started from the launch plan, whichever side the
-  provider runs on: a plan that mounts a credential, or would run a command, for a project without
-  a record stops the launch. A launch with no task behind it is refused the same way. It should
-  never fire; it is there so that a path around the preflight fails closed.
+  provider runs on: a plan that mounts a credential for a project without a record stops the
+  launch. A launch with no task behind it is refused the same way. It should never fire; it is
+  there so that a path around the preflight fails closed.
 - A saved mount that reaches the Google credentials folder under another name (the folder, one
   inside it, or one that holds it) is asked about like the credential itself, and "Not now" takes
   it out of the task's environment.
@@ -644,11 +651,10 @@ here.
 
 - No new always-visible control. In the one row of PR 5, the expanded detail lists the connected
   credential with **Disconnect**. Disconnect forgets the answer for the project, and the next run
-  that has something to gate asks again. Until PR 5, the box's existing `GCP credentials` row does
-  the same when it disconnects.
-- A trusted project that needs no credential has no Disconnect to press. PR 5's detail needs one
-  quiet line for it ("Trusted to run its setup. Forget"). That is the only addition this asks of
-  PR 5.
+  that would connect the credential asks again. Until PR 5, the box's existing `GCP credentials`
+  row does the same when it disconnects.
+- Every trusted project has a connected credential, so Disconnect is always there to press. This
+  asks nothing more of PR 5 than calling the service from Disconnect.
 - Only the answer to the question grants. **Connect** in the detail row, and the box connecting on
   its own, write the environment and nothing else, so the next launch still asks once.
 - Containers already running keep what they were made with until their run ends. The next run's
@@ -656,14 +662,13 @@ here.
 
 #### Known gaps in what is built
 
-An independent review of the credential half found these. The first two are closed by the rule in
-"Settings that came from a workspace file", which is not built yet.
+An independent review of the built part found these. The first two are closed by the rules in
+"Settings that came from a workspace file", which are not built yet.
 
 - Saved setup commands ride on a project's answer. The answer covers the project and its image,
   not the commands a saved environment adds, so an imported environment that points at a trusted
-  project can add a setup command. Since PR 3 runs setup in the task's own container, that
-  command runs where the credential is. This is the gap that makes the setup half necessary, not
-  optional.
+  project can add a setup command. Once a trusted project's commands run beside the credential,
+  that command runs where the credential is. The two halves therefore land together.
 - Saved mounts of other folders (anything but the Google credentials folder) are mounted without
   a question.
 - After a normal Connect, the old Environment box has no direct way to forget: the credential is
@@ -671,48 +676,47 @@ An independent review of the credential half found these. The first two are clos
   the workspace-level row, in two clicks. PR 5's Disconnect in the expanded detail is the real
   way back and must call the service.
 
-#### Not changed
-
-- Start commands are still skipped beside a credential, also in a trusted project. Open question 2.
-
 #### Validation
 
-Built and tested (credential half): store tests (asked once and remembered; a record for another
-image or another repository does not count; forgetting makes the next launch ask; an unreadable
-record asks). Identity tests (root checkout, registered worktree, two forged `.git` pointers,
-folder without Git). Preflight tests with a temporary store: the question stops the launch and
-mounts nothing; the answer then launches with the mount; Not now gives a plan with no credential
-mount, one notice and the prompt line, and does not ask again in that task; a saved environment
-that already carries the credential, as an import would, still asks; files in the project and a
-task history that says "connected" grant nothing; an environment that names a trusted project's
-folder is still asked about for its own checkout; a trusted project launches with no question; a
-saved mount of the credential folder is asked about; a launch that works on an older copy of the
-task is asked about that copy; yes for a card that names another project saves nothing. A test of
-the second check with a fake Docker, with and without a task behind the launch, for both
-placements of the provider. The gate takes no permission level, so there is no
-branch for Auto to test. The two real-Docker scripts still pass.
+Built and tested: store tests (asked once and remembered; a record for another image or another
+repository does not count; forgetting makes the next launch ask; an unreadable record asks).
+Identity tests (root checkout, registered worktree, two forged `.git` pointers, folder without
+Git). Preflight tests with a temporary store: the question stops the launch and mounts nothing;
+the answer then launches with the mount; Not now gives a plan with no credential mount, one
+notice and the prompt line, and does not ask again in that task; a saved environment that already
+carries the credential, as an import would, still asks; files in the project and a task history
+that says "connected" grant nothing; an environment that names a trusted project's folder is
+still asked about for its own checkout; a trusted project launches with no question; a saved
+mount of the credential folder is asked about; a launch that works on an older copy of the task
+is asked about that copy; yes for a card that names another project saves nothing. A test of the
+second check with a fake Docker, with and without a task behind the launch, for both placements
+of the provider. The gate takes no permission level, so there is no branch for Auto to test. The
+two real-Docker scripts still pass.
 
-To add with the setup half: a project with setup commands and no credential need is asked; Not now
-makes a container and runs no command, with one notice and the prompt line; a trusted project's
-setup runs; saved commands that the project's files do not give are not run, in a trusted project
-too; a saved mount of a folder outside the workspace is left out; "Not now" mounts the checkout
-and the task folder only; a real-Docker row that shows no command ran in an untrusted container.
+To add when the commands are turned on: a trusted project's setup and start commands run beside
+the credential, and its instructions do not say they were left out; a container that was made
+with the credential and marked ready without setup is replaced after Connect, and setup runs once
+in the new one; a container of a project without a credential keeps its digest; after Not now the
+container has no credential and its setup runs; with a credential in the plan and no record,
+nothing is started; with no task behind the launch the commands are left out; saved commands that
+the project's files do not give are left out beside a credential, in a trusted project too, with
+the notice; commands beside a named image are left out beside a credential; a saved mount of a
+folder outside the workspace is left out; a real-Docker row that shows setup ran once in a
+trusted project's container and did not run again on the next start.
 
 #### Open questions for the owner
 
-1. Confirm that the question is shown in Auto, and that it also covers setup commands (see the
-   top of this section).
-2. Should a trusted project's start commands run? Today they are skipped beside a credential.
-   Running them would restore services projects start that way; it would also run project code
-   next to the credential before the agent does anything. Recommendation: keep them skipped until
-   someone misses them.
-3. Should "Not now" on a project the person never intends to trust stop asking in new tasks? A
+1. Confirm that the question is shown in Auto (see the top of this section).
+2. Should "Not now" on a project the person never intends to trust stop asking in new tasks? A
    third answer ("Never for this project") would do it, at the cost of one more decision in the
    card. Recommendation: no, until the repeated question proves annoying in use.
-4. `Import Workspace` takes folders outside the imported root as the file names them. The
+3. `Import Workspace` takes folders outside the imported root as the file names them. The
    recommendation is to keep only folders inside the imported root and to show the others as a
    list the person adds by hand. That change is in `Astra/Services/Persistence/`, a code-owner
    path, and it affects host mode too, so it waits for the owner's go-ahead and is its own PR.
+
+Answered on 2026-12-21: a trusted project's start commands run, together with its setup commands.
+Without the answer PR 3 runs neither beside a credential.
 
 ### PR 4. Container commands for every provider
 
