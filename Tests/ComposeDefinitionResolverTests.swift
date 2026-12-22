@@ -482,6 +482,14 @@ struct ComposeDefinitionResolverTests {
         let outside = await definitions(project, compose: compose.reader)
         #expect(outside.first?.issue?.contains("outside this workspace folder") == true)
 
+        try project.write(
+            #"{ "dockerComposeFile": "compose.yaml", "service": "app", "runServices": ["app", "gone"] }"#, to: ".devcontainer/devcontainer.json"
+        )
+        let gone = try #require(await definitions(project, compose: compose.reader).first)
+        #expect(gone.isUsable)
+        #expect(items(gone).filter { $0 == "Service gone" }.count == 1)
+        #expect(!items(gone).contains("Service app"))
+
         try project.write(#"{ "dockerComposeFile": "compose.yaml" }"#, to: ".devcontainer/devcontainer.json")
         let unnamed = await definitions(project, compose: compose.reader)
         #expect(unnamed.first?.issue == "The dev container file names a Compose file and no service to work in.")
@@ -508,6 +516,18 @@ struct ComposeDefinitionResolverTests {
         #expect(found.environment.containerVariables?["HERE"] == "/workspaces/project")
         let commands = (found.environment.setupCommands ?? []).map { $0.arguments.joined(separator: " ") }
         #expect(commands.count == 1 && commands[0].hasSuffix("ls /workspaces/project"))
+    }
+
+    @Test("A service beside the workspace's own runs in the folder its project names, the root folder too")
+    func companionWorkingDirectory() async throws {
+        let project = try ContainerProjectFixture("F11-compose-database")
+        defer { project.remove() }
+        for folder in ["/", "/srv/data"] {
+            let answer = #"{"services":{"app":{"image":"python:3.12","volumes":[{"type":"bind","source":"\#(project.path)","target":"/app"}],"#
+                + #""depends_on":{"db":{"condition":"service_started"}}},"db":{"image":"postgres:16","working_dir":"\#(folder)"}}}"#
+            let found = try #require(await definitions(project, compose: RecordedCompose(answer: answer).reader).first)
+            #expect(found.environment.companionServices?.map(\.workingDirectory) == [folder])
+        }
     }
 
     // MARK: - Compose's own notation

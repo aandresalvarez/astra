@@ -301,7 +301,15 @@ enum ComposeDefinitionResolver {
             order.append(service)
         }
         for dependency in workspace.dependencies { visit(dependency.name) }
-        for name in extra { visit(name) }
+        for name in extra {
+            if project.services[name] == nil {
+                leftOut.append(.init(
+                    item: "Service \(clipped(name))",
+                    reason: "The dev container file asks for it, and the Compose project has no such service, or its profile is not on."
+                ))
+            }
+            visit(name)
+        }
         let awaited = Set(([workspace] + order).flatMap(\.dependencies).filter(\.waitsUntilHealthy).map(\.name))
         return order.map { companion($0, waitsUntilHealthy: awaited.contains($0.name), in: project, leftOut: &leftOut) }
     }
@@ -353,7 +361,8 @@ enum ComposeDefinitionResolver {
             command: service.command,
             variables: variables,
             user: service.user,
-            workingDirectory: service.workingDirectory.flatMap(containerPath),
+            // As written, `/` too: Docker says so when it cannot use one.
+            workingDirectory: service.workingDirectory,
             volumePaths: volumePaths,
             healthCheck: service.healthCheck,
             waitsUntilHealthy: waitsUntilHealthy,
