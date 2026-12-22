@@ -21,6 +21,10 @@ final class ContainerBoxHarness {
     }
 
     let store: HeadlessChatHarness
+    /// Every store stays until the process ends. The view model's refresh is
+    /// not awaited by `show`, so it can resume after its test; a freed store
+    /// would make its workspace trap there, in whichever test runs next.
+    private static var kept: [HeadlessChatHarness] = []
     let docker = StatefulFakeDocker()
     let workspace: Workspace
     let preparer: WorkspaceContainerPreparer
@@ -33,6 +37,7 @@ final class ContainerBoxHarness {
         path: DockerImageWorkspace? = .folder("/app"), launcher: any TerminalCommandLaunching = NoTerminal()
     ) throws {
         store = try HeadlessChatHarness(persistentStore: true)
+        Self.kept.append(store)
         home = store.rootURL.appendingPathComponent("home", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         workspace = Workspace(name: "Project", primaryPath: folder, additionalPaths: additionalPaths)
