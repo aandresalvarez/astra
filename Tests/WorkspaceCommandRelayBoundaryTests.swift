@@ -45,6 +45,12 @@ struct WorkspaceCommandRelayBoundaryTests {
         }
         #expect(DockerWorkspaceShellRoute.containerCall(in: "astra-workspace job start --label tests -- 'make test'") == .startsJob("make test"))
         #expect(DockerWorkspaceShellRoute.containerCall(in: #"astra-workspace exec -- "echo \' && rm -rf build && echo \'""#) == nil)
+        // A quoted `~` is not expanded by the shell, so it names a folder in
+        // the checkout; an unquoted one is asked about too.
+        for tilde in ["'~/.astra/tools/astra-workspace'", "\"~/.astra/tools/astra-workspace\"", "~/.astra/tools/astra-workspace"] {
+            #expect(DockerWorkspaceShellRoute.containerCall(in: "\(tilde) job status j1", helperPath: NSHomeDirectory() + "/.astra/tools/astra-workspace") == nil)
+        }
+        #expect(DockerWorkspaceShellRoute.containerCall(in: "'/x/astra-workspace' job status j1", helperPath: "/x/astra-workspace") == .runsNothing)
         for space in ["\u{00A0}", "\u{2003}", "\u{3000}"] {
             #expect(DockerWorkspaceShellRoute.containerCall(
                 in: "astra-workspace job start --label t\(space)echo -- 'rm -rf build'"

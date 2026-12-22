@@ -39,7 +39,7 @@ enum DockerWorkspaceShellRoute: Equatable, Sendable {
     /// so the whole text is then judged as the shell command it is. So is a
     /// program of that name anywhere else, such as `./astra-workspace`: only
     /// the bare name, which the run's `PATH` finds in ASTRA's tools first, or
-    /// the installed helper's own path, is the relay. A call with an empty
+    /// the installed helper's own absolute path, is the relay. A call with an empty
     /// pair of quotes, an odd space or a backslash is not one either.
     static func containerCall(
         in shellCommand: String, helperPath: String = DockerWorkspaceMCPProjection.astraWorkspaceToolPath()
@@ -54,8 +54,9 @@ enum DockerWorkspaceShellRoute: Equatable, Sendable {
         guard !text.contains("''"), !text.contains("\"\""), !text.contains("\\"),
               text.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) || " \t\n".unicodeScalars.contains($0) }),
               let words = HostControlCLIRelayPolicy.shellTokens(text), let program = words.first,
-              program == WorkspaceToolCLI.commandName
-                || (program as NSString).expandingTildeInPath == helperPath,
+              // The splitter drops quotes, and the shell expands no quoted
+              // `~`, so a path spelled with one is never taken as the helper.
+              program == WorkspaceToolCLI.commandName || program == helperPath,
               let command = try? WorkspaceToolCLI.parse(Array(words.dropFirst())) else { return nil }
         switch command {
         case .exec(let command, _): return .runs(command)
