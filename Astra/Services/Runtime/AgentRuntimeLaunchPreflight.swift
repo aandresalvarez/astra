@@ -931,7 +931,8 @@ enum AgentRuntimeLaunchPreflight {
         if let failed = await settleContainerImagePath(
             task: task, launchTask: launchTask, run: run, modelContext: modelContext, phase: phase, isCancelled: isCancelled
         ) { return failed }
-        let environment = DockerExecutionPlanner.resolveEnvironment(for: task)
+        // The image the launch will use: the admitted copy's.
+        let environment = DockerExecutionPlanner.resolveEnvironment(for: launchTask ?? task)
         let runtime = registeredLaunchRuntime(task: task, run: run)
         var fields: [String: String] = [
             "source": "docker_image_availability_preflight",

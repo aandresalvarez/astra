@@ -50,9 +50,12 @@ extension AgentRuntimeLaunchPreflight {
         isCancelled: @escaping @Sendable () -> Bool,
         settlement: ContainerImagePathSettlement = .init()
     ) async -> AgentRuntimeLaunchPreflightResult? {
-        let environment = DockerExecutionPlanner.resolveEnvironment(for: task)
+        // What the queue admitted: the live task's choice can change while it
+        // waits, and the launch mounts this copy.
+        let launched = launchTask ?? task
+        let environment = DockerExecutionPlanner.resolveEnvironment(for: launched)
         guard environment.awaitsImagePath, let workspace = task.workspace,
-              case .success(let request)? = WorkspaceContainerPreparer.request(for: environment, workspace: workspace, task: task)
+              case .success(let request)? = WorkspaceContainerPreparer.request(for: environment, workspace: workspace, task: launched)
         else { return nil }
         let image = request.specification.configuration.image
         func record(_ event: WorkspaceContainerPreparationEvent) {
@@ -91,14 +94,15 @@ extension AgentRuntimeLaunchPreflight {
         case .noDocker, .failed(.cancelled): return nil
         case .found(let imageID, let path):
             if announced { record(.init(stage: .ready, image: image, seconds: seconds)) }
-            for target in [task, launchTask].compactMap({ $0 }) {
+            // The live task learns it only while it still has this container.
+            for target in launched === task ? [task] : [launched, task] {
                 var settled = DockerExecutionPlanner.resolveEnvironment(for: target)
-                guard settled.id == environment.id, settled.awaitsImagePath else { continue }
+                guard settled.id == environment.id, settled.image == environment.image, settled.awaitsImagePath else { continue }
                 settled.containerWorkingDirectory = path
                 settled.imageDigest = imageID
                 target.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(settled)
             }
-            run.executionEnvironmentSnapshotJSON = task.executionEnvironmentSnapshotJSON
+            run.executionEnvironmentSnapshotJSON = launched.executionEnvironmentSnapshotJSON
             WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: workspace, modelContext: modelContext)
             return nil
         case .failed(let problem):

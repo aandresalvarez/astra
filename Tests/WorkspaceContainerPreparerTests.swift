@@ -71,6 +71,23 @@ struct WorkspaceContainerPreparerTests {
         }
     }
 
+    @Test("A choice changed while the task waits leaves the admitted launch and the run alone")
+    func launchSettlesWhatWasAdmitted() async throws {
+        let project = try ContainerProjectFixture("F2-one-stage"); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        let task = try await dockerfileTask(box)
+        let copy = AgentTask(title: "Copy", goal: "Copy", workspace: box.workspace)
+        copy.executionEnvironmentSnapshotJSON = task.executionEnvironmentSnapshotJSON
+        // The person moved the task to the Mac after the queue admitted it.
+        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(.host)
+        let (run, failure) = await settle(box, task, copy: copy)
+        #expect(failure == nil)
+        #expect(DockerExecutionPlanner.resolveEnvironment(for: task).isHost)
+        for json in [copy.executionEnvironmentSnapshotJSON, run.executionEnvironmentSnapshotJSON] {
+            #expect(ExecutionEnvironmentStore.decode(json).containerWorkingDirectory == "/app")
+        }
+    }
+
     @Test("An image that cannot be used fails that launch once, with its reason")
     func launchReportsTheImage() async throws {
         let project = try ContainerProjectFixture("F2-one-stage"); defer { project.remove() }

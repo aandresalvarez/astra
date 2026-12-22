@@ -54,6 +54,32 @@ struct WorkspaceDockerProblemTests {
         try await box.until("ready") { box.line?.hasSuffix("Ready") == true && box.problem == nil }
     }
 
+    /// Takes its whole timeout over every question, as a daemon that is still starting can.
+    private struct HangingRunner: BinaryRunner {
+        func run(path: String, args: [String], timeout: TimeInterval, environment: [String: String]?) async -> RunResult {
+            try? await Task.sleep(for: .seconds(timeout))
+            return StatefulFakeDocker.failed("Cannot connect to the Docker daemon")
+        }
+        func run(path: String, args: [String], timeout: TimeInterval, environment: [String: String]?, stdin: Data?) async -> RunResult {
+            await run(path: path, args: args, timeout: timeout, environment: environment)
+        }
+    }
+
+    @Test("Starting Docker gives up at its deadline, however long each question waits")
+    func dockerStartHasADeadline() async throws {
+        let runtime = StatefulFakeDocker().runtime
+        let preparer = WorkspaceContainerPreparer(
+            connection: LocalDockerConnection(runner: HangingRunner(), runtime: { runtime }),
+            starter: DockerStarter(runtime: { nil }, isInstalled: { _ in true }, open: { _ in true }),
+            answerInterval: .milliseconds(5), startLimit: .milliseconds(200)
+        )
+        let start = Task { await preparer.startDocker() }
+        defer { start.cancel() }
+        // Each question alone would wait at least 3 seconds.
+        for _ in 0..<100 where preparer.dockerStart != .failed { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(preparer.dockerStart == .failed)
+    }
+
     @Test("A failure is shown once, is not repeated by looking again, and Retry asks again")
     func failureWaitsForRetry() async throws {
         let project = try ContainerProjectFixture("F2-one-stage"); defer { project.remove() }
@@ -71,6 +97,20 @@ struct WorkspaceDockerProblemTests {
         try await box.until("the build again") { box.docker.count("build") == 2 }
     }
 
+    @Test("Retry gets the container ready again for a task that already ran")
+    func retryOnPinnedTask() async throws {
+        let project = try ContainerProjectFixture("F2-one-stage"); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path, path: .noShell); defer { box.cleanup() }
+        await box.open()
+        let task = box.task(.completed)
+        await box.open(task)
+        try box.choose("Container")
+        try await box.until("the problem") { box.problem == "The image has no shell [Retry]" }
+        box.docker.images = [:]
+        await box.model.fix(.retry)
+        try await box.until("the build again") { box.docker.count("build") == 2 }
+    }
+
     @Test("An image without a shell says so")
     func noShell() async throws {
         let project = try ContainerProjectFixture("F2-one-stage"); defer { project.remove() }
@@ -79,6 +119,20 @@ struct WorkspaceDockerProblemTests {
         try box.choose("Container")
         try await box.until("the problem") { box.problem == "The image has no shell [Retry]" }
         #expect(box.saved.imageDigest == nil)
+    }
+
+    @Test("A dev container image without a shell is not shown as ready, built or downloaded",
+          arguments: ["F8-dev-container-build", "F7-dev-container-image"])
+    func devContainerWithoutShell(fixture: String) async throws {
+        let project = try ContainerProjectFixture(fixture); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        box.docker.onProbe = { _ in
+            StatefulFakeDocker.failed("docker: Error response from daemon: exec: \"sh\": executable file not found in $PATH", code: 127)
+        }
+        await box.open()
+        try box.choose("Container")
+        try await box.until("the problem") { box.problem == "The image has no shell [Retry]" }
+        #expect(box.line?.hasSuffix("Ready") == false)
     }
 
     @Test("A container ASTRA may not run is one problem, and never reaches Docker")

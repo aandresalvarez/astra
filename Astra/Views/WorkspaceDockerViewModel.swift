@@ -12,6 +12,9 @@ import ASTRAPersistence
 /// the three together and keeps nothing else.
 @MainActor
 final class WorkspaceDockerViewModel: ObservableObject {
+    /// A Dockerfile's last stage when it has no name.
+    static let finalStage = "Final stage"
+
     /// What the project's files define now, usable or not.
     @Published private(set) var candidates: [DockerWorkspaceCandidate] = []
     @Published private(set) var selectedEnvironment: WorkspaceExecutionEnvironment = .host
@@ -144,12 +147,12 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     private var preparation: WorkspaceContainerPreparer.State? { request.flatMap { preparer.states[$0.key] } }
 
-    /// `choosing`: the person picked this container just now, which prepares
-    /// it also for a task that already ran. Otherwise such a task prepares its
-    /// container when it runs again.
-    private func prepare(retrying: Bool = false, choosing: Bool = false) {
+    /// `asked`: the person picked this container just now, or asked to try
+    /// again, which prepares it also for a task that already ran. Otherwise
+    /// such a task prepares its container when it runs again.
+    private func prepare(retrying: Bool = false, asked: Bool = false) {
         guard let request else { return }
-        if isPinned, !choosing { preparer.look(request, retrying: retrying) } else { preparer.ensure(request, retrying: retrying) }
+        if isPinned, !asked { preparer.look(request, retrying: retrying) } else { preparer.ensure(request, retrying: retrying) }
         settleImagePath()
     }
 
@@ -215,29 +218,33 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     /// The containers a person can choose, in the project's order.
     private var containers: [(environment: WorkspaceExecutionEnvironment, title: String)] {
+        // The workspace's own, or the one it used before it went back to Host.
         let remembered = ExecutionEnvironmentStore.container(in: workspace?.activeExecutionEnvironmentJSON)
-        var found = definitions.map { definition -> WorkspaceExecutionEnvironment in
+        let found = definitions.map { definition -> WorkspaceExecutionEnvironment in
             let known = [selectedEnvironment, remembered].compactMap { $0 }
                 .filter { $0.definitionSource == definition.definitionSource }
             let earlier = known.first { $0.definitionID == definition.definitionID } ?? known.first
             return earlier.map(definition.keepingChoices) ?? definition
         }
-        let isOnly = found.count <= 1
-        var titled = found.map { (environment: $0, title: isOnly ? "Container" : $0.displayName) }
-        // In use, and not what the files define: a named image, or a version
-        // the files no longer have.
-        if selectedEnvironment.isContainerized, !found.contains(where: { $0.id == selectedEnvironment.id }) {
-            let title = if current(selectedEnvironment) != nil {
-                (isOnly ? "Container" : selectedEnvironment.displayName) + " (earlier version)"
-            } else {
-                found.isEmpty ? "Container" : selectedEnvironment.displayName
-            }
-            titled.append((selectedEnvironment, title))
-            found.append(selectedEnvironment)
+        // Not what the files define: a named image, or a version the files no
+        // longer have. An earlier version only while it is the one in use.
+        var others: [(environment: WorkspaceExecutionEnvironment, isEarlier: Bool)] = []
+        for (candidate, inUse) in [(selectedEnvironment, true), (remembered, false)] {
+            guard let candidate, candidate.isContainerized,
+                  !(found + others.map(\.environment)).contains(where: { $0.id == candidate.id }) else { continue }
+            let isEarlier = current(candidate) != nil
+            if isEarlier, !inUse { continue }
+            others.append((candidate, isEarlier))
         }
-        // The image the workspace used before it went back to Host.
-        if found.isEmpty, let remembered { titled.append((remembered, "Container")) }
-        return titled
+        let definitionsAreOne = found.count <= 1
+        let isOnly = found.count + others.count <= 1
+        return found.map { (environment: $0, title: definitionsAreOne ? "Container" : $0.displayName) }
+            + others.map { other in
+                let title = other.isEarlier
+                    ? (definitionsAreOne ? "Container" : other.environment.displayName) + " (earlier version)"
+                    : (isOnly ? "Container" : other.environment.displayName)
+                return (environment: other.environment, title: title)
+            }
     }
 
     // MARK: - Choices
@@ -254,18 +261,22 @@ final class WorkspaceDockerViewModel: ObservableObject {
             save(container)
             stopUnwanted(unwanted)
             connectRequiredCredentials()
-            prepare(retrying: true, choosing: true)
+            prepare(retrying: true, asked: true)
         }
     }
 
     /// The stage of the Dockerfile to build, instead of the definition's own.
     func selectBuildStage(_ stage: String) {
-        guard selectedEnvironment.isContainerized, let definition = current(selectedEnvironment),
-              let chosen = definition.choosing(stage: stage), chosen.id != selectedEnvironment.id else { return }
+        guard selectedEnvironment.isContainerized, let definition = current(selectedEnvironment) else { return }
+        // The last stage without a name is what the definition builds itself.
+        let chosen = stage == Self.finalStage
+            ? (definition.buildTarget == nil ? definition : nil)
+            : definition.choosing(stage: stage)
+        guard let chosen, chosen.id != selectedEnvironment.id else { return }
         let unwanted = request
         save(chosen.keepingCredentials(of: selectedEnvironment))
         stopUnwanted(unwanted)
-        prepare(retrying: true, choosing: true)
+        prepare(retrying: true, asked: true)
     }
 
     private func save(_ environment: WorkspaceExecutionEnvironment) {
@@ -316,7 +327,9 @@ final class WorkspaceDockerViewModel: ObservableObject {
             await refresh()
         }
         guard asked == request?.key else { return }
-        prepare(retrying: true)
+        // The person asked for it, so a task that already ran gets its
+        // container ready too, and not only looked at.
+        prepare(retrying: true, asked: true)
     }
 
     private func signInToGoogleCloud() async {
@@ -452,7 +465,12 @@ final class WorkspaceDockerViewModel: ObservableObject {
                 details.append(Detail(key: "Source", value: file, help: environment.definitionSource))
             }
             if let image = environment.image { details.append(Detail(key: "Image", value: image, help: image)) }
-            let stages = stages[current(environment)?.id ?? ""] ?? []
+            // An unnamed last stage is a choice only while the definition
+            // itself names no target: building it means building without one.
+            let definition = current(environment)
+            let stages = (stages[definition?.id ?? ""] ?? [])
+                .filter { !$0.isEmpty || definition?.buildTarget == nil }
+                .map { $0.isEmpty ? Self.finalStage : $0 }
             if stages.count > 1, environment.dockerfilePath != nil {
                 details.append(Detail(
                     key: "Build stage", value: environment.buildTarget ?? stages[stages.count - 1],

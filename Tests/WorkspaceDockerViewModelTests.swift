@@ -51,7 +51,11 @@ struct WorkspaceDockerViewModelTests {
         // No project code ran: the setup runs in the first task's own container.
         #expect(box.docker.containers.isEmpty)
         #expect(box.docker.commands().isEmpty)
-        #expect(!box.docker.calls.contains { ["run", "create", "exec"].contains($0.first ?? "") })
+        #expect(!box.docker.calls.contains { ["create", "exec"].contains($0.first ?? "") })
+        // Only the check that the image has a shell, with nothing of the project.
+        let runs = box.docker.calls.filter { $0.first == "run" }
+        #expect(runs.count == 1)
+        #expect(runs.allSatisfy { $0.contains("--rm") && $0.contains("none") && !$0.contains("-v") && !$0.contains("--mount") })
 
         #expect(box.saved.kind == .devcontainer)
         #expect(box.saved.containerWorkingDirectory == "/srv/fixture")
@@ -257,6 +261,26 @@ struct WorkspaceDockerViewModelTests {
         #expect(box.saved.definitionSource == original.definitionSource)
     }
 
+    @Test("An unnamed last stage is a choice, and choosing it again builds without a target")
+    func unnamedFinalStage() async throws {
+        let project = try ContainerProjectFixture(files: [
+            "Dockerfile": "FROM node:22 AS development\nWORKDIR /app\nFROM nginx:alpine\nWORKDIR /srv\n"
+        ]); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        try box.choose("Container")
+        let stage = try #require(box.row?.details.first { $0.key == "Build stage" })
+        #expect(stage.choices == ["development", WorkspaceDockerViewModel.finalStage])
+        #expect(stage.value == WorkspaceDockerViewModel.finalStage)
+        box.model.selectBuildStage("development")
+        #expect(box.saved.buildTarget == "development")
+        box.model.selectBuildStage(WorkspaceDockerViewModel.finalStage)
+        #expect(box.saved.buildTarget == nil)
+        try await box.until("ready") { box.line?.hasSuffix("Ready") == true }
+        let build = try #require(box.docker.calls.last { $0.first == "build" })
+        #expect(!build.contains("--target"))
+    }
+
     // MARK: - An image a person names
 
     @Test("An image that cannot be used changes nothing and returns the reason")
@@ -294,6 +318,21 @@ struct WorkspaceDockerViewModelTests {
             box.model.requestImage(named: "python:3.12", for: box.workspace)
             return box.saved.image == "python:3.12"
         }
+    }
+
+    @Test("A named image stays one choice away after Host, beside the project's container")
+    func namedImageBesideDefinition() async throws {
+        let project = try ContainerProjectFixture("F7-dev-container-image"); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        #expect(await box.model.useImage(named: "python:3.12") == nil)
+        await box.open()
+        try box.choose("Host")
+        #expect(box.saved.isHost)
+        #expect(box.options.contains("python:3.12"))
+        #expect(box.options.count == 3)
+        try box.choose("python:3.12")
+        #expect(box.saved.image == "python:3.12")
     }
 
     @Test("A named image is for new work: a task that ran and another draft keep theirs")

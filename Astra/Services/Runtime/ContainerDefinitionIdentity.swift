@@ -65,7 +65,9 @@ extension WorkspaceExecutionEnvironment {
         return next
     }
 
-    /// The stages the Dockerfile names, in its order. Reads the file.
+    /// The stages a person can build, in the Dockerfile's order. A last stage
+    /// without a name, which a build without a target makes, is "". Reads the
+    /// file.
     var buildStages: [String] {
         guard isProjectDefinition, let dockerfilePath,
               let data = ContainerDefinitionResolver.read(dockerfilePath, fileManager: .default),
@@ -79,11 +81,19 @@ extension WorkspaceExecutionEnvironment {
 
 extension ContainerDefinitionResolver {
     static func stages(inDockerfile text: String) -> [String] {
-        text.split(whereSeparator: \.isNewline).compactMap { line in
+        var stages: [String] = []
+        var lastIsUnnamed = false
+        for line in text.split(whereSeparator: \.isNewline) {
             let words = line.split(whereSeparator: \.isWhitespace).map(String.init)
-            guard words.first?.uppercased() == "FROM", let mark = words.firstIndex(where: { $0.uppercased() == "AS" }),
-                  words.indices.contains(mark + 1), isStageName(words[mark + 1]) else { return nil }
-            return words[mark + 1]
+            guard words.first?.uppercased() == "FROM" else { continue }
+            if let mark = words.firstIndex(where: { $0.uppercased() == "AS" }),
+               words.indices.contains(mark + 1), isStageName(words[mark + 1]) {
+                stages.append(words[mark + 1])
+                lastIsUnnamed = false
+            } else {
+                lastIsUnnamed = true
+            }
         }
+        return lastIsUnnamed ? stages + [""] : stages
     }
 }

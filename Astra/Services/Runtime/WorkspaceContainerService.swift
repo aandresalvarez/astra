@@ -103,12 +103,20 @@ extension WorkspaceContainerService {
 
     /// Only the image, built or downloaded as a task would get it: before any
     /// task needs it, or for a launch that has to ask it something first.
+    /// `checkingShell` also starts it once, without any folder, to see that a
+    /// task could run commands in it.
     func obtainImage(
         of specification: WorkspaceContainerSpecification,
         docker: DockerRuntimeResolution,
+        checkingShell: Bool = false,
         report: @escaping @Sendable (Step) async -> Void = { _ in }
     ) async -> Result<String, WorkspaceContainerProblem> {
-        await Self.outcome { try await preparation(specification, docker: docker, report: report).image().id }
+        let preparation = preparation(specification, docker: docker, report: report)
+        return await Self.outcome {
+            let image = try await preparation.image()
+            if checkingShell { _ = try await preparation.usableUser(of: image) }
+            return image.id
+        }
     }
 
     private func preparation(
@@ -206,8 +214,12 @@ private struct Preparation: Sendable {
             }
         } else {
             let service = DockerImagePreparationService(runner: runner, environment: docker.environment, resolveDockerRuntime: resolve)
-            if case .failure(let error) = await service.prepareImage(name) {
-                throw error == .cancelled ? Problem.cancelled : .imageUnavailable(error.localizedDescription)
+            switch await service.prepareImage(name) {
+            case .success: break
+            case .failure(.cancelled): throw Problem.cancelled
+            case .failure(.noShell(let image)):
+                throw Problem.noShell(DockerImagePreparationError.noShell(image).localizedDescription)
+            case .failure(let error): throw Problem.imageUnavailable(error.localizedDescription)
             }
         }
         guard let image = try await inspectImage(name) else {
@@ -311,7 +323,7 @@ private struct Preparation: Sendable {
 
     /// The user to run as, once the image is known to have both the user and a
     /// shell. Nil runs as the image's own.
-    private func usableUser(of image: Image) async throws -> String? {
+    func usableUser(of image: Image) async throws -> String? {
         let name = specification.configuration.image
         func probe(_ user: String?) async throws -> RunResult {
             try await run(DockerWorkspaceContainerStart.shellProbeArguments(image: image.id, user: user))

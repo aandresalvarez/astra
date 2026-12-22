@@ -65,6 +65,7 @@ final class WorkspaceContainerPreparer: ObservableObject {
     private let paths: any DockerImageWorkspacePathResolving
     private let starter: DockerStarter
     private let answerInterval: Duration
+    private let startLimit: Duration
     private var work: [Key: Task<Void, Never>] = [:]
     private var tokens: [Key: UUID] = [:]
 
@@ -73,13 +74,15 @@ final class WorkspaceContainerPreparer: ObservableObject {
         connection: LocalDockerConnection = LocalDockerConnection(),
         paths: any DockerImageWorkspacePathResolving = DockerImageWorkspacePathService(),
         starter: DockerStarter = DockerStarter(),
-        answerInterval: Duration = .seconds(2)
+        answerInterval: Duration = .seconds(2),
+        startLimit: Duration = .seconds(120)
     ) {
         self.service = service
         self.connection = connection
         self.paths = paths
         self.starter = starter
         self.answerInterval = answerInterval
+        self.startLimit = startLimit
     }
 
     // MARK: - Requests
@@ -155,20 +158,50 @@ final class WorkspaceContainerPreparer: ObservableObject {
         }
     }
 
-    /// Opens Docker and waits until it answers. The caller then asks for its
-    /// container again.
+    /// Opens Docker and waits until it answers, two minutes at most. The
+    /// caller then asks for its container again.
     func startDocker() async {
         guard dockerStart != .starting else { return }
         dockerStart = .starting
+        let deadline = ContinuousClock.now + startLimit
         guard await starter.start() else { dockerStart = .failed; return }
-        for _ in 0..<60 {
-            if case .success = await connection.connect() {
+        while ContinuousClock.now < deadline {
+            if await answers(within: deadline - .now) {
                 dockerStart = .idle
                 return
             }
-            guard (try? await Task.sleep(for: answerInterval)) != nil else { break }
+            let left = deadline - .now
+            guard left > .zero, (try? await Task.sleep(for: min(answerInterval, left))) != nil else { break }
         }
         dockerStart = .failed
+    }
+
+    /// One question to Docker, given up when the time is over: a daemon
+    /// that is still starting can hold each question for many seconds.
+    private func answers(within limit: Duration) async -> Bool {
+        guard limit > .zero else { return false }
+        let connection = connection
+        let once = Once()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let timer = Task { @MainActor in
+                try? await Task.sleep(for: limit)
+                once.finish(false, continuation)
+            }
+            Task { @MainActor in
+                let answer = await connection.connect()
+                timer.cancel()
+                if case .success = answer { once.finish(true, continuation) } else { once.finish(false, continuation) }
+            }
+        }
+    }
+
+    @MainActor private final class Once {
+        private var isDone = false
+        func finish(_ value: Bool, _ continuation: CheckedContinuation<Bool, Never>) {
+            guard !isDone else { return }
+            isDone = true
+            continuation.resume(returning: value)
+        }
     }
 
     /// Nobody waits for it any more. A task that needs the same image gets it
@@ -216,7 +249,11 @@ final class WorkspaceContainerPreparer: ObservableObject {
         _ request: Request, docker: DockerRuntimeResolution
     ) async -> Result<Void, WorkspaceContainerProblem> {
         let key = request.key
-        let outcome = await service.obtainImage(of: request.specification, docker: docker) { [weak self] step in
+        // A plain Dockerfile's image is asked for its folder below, which
+        // finds a missing shell too.
+        let outcome = await service.obtainImage(
+            of: request.specification, docker: docker, checkingShell: !request.environment.awaitsImagePath
+        ) { [weak self] step in
             await self?.show(step, for: key)
         }
         switch outcome {
