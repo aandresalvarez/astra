@@ -501,8 +501,9 @@ How it works:
 - The mark compares the programs of the run's host commands with what is on the container's `PATH`,
   read once before the provider starts. It leaves out programs every system has (`ls`, `cat`) and `git`,
   and it is one line for the run. If ASTRA restarts during the run, nothing is marked.
-- A command's output keeps the first and last 128 KB of each stream, and no more than 1 MB of each
-  end is held while it runs. Input typed into the command is
+- A command's output keeps the first and last 128 KB of each stream, less when both streams are long
+  so that the answer fits ASTRA's 1 MB message, and no more than 1 MB of each end is held while it
+  runs. Input typed into the command is
   refused with a message, because the container would not get it.
 - A Copilot too old for an extra MCP file has no route and is still blocked, with the reason.
 

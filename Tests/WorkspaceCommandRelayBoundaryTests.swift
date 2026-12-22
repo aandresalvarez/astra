@@ -23,6 +23,39 @@ struct WorkspaceCommandRelayBoundaryTests {
         #expect(guardUnderTest.disposition(toolName: "Bash", command: "astra-workspace exec -- 'npm test'") == .allowed)
     }
 
+    @Test("A container command meets the URL rules a Bash command meets")
+    func urlRules() {
+        let manifest = runtimePolicyManifest(
+            allowedTools: ["Read", "Bash"], allowedShellPatterns: ["curl *"], deniedURLPatterns: ["https://blocked.test/*"],
+            providerID: .cursorCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
+        )
+        let guardUnderTest = AgentRuntimePolicyGuard(manifest: manifest)
+        #expect(guardUnderTest.disposition(toolName: "Bash", command: "astra-workspace exec -- 'curl https://blocked.test/data'") == .denied)
+        #expect(guardUnderTest.disposition(toolName: "Bash", command: "curl https://blocked.test/data") == .denied)
+    }
+
+    @Test("A call with an empty argument is judged as the host command it is")
+    func emptyArguments() {
+        let shifted = "astra-workspace job start --label '' --progress-probe echo -- 'rm -rf build'"
+        #expect(DockerWorkspaceShellRoute.containerCall(in: shifted) == nil)
+        let manifest = runtimePolicyManifest(
+            allowedTools: ["Read", "Bash"], deniedTools: ["Bash(rm:*)"], allowedShellPatterns: ["echo *"],
+            providerID: .cursorCLI, runtimeSupportTools: [DockerWorkspaceShellRoute.supportTool]
+        )
+        #expect(AgentRuntimePolicyGuard(manifest: manifest).disposition(toolName: "Bash", command: shifted) != .allowed)
+    }
+
+    @Test("A long answer is shortened until its message fits the transport")
+    func answerFitsTheTransport() throws {
+        let long = String(repeating: "?", count: 256 * 1024)
+        let line = WorkspaceCommandRelay.encoded(.init(exitCode: 3, stdout: long, stderr: long))
+        #expect(try JSONEncoder().encode([line]).count <= HostControlBrokerFileDrop.maximumMessageBytes)
+        let reply = try JSONDecoder().decode(WorkspaceCommandRelay.Reply.self, from: Data(line.utf8))
+        #expect(reply.exitCode == 3 && reply.stdout.starts(with: Data("???".utf8)))
+        let short = WorkspaceCommandRelay.encoded(.init(exitCode: 0, stdout: "ok\n"))
+        #expect(try JSONDecoder().decode(WorkspaceCommandRelay.Reply.self, from: Data(short.utf8)).stdout == Data("ok\n".utf8))
+    }
+
     @Test("Antigravity's run_command frames are shell calls, judged and read by their command")
     func antigravityFrames() throws {
         #expect(ProviderToolSemantics.isShellTool("run_command"))

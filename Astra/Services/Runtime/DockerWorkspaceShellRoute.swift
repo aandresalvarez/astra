@@ -39,12 +39,17 @@ enum DockerWorkspaceShellRoute: Equatable, Sendable {
     /// so the whole text is then judged as the shell command it is. So is a
     /// program of that name anywhere else, such as `./astra-workspace`: only
     /// the bare name, which the run's `PATH` finds in ASTRA's tools first, or
-    /// the installed helper's own path, is the relay.
+    /// the installed helper's own path, is the relay. A call with an empty
+    /// argument is not one either.
     static func containerCall(
         in shellCommand: String, helperPath: String = DockerWorkspaceMCPProjection.astraWorkspaceToolPath()
     ) -> ContainerCall? {
         let text = ProviderToolSemantics.semanticShellCommand(shellCommand)
-        guard let words = HostControlCLIRelayPolicy.shellTokens(text), let program = words.first,
+        // The shared word splitter drops an empty argument (`--label ''`),
+        // which would shift what the options read. Such a call is judged as
+        // the host command it is.
+        guard text.range(of: #"(^|\s)(''|"")(\s|$)"#, options: .regularExpression) == nil,
+              let words = HostControlCLIRelayPolicy.shellTokens(text), let program = words.first,
               program == WorkspaceToolCLI.commandName
                 || (program as NSString).expandingTildeInPath == helperPath,
               let command = try? WorkspaceToolCLI.parse(Array(words.dropFirst())) else { return nil }

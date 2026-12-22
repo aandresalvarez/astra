@@ -269,8 +269,9 @@ struct AgentRuntimePolicyGuard: Sendable {
            let command = observed.command,
            DockerWorkspaceShellRoute.isCommandLine(in: manifest.providerRender),
            let inner = DockerWorkspaceShellRoute.containerCommand(in: command) {
-            // A denied tool rule (`Bash(rm:*)`) holds for the call and for what it runs.
-            if [command, inner].contains(where: { toolMatches(toolName, command: $0, candidates: manifest.providerRender.deniedTools) }) {
+            // A denied tool rule holds for the call itself; what it runs is
+            // judged below, as every container command is.
+            if toolMatches(toolName, command: command, candidates: manifest.providerRender.deniedTools) {
                 return AgentRuntimePolicyViolation(
                     reason: "The tool is explicitly denied by the effective ASTRA policy", toolName: toolName, detail: observed.summary
                 )
@@ -468,6 +469,17 @@ struct AgentRuntimePolicyGuard: Sendable {
     /// shell — before the external-action gate, approved as a shell command.
     private func validateWorkspaceShellCommand(_ command: String, toolName: String) -> AgentRuntimePolicyViolation? {
         if let denied = validateDeniedShellCommand(command: command, toolName: toolName) { return denied }
+        // The denials a Bash command meets, for the same command run in the
+        // container: a denied tool rule and the URL rules.
+        if toolMatches("Bash", command: command, candidates: manifest.providerRender.deniedTools) {
+            return AgentRuntimePolicyViolation(
+                reason: "The tool is explicitly denied by the effective ASTRA policy", toolName: toolName, detail: command
+            )
+        }
+        if !Self.allURLs(in: command).isEmpty || command.lowercased().contains("curl "),
+           let violation = validateNetwork(urls: Self.allURLs(in: command), toolName: toolName) {
+            return violation
+        }
         if manifest.policyLevel != .autonomous {
             // As `validateShell`: an allow-list of patterns decides when there
             // is one; otherwise the Bash tool rule (and approvals) does.

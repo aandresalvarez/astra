@@ -37,8 +37,23 @@ public enum WorkspaceCommandRelay {
         } else {
             output = .init(exitCode: 1, stderr: "ASTRA could not read this astra-workspace command. Restart ASTRA and try again.\n")
         }
-        let reply = Reply(exitCode: output.exitCode, stdout: shortened(output.stdout), stderr: shortened(output.stderr))
-        return (try? JSONEncoder().encode(reply)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        return encoded(output)
+    }
+
+    /// The reply, shortened until the message that carries it fits the
+    /// transport: its bytes travel as base64 inside JSON, inside JSON again.
+    static func encoded(_ output: WorkspaceToolCLI.Output, transportLimit: Int = HostControlBrokerFileDrop.maximumMessageBytes) -> String {
+        var limit = maximumOutputBytes
+        while true {
+            let reply = Reply(
+                exitCode: output.exitCode, stdout: shortened(output.stdout, limit: limit), stderr: shortened(output.stderr, limit: limit)
+            )
+            let line = (try? JSONEncoder().encode(reply)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            // The message adds the line, escaped once more, beside a token.
+            let carried = (try? JSONEncoder().encode([line]).count) ?? Int.max
+            if carried + 1_024 <= transportLimit || limit <= 1_024 { return line }
+            limit /= 2
+        }
     }
 
     /// The answer of a relay that its run closed.
