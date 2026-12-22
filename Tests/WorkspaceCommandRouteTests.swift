@@ -272,6 +272,17 @@ struct WorkspaceCommandRouteTests {
         #expect(WorkspaceContainerToolList.tools(for: runID) != nil)
     }
 
+    @Test("A rendered MCP container run judges its container commands, not the host shell it withdrew")
+    func mcpRunKeepsItsContainerShell() throws {
+        let manifest = try Self.render(.claudeCode)
+        #expect(manifest.providerRender.deniedTools.contains("Bash"))
+        let shellTool = DockerWorkspaceMCPProjection.providerToolPermission(for: DockerWorkspaceMCPProjection.toolName)
+        let violation = AgentRuntimePolicyGuard(manifest: manifest).violation(for: .toolUse(
+            name: shellTool, id: "1", input: ["command": "pwd"]
+        ))
+        #expect(violation == nil || violation?.requiresApproval == true)
+    }
+
     @Test("A closed relay takes no command, and the container's stop waits for one still running")
     func relayClosing() async throws {
         let name = "astra-gate-\(UUID().uuidString)"

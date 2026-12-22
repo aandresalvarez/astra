@@ -470,8 +470,11 @@ struct AgentRuntimePolicyGuard: Sendable {
     private func validateWorkspaceShellCommand(_ command: String, toolName: String) -> AgentRuntimePolicyViolation? {
         if let denied = validateDeniedShellCommand(command: command, toolName: toolName) { return denied }
         // The denials a Bash command meets, for the same command run in the
-        // container: a denied tool rule and the URL rules.
-        if toolMatches("Bash", command: command, candidates: manifest.providerRender.deniedTools) {
+        // container: a denied rule that names a command (`Bash(rm:*)`) and
+        // the URL rules. A bare `Bash` denial is not one: an MCP container
+        // run is given it to withdraw the host shell, not the container's.
+        let commandRules = manifest.providerRender.deniedTools.filter { $0.contains("(") }
+        if toolMatches("Bash", command: command, candidates: commandRules) {
             return AgentRuntimePolicyViolation(
                 reason: "The tool is explicitly denied by the effective ASTRA policy", toolName: toolName, detail: command
             )
