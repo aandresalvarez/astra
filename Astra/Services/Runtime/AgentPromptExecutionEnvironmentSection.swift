@@ -38,7 +38,7 @@ enum AgentPromptExecutionEnvironmentSection {
                 Workspace command executor: Docker image \(environment.image ?? environment.displayName)
                 Container working directory: \(containerCodeDir)
                 Container task output folder: \(containerTaskDir)
-                \(credentialLine)\(definitionLines(for: environment, task: task, codeDir: codeDir, planned: codeDirMapper.mounts, copies: copiesOfCheckout))
+                \(credentialLine)\(definitionLines(for: environment, task: task, codeDir: codeDir, copies: copiesOfCheckout))
                 \(commandRouteLines(usesRelay: usesRelay, containerCodeDir: containerCodeDir))
                 When checking cloud-backed tools, verify credential readiness from inside the container before declaring GCP ready: inspect `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`, and whether the credentials file exists, then run a non-destructive auth check such as `gcloud auth application-default print-access-token --quiet >/dev/null` only if gcloud is installed. Never print access tokens into tool output or logs. If this section says `Credential projections: none.`, report GCP credentials as not projected instead of inferring readiness from dbt parse or project files.\(hostVirtualEnvironmentLine(checkout: containerCodeDir, volumes: volumePaths(for: environment, task: task, codeDir: codeDir)))
                 """,
@@ -89,7 +89,6 @@ enum AgentPromptExecutionEnvironmentSection {
         for environment: WorkspaceExecutionEnvironment,
         task: AgentTask,
         codeDir: String,
-        planned: [ExecutionEnvironmentMount],
         copies: [ExecutionEnvironmentMount]
     ) -> String {
         guard environment.isProjectDefinition else { return "" }
@@ -108,21 +107,6 @@ enum AgentPromptExecutionEnvironmentSection {
         let volumes = volumePaths(for: environment, task: task, codeDir: codeDir)
         if !volumes.isEmpty {
             lines.append("These folders are Docker volumes that hold the container's own Linux files, not the Mac's: \(volumes.joined(separator: ", ")). They stay between messages and are shared by the tasks of this checkout. Installing packages there does not change the project's files on the Mac.")
-        }
-        // What the container is made from decides, as it does for the launch.
-        var launched = environment
-        launched.mounts = planned
-        let trusted = ContainerCredentialLaunchGate.runsProjectCommands(
-            environment: launched, checkout: codeDir,
-            answers: task.modelContext.map(ContainerCredentialTrustStore.init(for:)) ?? ContainerCredentialTrustStore.launch
-        )
-        if WorkspaceContainerSpecification.leavesOutProjectCommands(launched, trusted: trusted) {
-            let setup = (environment.setupCommands ?? []).filter { $0.phase == .create }.prefix(6).map { "`\(WorkspaceContainerSpecification.line($0))`" }
-            lines.append("ASTRA did not run the container setup and start commands saved with this task, because a credential is connected and the project's own files do not give the same commands now. "
-                + (setup.isEmpty ? "" : "Its setup is: \(setup.joined(separator: "; ")). If a tool or package the work needs is missing, run that first. ")
-                + "If the work needs a service the start commands start, look in the project's container definition and start only that.")
-        } else if environment.setupCommands?.contains(where: { $0.phase == .create }) == true {
-            lines.append("ASTRA runs the project's container setup commands when it first makes the container. Do not repeat them unless a package is missing or a dependency file changed since; then use the project's own command.")
         }
         let leftOut = (environment.leftOutItems ?? []).prefix(12).map(\.item)
         if !leftOut.isEmpty {

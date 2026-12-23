@@ -66,33 +66,38 @@ enum ContainerCredentialLaunchGate {
         guard !environment.mounts.isEmpty else { return false }
         // A folder that would hold the credential holds nothing to read while
         // this Mac has none.
-        let folder = ExecutionEnvironmentCredentialProjection.defaultGCPADCHostPath(homeDirectory: homeDirectoryPath)
-        return FileManager.default.fileExists(atPath: folder)
-            && environment.mounts.contains { reachesGoogleFolder($0, homeDirectoryPath: homeDirectoryPath) }
+        let folders = googleFolders(environment, homeDirectoryPath: homeDirectoryPath)
+            .filter { FileManager.default.fileExists(atPath: $0) }
+        return environment.mounts.contains { reaches($0, anyOf: folders) }
     }
 
-    /// Whether a mount is the Google credentials folder, lies inside it or
-    /// holds it.
-    nonisolated static func reachesGoogleFolder(_ mount: ExecutionEnvironmentMount, homeDirectoryPath: String) -> Bool {
-        let paths = canonicalPaths(mount, homeDirectoryPath: homeDirectoryPath)
-        return isInside(paths.mount, paths.google) || isInside(paths.google, paths.mount)
+    /// The Google credentials folders of this environment: this Mac user's
+    /// own, and any other its connected credential names or named before the
+    /// person said no. An imported environment can name one elsewhere.
+    nonisolated static func googleFolders(
+        _ environment: WorkspaceExecutionEnvironment, homeDirectoryPath: String
+    ) -> [String] {
+        let named = environment.effectiveCredentialProjections.filter { $0.id == credentialID }.map(\.hostPath)
+        let own = ExecutionEnvironmentCredentialProjection.defaultGCPADCHostPath(homeDirectory: homeDirectoryPath)
+        return Set(([own] + named + (environment.declinedCredentialFolders ?? [])).map(ContainerCredentialProject.canonical)).sorted()
     }
 
-    /// Whether a mount shows nothing but the Google credentials folder, or a
-    /// part of it. One that holds the folder also shows what lies beside it.
+    /// Whether a mount is one of the folders, lies inside one or holds one.
+    nonisolated static func reaches(_ mount: ExecutionEnvironmentMount, anyOf folders: [String]) -> Bool {
+        let path = canonicalPath(mount)
+        return folders.contains { isInside(path, $0) || isInside($0, path) }
+    }
+
+    /// Whether a mount shows nothing but this Mac user's own Google
+    /// credentials folder, or a part of it. One that holds the folder also shows what lies beside it.
     private nonisolated static func isOnlyGoogleFolder(_ mount: ExecutionEnvironmentMount, homeDirectoryPath: String) -> Bool {
-        let paths = canonicalPaths(mount, homeDirectoryPath: homeDirectoryPath)
-        return isInside(paths.mount, paths.google)
+        isInside(canonicalPath(mount), ContainerCredentialProject.canonical(
+            ExecutionEnvironmentCredentialProjection.defaultGCPADCHostPath(homeDirectory: homeDirectoryPath)
+        ))
     }
 
-    private nonisolated static func canonicalPaths(
-        _ mount: ExecutionEnvironmentMount, homeDirectoryPath: String
-    ) -> (mount: String, google: String) {
-        let google = ExecutionEnvironmentCredentialProjection.defaultGCPADCHostPath(homeDirectory: homeDirectoryPath)
-        return (
-            ContainerCredentialProject.canonical((mount.hostPath as NSString).expandingTildeInPath),
-            ContainerCredentialProject.canonical(google)
-        )
+    private nonisolated static func canonicalPath(_ mount: ExecutionEnvironmentMount) -> String {
+        ContainerCredentialProject.canonical((mount.hostPath as NSString).expandingTildeInPath)
     }
 
     private nonisolated static func isInside(_ path: String, _ folder: String) -> Bool {
@@ -111,8 +116,9 @@ enum ContainerCredentialLaunchGate {
     ) -> [ExecutionEnvironmentMount] {
         guard environment.declines(credentialID, for: taskID) else { return mounts }
         let checkout = ContainerCredentialProject.canonical(currentDirectory)
+        let folders = googleFolders(environment, homeDirectoryPath: homeDirectoryPath)
         return mounts.filter {
-            !reachesGoogleFolder($0, homeDirectoryPath: homeDirectoryPath)
+            !reaches($0, anyOf: folders)
                 || ContainerCredentialProject.canonical($0.hostPath) == checkout
         }
     }
@@ -126,11 +132,12 @@ enum ContainerCredentialLaunchGate {
         homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) -> [String] {
         guard environment.declines(credentialID, for: taskID) else { return missing }
+        let folders = googleFolders(environment, homeDirectoryPath: homeDirectoryPath)
         let mounted = environment.mounts.map { ContainerCredentialProject.canonical($0.hostPath) }
         return missing.filter { path in
             let input = ContainerCredentialProject.canonical(path)
             let withheld = ExecutionEnvironmentMount(hostPath: input, containerPath: "/", access: .readOnly, role: .additionalPath)
-            return !reachesGoogleFolder(withheld, homeDirectoryPath: homeDirectoryPath)
+            return !reaches(withheld, anyOf: folders)
                 || mounted.contains { isInside($0, input) || isInside(input, $0) }
         }
     }

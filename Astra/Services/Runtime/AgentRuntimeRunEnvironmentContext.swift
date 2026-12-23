@@ -8,6 +8,9 @@ import ASTRAModels
 struct AgentRuntimeRunEnvironmentContext: Sendable, Equatable {
     let taskSnapshot: WorkspaceExecutionEnvironment
     let runSnapshot: WorkspaceExecutionEnvironment
+    /// Whether the project's own setup and start commands run beside a
+    /// credential in this run's container: what the runner goes by.
+    var runsProjectCommands = false
 
     @MainActor
     static func prepare(
@@ -15,7 +18,8 @@ struct AgentRuntimeRunEnvironmentContext: Sendable, Equatable {
         currentDirectory: String,
         providerLaunchContextText: String,
         workspaceAccess: TaskExecutionResourceAccess = .exclusive,
-        approvedSandboxReadablePaths: [String] = []
+        approvedSandboxReadablePaths: [String] = [],
+        runsProjectCommands: (WorkspaceExecutionEnvironment) -> Bool = { _ in false }
     ) -> AgentRuntimeRunEnvironmentContext {
         let taskSnapshot = DockerExecutionPlanner.snapshotForRun(
             task: task,
@@ -40,7 +44,8 @@ struct AgentRuntimeRunEnvironmentContext: Sendable, Equatable {
         )
         return AgentRuntimeRunEnvironmentContext(
             taskSnapshot: taskSnapshot,
-            runSnapshot: runSnapshot
+            runSnapshot: runSnapshot,
+            runsProjectCommands: runsProjectCommands(runSnapshot)
         )
     }
 
@@ -54,9 +59,25 @@ struct AgentRuntimeRunEnvironmentContext: Sendable, Equatable {
         return Set((attached + approvedSandboxReadablePaths).compactMap { ExecutionSandbox.canonicalize($0) }).sorted()
     }
 
-    func appendingReadOnlyInputGuidance(to prompt: String) -> String {
-        guard let guidance = Self.readOnlyInputGuidance(for: runSnapshot) else { return prompt }
-        return prompt + "\n\n" + guidance
+    /// What only the launch knows about its container, for every prompt it
+    /// sends: one built before the launch cannot say it.
+    func appendingContainerGuidance(to prompt: String) -> String {
+        ([prompt] + [projectCommandGuidance, Self.readOnlyInputGuidance(for: runSnapshot)].compactMap { $0 }).joined(separator: "\n\n")
+    }
+
+    /// Whether the project's setup ran. Nil for an image a person named.
+    private var projectCommandGuidance: String? {
+        guard runSnapshot.isProjectDefinition, runSnapshot.workspaceCommandsRunInsideContainer else { return nil }
+        let setup = (runSnapshot.setupCommands ?? []).filter { $0.phase == .create }
+        if WorkspaceContainerSpecification.leavesOutProjectCommands(runSnapshot, trusted: runsProjectCommands) {
+            let commands = setup.prefix(6).map { "`\(WorkspaceContainerSpecification.line($0))`" }.joined(separator: "; ")
+            return ("ASTRA did not run the container setup and start commands saved with this task, because a credential is connected and the project's own files do not give the same commands now. "
+                + (setup.isEmpty ? "" : "Its setup is: \(commands). If a tool or package the work needs is missing, run that first. ")
+                + "If the work needs a service the start commands start, look in the project's container definition and start only that.")
+                .replacingOccurrences(of: "\n", with: " ")
+        }
+        guard !setup.isEmpty else { return nil }
+        return "ASTRA runs the project's container setup commands when it first makes the container. Do not repeat them unless a package is missing or a dependency file changed since; then use the project's own command."
     }
 
     private static func readOnlyInputGuidance(

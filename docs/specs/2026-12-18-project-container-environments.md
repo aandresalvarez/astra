@@ -558,7 +558,9 @@ credential and any command.
   (`runsProjectCommandsBesideCredential`), never through the environment, which a workspace file
   can write. With no task behind the launch, or no record, the result is "leave them out".
 - One value, three readers: the service that runs the commands, the plan's digest, and the
-  agent's instructions (which must not say "setup was not run" for a trusted project).
+  agent's instructions (which must not say "setup was not run" for a trusted project). The owner
+  decides it once per launch, from the launch's own checkout and mounts, and the worker adds the
+  sentence to the prompt after that. A prompt built earlier, from the task alone, does not say it.
 - **The digest must carry the answer.** A container made under PR 3's rule has the credential,
   was marked ready without setup, and has the same mounts and commands as the trusted plan. With
   the same digest it would be reused and setup would never run. So a mark is added to the plan's
@@ -675,6 +677,9 @@ mount planner, which keeps saved mounts on purpose for worktrees and nested repo
   mount planner does it, since a workspace's folders are planned on every launch. The checkout
   itself cannot be left out, so when it holds the credential the second check stops the launch
   and says so. The project's commands count such a mount as a credential beside them.
+- An imported environment can connect a Google credentials folder that is not this Mac user's own.
+  It counts as the credential too, the question names it, and the environment remembers it after
+  "Not now", so that no other mount shows it (`ContainerCredentialLaunchGate.googleFolders`).
 - The question is about the environment the launch will really use. A request made before the
   person answered works on an older copy of the task; that copy is what is asked about, and after
   "Not now" it loses the credential before anything reads it.

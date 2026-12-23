@@ -136,17 +136,6 @@ struct ContainerCredentialTrustStore: Sendable {
         var taskID: UUID?
     }
 
-    /// The answers a launch reads while it builds its prompt. It works on a
-    /// copy of the task that no SwiftData store holds, so the copy cannot
-    /// name them. Set by `reading(_:_:)`; nil means no answer is known.
-    @TaskLocal static var launch: ContainerCredentialTrustStore?
-
-    /// Runs `body` with the answers that go with `modelContext`.
-    @MainActor
-    static func reading<T>(_ modelContext: ModelContext, _ body: () throws -> T) rethrows -> T {
-        try $launch.withValue(ContainerCredentialTrustStore(for: modelContext), operation: body)
-    }
-
     let directory: URL
 
     init(directory: URL) {
@@ -401,10 +390,12 @@ enum ContainerCredentialTrustService {
     ) {
         var environment = DockerExecutionPlanner.resolveEnvironment(for: task)
         guard environment.isContainerized else { return }
-        environment.setCredentialProjections(environment.effectiveCredentialProjections.filter { $0.id != credentialID })
-        environment.mounts.removeAll { ContainerCredentialLaunchGate.reachesGoogleFolder($0, homeDirectoryPath: homeDirectoryPath) }
+        let folders = ContainerCredentialLaunchGate.googleFolders(environment, homeDirectoryPath: homeDirectoryPath)
+        environment.mounts.removeAll { ContainerCredentialLaunchGate.reaches($0, anyOf: folders) }
         if declining {
             environment.decline(credentialID, onlyIn: task.id)
+        } else {
+            environment.setCredentialProjections(environment.effectiveCredentialProjections.filter { $0.id != credentialID })
         }
         guard let json = ExecutionEnvironmentStore.encodeSnapshot(environment) else { return }
         task.executionEnvironmentSnapshotJSON = json

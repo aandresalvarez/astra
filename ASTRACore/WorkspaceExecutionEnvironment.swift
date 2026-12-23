@@ -261,6 +261,9 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     // that decides whether a task said no.
     private var declinedCredentialIDs: [String]?
     private var credentialsDeclinedInTask: UUID?
+    /// The Mac folders those credentials were to come from. The connection
+    /// that named one is gone after a no, and a mount can still show it.
+    public private(set) var declinedCredentialFolders: [String]?
 
     /// Whether the person said no to this credential for `taskID`. True for
     /// every task when the no was not about one task.
@@ -269,9 +272,12 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         return credentialsDeclinedInTask == nil || credentialsDeclinedInTask == taskID
     }
 
-    /// Keeps the person's no: for one task, or, with nil, wherever this
-    /// environment goes. A no for everything is not narrowed by a later one.
+    /// Disconnects the credential and keeps the person's no: for one task,
+    /// or, with nil, wherever this environment goes. A no for everything is not narrowed by a later one.
     public mutating func decline(_ credentialID: String, onlyIn taskID: UUID?) {
+        let folders = effectiveCredentialProjections.filter { $0.id == credentialID }.map(\.hostPath)
+        if !folders.isEmpty { declinedCredentialFolders = Set((declinedCredentialFolders ?? []) + folders).sorted() }
+        setCredentialProjections(effectiveCredentialProjections.filter { $0.id != credentialID })
         if let taskID, declines(credentialID, for: taskID) { return }
         // The IDs share one task. Those of another task's copy are not kept.
         let kept = credentialsDeclinedInTask == taskID ? declinedCredentialIDs ?? [] : []
@@ -285,6 +291,7 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         guard declinedCredentialIDs?.isEmpty != false else { return }
         declinedCredentialIDs = nil
         credentialsDeclinedInTask = nil
+        declinedCredentialFolders = nil
     }
 
     public init(

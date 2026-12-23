@@ -261,7 +261,7 @@ struct ExecutionEnvironmentTests {
         let mount = try #require(context.runSnapshot.mounts.first { $0.hostPath == attachment })
         #expect(mount.containerPath == "/mnt/astra/input-1")
         #expect(mount.access == .readOnly)
-        let prompt = context.appendingReadOnlyInputGuidance(to: "Summarize the attachment.")
+        let prompt = context.appendingContainerGuidance(to: "Summarize the attachment.")
         #expect(prompt.contains("\(attachment) -> /mnt/astra/input-1 (read-only)"))
         #expect(prompt.contains("host paths are not available inside the container"))
     }
@@ -308,7 +308,7 @@ struct ExecutionEnvironmentTests {
 
         let mount = try #require(context.runSnapshot.mounts.first { $0.hostPath == approvedFile })
         #expect(mount.access == .readOnly)
-        let prompt = context.appendingReadOnlyInputGuidance(to: "Use the approved path.")
+        let prompt = context.appendingContainerGuidance(to: "Use the approved path.")
         #expect(prompt.contains("\(approvedFile) -> \(mount.containerPath) (read-only)"))
     }
 

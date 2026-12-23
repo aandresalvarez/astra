@@ -19,6 +19,7 @@ final class RuntimeExecutionOwner {
     /// The checkout this launch works in, as it was when the launch was
     /// admitted. The task can move to another one while the run waits.
     var launchCheckout: String?
+    private var projectCommandDecision: Bool?
     private let task: AgentTask
     private let context: ModelContext
     private var run: TaskRun?
@@ -704,9 +705,21 @@ final class RuntimeExecutionOwner {
 
     private var containerCheckout: String { launchCheckout ?? TaskWorkspaceAccess(task: task).codeWorkingDirectory }
 
-    /// Whether the project's own setup and start commands run beside the
-    /// credential in this run's container.
+    /// Decides, once for this launch, whether the project's own setup and
+    /// start commands run beside the credential in its container. The agent
+    /// is told this answer and the container is made with it.
+    func decideContainerProjectCommands(for environment: WorkspaceExecutionEnvironment) -> Bool {
+        let decision = projectCommandsAreAllowed(for: environment)
+        projectCommandDecision = decision
+        return decision
+    }
+
+    /// What was decided for this launch; worked out now when nothing was.
     func runsContainerProjectCommands(for environment: WorkspaceExecutionEnvironment) -> Bool {
+        task.isLive && (projectCommandDecision ?? projectCommandsAreAllowed(for: environment))
+    }
+
+    private func projectCommandsAreAllowed(for environment: WorkspaceExecutionEnvironment) -> Bool {
         task.isLive && ContainerCredentialLaunchGate.runsProjectCommands(
             environment: environment, checkout: containerCheckout, modelContext: context
         )
