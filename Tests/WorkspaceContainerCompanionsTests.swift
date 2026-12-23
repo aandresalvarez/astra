@@ -1,6 +1,7 @@
+import CryptoKit
 import Foundation
 import Testing
-import ASTRACore
+@testable import ASTRACore
 import ASTRAModels
 import ASTRAPersistence
 @testable import ASTRA
@@ -112,6 +113,92 @@ struct WorkspaceContainerCompanionsTests {
         #expect(spec.planDigest(imageID: "sha256:one") != previous.planDigest(imageID: "sha256:one"))
         #expect(spec.companionPlanDigest(db, imageID: "sha256:pg") != previous.companionPlanDigest(database, imageID: "sha256:pg"))
         #expect(try JSONDecoder().decode(WorkspaceExecutionEnvironment.self, from: JSONEncoder().encode(environment)) == environment)
+    }
+
+    @Test("A project that passes DOCKER_HOST through still gets its containers in the Docker the launch checked")
+    func dockerClientSettingsStay() async throws {
+        let docker = docker()
+        let folder = try folder()
+        let steering = [
+            "DOCKER_CONFIG": "/Users/me/.docker", "DOCKER_CERT_PATH": "/Users/me/certs", "DOCKER_TLS_VERIFY": "1",
+            "DOCKER_API_VERSION": "1.47", "PATH": "/usr/bin:/bin", "HOME": "/Users/me", "TMPDIR": "/tmp/me",
+            "SSH_AUTH_SOCK": "/tmp/agent"
+        ]
+        let names = steering.keys + ["DOCKER_HOST", "DOCKER_CONTEXT", "HTTPS_PROXY", "TOKEN", "home"]
+        var db = database
+        db.unsetVariables = names
+        var environment = environment(folder, services: [db])
+        environment.unsetContainerVariables = names
+        let spec = try specification(environment, folder: folder)
+        let runtime = DockerContextSnapshot(name: "", endpoint: "unix:///checked.sock").pinning(
+            DockerRuntimeResolver.resolution(executablePath: "/fake/docker", environment: steering.merging(["TOKEN": "of-this-mac", "HTTPS_PROXY": "http://proxy"]) { $1 })
+        )
+        let result = await WorkspaceContainerService(runner: docker).prepare(spec, docker: runtime) { _ in }
+        guard case .success = result else { Issue.record("Container preparation failed"); return }
+        let creates = docker.calls.indices.filter { docker.calls[$0].first == "create" }
+        #expect(creates.count == 2)
+        for index in creates {
+            #expect(docker.environments[index]["DOCKER_HOST"] == "unix:///checked.sock")
+            for (key, value) in steering where key != "PATH" { #expect(docker.environments[index][key] == value, "\(key)") }
+            #expect(docker.environments[index]["PATH"] != nil && docker.environments[index]["TOKEN"] == nil)
+            // Docker is told of the names it can do without, and of no other.
+            // A proxy is one: unnamed, the container gets the one in Docker's settings.
+            #expect(docker.environments[index]["HTTPS_PROXY"] == nil)
+            let call = docker.calls[index]
+            let bare = call.indices.filter { call[$0] == "--env" }.map { call[$0 + 1] }.filter { !$0.contains("=") }
+            #expect(bare == ["HTTPS_PROXY", "TOKEN", "home"])
+        }
+    }
+
+    @Test("A provider inside the container gets no value of this Mac for a variable the project passes through")
+    @MainActor
+    func providerInsideTheContainer() throws {
+        let folder = try folder()
+        var environment = environment(folder, services: [])
+        environment.providerPlacement = .container
+        environment.runtimeExecutablePath = "/usr/local/bin/claude"
+        environment.environmentKeyAllowlist = ["FOO"]
+        environment.unsetContainerVariables = ["MODE", "FOO", "DOCKER_CONFIG"]
+        let task = AgentTask(title: "T", goal: "G", workspace: Workspace(name: "W", primaryPath: folder))
+        let plan = try DockerExecutionPlanner.plan(
+            base: AgentRuntimeProcessLaunchPlan(
+                runtime: .claudeCode, executablePath: "/host/claude", arguments: [], currentDirectory: folder,
+                environment: ["FOO": "allowed", "MODE": "of-this-mac"], browserShimDirectory: nil, providerVersion: nil,
+                parsesJSONLines: false, commandPlannedFields: [:]
+            ),
+            environment: environment, task: task, runID: UUID(),
+            dockerRuntime: DockerRuntimeResolver.resolution(
+                executablePath: "/fake/docker", environment: ["PATH": "/bin", "MODE": "of-this-mac", "DOCKER_CONFIG": "/config"]
+            )
+        ).get()
+        #expect(plan.environment["MODE"] == nil && plan.arguments.contains(["--env", "MODE"]))
+        #expect(plan.environment["FOO"] == "allowed" && plan.arguments.filter { $0 == "FOO" }.count == 1)
+        #expect(plan.environment["DOCKER_CONFIG"] == "/config" && !plan.arguments.contains("DOCKER_CONFIG"))
+    }
+
+    @Test("An environment saved before unset variables were kept reads the same, so its containers are not made again")
+    func savedBeforeUnsetVariables() throws {
+        let folder = try folder()
+        var environment = environment(folder, services: [cache])
+        environment.companionServices = nil
+        environment.composeService = nil
+        environment.containerVariables = ["A": "1"]
+        // What the digest was made of before: no word about the new field.
+        #expect(environment.definitionFieldsDigest == SHA256.hash(data: Data(#"{"variables":{"A":"1"}}"#.utf8))
+            .map { String(format: "%02x", $0) }.joined())
+
+        environment.companionServices = [cache]
+        environment.composeService = "app"
+        let text = String(decoding: try JSONEncoder().encode(environment), as: UTF8.self)
+        #expect(!text.lowercased().contains("unset"))
+        let saved = try JSONDecoder().decode(WorkspaceExecutionEnvironment.self, from: Data(text.utf8))
+        #expect(saved == environment)
+        let spec = try specification(saved, folder: folder)
+        // Every variable is given with its value, as before.
+        let service = spec.companionCreateArguments(cache, imageID: "sha256:redis")
+        let own = DockerWorkspaceContainerStart.createArguments(configuration: spec.configuration, imagePATH: nil)
+        #expect(!service.contains("--env"))
+        #expect(own.indices.filter { own[$0] == "--env" }.map { own[$0 + 1] }.allSatisfy { $0.contains("=") })
     }
 
     // MARK: - Made with the task's container
@@ -480,7 +567,7 @@ struct WorkspaceContainerCompanionsTests {
         let docker = docker()
         let folder = try folder()
         var environment = environment(folder, services: [database, cache])
-        let credential = ExecutionEnvironmentCredentialProjection.gcpADC(hostPath: (folder as NSString).appendingPathComponent("gcloud"))
+        let credential = ExecutionEnvironmentCredentialProjection.gcpADC(hostPath: (folder as NSString).appendingPathComponent(".config/gcloud"))
         environment.credentialProjections = [credential]
         environment.mounts.append(.init(
             hostPath: credential.hostPath, containerPath: credential.containerPath, access: .readOnly, role: .credential
@@ -510,6 +597,7 @@ struct WorkspaceContainerCompanionsTests {
         let own = try #require(docker.calls.last { $0.first == "create" })
         #expect(own.contains { $0.contains("gcloud") } && own.contains("TASK_ONLY=1"))
         let ownIndex = try #require(docker.calls.lastIndex { $0.first == "create" })
+        #expect(environment.effectiveCredentialProjections == [credential])
         #expect(docker.environments[ownIndex]["GOOGLE_APPLICATION_CREDENTIALS"] == credential.environment["GOOGLE_APPLICATION_CREDENTIALS"])
     }
 

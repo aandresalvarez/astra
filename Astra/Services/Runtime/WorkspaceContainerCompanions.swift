@@ -70,9 +70,7 @@ extension WorkspaceContainerSpecification {
         for path in service.volumePaths ?? [] { args += ["--volume", path] }
         let variables = service.variables ?? [:]
         for key in variables.keys.sorted() { args += ["--env", "\(key)=\(variables[key] ?? "")"] }
-        for key in (service.unsetVariables ?? []).filter({ DevContainerFile.isVariableName($0) && variables[$0] == nil }).sorted() {
-            args += ["--env", key]
-        }
+        for key in Self.removedVariables(of: service) { args += ["--env", key] }
         if let check = service.healthCheck, check.command.isEmpty {
             args.append("--no-healthcheck")
         } else if let check = service.healthCheck {
@@ -90,6 +88,11 @@ extension WorkspaceContainerSpecification {
             command = Array(entrypoint.dropFirst()) + command
         }
         return args + [imageID] + command
+    }
+
+    /// The image's variables a service's container is made without.
+    static func removedVariables(of service: ExecutionEnvironmentCompanionService) -> [String] {
+        DockerWorkspaceContainerStart.removableVariables(service.unsetVariables ?? []).filter { service.variables?[$0] == nil }
     }
 
     /// What a service's container is made from. Another value means another
@@ -281,9 +284,7 @@ struct WorkspaceContainerCompanions: Sendable {
 
     private func create(_ arguments: [String], name: String, service: ExecutionEnvironmentCompanionService) async throws {
         var environment = docker.environment
-        for key in service.unsetVariables ?? [] where DevContainerFile.isVariableName(key) && service.variables?[key] == nil {
-            environment.removeValue(forKey: key)
-        }
+        for key in WorkspaceContainerSpecification.removedVariables(of: service) { environment.removeValue(forKey: key) }
         let created = try await run(arguments, timeout: WorkspaceContainerService.dockerTimeout, environment: environment)
         guard created.isSuccess else { throw Problem.docker(Self.lastLine(created)) }
         let started = try await run(["start", name])
