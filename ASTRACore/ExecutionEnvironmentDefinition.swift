@@ -121,6 +121,46 @@ public struct ExecutionEnvironmentCompanionService: Codable, Equatable, Hashable
     }
 }
 
+/// The dev container features a definition lists, when the dev container build
+/// tool installs them into the image. Absent when the definition lists none,
+/// or when the tool was not on this Mac and the features were left out.
+public struct ExecutionEnvironmentFeatureBuild: Codable, Equatable, Hashable, Sendable {
+    /// The image the features go on. `nil` when the definition builds a
+    /// Dockerfile, which `dockerfilePath` names.
+    public var baseImage: String?
+    /// The definition's `features` as JSON, keys sorted and substitutions made.
+    public var features: String
+    /// `overrideFeatureInstallOrder`, as written.
+    public var installOrder: [String]?
+    /// The project's lock file for its features, which pins their versions.
+    public var lockfilePath: String?
+    /// The definition's `remoteUser` and `containerUser`, substitutions made.
+    /// A feature's install script is told them, and sets up its tools for
+    /// that user.
+    public var remoteUser: String?
+    public var containerUser: String?
+
+    public init(
+        baseImage: String? = nil, features: String, installOrder: [String]? = nil, lockfilePath: String? = nil,
+        remoteUser: String? = nil, containerUser: String? = nil
+    ) {
+        self.baseImage = baseImage
+        self.features = features
+        self.installOrder = installOrder
+        self.lockfilePath = lockfilePath
+        self.remoteUser = remoteUser
+        self.containerUser = containerUser
+    }
+
+    /// Everything the image is built from besides the project's files, as one
+    /// text that is the same for the same build.
+    public var identity: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? features
+    }
+}
+
 extension WorkspaceExecutionEnvironment {
     /// The environment comes from files in the project, so `sourcePath` names
     /// the folder those files describe.
@@ -142,8 +182,9 @@ extension WorkspaceExecutionEnvironment {
             var leftOut: [ExecutionEnvironmentLeftOutItem]?
             var companions: [ExecutionEnvironmentCompanionService]?
             var files: [String]?
+            var features: ExecutionEnvironmentFeatureBuild?
         }
-        guard buildTarget != nil || buildContextPath != nil || buildArguments != nil || namedVolumes != nil
+        guard featureBuild != nil || buildTarget != nil || buildContextPath != nil || buildArguments != nil || namedVolumes != nil
                 || containerVariables != nil || setupCommands != nil || leftOutItems != nil
                 || companionServices != nil || definitionFiles != nil else { return nil }
         let encoder = JSONEncoder()
@@ -151,7 +192,7 @@ extension WorkspaceExecutionEnvironment {
         let fields = Fields(
             target: buildTarget, context: buildContextPath, arguments: buildArguments, volumes: namedVolumes,
             variables: containerVariables, setup: setupCommands, leftOut: leftOutItems,
-            companions: companionServices, files: definitionFiles
+            companions: companionServices, files: definitionFiles, features: featureBuild
         )
         guard let data = try? encoder.encode(fields) else { return nil }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()

@@ -61,6 +61,10 @@ extension AgentRuntimeProcessRunner {
     /// Stops the container the proof names and records Docker's answer in it,
     /// so that the receipt can end the run's reservation. No answer changes
     /// nothing: the reservation then holds the container as unconfirmed.
+    /// A relay command in a stopped container ends at once; a job's start
+    /// can still be writing its record.
+    static let relayDrainSeconds: Double = 20
+
     func endingWorkspaceContainer(_ result: AgentProcessResult, taskID: UUID, localEndpoint: String?) async -> AgentProcessResult {
         guard var proof = result.executionStopProof, let name = proof.container?.name,
               let dockerRuntime = dockerRuntimeProvider(), !dockerRuntime.usesEnvironmentLookup else { return result }
@@ -68,6 +72,9 @@ extension AgentRuntimeProcessRunner {
             await DockerWorkspaceContainerStop()
                 .stop(containerName: name, dockerRuntime: dockerRuntime, localEndpoint: localEndpoint)
         }
+        // The relay's commands run from ASTRA and can outlast the provider
+        // too: none starts after this, and the stop counts once they ended.
+        let relays = WorkspaceCommandRelayGate.closing(container: name)
         var outcome = await stop()
         // The tool can outlast the provider, and one that still has a command
         // to run would start the container again. So Docker's answer counts
@@ -76,6 +83,9 @@ extension AgentRuntimeProcessRunner {
             let current = await Task.detached { RuntimeExecutionLocalSurvivors.observeSettled(earlier.launch, polls: 40) }.value
             proof = proof.observing(current)
             outcome = current.clean ? await stop() : .unconfirmed
+        }
+        if !relays.isEmpty, outcome != .unconfirmed {
+            outcome = await WorkspaceCommandRelayGate.drained(relays, within: Self.relayDrainSeconds) ? await stop() : .unconfirmed
         }
         AppLogger.audit(.runtimeStreamDebug, category: "Worker", taskID: taskID, fields: [
             "event": "workspace_container_stop", "result": outcome.rawValue, "container_name": name

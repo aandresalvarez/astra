@@ -15,6 +15,8 @@ struct AgentRuntimeCapabilityProfile: Equatable, Sendable {
     var supportsNativeContinuation: Bool
     var supportsShellToolForBrowserBridge: Bool
     var supportsHostControlCLIRelay: Bool
+    /// True when the runtime's own shell can carry `astra-workspace`.
+    var supportsDockerWorkspaceCLIRelay: Bool
     /// What the provider itself last said about running MCP servers ASTRA
     /// hands it. Defaults to `.unknown`, which behaves exactly as it did
     /// before this existed.
@@ -55,6 +57,16 @@ struct AgentRuntimeCapabilityProfile: Equatable, Sendable {
     /// server to the runtime. This is not evidence that a run projected it.
     var canDeliverDockerWorkspaceShellMCP: Bool {
         supportsTaskScopedMCPDelivery
+    }
+
+    /// True when project commands reach a container through the runtime's own
+    /// shell. MCP wins wherever the runtime takes a server from ASTRA.
+    var usesDockerWorkspaceCLIRelay: Bool {
+        !canDeliverDockerWorkspaceShellMCP && supportsDockerWorkspaceCLIRelay
+    }
+
+    var canDeliverDockerWorkspaceShell: Bool {
+        canDeliverDockerWorkspaceShellMCP || supportsDockerWorkspaceCLIRelay
     }
 
     /// Pre-render eligibility for delivering the browser bridge MCP tool. A
@@ -136,6 +148,10 @@ struct AgentRuntimeCapabilityProfile: Equatable, Sendable {
         self.supportsNativeContinuation = descriptor.supportsNativeContinuation
         self.supportsShellToolForBrowserBridge = supportsShellToolForBrowserBridge
         self.supportsHostControlCLIRelay = supportsHostControlCLIRelay
+        // The same shells carry both of ASTRA's typed commands, for the
+        // providers whose commands are known to start below their own process.
+        self.supportsDockerWorkspaceCLIRelay = supportsHostControlCLIRelay
+            && Self.dockerWorkspaceRelayRuntimes.contains(descriptor.id)
         self.providerMCPPolicy = providerMCPPolicy
         self.observedEvidence = observedEvidence
     }
@@ -155,6 +171,13 @@ struct AgentRuntimeCapabilityProfile: Equatable, Sendable {
     /// only reaches for the relay once the provider has said it will not run
     /// the server. Without this the refusal has no second route to fall to,
     /// and a connector turn on Codex fails having never left ASTRA.
+    /// The providers whose shell commands a headless run of each CLI showed to
+    /// start directly below the process ASTRA launched, which the relay's
+    /// binding to that process needs. Cursor is left out until a signed-in
+    /// Cursor shows where its commands start; until then a Cursor task in
+    /// Container mode is blocked, as before the relay.
+    static let dockerWorkspaceRelayRuntimes: Set<AgentRuntimeID> = [.antigravityCLI, .codexCLI, .openCodeCLI]
+
     private static func defaultHostControlCLIRelaySupport(for runtime: AgentRuntimeID) -> Bool {
         [.cursorCLI, .openCodeCLI, .antigravityCLI, .codexCLI].contains(runtime)
     }

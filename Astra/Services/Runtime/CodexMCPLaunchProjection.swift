@@ -5,6 +5,8 @@ import ASTRAModels
 struct CodexMCPLaunchProjection {
     let servers: [MCPRuntimeProjection.ResolvedServer]
     let configArguments: [String]
+    /// What the agent calls to run a command in the container, for the record.
+    let workspaceTool: String
     let workspaceExecutorEnvironment: [String: String]
     let hostControlEnvironment: [String: String]
     let dockerWorkspaceExecutorSupported: Bool
@@ -30,14 +32,17 @@ struct CodexMCPLaunchProjection {
         sshRoute: RemoteWorkspaceSSHRoute? = nil,
         localDockerEndpoint: String? = nil
     ) -> CodexMCPLaunchProjection {
+        // Codex takes ASTRA's servers unless the organization refuses them. Then
+        // project commands use `astra-workspace`, and this offers no second way.
         let usesDockerWorkspaceExecutor = DockerWorkspaceMCPProjection.isEnabled(for: executionEnvironment)
+            && AgentRuntimeCapabilityProfileService.profile(for: .codexCLI, executablePath: "").dockerWorkspaceShellRoute != .commandLine
         var browserServerProjected = false
         var servers = MCPRuntimeProjection.enabledServers(
             for: task.workspace,
             packages: CapabilityRuntimeResourceMatcher.packageDefinitions(for: task.workspace),
             approvalRecords: CapabilityApprovalStore().records()
         )
-        if let workspaceServer = DockerWorkspaceMCPProjection.resolvedServer(
+        if usesDockerWorkspaceExecutor, let workspaceServer = DockerWorkspaceMCPProjection.resolvedServer(
             task: task,
             environment: executionEnvironment,
             currentDirectory: workspacePath,
@@ -75,7 +80,7 @@ struct CodexMCPLaunchProjection {
             browserServerProjected = true
         }
 
-        let workspaceExecutorEnvironment = DockerWorkspaceMCPProjection.environmentVariables(
+        let workspaceExecutorEnvironment = !usesDockerWorkspaceExecutor ? [:] : DockerWorkspaceMCPProjection.environmentVariables(
             task: task,
             environment: executionEnvironment,
             currentDirectory: workspacePath,
@@ -112,6 +117,8 @@ struct CodexMCPLaunchProjection {
         return CodexMCPLaunchProjection(
             servers: servers,
             configArguments: configArguments,
+            workspaceTool: !DockerWorkspaceMCPProjection.isEnabled(for: executionEnvironment) ? "none"
+                : usesDockerWorkspaceExecutor ? DockerWorkspaceMCPProjection.providerToolPermission : DockerWorkspaceShellRoute.supportTool.name,
             workspaceExecutorEnvironment: workspaceExecutorEnvironment,
             hostControlEnvironment: hostControlEnvironment,
             dockerWorkspaceExecutorSupported: dockerWorkspaceExecutorSupported,

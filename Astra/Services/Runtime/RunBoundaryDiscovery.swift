@@ -82,6 +82,12 @@ enum RunBoundaryDiscovery {
                 auditFields: ["operation": "agent_external_action_observed"]
             )
         }
+        if WorkspaceContainerToolList.recordHostCommands(task: task, run: run, modelContext: modelContext) {
+            WorkspacePersistenceCoordinator.saveAndAutoExport(
+                workspace: task.workspace, modelContext: modelContext, taskID: task.id,
+                auditFields: ["operation": "workspace_host_command_marked"]
+            )
+        }
         // Persists itself, for the same reason: an approval offer the user never
         // sees is a connector that stays sealed with no way to unseal it.
         BrokeredCredentialApprovalDiscovery.recordWithheldCredentialRequests(

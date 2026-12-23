@@ -259,6 +259,7 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     /// The files `configFingerprint` was made from, in that order, when the
     /// definition cannot be read again without Docker's Compose plugin.
     public var definitionFiles: [String]?
+    public var featureBuild: ExecutionEnvironmentFeatureBuild?
 
     public init(
         version: Int = WorkspaceExecutionEnvironment.currentSchemaVersion,
@@ -291,7 +292,8 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         setupCommands: [ExecutionEnvironmentSetupCommand] = [],
         leftOutItems: [ExecutionEnvironmentLeftOutItem] = [],
         companionServices: [ExecutionEnvironmentCompanionService] = [],
-        definitionFiles: [String] = []
+        definitionFiles: [String] = [],
+        featureBuild: ExecutionEnvironmentFeatureBuild? = nil
     ) {
         self.version = version
         self.id = id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "host" : id
@@ -325,6 +327,7 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         self.leftOutItems = leftOutItems.isEmpty ? nil : leftOutItems
         self.companionServices = companionServices.isEmpty ? nil : companionServices
         self.definitionFiles = definitionFiles.isEmpty ? nil : definitionFiles
+        self.featureBuild = featureBuild
     }
 
     public static var host: WorkspaceExecutionEnvironment {

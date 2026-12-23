@@ -226,6 +226,10 @@ struct ComposeDefinitionResolverTests {
         var retargeted = request
         retargeted.target = "production"
         #expect(!retargeted.matchesItsDefinition)
+        // The name does not cover features, and a Compose definition has none built in.
+        var featured = request
+        featured.features = ExecutionEnvironmentFeatureBuild(features: #"{"ghcr.io/devcontainers/features/node:1":{}}"#)
+        #expect(!featured.matchesItsDefinition)
 
         try project.write("FROM alpine:3.20\nRUN echo changed\n", to: "Dockerfile")
         #expect(!request.matchesItsDefinition)
@@ -489,6 +493,17 @@ struct ComposeDefinitionResolverTests {
         #expect(gone.isUsable)
         #expect(items(gone).filter { $0 == "Service gone" }.count == 1)
         #expect(!items(gone).contains("Service app"))
+
+        // Said also on a Mac that has the tool: the image is the service's.
+        try project.write(
+            #"{ "dockerComposeFile": "compose.yaml", "service": "app", "features": { "ghcr.io/devcontainers/features/node:1": {} } }"#,
+            to: ".devcontainer/devcontainer.json"
+        )
+        let featured = try #require(await ContainerDefinitionResolver.definitions(
+            folder: project.path, title: "App", hostEnvironment: [:], featureTool: true, compose: compose.reader
+        ).first)
+        #expect(featured.isUsable && featured.environment.featureBuild == nil)
+        #expect(items(featured).filter { $0 == "Features ghcr.io/devcontainers/features/node:1" }.count == 1)
 
         try project.write(#"{ "dockerComposeFile": "compose.yaml" }"#, to: ".devcontainer/devcontainer.json")
         let unnamed = await definitions(project, compose: compose.reader)

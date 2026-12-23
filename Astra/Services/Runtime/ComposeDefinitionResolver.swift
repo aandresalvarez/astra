@@ -445,6 +445,7 @@ extension ContainerDefinitionResolver {
         title: String,
         fileManager: FileManager = .default,
         hostEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+        featureTool: Bool? = nil,
         compose: any ComposeProjectReading
     ) async -> [ResolvedContainerDefinition] {
         let folder = WorkspacePathPresentation.standardizedPath(folder)
@@ -457,7 +458,7 @@ extension ContainerDefinitionResolver {
             )
             found.append(composed ?? devContainer(
                 at: file, folder: folder, title: title, isOnlyOne: files.count == 1,
-                fileManager: fileManager, hostEnvironment: hostEnvironment
+                fileManager: fileManager, hostEnvironment: hostEnvironment, featureTool: featureTool
             ))
         }
         if found.contains(where: \.isUsable) { return found.filter(\.isUsable) + found.filter { !$0.isUsable } }
@@ -505,6 +506,18 @@ extension ContainerDefinitionResolver {
         return fileManager.fileExists(atPath: path) && !isInside(path, folder)
     }
 
+    /// The features go into the image of a definition that names one or builds
+    /// one itself. A Compose service's image is the Compose file's to name.
+    private static func composeLeftOut(_ file: DevContainerFile) -> [ExecutionEnvironmentLeftOutItem] {
+        file.leftOut + [file.features].compactMap { $0 }.map {
+            .init(
+                item: "Features \($0.summary)",
+                reason: "ASTRA does not install features into a Compose service's image, so the tools these features add are missing. "
+                    + "Install them in the service's Dockerfile."
+            )
+        }
+    }
+
     /// `nil` when the file is not one that names a Compose service; the plain
     /// reading then says what it is, or what is wrong with it.
     private static func composeDevContainer(
@@ -523,7 +536,7 @@ extension ContainerDefinitionResolver {
                 environment: WorkspaceExecutionEnvironment(
                     id: identifier("devcontainer", path: path, fingerprint: fingerprint),
                     kind: .devcontainer, displayName: displayName, sourcePath: folder,
-                    configFingerprint: fingerprint, leftOutItems: file.leftOut + leftOut
+                    configFingerprint: fingerprint, leftOutItems: composeLeftOut(file) + leftOut
                 ),
                 issue: issue
             )
@@ -574,7 +587,7 @@ extension ContainerDefinitionResolver {
             files: [path] + files, contents: contents, composeFile: files[0], workspacePath: workspacePath,
             user: definition.user, variables: definition.variables,
             volumes: definition.volumes.filter { $0.containerPath != workspacePath },
-            setupCommands: definition.setupCommands, leftOut: definition.leftOut
+            setupCommands: definition.setupCommands, leftOut: composeLeftOut(definition)
         )
         environment.id = identifier("devcontainer", path: path, fingerprint: resolvedFingerprint(environment))
         return ResolvedContainerDefinition(environment: environment, issue: nil)
