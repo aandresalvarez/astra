@@ -266,7 +266,7 @@ struct ContainerCredentialTrustEvent: Codable, Equatable, Sendable {
             return "Your Google credential is connected to this project's container. ASTRA will not ask again for \(subject.projectName). "
                 + "To take that back, disconnect the credential in the Environment box."
         case .notNow:
-            return "This task runs without your Google credential. Commands that need Google Cloud will fail in its container. "
+            return "This task's container runs without your Google credential. Commands that need Google Cloud will fail in it. "
                 + "A new task asks again."
         case .forgotten:
             return "ASTRA forgot that \(subject.projectName) may use your Google credential in its container. The next run that needs it asks again."

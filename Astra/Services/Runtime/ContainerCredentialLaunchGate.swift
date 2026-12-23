@@ -32,7 +32,7 @@ enum ContainerCredentialLaunchGate {
         return folder
     }
 
-    /// A task whose person said "not now" gets no credential, whatever its
+    /// The container of a task whose person said "not now" gets no credential, whatever its
     /// saved environment carries. Runs before anything reads that environment.
     /// The task itself decides, and the copy a launch works on follows it: a
     /// request made before the answer still carries what was true then.
@@ -108,8 +108,8 @@ enum ContainerCredentialLaunchGate {
     /// reaches the credential, wherever the plan took it from. A workspace's
     /// folders are planned on every launch, so taking them out of the saved
     /// environment is not enough. The checkout stays, since there is no
-    /// container without it; `refusal` stops a launch whose checkout holds
-    /// the credential.
+    /// container without it; `stopForDeclinedCheckout` stops a launch whose
+    /// checkout holds the credential.
     nonisolated static func keepingDeclinedOut(
         _ mounts: [ExecutionEnvironmentMount], environment: WorkspaceExecutionEnvironment, taskID: UUID,
         currentDirectory: String, homeDirectoryPath: String
@@ -265,11 +265,34 @@ enum ContainerCredentialLaunchGate {
         )
     }
 
+    /// Stops a task whose person said "not now" when the folder it works in
+    /// holds the credential. Before the launch isolates the task: a copy of
+    /// the folder is another folder, which nothing after this would recognize.
+    static func stopForDeclinedCheckout(
+        task: AgentTask, launchTask: AgentTask?, run: TaskRun, codeDirectory: String, modelContext: ModelContext,
+        phase: RunPhase, homeDirectoryPath: String
+    ) -> AgentRuntimeLaunchPreflightResult? {
+        var environment = DockerExecutionPlanner.resolveEnvironment(for: launchTask ?? task)
+        guard environment.declines(credentialID, for: task.id) else { return nil }
+        environment.mounts = [.init(hostPath: codeDirectory, containerPath: "/workspace", access: .readWrite, role: .workspace)]
+        guard let message = refusal(
+            environment: environment, taskID: task.id, checkout: codeDirectory, modelContext: modelContext,
+            homeDirectoryPath: homeDirectoryPath
+        ) else { return nil }
+        let reason = ContainerCredentialTrustEvent.refusedStopReason
+        AgentRuntimeLaunchPreflight.finishPreLaunchFailure(
+            task: task, run: run, modelContext: modelContext, reason: reason, payload: message
+        )
+        return AgentRuntimeLaunchPreflightResult(
+            status: .credentialProjectionFailed, phase: phase, reason: reason, detail: message,
+            auditFields: ["source": "container_credential_trust", "phase": phase.rawValue, "result": "refused"]
+        )
+    }
+
     /// The last check, where the container is made: a plan that holds the
     /// credential, connected or through any mount, for a project the person
-    /// did not say yes to. The preflight above should make this unreachable,
-    /// but for "not now" where the checkout itself holds the credential; it is
-    /// here so that a path around the preflight fails closed.
+    /// did not say yes to. The preflight above should make this unreachable;
+    /// it is here so that a path around the preflight fails closed.
     static func refusal(
         environment: WorkspaceExecutionEnvironment, taskID: UUID?, checkout: String, modelContext: ModelContext?,
         homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path

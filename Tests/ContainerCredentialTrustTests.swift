@@ -306,6 +306,18 @@ struct ContainerCredentialTrustTests {
         #expect(f.preflight(inside, insideRun, codeDirectory: config).reason == stop)
         #expect(ContainerCredentialTrustService.answer(.notNow, task: inside, modelContext: f.context))
         #expect(refusal(plan(inside, checkout: config), checkout: config, task: inside)?.contains("holds it") == true)
+        // Stopped before the folder is copied for the task: the copy would hold the credential under another name.
+        let stoppedRun = f.run(inside)
+        #expect(f.preflight(inside, stoppedRun, codeDirectory: config).reason == ContainerCredentialTrustEvent.refusedStopReason)
+        #expect(stoppedRun.status == .failed && stoppedRun.stopReason == ContainerCredentialTrustEvent.refusedStopReason)
+        #expect(f.allEvents(inside).contains { $0.type == "error" && $0.payload.contains("holds it") })
+        let worker = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Astra/Services/Runtime/AgentRuntimeWorker.swift"), encoding: .utf8
+        )
+        let check = try #require(worker.range(of: "preflightCredentialProjectionBeforeLaunch("))
+        let copy = try #require(worker.range(of: "IsolationService.prepare("))
+        #expect(check.upperBound < copy.lowerBound)
         // Also after another task said yes for the project.
         let (other, otherRun) = f.task(root: config)
         #expect(f.preflight(other, otherRun, codeDirectory: config).reason == stop)
@@ -355,6 +367,52 @@ struct ContainerCredentialTrustTests {
         var undeclined = launched
         undeclined.allowAgain(credential)
         #expect(required(undeclined) == missing)
+    }
+
+    @Test("Not now stays with a task that is moved to another container, also once the project has a yes")
+    func moveToAnotherContainer() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let (task, run) = f.task()
+        #expect(f.preflight(task, run).reason == stop)
+        #expect(ContainerCredentialTrustService.answer(.notNow, task: task, modelContext: f.context))
+        // The answer is about the container, and the conversation says no more than that.
+        let note = ContainerCredentialTrustEvent(kind: .notNow, subject: .resolve(environment: f.environment(), checkout: f.root)).text
+        #expect(note?.hasPrefix("This task's container runs without your Google credential.") == true)
+        task.status = .failed
+        // The workspace has moved on to another container, with the credential connected, and the project got its yes.
+        var newer = f.environment()
+        newer.id = "image:newer"
+        newer.setCredentialProjections([.gcpADC(hostPath: f.gcloud)])
+        let workspace = try #require(task.workspace)
+        workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(newer)
+        try f.context.trustingContainerCredential(in: f.root)
+
+        let panel = WorkspaceDockerViewModel()
+        panel.setWorkspaceForTesting(workspace, selectedTask: task)
+        func expectDeclined(_ id: String) {
+            let environment = ExecutionEnvironmentStore.decode(task.executionEnvironmentSnapshotJSON)
+            #expect(environment.id == id && environment.declines(credential, for: task.id))
+            #expect(environment.effectiveCredentialProjections.isEmpty)
+        }
+        #expect(panel.canSwitchPinnedTaskToWorkspaceEnvironment)
+        panel.switchPinnedTaskToWorkspaceEnvironment()
+        expectDeclined("image:newer")
+        #expect(!panel.canSwitchPinnedTaskToWorkspaceEnvironment)
+        #expect(f.preflight(task, f.run(task)).didPass)
+        expectDeclined("image:newer")
+
+        // By way of this Mac and back.
+        task.status = .failed
+        panel.selectHost()
+        expectDeclined("host")
+        panel.switchPinnedTaskToWorkspaceEnvironment()
+        expectDeclined("image:newer")
+        // Another task of the project has its own answer.
+        let environment = ExecutionEnvironmentStore.decode(task.executionEnvironmentSnapshotJSON)
+        #expect(!environment.declines(credential, for: UUID()))
+        var others = newer
+        others.keepDeclines(of: environment, for: UUID())
+        #expect(others == newer)
     }
 
     @Test("Not now also keeps out a Google credentials folder elsewhere that the environment had connected")

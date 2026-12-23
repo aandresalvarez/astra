@@ -285,6 +285,16 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         credentialsDeclinedInTask = taskID
     }
 
+    /// Carries over what the person declined for `taskID` in the environment
+    /// this one replaces. A task moved to another container is the same task.
+    public mutating func keepDeclines(of replaced: WorkspaceExecutionEnvironment, for taskID: UUID) {
+        for credentialID in replaced.declinedCredentialIDs ?? [] where replaced.declines(credentialID, for: taskID) {
+            decline(credentialID, onlyIn: replaced.credentialsDeclinedInTask)
+            let folders = Set((declinedCredentialFolders ?? []) + (replaced.declinedCredentialFolders ?? []))
+            declinedCredentialFolders = folders.isEmpty ? nil : folders.sorted()
+        }
+    }
+
     /// Takes back every no to this credential.
     public mutating func allowAgain(_ credentialID: String) {
         declinedCredentialIDs?.removeAll { $0 == credentialID }

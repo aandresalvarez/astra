@@ -265,7 +265,16 @@ final class WorkspaceDockerViewModel: ObservableObject {
               workspaceEnvironment.isContainerized else {
             return false
         }
-        return selectedEnvironment.signatureFingerprint != workspaceEnvironment.signatureFingerprint
+        return selectedEnvironment.signatureFingerprint != keepingTaskDeclines(in: workspaceEnvironment).signatureFingerprint
+    }
+
+    /// An environment to put in place of the selected task's own, with the
+    /// credentials the person declined for that task still declined.
+    private func keepingTaskDeclines(in environment: WorkspaceExecutionEnvironment) -> WorkspaceExecutionEnvironment {
+        guard let selectedTask else { return environment }
+        var kept = environment
+        kept.keepDeclines(of: ExecutionEnvironmentStore.decode(selectedTask.executionEnvironmentSnapshotJSON), for: selectedTask.id)
+        return kept
     }
 
     var pinnedTaskEnvironmentActionTitle: String {
@@ -645,7 +654,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
     }
 
     func selectHost() {
-        persist(.host)
+        persist(keepingTaskDeclines(in: .host))
     }
 
     func selectCandidate(_ candidate: DockerWorkspaceCandidate) {
@@ -653,7 +662,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
             errorMessage = candidate.issue ?? "This container source is discovered but not runnable yet."
             return
         }
-        persist(candidate.environment)
+        persist(keepingTaskDeclines(in: candidate.environment))
     }
 
     func selectEnvironmentOption(_ optionID: String) {
@@ -662,13 +671,13 @@ final class WorkspaceDockerViewModel: ObservableObject {
             errorMessage = "No alternate loaded Docker environment is available for this pinned task yet."
             return
         }
-        persist(option.environment)
+        persist(keepingTaskDeclines(in: option.environment))
     }
 
     func switchPinnedTaskToWorkspaceEnvironment() {
         guard canSwitchPinnedTaskToWorkspaceEnvironment,
               let selectedTask,
-              let workspaceEnvironment = workspaceDefaultEnvironment else {
+              let workspaceEnvironment = workspaceDefaultEnvironment.map(keepingTaskDeclines(in:)) else {
             errorMessage = "No newer workspace Docker environment is available for this pinned task."
             return
         }

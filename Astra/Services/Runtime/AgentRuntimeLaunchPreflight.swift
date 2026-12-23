@@ -764,6 +764,10 @@ enum AgentRuntimeLaunchPreflight {
     ) -> AgentRuntimeLaunchPreflightResult {
         let runtime = registeredLaunchRuntime(task: task, run: run)
         ContainerCredentialLaunchGate.keepDeclinedOut(task: task, launchTask: launchTask, homeDirectoryPath: homeDirectoryPath)
+        if let stopped = ContainerCredentialLaunchGate.stopForDeclinedCheckout(
+            task: task, launchTask: launchTask, run: run, codeDirectory: codeDirectory, modelContext: modelContext,
+            phase: phase, homeDirectoryPath: homeDirectoryPath
+        ) { return stopped }
         var report = ExecutionEnvironmentCredentialReadinessService.evaluate(
             task: task,
             codeDirectory: codeDirectory,

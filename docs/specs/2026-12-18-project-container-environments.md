@@ -519,7 +519,7 @@ all.
 - **Connect** is remembered for the project. The run starts again with the credential, and the
   project's setup and start commands run beside it. No later task of that project is asked. The
   conversation says so once.
-- **Not now** starts the run again without the credential: no mount, no credential variables. The
+- **Not now** starts the run again with no credential in its container: no mount, no variables. The
   project's commands run as they do for any project that has no credential, because nothing of
   the person's is beside them. The conversation says so once, and the agent's instructions say
   that the credential is not connected and that it reports what it could not check.
@@ -604,6 +604,13 @@ credential and any command.
   question. ASTRA downloads a named image only when it is missing; otherwise the image changes when
   someone pulls or rebuilds it.
 
+#### What "Not now" covers
+
+"Not now" covers every path by which the task's container could get the credential: the connected
+credential, any mount that shows its folder, and the checkout itself. It does not cover the folders
+the agent can read on the Mac, which come from the workspace's own folders and are the same with or
+without a container.
+
 #### Settings that came from a workspace file
 
 A saved environment is JSON in the workspace, and `Import Workspace` reads it from a file that
@@ -658,6 +665,11 @@ mount planner, which keeps saved mounts on purpose for worktrees and nested repo
   the project, the person connects it in the new task by hand.
 - The task's "Not now" comes before the project's yes: when the checkout itself holds the credential
   and another task connects the project, this task still gets no container.
+- A "Not now" whose checkout holds the credential stops the run in the preflight, before the task is
+  isolated. A copy of that checkout would hold the credential in a folder nothing recognizes.
+- A task moved to another container from the Container panel keeps its "Not now"
+  (`WorkspaceExecutionEnvironment.keepDeclines(of:for:)`); connecting the credential there by hand
+  takes it back.
 - One function decides whether a task said "Not now": `WorkspaceExecutionEnvironment.declines(_:for:)`.
   It needs the task's id, and the two saved fields behind it are private, so no launch, retry,
   chained, corrective or forked task can read the answer without saying whose it is.
