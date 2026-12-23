@@ -29,6 +29,7 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
     /// Variables the project's own container definition declares. They go into
     /// the container when the app makes it, never to a Docker client.
     public var projectEnvironment: [String: String]
+    /// Variables of the image the container is made without.
     public var unsetProjectEnvironment: [String]
     public var jobRootHostPath: String
     public var jobRootContainerPath: String
@@ -77,7 +78,7 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         self.dockerHost = Self.clean(dockerHost)
         self.containerEnvironment = normalizedEnvironment
         self.projectEnvironment = projectEnvironment.filter { Self.cleanEnvironmentKey($0.key) == $0.key }
-        self.unsetProjectEnvironment = Array(Set(unsetProjectEnvironment.filter { !$0.isEmpty && Self.cleanEnvironmentKey($0) == $0 })).sorted()
+        self.unsetProjectEnvironment = DockerWorkspaceContainerStart.removableVariables(unsetProjectEnvironment)
         self.jobRootHostPath = Self.clean(jobRootHostPath) ?? Self.defaultJobRootHostPath(taskID: taskID, mounts: mounts)
         self.jobRootContainerPath = Self.clean(jobRootContainerPath) ?? Self.defaultJobRootContainerPath(taskID: taskID, mounts: mounts)
         self.dockerClientConfigPath = Self.clean(dockerClientConfigPath)

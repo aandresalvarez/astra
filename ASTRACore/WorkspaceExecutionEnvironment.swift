@@ -256,6 +256,8 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     public var buildArguments: [String: String]?
     public var namedVolumes: [ExecutionEnvironmentNamedVolume]?
     public var containerVariables: [String: String]?
+    /// Names a Compose file passes through and nothing gives a value to. The
+    /// container is made without them, also when its image sets one.
     public var unsetContainerVariables: [String]?
     public var setupCommands: [ExecutionEnvironmentSetupCommand]?
     public var leftOutItems: [ExecutionEnvironmentLeftOutItem]?

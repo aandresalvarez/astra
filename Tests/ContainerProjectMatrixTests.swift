@@ -386,6 +386,69 @@ struct ContainerProjectMatrixTests {
         #expect(try await everything(of: task).isEmpty)
     }
 
+    /// Docker's client fills a variable named without a value from its own
+    /// environment, which comes from this Mac. This Mac has a value here.
+    @Test("A variable passed through by name never brings this Mac's value into a container, and takes the image's away")
+    func passedThroughVariables() async throws {
+        let marker = "ASTRA_MATRIX_MARKER", secret = "value-of-this-mac"
+        setenv(marker, secret, 1)
+        // One that Docker's client keeps for itself, with a value that changes nothing here.
+        setenv("NO_PROXY", secret, 1)
+        defer { unsetenv(marker); unsetenv("NO_PROXY") }
+        let resolved = try #require(DockerRuntimeResolver.resolve())
+        #expect(resolved.environment[marker] == secret)
+        let project = try ContainerProjectFixture(files: [
+            "Dockerfile": "FROM alpine:3.20\nENV \(marker)=value-of-the-image\n",
+            "compose.yaml": """
+            services:
+              app:
+                build: .
+                volumes: [".:/srv/app"]
+                environment: [\(marker), DOCKER_HOST, NO_PROXY, KEPT=yes]
+                depends_on: [db]
+              db:
+                image: redis:7-alpine
+                environment: [\(marker), DOCKER_HOST, NO_PROXY]
+            """
+        ])
+        defer { project.remove() }
+        let environment = try await prepare(project.path)
+        #expect(environment.unsetContainerVariables?.contains(marker) == true)
+        let task = AgentTask(title: "Matrix", goal: "Matrix", workspace: Workspace(name: "Matrix", primaryPath: project.path))
+        let name = DockerWorkspaceMCPProjection.containerName(taskID: task.id, app: Self.app)
+        let show = "echo ${\(marker)-unset} $KEPT; env | grep -c \(secret) || true"
+        // Made, and started again for the next message.
+        for _ in 1...2 {
+            let app = try await run(show, in: environment, folder: project.path, task: task)
+            #expect(app.output == "unset yes\n0\n")
+            #expect(!"\(app.container)".contains(secret))
+        }
+        // Docker notes a name it was told to leave unset, without a value.
+        let database = try await docker("inspect", "\(name).db")
+        #expect(database.contains("\"\(marker)\"") && !database.contains(secret) && !database.contains("NO_PROXY"))
+
+        // A provider inside the container is started by `docker run`.
+        var inside = environment
+        inside.providerPlacement = .container
+        inside.runtimeExecutablePath = "/bin/sh"
+        let plan = try DockerExecutionPlanner.plan(
+            base: AgentRuntimeProcessLaunchPlan(
+                runtime: .claudeCode, executablePath: "/host/claude", arguments: ["-c", show], currentDirectory: project.path,
+                environment: [marker: secret], browserShimDirectory: nil, providerVersion: nil, parsesJSONLines: false,
+                commandPlannedFields: [:]
+            ),
+            environment: inside, task: task, runID: UUID(), dockerRuntime: resolved
+        ).get()
+        #expect(plan.arguments.first == "run" && plan.arguments.contains(["--env", marker]))
+        let provider = await ProcessBinaryRunner().run(
+            path: plan.executablePath, args: plan.arguments, timeout: 60, environment: plan.environment
+        )
+        #expect(provider.stdout == "unset\n0\n", "\(provider.stdout)\(provider.stderr)")
+
+        await WorkspaceContainerCleanup(app: Self.app).removing([name], force: true)
+        #expect(try await everything(of: task).isEmpty)
+    }
+
     @Test("A Compose file cannot bring in a file from outside the workspace folder, however it asks")
     func composeReadsOnlyTheFolder() async throws {
         let outside = try ContainerProjectFixture(files: [

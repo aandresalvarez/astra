@@ -84,6 +84,8 @@ public struct ExecutionEnvironmentCompanionService: Codable, Equatable, Hashable
     public var entrypoint: [String]?
     public var command: [String]?
     public var variables: [String: String]?
+    /// Names the file passes through and nothing gives a value to. The
+    /// container is made without them, also when its image sets one.
     public var unsetVariables: [String]?
     public var user: String?
     public var workingDirectory: String?

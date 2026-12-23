@@ -35,6 +35,26 @@ public enum DockerWorkspaceContainerStart {
         }
     }
 
+    /// The names of `names` that a container can be made without. Each is
+    /// given to Docker with no value, which takes away the image's own as long
+    /// as Docker's client has none either, so the caller removes them there.
+    /// A name the client reads itself is not among them: without
+    /// `DOCKER_HOST` it would make the container in another Docker than the
+    /// one the launch checked. Such a name is not given to Docker at all, so
+    /// the client keeps its value and the container never gets it.
+    public static func removableVariables(_ names: [String]) -> [String] {
+        Set(names).filter {
+            $0.range(of: #"^[A-Za-z_][A-Za-z0-9_]*\z"#, options: .regularExpression) != nil && !steersDockerClient($0)
+        }.sorted()
+    }
+
+    /// Where Docker is and how to reach it: its own settings, TLS and API
+    /// version among them, its folders and helpers, a proxy, an SSH agent.
+    private static func steersDockerClient(_ name: String) -> Bool {
+        let name = name.uppercased()
+        return ["PATH", "HOME", "TMPDIR", "SSH_AUTH_SOCK"].contains(name) || name.hasPrefix("DOCKER_") || name.hasSuffix("_PROXY")
+    }
+
     /// `docker create` arguments. The variables in `containerEnvironment` are
     /// named only, so the caller gives Docker's client their values.
     public static func createArguments(
@@ -67,7 +87,7 @@ public enum DockerWorkspaceContainerStart {
         for key in project.keys.sorted() {
             args += ["--env", "\(key)=\(project[key] ?? "")"]
         }
-        // A bare name removes an image value when absent from the Docker client's environment.
+        // See `removableVariables`.
         for key in configuration.unsetProjectEnvironment where configuration.containerEnvironment[key] == nil && project[key] == nil {
             args += ["--env", key]
         }

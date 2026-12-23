@@ -2,6 +2,7 @@ import Foundation
 import ASTRACore
 import ASTRAModels
 import ASTRAPersistence
+import WorkspaceToolSupport
 
 // Value types shared with Astra/Models/AgentTask.swift and
 // Astra/Models/TaskRun.swift (WorkspaceExecutionEnvironment,
@@ -400,7 +401,7 @@ enum DockerExecutionPlanner {
                 dockerArgs += ["--env", key]
             }
         }
-        let unset = (environment.unsetContainerVariables ?? []).filter { allowedEnv[$0] == nil && DevContainerFile.isVariableName($0) }
+        let unset = DockerWorkspaceContainerStart.removableVariables(environment.unsetContainerVariables ?? []).filter { allowedEnv[$0] == nil }
         for key in unset { dockerArgs += ["--env", key] }
         dockerArgs.append("--")
         dockerArgs.append(image)
