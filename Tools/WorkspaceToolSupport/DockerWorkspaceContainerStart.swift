@@ -49,10 +49,12 @@ public enum DockerWorkspaceContainerStart {
     }
 
     /// Where Docker is and how to reach it: its own settings, TLS and API
-    /// version among them, its folders and helpers, a proxy, an SSH agent.
+    /// version among them, its folders and helpers, an SSH agent. Not a proxy:
+    /// Docker is on this Mac, and its client adds the proxies of its settings
+    /// file to a container that is not told to be without them.
     private static func steersDockerClient(_ name: String) -> Bool {
         let name = name.uppercased()
-        return ["PATH", "HOME", "TMPDIR", "SSH_AUTH_SOCK"].contains(name) || name.hasPrefix("DOCKER_") || name.hasSuffix("_PROXY")
+        return ["PATH", "HOME", "TMPDIR", "SSH_AUTH_SOCK"].contains(name) || name.hasPrefix("DOCKER_")
     }
 
     /// `docker create` arguments. The variables in `containerEnvironment` are

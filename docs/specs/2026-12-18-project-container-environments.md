@@ -973,7 +973,7 @@ Limits:
 - A variable a service passes through by name (`- API_KEY`) gets no value from the Mac and is
   reported. As with Compose, a value the image sets under that name is taken away, unless ASTRA
   gives the container that variable itself. Names Docker's own client reads (`DOCKER_…`, `PATH`,
-  `HOME`, `TMPDIR`, `SSH_AUTH_SOCK`, `…_PROXY`) are the exception: Docker is not told of them, so
+  `HOME`, `TMPDIR`, `SSH_AUTH_SOCK`) are the exception: Docker is not told of them, so
   the client keeps its value, the container never gets it, and a value of the image stays.
 - `network_mode: service:<name>` is not honoured. That service becomes a dependency reached by its
   name, not as localhost.

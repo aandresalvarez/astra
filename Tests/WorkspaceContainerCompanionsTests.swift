@@ -122,16 +122,16 @@ struct WorkspaceContainerCompanionsTests {
         let steering = [
             "DOCKER_CONFIG": "/Users/me/.docker", "DOCKER_CERT_PATH": "/Users/me/certs", "DOCKER_TLS_VERIFY": "1",
             "DOCKER_API_VERSION": "1.47", "PATH": "/usr/bin:/bin", "HOME": "/Users/me", "TMPDIR": "/tmp/me",
-            "SSH_AUTH_SOCK": "/tmp/agent", "HTTPS_PROXY": "http://proxy", "no_proxy": "localhost"
+            "SSH_AUTH_SOCK": "/tmp/agent"
         ]
-        let names = steering.keys + ["DOCKER_HOST", "DOCKER_CONTEXT", "TOKEN"]
+        let names = steering.keys + ["DOCKER_HOST", "DOCKER_CONTEXT", "HTTPS_PROXY", "TOKEN"]
         var db = database
         db.unsetVariables = names
         var environment = environment(folder, services: [db])
         environment.unsetContainerVariables = names
         let spec = try specification(environment, folder: folder)
         let runtime = DockerContextSnapshot(name: "", endpoint: "unix:///checked.sock").pinning(
-            DockerRuntimeResolver.resolution(executablePath: "/fake/docker", environment: steering.merging(["TOKEN": "of-this-mac"]) { $1 })
+            DockerRuntimeResolver.resolution(executablePath: "/fake/docker", environment: steering.merging(["TOKEN": "of-this-mac", "HTTPS_PROXY": "http://proxy"]) { $1 })
         )
         let result = await WorkspaceContainerService(runner: docker).prepare(spec, docker: runtime) { _ in }
         guard case .success = result else { Issue.record("Container preparation failed"); return }
@@ -141,10 +141,12 @@ struct WorkspaceContainerCompanionsTests {
             #expect(docker.environments[index]["DOCKER_HOST"] == "unix:///checked.sock")
             for (key, value) in steering where key != "PATH" { #expect(docker.environments[index][key] == value, "\(key)") }
             #expect(docker.environments[index]["PATH"] != nil && docker.environments[index]["TOKEN"] == nil)
-            // Docker is told of the one name it can do without, and of no other.
+            // Docker is told of the names it can do without, and of no other.
+            // A proxy is one: unnamed, the container gets the one in Docker's settings.
+            #expect(docker.environments[index]["HTTPS_PROXY"] == nil)
             let call = docker.calls[index]
             let bare = call.indices.filter { call[$0] == "--env" }.map { call[$0 + 1] }.filter { !$0.contains("=") }
-            #expect(bare == ["TOKEN"])
+            #expect(bare == ["HTTPS_PROXY", "TOKEN"])
         }
     }
 
@@ -156,7 +158,7 @@ struct WorkspaceContainerCompanionsTests {
         environment.providerPlacement = .container
         environment.runtimeExecutablePath = "/usr/local/bin/claude"
         environment.environmentKeyAllowlist = ["FOO"]
-        environment.unsetContainerVariables = ["MODE", "FOO", "HTTPS_PROXY"]
+        environment.unsetContainerVariables = ["MODE", "FOO", "DOCKER_CONFIG"]
         let task = AgentTask(title: "T", goal: "G", workspace: Workspace(name: "W", primaryPath: folder))
         let plan = try DockerExecutionPlanner.plan(
             base: AgentRuntimeProcessLaunchPlan(
@@ -166,12 +168,12 @@ struct WorkspaceContainerCompanionsTests {
             ),
             environment: environment, task: task, runID: UUID(),
             dockerRuntime: DockerRuntimeResolver.resolution(
-                executablePath: "/fake/docker", environment: ["PATH": "/bin", "MODE": "of-this-mac", "HTTPS_PROXY": "http://proxy"]
+                executablePath: "/fake/docker", environment: ["PATH": "/bin", "MODE": "of-this-mac", "DOCKER_CONFIG": "/config"]
             )
         ).get()
         #expect(plan.environment["MODE"] == nil && plan.arguments.contains(["--env", "MODE"]))
         #expect(plan.environment["FOO"] == "allowed" && plan.arguments.filter { $0 == "FOO" }.count == 1)
-        #expect(plan.environment["HTTPS_PROXY"] == "http://proxy" && !plan.arguments.contains("HTTPS_PROXY"))
+        #expect(plan.environment["DOCKER_CONFIG"] == "/config" && !plan.arguments.contains("DOCKER_CONFIG"))
     }
 
     @Test("An environment saved before unset variables were kept reads the same, so its containers are not made again")

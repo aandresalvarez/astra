@@ -391,10 +391,11 @@ struct ContainerProjectMatrixTests {
     @Test("A variable passed through by name never brings this Mac's value into a container, and takes the image's away")
     func passedThroughVariables() async throws {
         let marker = "ASTRA_MATRIX_MARKER", secret = "value-of-this-mac"
-        setenv(marker, secret, 1)
-        // One that Docker's client keeps for itself, with a value that changes nothing here.
-        setenv("NO_PROXY", secret, 1)
-        defer { unsetenv(marker); unsetenv("NO_PROXY") }
+        // The second is one that Docker's client keeps for itself.
+        let names = [marker, "DOCKER_CLI_HINTS"]
+        let before = names.map { ProcessInfo.processInfo.environment[$0] }
+        for name in names { setenv(name, secret, 1) }
+        defer { for (name, value) in zip(names, before) { if let value { setenv(name, value, 1) } else { unsetenv(name) } } }
         let resolved = try #require(DockerRuntimeResolver.resolve())
         #expect(resolved.environment[marker] == secret)
         let project = try ContainerProjectFixture(files: [
@@ -404,11 +405,11 @@ struct ContainerProjectMatrixTests {
               app:
                 build: .
                 volumes: [".:/srv/app"]
-                environment: [\(marker), DOCKER_HOST, NO_PROXY, KEPT=yes]
+                environment: [\(marker), DOCKER_HOST, DOCKER_CLI_HINTS, HTTPS_PROXY, https_proxy, KEPT=yes]
                 depends_on: [db]
               db:
                 image: redis:7-alpine
-                environment: [\(marker), DOCKER_HOST, NO_PROXY]
+                environment: [\(marker), DOCKER_HOST, DOCKER_CLI_HINTS]
             """
         ])
         defer { project.remove() }
@@ -425,9 +426,21 @@ struct ContainerProjectMatrixTests {
         }
         // Docker notes a name it was told to leave unset, without a value.
         let database = try await docker("inspect", "\(name).db")
-        #expect(database.contains("\"\(marker)\"") && !database.contains(secret) && !database.contains("NO_PROXY"))
+        #expect(database.contains("\"\(marker)\"") && !database.contains(secret) && !database.contains("DOCKER_CLI_HINTS"))
 
-        // A provider inside the container is started by `docker run`.
+        // A provider inside the container is started by `docker run`. Docker's
+        // settings file has a proxy, which its client gives to a container.
+        guard case .local(let context) = await DockerContextProbe.resolve(runner: ProcessBinaryRunner(), dockerRuntime: resolved) else {
+            throw Failure(description: "Docker on this Mac did not answer")
+        }
+        let settings = try ContainerProjectFixture(files: [
+            "config.json": #"{"proxies":{"default":{"httpsProxy":"http://\#(secret):1"}}}"#
+        ])
+        defer { settings.remove() }
+        let pinned = context.pinning(resolved)
+        let withProxy = DockerRuntimeResolution(
+            executablePath: pinned.executablePath, environment: pinned.environment.merging(["DOCKER_CONFIG": settings.path]) { $1 }
+        )
         var inside = environment
         inside.providerPlacement = .container
         inside.runtimeExecutablePath = "/bin/sh"
@@ -437,7 +450,7 @@ struct ContainerProjectMatrixTests {
                 environment: [marker: secret], browserShimDirectory: nil, providerVersion: nil, parsesJSONLines: false,
                 commandPlannedFields: [:]
             ),
-            environment: inside, task: task, runID: UUID(), dockerRuntime: resolved
+            environment: inside, task: task, runID: UUID(), dockerRuntime: withProxy
         ).get()
         #expect(plan.arguments.first == "run" && plan.arguments.contains(["--env", marker]))
         let provider = await ProcessBinaryRunner().run(
