@@ -10,7 +10,7 @@ Every execution release requires full termination proof: matching execution/proc
 
 A cancellation inspection runs after 30 seconds. If the exact owner already has full proof, it may retire a provider wait that has not returned. The worker then performs normal cleanup, restores template hooks and saves resource release before the queue admits another writer. That worker and runner are replaced. Late output, permission callbacks and supervisor reports cannot mutate the task or release a successor's lease.
 
-If a cancelled turn recorded a non-empty group, ASTRA asks the group again while a message the person wrote in that task waits, including one saved before ASTRA restarted. An absent provider and group and completed local settlement admit that message. A run that could reach another machine is excluded, because the group speaks for this Mac only. The receipt keeps its original proof: Retry and other tasks stay blocked.
+If a cancelled turn recorded a non-empty group, ASTRA asks the group again while a message the person wrote in that task waits. One saved before ASTRA restarted waits on too if the group is gone by then. An absent provider and group and completed local settlement admit that message. A run that could reach another machine is excluded, because the group speaks for this Mac only. The receipt keeps its original proof: Retry and other tasks stay blocked.
 
 Without proof, the inspection records that cleanup remains unconfirmed. Workspace claims stay reserved after a normal callback return, Stop Queue, or app restart. Other tasks see the holding task's name and the reason for waiting. Stop Queue still cancels parked admissions; it does not clear unresolved ownership.
 

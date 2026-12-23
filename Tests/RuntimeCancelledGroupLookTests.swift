@@ -13,8 +13,8 @@ import ASTRAModels
 @MainActor
 struct RuntimeCancelledGroupLookTests {
     @Test("The stopped task takes its next message once the group is gone, and only that", arguments:
-        ["safe", "reusedPID", "liveGroup", "unreaped", "settling", "notCancelled", "otherRequest", "retry", "sshPossible"])
-    func nextMessage(shape: String) throws {
+        ["safe", "safeToolFree", "reusedPID", "liveGroup", "unreaped", "settling", "notCancelled", "otherRequest", "retry", "sshPossible"])
+    func nextMessage(shape: String) async throws {
         let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
         let task = h.makeTask(runtime: .copilotCLI, goal: "Partial work", model: "test")
         let stopped = try followUp("Original instruction", task, h)
@@ -34,15 +34,27 @@ struct RuntimeCancelledGroupLookTests {
         receipt.resourcesReleased = false
         receipt.resourceClaims = TaskExecutionResourceAdmissionPolicy.lockClaims(for: nil, task: task,
             runMode: "previous", sandboxEnforcement: .off)
-        // This process's own group stands in for a PID or group that is in use.
+        // A leader that was reaped while its child keeps the group alive.
+        var child: Int32?
+        defer { if let child { kill(child, SIGKILL) } }
+        if shape == "liveGroup" {
+            let result = await ProcessBinaryRunner().run(path: "/bin/sh",
+                args: ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"], timeout: 5,
+                environment: nil, currentDirectory: nil, terminateProcessGroup: true, verifyProcessGroupStop: true)
+            child = try #require(Int32(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
         let identity: RuntimeProcessIdentity = switch shape {
         case "reusedPID": .init(pid: getpid(), startedSeconds: 1, startedMicroseconds: 1)
-        case "liveGroup": .init(pid: getpgrp(), startedSeconds: 1, startedMicroseconds: 1)
+        case "liveGroup": .init(pid: getpgid(try #require(child)), startedSeconds: 1, startedMicroseconds: 1)
         default: receipt.stopProof!.process
+        }
+        if shape == "liveGroup" {
+            try #require(identity.pid > 1 && identity.pid != getpgrp())
+            #expect(identity.presence == .absent && kill(-identity.pid, 0) == 0)
         }
         receipt.providerProcess = identity
         receipt.stopProof = .init(executionID: receipt.executionID, process: identity, reaped: shape != "unreaped",
-            processGroupEmpty: false, toolsStopped: false, remoteWorkExcluded: shape != "sshPossible", capturedAt: Date())
+            processGroupEmpty: false, toolsStopped: shape == "safeToolFree", remoteWorkExcluded: shape != "sshPossible", capturedAt: Date())
         let store = RuntimeExecutionOwner.store(in: h.context)
         try store.acquire(taskID: task.id, taskOwnerID: task.persistentModelID).save(receipt)
         try h.context.save()
@@ -50,7 +62,7 @@ struct RuntimeCancelledGroupLookTests {
         if shape == "retry" { next.kind = .retry }
 
         let permitted = RuntimeCompletedUserTurnContinuation.permits(task: task, request: next, context: h.context)
-        let admits = shape == "safe"
+        let admits = shape.hasPrefix("safe")
         #expect(permitted == admits)
         // Retry and every other task still need the original proof.
         #expect(RuntimeExecutionOwner.retryDecision(task: task, context: h.context) == .blocked)
@@ -65,11 +77,11 @@ struct RuntimeCancelledGroupLookTests {
                 #expect(RuntimeRecoveryPresentation.blockedMessage(task: task, context: h.context) != nil)
             }
             // The banner clears by itself only where the group can still empty.
-            #expect(RuntimeExecutionOwnerJournalSnapshot.waitsOnForeignProcess(receipt, here: receipt.appProcess)
+            #expect(RuntimeExecutionOwnerJournalSnapshot.read(task: task, context: h.context).awaitsForeignProcessExit
                 == ["reusedPID", "liveGroup"].contains(shape))
             return
         }
-        #expect(!RuntimeExecutionOwnerJournalSnapshot.waitsOnForeignProcess(receipt, here: receipt.appProcess))
+        #expect(!RuntimeExecutionOwnerJournalSnapshot.read(task: task, context: h.context).awaitsForeignProcessExit)
         #expect(RuntimeRecoveryPresentation.blockedMessage(task: task, context: h.context) == nil)
         // A message saved before ASTRA restarted waits on; it is not failed.
         _ = TaskTurnRequestStateMachine.transition(next, to: .waitingForResource)
@@ -90,6 +102,10 @@ struct RuntimeCancelledGroupLookTests {
         #expect(try store.retainedExecutions(of: owner.record) == [receipt])
         owner.finish()
 
+        // It launched nothing, which must not end what the stopped run still reserves.
+        #expect(try RuntimeExecutionOwner.existing(task: task, context: h.context)?.resourcesReleased != true)
+        #expect(RuntimeExecutionOwner.retryDecision(task: task, context: h.context) == .blocked)
+        #expect(RuntimeExecutionOwner.acquire(task: other, context: h.context, maxRunSeconds: 60) == nil)
         // The attempt never launched, so the stopped run still answers for the same message.
         #expect(RuntimeCompletedUserTurnContinuation.permits(task: task, request: next, context: h.context))
     }

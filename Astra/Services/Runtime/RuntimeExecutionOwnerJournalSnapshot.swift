@@ -82,7 +82,8 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
     let taskID: UUID
     private let receipts: [Receipt]
     private let retained: [Retained]
-    /// Whether a receipt another app process wrote names a process that was
+    /// Whether a stopped run's group had not emptied, or
+    /// a receipt another app process wrote names a process that was
     /// alive, or could not be ruled out, when the journal was read. That
     /// process's exit writes no receipt and posts nothing here, yet it can
     /// change the answers, so a view showing them reads again while this holds.
@@ -102,6 +103,7 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
             Receipt(taskOwnerID: owner, result: Result { try store.read(taskID: taskID, taskOwnerID: owner) })
         }
         var retained: [Retained] = []
+        var deciding = receipts.compactMap { try? $0.result.get() }
         func history(of record: RuntimeExecutionOwnerRecord) -> [RuntimeExecutionOwnerRecord]? {
             if let known = retained.first(where: { Self.sameHistory($0.record, record) }) {
                 return try? known.result.get()
@@ -113,6 +115,7 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
         for case .success(let record?) in receipts.map(\.result) {
             guard let chain = history(of: record),
                   let predecessor = RuntimeCompletedUserTurnContinuation.settledPredecessor(of: record, in: chain) else { continue }
+            deciding.append(predecessor)
             _ = history(of: predecessor)
         }
         self.taskID = taskID
@@ -121,6 +124,7 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
         let here = RuntimeProcessIdentity.read(ProcessInfo.processInfo.processIdentifier)
         let records = receipts.compactMap { try? $0.result.get() } + retained.flatMap { (try? $0.result.get()) ?? [] }
         awaitsForeignProcessExit = records.contains { Self.waitsOnForeignProcess($0, here: here) }
+            || deciding.contains(where: Self.waitsOnStoppedGroup)
     }
 
     /// A receipt this app process wrote changes only through code that
@@ -130,12 +134,16 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
     /// covers (`canReplace`). `.unknown` counts: it reads `.absent` once that
     /// process is gone.
     static func waitsOnForeignProcess(_ record: RuntimeExecutionOwnerRecord, here: RuntimeProcessIdentity?) -> Bool {
-        // A stopped run's leftover group empties without a word from anyone,
-        // whichever app process wrote the receipt.
-        if record.stoppedGroupMayEmptyLater, record.stopProof?.process.processAndGroupAreAbsent == false { return true }
         guard record.appProcess != here else { return false }
         return [record.appProcess, record.providerProcess, record.stopProof?.process]
             .contains { $0.map { $0.presence != .absent } ?? false }
+    }
+
+    /// A stopped run's leftover group empties without a word from anyone,
+    /// whichever app process wrote the receipt. Asked only of a receipt that
+    /// can admit the next message, never of the older history.
+    static func waitsOnStoppedGroup(_ record: RuntimeExecutionOwnerRecord) -> Bool {
+        record.stoppedGroupMayEmptyLater && record.stopProof?.process.processAndGroupAreAbsent == false
     }
 
     func receipt(taskID: UUID, taskOwnerID: PersistentIdentifier?) throws -> RuntimeExecutionOwnerRecord? {
