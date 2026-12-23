@@ -31,6 +31,9 @@ struct ComposeService: Equatable, Sendable {
     var image: String?
     var build: Build?
     var environment: [String: String] = [:]
+    /// Variables the file passes through by name and nothing Compose was
+    /// shown gives a value to. Compose prints no warning about these.
+    var unsetVariables: [String] = []
     var mounts: [Mount] = []
     var dependencies: [Dependency] = []
     /// `env_file` paths, absolute.
@@ -89,7 +92,9 @@ struct ComposeProject: Equatable, Sendable {
         var project = self
         project.readVariableFiles = true
         for (name, service) in services where service.readsVariableFiles(inside: folder) {
-            if let read = resolved.services[name] { project.services[name]?.environment = read.environment }
+            guard let read = resolved.services[name] else { continue }
+            project.services[name]?.environment = read.environment
+            project.services[name]?.unsetVariables = read.unsetVariables
         }
         // A variable file can ask for a name the Compose file does not.
         project.unsetVariables += resolved.unsetVariables.filter { !unsetVariables.contains($0) }
@@ -135,9 +140,9 @@ extension ComposeService {
             )
         }
         for (key, value) in json["environment"] as? [String: Any] ?? [:] {
-            // `null` is a variable the file passes through and this Mac does not set.
-            if let text = Self.text(value) { environment[key] = text }
+            if let text = Self.text(value) { environment[key] = text } else { unsetVariables.append(key) }
         }
+        unsetVariables.sort()
         for mount in json["volumes"] as? [[String: Any]] ?? [] {
             mounts.append(Mount(
                 type: Self.text(mount["type"]) ?? "volume",

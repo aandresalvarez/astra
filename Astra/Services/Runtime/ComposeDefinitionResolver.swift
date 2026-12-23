@@ -381,6 +381,13 @@ enum ComposeDefinitionResolver {
                 leftOut.append(.init(item: "\(prefix)\(prefix.isEmpty ? "Variable" : "variable") \(key)", reason: "Its name is not one a shell accepts."))
             }
         }
+        for name in service.unsetVariables {
+            leftOut.append(.init(
+                item: "\(prefix)\(prefix.isEmpty ? "Variable" : "variable") \(clipped(name))",
+                reason: DevContainerVariables.Unresolved.hostVariable(clipped(name)).reason
+                    + " A value the image sets itself stays. To give it one, write it in the project's .env file."
+            ))
+        }
         if !service.variableFiles.isEmpty, !project.readVariableFiles {
             leftOut.append(.init(
                 item: "\(prefix)\(prefix.isEmpty ? "Variable" : "variable") files",

@@ -545,6 +545,19 @@ struct ComposeDefinitionResolverTests {
         }
     }
 
+    @Test("A variable a service only passes through by name is reported, for the workspace's service and for one beside it")
+    func passedThroughVariables() async throws {
+        let project = try ContainerProjectFixture(files: ["compose.yaml": "services: {}\n"])
+        defer { project.remove() }
+        let answer = #"{"services":{"app":{"image":"python:3.12","environment":{"API_KEY":null,"MODE":"dev"},"#
+            + #""volumes":[{"type":"bind","source":"\#(project.path)","target":"/app"}],"#
+            + #""depends_on":{"db":{"condition":"service_started"}}},"db":{"image":"postgres:16","environment":{"DB_KEY":null}}}}"#
+        let found = try #require(await definitions(project, compose: RecordedCompose(answer: answer).reader).first)
+        #expect(found.isUsable && found.environment.containerVariables == ["MODE": "dev"])
+        #expect(items(found) == ["Variable API_KEY", "Service db: variable DB_KEY"])
+        #expect(reason("Variable API_KEY", in: found)?.contains("write it in the project's .env file") == true)
+    }
+
     // MARK: - Compose's own notation
 
     @Test("Durations, health checks and ports are read as Compose prints them")
@@ -566,7 +579,7 @@ struct ComposeDefinitionResolverTests {
         #expect(service.publishedPorts == ["5432:5432", "9187"])
         #expect(service.usesInit && service.user == "postgres" && service.workingDirectory == "/var/lib/postgresql")
         // A variable the file only passes through has no value to give.
-        #expect(service.environment == ["POSTGRES_DB": "app", "PORT": "5432"])
+        #expect(service.environment == ["POSTGRES_DB": "app", "PORT": "5432"] && service.unsetVariables == ["PASSED_THROUGH"])
         // A setting ASTRA does not apply is named, so it can be reported.
         #expect(service.otherSettings == ["platform"])
     }
