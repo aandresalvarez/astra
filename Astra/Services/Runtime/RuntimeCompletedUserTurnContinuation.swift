@@ -194,6 +194,21 @@ enum RuntimeCompletedUserTurnContinuation {
         }
     }
 
+    /// This run ended cleanly and still reserves its folder only for the
+    /// stopped run before it, whose tools were proven stopped and whose group
+    /// is gone. Its own validation may run; the reservation stays for Retry
+    /// and other tasks.
+    static func onlyReservesForStoppedGroup(_ saved: RuntimeExecutionOwnerRecord, context: ModelContext) -> Bool {
+        guard saved.inheritedToolUncertainty == true, saved.workspaceContinuationRequestID == nil,
+              let stopped = (try? RuntimeExecutionOwner.store(in: context).retainedExecutions(of: saved))?.first,
+              stopped.executionID == saved.retainedExecutionHead,
+              stopped.stoppedGroupMayEmptyLater, !stopped.hasUnverifiedTools,
+              stopped.stopProof?.process.processAndGroupAreAbsent == true else { return false }
+        var own = saved
+        own.inheritedToolUncertainty = false
+        return own.canReplace
+    }
+
     static func permits(task: AgentTask, request: TaskTurnRequest?, context: ModelContext) -> Bool {
         guard let saved = try? RuntimeExecutionOwner.existing(task: task, context: context) else { return false }
         return permits(saved, task: task, request: request, context: context)

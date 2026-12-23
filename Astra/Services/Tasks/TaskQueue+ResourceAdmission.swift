@@ -231,6 +231,10 @@ extension TaskQueue {
               (try? RuntimeResourceOwnership.canRetireLocalClaims(earlier, task: task, context: context)) == true else { return }
         localResourceLocks.removeAll { $0.taskID == task.id }
         wedgedLeaseReclaimer.cancel(taskID: task.id)
+        // Saved with the successor's acquisition, which follows at once.
+        recordResourceLockEvents(type: TaskResourceLockEventTypes.released, auditEvent: .resourceLockReleased,
+            task: task, claims: earlier, status: "released", reason: "settled_turn_durable_owner_retained",
+            modelContext: context, autoExport: false, saves: false)
     }
 
     @MainActor

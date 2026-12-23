@@ -144,7 +144,7 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
     /// can admit the next message, never of the older history, and only where
     /// the group is all that is missing: nothing else changes by itself.
     static func waitsOnStoppedGroup(_ record: RuntimeExecutionOwnerRecord) -> Bool {
-        guard record.stoppedGroupMayEmptyLater, record.settlementInProgress == false,
+        guard record.stoppedGroupMayEmptyLater, record.sessionVerificationPending != true, record.settlementInProgress == false,
               record.settlementLocalWorkStopped == true, record.settlementToolsStopped == true,
               let proof = record.stopProof, proof.executionID == record.executionID,
               proof.process == record.providerProcess else { return false }

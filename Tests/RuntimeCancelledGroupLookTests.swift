@@ -83,6 +83,8 @@ struct RuntimeCancelledGroupLookTests {
                 // Without a finished settlement the group's exit would change nothing.
                 var unsettled = receipt; unsettled.settlementInProgress = true
                 #expect(!RuntimeExecutionOwnerJournalSnapshot.waitsOnStoppedGroup(unsettled))
+                var unverified = receipt; unverified.sessionVerificationPending = true
+                #expect(!RuntimeExecutionOwnerJournalSnapshot.waitsOnStoppedGroup(unverified))
                 // It ends the child itself, so the cleanup must not signal that PID again.
                 let leftover = try #require(child); child = nil
                 try await parkedMessageStarts(next, task, h, receipt, whenEnded: leftover)
@@ -103,11 +105,26 @@ struct RuntimeCancelledGroupLookTests {
         queue.localResourceLocks = stale
         #expect(queue.acquireResourceLocksIfAvailable(claims, task: task, modelContext: h.context) == claims)
         #expect(queue.localResourceLocks == claims)
+        // The hand-over is in the history, and says the reservation was kept.
+        #expect(task.events.filter { $0.type == TaskResourceLockEventTypes.released
+            && $0.payload.contains("settled_turn_durable_owner_retained") }.count == stale.count)
         let owner = try #require(RuntimeExecutionOwner.acquire(task: task, context: h.context,
             maxRunSeconds: 60, userRequest: next, resourceClaims: claims))
         // The earlier receipt keeps the proof its exit recorded.
         #expect(owner.record.ownerID == receipt.ownerID)
         #expect(try store.retainedExecutions(of: owner.record) == [receipt])
+        // Had it run and ended cleanly, its own validation could run where the
+        // stopped run's tools were proven stopped. The folder stays reserved.
+        var ended = owner.record
+        ended.state = .finished; ended.providerProcess = receipt.providerProcess
+        ended.settlementInProgress = false; ended.settlementLocalWorkStopped = true; ended.settlementToolsStopped = true
+        ended.stopProof = .init(executionID: ended.executionID, process: identity, reaped: true,
+            processGroupEmpty: true, toolsStopped: true, remoteWorkExcluded: true, capturedAt: Date())
+        #expect(!ended.canReplace)
+        #expect(RuntimeCompletedUserTurnContinuation.onlyReservesForStoppedGroup(ended, context: h.context)
+            == (shape == "safeToolFree"))
+        ended.stopProof = nil
+        #expect(!RuntimeCompletedUserTurnContinuation.onlyReservesForStoppedGroup(ended, context: h.context))
         owner.finish()
 
         // It launched nothing, which must not end what the stopped run still reserves.
