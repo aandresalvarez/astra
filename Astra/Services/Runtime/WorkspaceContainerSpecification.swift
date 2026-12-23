@@ -107,7 +107,8 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
             image: image,
             containerName: name,
             workdir: workdir,
-            network: environment.networkMode,
+            // A project with services beside this one gets a network of the task's own.
+            network: Self.companions(of: environment).isEmpty ? environment.networkMode : Self.networkName(for: name),
             taskID: taskID.uuidString,
             runID: "",
             mounts: mounts.map {
@@ -115,8 +116,9 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
                     hostPath: $0.hostPath, containerPath: $0.containerPath, access: $0.access.rawValue, role: $0.role.rawValue
                 )
             },
-            containerEnvironment: DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment),
-            projectEnvironment: environment.containerVariables ?? [:]
+            containerEnvironment: DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment, taskID: taskID),
+            projectEnvironment: environment.containerVariables ?? [:],
+            unsetProjectEnvironment: environment.unsetContainerVariables ?? []
         )
     }
 
@@ -166,7 +168,8 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         // credential, and ones whose commands stay out, read as before.
         let setUpBesideCredential = Self.leavesOutProjectCommands(self.environment) && !leavesOutProjectCommands
         var parts = DockerWorkspaceContainerStart.createArguments(
-            configuration: configuration, imagePATH: nil, user: self.environment.user, volumes: volumes
+            configuration: configuration, imagePATH: nil, user: self.environment.user, volumes: volumes,
+            networkAliases: networkAliases
         ) + environment + createCommands.flatMap(\.arguments)
         if setUpBesideCredential { parts.append("commands-beside-credential") }
         return Self.digest(parts)

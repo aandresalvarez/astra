@@ -16,7 +16,9 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
         case setupSkipped = "setup_skipped"
         case startFailed = "start_failed"
         case startSkipped = "start_skipped"
+        case composeStartSkipped = "compose_start_skipped"
         case userMissing = "user_missing"
+        case serviceFailed = "service_failed"
         case ready
         case failed
     }
@@ -49,8 +51,13 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
                 + "because the project's own files do not give the same commands now. They can still be run as part of the work; "
                 + "until then some tools may be missing. To have ASTRA run them, move the task to the project's current container "
                 + "in the Environment box.\(detail.map { "\n\($0)" } ?? "")"
+        case .composeStartSkipped:
+            return "ASTRA does not run a Compose project's setup and start commands beside your Google credential. "
+                + "They can still be run as part of the work; until then some tools may be missing.\(detail.map { "\n\($0)" } ?? "")"
         case .userMissing:
             return "The project asks for the container user \(detail ?? ""), which its image does not have. Commands run as the image's own user."
+        case .serviceFailed:
+            return "A service the project runs beside its container did not come up, and the work goes on without it.\(detail.map { "\n\($0)" } ?? "")"
         case .ready: return "Container ready\(seconds.map { " after \(Self.duration($0))" } ?? "")."
         case .failed: return "The project's container could not be prepared."
         }
@@ -81,9 +88,11 @@ extension WorkspaceContainerPreparationEvent {
         case .startFailed(let command, let output, _):
             let reason = output.split(separator: "\n").last.map(String.init) ?? ""
             self.init(stage: .startFailed, image: image, detail: "`\(command)`: \(reason)")
-        case .startSkipped(let commands):
-            self.init(stage: .startSkipped, image: image, detail: commands.map { "`\($0)`" }.joined(separator: "\n"))
+        case .startSkipped(let commands, let fromCompose):
+            self.init(stage: fromCompose ? .composeStartSkipped : .startSkipped, image: image, detail: commands.map { "`\($0)`" }.joined(separator: "\n"))
         case .userMissing(let user): self.init(stage: .userMissing, image: image, detail: user)
+        case .downloadingService(let image): self.init(stage: .downloading, image: image)
+        case .serviceFailed(let service, let detail): self.init(stage: .serviceFailed, image: image, detail: "\(service): \(detail)")
         }
     }
 }
@@ -190,6 +199,7 @@ extension AgentRuntimeProcessRunner {
                 @MainActor func saved() -> [String] { owner?.savedPayloads(WorkspaceContainerPreparationEvent.eventType) ?? [] }
                 if case .startFailed(_, _, isNew: false) = step, event.repeatsStartFailure(in: saved()) { continue }
                 if case .startSkipped = step, event.isRepeated(in: saved()) { continue }
+                if case .serviceFailed = step, event.isRepeated(in: saved()) { continue }
                 if case .featureNeeds = step, event.isRepeated(in: saved()) { continue }
                 record(event)
             }

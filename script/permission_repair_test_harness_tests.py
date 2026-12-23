@@ -101,6 +101,9 @@ sys.exit(19)
                 seen.append(uuid.UUID(record.read_text()))
             self.assertNotEqual(seen[0], seen[1])
 
+    # Both cancellation tests wait for a PID file to exist and then read it, so
+    # the file is written under another name and renamed: a file that appears
+    # before its content was read as an empty PID on a busy runner.
     def test_cancellation_reaps_active_command_and_test_process(self):
         code = """import json,os,socket,sys
 from pathlib import Path
@@ -108,7 +111,8 @@ Path(sys.argv[1]).write_text(str(os.getpid()))
 with socket.socket(socket.AF_UNIX) as client:
  client.connect(os.environ['ASTRA_PERMISSION_TEST_SOCKET'])
  assert os.environ['ASTRA_TEST_PROVIDER_NAMESPACE_ID']
- command='echo $$ > "'+sys.argv[2]+'"; sleep 60'
+ pid_file='"'+sys.argv[2]+'"'
+ command='echo $$ > '+pid_file+'.new; mv '+pid_file+'.new '+pid_file+'; sleep 60'
  client.sendall(json.dumps({'executable':'/bin/sh','arguments':['-c',command]}).encode()+b'\\n')
  client.recv(4096)
 """
@@ -136,7 +140,7 @@ with socket.socket(socket.AF_UNIX) as client:
         code = """import os,signal,subprocess,sys,time
 from pathlib import Path
 subprocess.Popen([sys.executable,'-c',
- 'import os,signal,sys,time; from pathlib import Path; signal.signal(signal.SIGINT,signal.SIG_IGN); Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(60)',
+ 'import os,signal,sys,time; from pathlib import Path; signal.signal(signal.SIGINT,signal.SIG_IGN); new=Path(sys.argv[1]+".new"); new.write_text(str(os.getpid())); new.rename(sys.argv[1]); time.sleep(60)',
  sys.argv[1]],start_new_session=True)
 while True: time.sleep(1)
 """

@@ -25,6 +25,10 @@ enum HostControlParentDeathSupervisor {
         // This avoids relying on a trapped signal to interrupt macOS /bin/sh's
         // blocking `read`, which is not reliable when the host ignores that
         // signal itself.
+        //
+        // The command's `wait` is silent because the shell would otherwise add
+        // its own "Terminated: 15" line to the command's stderr. The command
+        // keeps its own stderr: it was started before that redirection.
         let script = """
         supervised_group="$$"
         (
@@ -38,7 +42,7 @@ enum HostControlParentDeathSupervisor {
         exec \(lifetimeDescriptor)<&-
         "$@" &
         command_pid=$!
-        wait "$command_pid"
+        wait "$command_pid" 2>/dev/null
         command_status=$?
         kill -KILL "$watchdog_pid" 2>/dev/null || true
         wait "$watchdog_pid" 2>/dev/null || true

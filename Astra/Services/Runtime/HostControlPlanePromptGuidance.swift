@@ -85,10 +85,30 @@ enum HostControlPlanePromptGuidance {
     static let reviewPostingMarker = "require the user to press Post review"
 
     static let dockerRoutingContract = """
-    Routing contract: provider reasoning runs on host macOS, workspace shell commands run in Docker, and host control-plane actions such as GitHub PR metadata, Jira, read-only Google Cloud checks, SSH, browser, and Keychain access must use ASTRA-exposed host capabilities when available. Use `mcp__astra_host__github`, `mcp__astra_host__gcloud`, `mcp__astra_host__ssh`, or `mcp__astra_host__jira` for host control-plane work; GitHub Copilot CLI may display these as `astra_host-github`, `astra_host-gcloud`, `astra_host-ssh`, and `astra_host-jira`. Use `mcp__astra_host__bq` only for bq help/version metadata; GitHub Copilot CLI may display it as `astra_host-bq`. BigQuery data access is not available through host-control; use an explicitly approved BigQuery capability, or report BigQuery data access as unavailable if no such capability is present. Do not ask a subagent to "run locally" or to use native host Bash to escape this routing; subagents must use the same Docker workspace MCP tools for project commands and ASTRA host-control MCP tools for host services. If a host control-plane capability is missing, report that capability as missing instead of trying to run a host CLI from the Docker workspace.
+    Routing contract: provider reasoning runs on host macOS, workspace shell commands run in Docker, and host control-plane actions such as GitHub PR metadata, Jira, read-only Google Cloud checks, SSH, browser, and Keychain access must use ASTRA-exposed host capabilities when available. Use `mcp__astra_host__github`, `mcp__astra_host__gcloud`, `mcp__astra_host__ssh`, or `mcp__astra_host__jira` for host control-plane work; GitHub Copilot CLI may display these as `astra_host-github`, `astra_host-gcloud`, `astra_host-ssh`, and `astra_host-jira`. Use `mcp__astra_host__bq` only for bq help/version metadata; GitHub Copilot CLI may display it as `astra_host-bq`. BigQuery data access is not available through host-control. The `Google Cloud commands:` line above says whether `gcloud` and `bq` run in this task's container; when it says they do, run them there and not through the host tools. Do not ask a subagent to "run locally" or to use native host Bash to escape this routing; subagents must use the same Docker workspace MCP tools for project commands and ASTRA host-control MCP tools for host services. If a host control-plane capability is missing, report that capability as missing instead of trying to run a host CLI from the Docker workspace.
     """
 
+    /// Where `gcloud` and `bq` run in a task whose project commands run in a
+    /// container. With the person's Google credential connected to the
+    /// container they are project commands like any other. Without it the
+    /// container shell refuses them, and the agent reads that here before it
+    /// tries. `WorkspaceToolConfiguration.connectsGoogleCredential` decides
+    /// both. The shell reads the run's own mounts, so where a run's input
+    /// takes the credential's place in them the shell still refuses.
+    /// `declined`: the person said not now for this task, so the agent does not
+    /// suggest connecting it again.
+    static func dockerGoogleCloudCommands(credentialInContainer: Bool, declined: Bool = false) -> String {
+        let suggestion = declined ? "" : ", and that connecting Google Cloud to the project's container would let `bq` run there"
+        return credentialInContainer
+            ? """
+            Google Cloud commands: the Google credential is connected to this container, so `gcloud` and `bq` run in the container like the project's other commands, signed in as the user. Run them there when the work needs them, for example `bq query` or `gcloud storage ls`. They sign in with the application default credentials, and the gcloud folder is read-only: name the project with `--project` or `--project_id` instead of `gcloud config set`, and do not sign in from the container. They act on real cloud resources with everything the user's account may do: change or delete something only when the user asked for that change.
+            """
+            : """
+            Google Cloud commands: no Google credential is connected to this container, so ASTRA refuses `gcloud` and `bq` in it. For read-only Google Cloud checks use ASTRA's host Google Cloud tool when this run has it. BigQuery data access has no route in this task unless an approved BigQuery capability is listed: say so\(suggestion).
+            """
+    }
+
     static let dockerConnectorAPIGuidance = """
-    IMPORTANT: This task is routed through a Docker workspace executor. Do not use native host Bash or Docker workspace_shell for host connector APIs. For Jira, use `mcp__astra_host__jira` (or Copilot's `astra_host-jira`) with the projected ASTRA_CONNECTORS credentials. For read-only Google Cloud host control-plane checks, use `mcp__astra_host__gcloud` (or Copilot's `astra_host-gcloud`). Use `mcp__astra_host__bq` only for bq help/version metadata. BigQuery data access is not available through host-control; use an explicitly approved BigQuery capability, or report BigQuery data access as unavailable if no such capability is present. Use workspace_shell only for project commands that belong inside the container image. WebFetch cannot handle SSO, session cookies, or token-based auth headers.
+    IMPORTANT: This task is routed through a Docker workspace executor. Do not use native host Bash or Docker workspace_shell for host connector APIs. For Jira, use `mcp__astra_host__jira` (or Copilot's `astra_host-jira`) with the projected ASTRA_CONNECTORS credentials. For read-only Google Cloud host control-plane checks, use `mcp__astra_host__gcloud` (or Copilot's `astra_host-gcloud`). Use `mcp__astra_host__bq` only for bq help/version metadata. BigQuery data access is not available through host-control. The `Google Cloud commands:` line of the Execution Environment section says whether `gcloud` and `bq` run in this task's container; when it says they do, run them there as project commands. Use workspace_shell only for project commands that belong inside the container image. WebFetch cannot handle SSO, session cookies, or token-based auth headers.
     """
 }

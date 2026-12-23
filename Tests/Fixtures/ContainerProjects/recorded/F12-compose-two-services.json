@@ -1,0 +1,57 @@
+{
+  "name": "f12-compose-two-services",
+  "networks": {
+    "default": {
+      "name": "f12-compose-two-services_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "queue": {
+      "command": null,
+      "entrypoint": null,
+      "image": "redis:7-alpine",
+      "networks": {
+        "default": null
+      }
+    },
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "image": "alpine:3.20",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/fixture",
+          "target": "/srv/web",
+          "bind": {}
+        }
+      ]
+    },
+    "worker": {
+      "command": null,
+      "entrypoint": null,
+      "image": "alpine:3.20",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/fixture",
+          "target": "/srv/worker",
+          "bind": {}
+        }
+      ],
+      "depends_on": {
+        "queue": {
+          "condition": "service_started",
+          "required": true
+        }
+      }
+    }
+  }
+}

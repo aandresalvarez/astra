@@ -39,12 +39,17 @@ struct DockerWorkspaceContainerStop: Sendable {
         // A cancelled run still has a container to stop, so this does not
         // inherit the run's cancellation.
         let result = await Task.detached {
-            await runner.run(
+            let result = await runner.run(
                 path: dockerRuntime.executablePath,
                 args: Self.arguments(containerName: containerName),
                 timeout: Self.timeout,
                 environment: launchEnvironment
             )
+            // The services a Compose project runs beside it stop with it.
+            await WorkspaceContainerCompanions.stop(of: containerName) { arguments, timeout in
+                await runner.run(path: dockerRuntime.executablePath, args: arguments, timeout: timeout, environment: launchEnvironment)
+            }
+            return result
         }.value
         if result.isSuccess { return .stopped }
         if case .exited = result.outcome, result.stderr.lowercased().contains("no such container") { return .notRunning }

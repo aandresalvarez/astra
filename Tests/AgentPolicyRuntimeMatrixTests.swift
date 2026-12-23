@@ -396,6 +396,13 @@ struct AgentPolicyRuntimeMatrixTests {
                 name: shellTool, id: "tool-6", input: ["command": "rm -rf build"]
             ))
             #expect((violation?.requiresApproval == true) == (level == .review), "\(level.rawValue)")
+            // The container shell decides whether `bq` may run there at all.
+            // Where it may, the level treats it as any other command: asked
+            // about at Ask, and neither asked about nor refused at Auto.
+            let cloud = AgentRuntimePolicyGuard(manifest: manifest).violation(for: .toolUse(
+                name: shellTool, id: "tool-7", input: ["command": "bq query --use_legacy_sql=false 'select 1'"]
+            ))
+            #expect(level == .review ? cloud?.requiresApproval == true : cloud == nil, "bq at \(level.rawValue)")
         }
 
         // A command that only mentions one in a quoted operand runs nothing

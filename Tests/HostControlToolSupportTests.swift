@@ -1335,6 +1335,24 @@ struct HostControlToolSupportTests {
         #expect(!result.timedOut)
     }
 
+    @Test("A host command killed by a signal leaves only its own stderr", arguments: [("TERM", 143), ("KILL", 137)])
+    func hostCommandKilledBySignalLeavesOnlyItsOwnStderr(signal: String, exitCode: Int32) {
+        // ASTRA runs the command inside a shell, and a shell announces a child
+        // that a signal killed. That line is not the command's output, and it
+        // would also take the place of "Cancelled by ASTRA." after a cancellation.
+        let result = HostControlProcessRunner(
+            limits: HostControlProcessLimits(maximumTimeoutSeconds: 30, outputByteLimit: 1_024)
+        ).run(
+            executablePath: "/bin/sh",
+            arguments: ["-c", "echo own-error >&2; kill -\(signal) $$"],
+            timeoutSeconds: 30,
+            environment: [:]
+        )
+
+        #expect(result.stderr == "own-error\n")
+        #expect(result.exitCode == exitCode)
+    }
+
     @Test("Host control process runner uses monotonic deadlines and fail-closed pipe drain")
     func hostControlProcessRunnerUsesMonotonicDeadlinesAndFailClosedPipeDrain() throws {
         let source = try hostControlToolSource()
