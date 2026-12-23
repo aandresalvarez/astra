@@ -396,8 +396,8 @@ final class AgentRuntimeProcessRunner {
         }
         var appliedBoundarySurfaces: Set<ReadOnlyBoundarySurface> = []
         if readOnlyInputBoundary.requiresContainerReadOnlyMounts {
-            let unprotectedPaths = readOnlyInputBoundary.unprotectedContainerPaths(
-                in: plan.executionEnvironment.mounts
+            let unprotectedPaths = ContainerCredentialLaunchGate.requiredInputs(
+                readOnlyInputBoundary.unprotectedContainerPaths(in: plan.executionEnvironment.mounts), in: plan.executionEnvironment, taskID: context.taskSnapshot.id
             )
             guard unprotectedPaths.isEmpty else {
                 let result = readOnlyInputBoundary.unavailableResult(
@@ -1280,10 +1280,9 @@ final class AgentRuntimeProcessRunner {
                 do { try owner?.launched(process) }
                 catch { process.terminate() } // never return while the original child can still execute
                 hostControlBrokerSessionManager.registerProviderProcess(
-                    taskID: taskID,
-                    runID: runID,
-                    processID: process.processIdentifier
+                    taskID: taskID, runID: runID, processID: process.processIdentifier
                 )
+                plan.workspaceCommandRelay?.registerProviderProcess(process.processIdentifier)
             } catch {
                 owner?.didNotLaunch()
                 Self.cleanupBrowserToolShim(at: plan.browserShimDirectory, taskID: taskID)

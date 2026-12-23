@@ -758,16 +758,30 @@ enum AgentRuntimeLaunchPreflight {
         workspaceAccess: TaskExecutionResourceAccess = .exclusive,
         request: TaskTurnRequest? = nil,
         launchTask: AgentTask? = nil,
+        inputPaths: [String] = [],
         homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path,
         fileManager: FileManager = .default
     ) -> AgentRuntimeLaunchPreflightResult {
         let runtime = registeredLaunchRuntime(task: task, run: run)
+        ContainerCredentialLaunchGate.keepDeclinedOut(task: task, launchTask: launchTask, homeDirectoryPath: homeDirectoryPath)
+        if let stopped = ContainerCredentialLaunchGate.stopForDeclinedCheckout(
+            task: task, launchTask: launchTask, run: run, codeDirectory: codeDirectory, modelContext: modelContext,
+            phase: phase, homeDirectoryPath: homeDirectoryPath
+        ) { return stopped }
         var report = ExecutionEnvironmentCredentialReadinessService.evaluate(
             task: task,
             codeDirectory: codeDirectory,
             homeDirectoryPath: homeDirectoryPath,
             fileManager: fileManager
         )
+        if let question = ContainerCredentialLaunchGate.question(
+            task: task, launchTask: launchTask, report: report, codeDirectory: codeDirectory, modelContext: modelContext,
+            inputPaths: inputPaths, homeDirectoryPath: homeDirectoryPath, fileManager: fileManager
+        ) {
+            return ContainerCredentialLaunchGate.ask(
+                question, task: task, run: run, runtime: runtime, modelContext: modelContext, phase: phase
+            )
+        }
         var fields = report.auditFields
         fields["phase"] = phase.rawValue
         fields["runtime"] = runtime.rawValue
@@ -858,30 +872,11 @@ enum AgentRuntimeLaunchPreflight {
         homeDirectoryPath: String,
         fileManager: FileManager
     ) -> Bool {
-        guard report.requiredProjectionIDs.contains(ExecutionEnvironmentCredentialProjection.gcpADCID) else {
-            return false
-        }
-        switch report.state {
-        case .hostCredentialAvailableButNotProjected,
-             .pinnedTaskSnapshotMissingProjection,
-             .projectedButHostCredentialMissing:
-            break
-        case .notRequired,
-             .requiredButHostCredentialMissing,
-             .ready,
-             .failed:
-            return false
-        }
-
-        let gcloudDirectory = ExecutionEnvironmentCredentialProjection
-            .defaultGCPADCHostPath(homeDirectory: homeDirectoryPath)
-        let adcFile = (gcloudDirectory as NSString)
-            .appendingPathComponent(ExecutionEnvironmentCredentialProjection.gcpADCFileName)
-        var isDirectory = ObjCBool(false)
-        guard fileManager.fileExists(atPath: adcFile, isDirectory: &isDirectory),
-              !isDirectory.boolValue else {
-            return false
-        }
+        // The same test the question before this is asked on, so nothing is
+        // connected here that the person was not asked about.
+        guard let gcloudDirectory = ContainerCredentialLaunchGate.connectableGoogleFolder(
+            report: report, homeDirectoryPath: homeDirectoryPath, fileManager: fileManager
+        ) else { return false }
 
         var environment = DockerExecutionPlanner.resolveEnvironment(for: task)
         guard environment.isContainerized else { return false }
@@ -936,7 +931,7 @@ enum AgentRuntimeLaunchPreflight {
             "execution_environment_id": environment.id,
             "execution_environment_provider_placement": environment.effectiveProviderPlacement.rawValue,
             "workspace_command_placement": environment.workspaceCommandPlacement,
-            "shell_route": environment.workspaceShellRoute
+            "shell_route": environment.shellRouteRecord(for: AgentRuntimeCapabilityProfileService.defaultProfile(for: runtime))
         ]
 
         guard environment.isContainerized else {
@@ -1070,7 +1065,8 @@ enum AgentRuntimeLaunchPreflight {
         lease: [TaskResourceLockClaim]? = nil,
         workspaceAccess: TaskExecutionResourceAccess = .exclusive,
         request: TaskTurnRequest? = nil,
-        launchTask: AgentTask? = nil
+        launchTask: AgentTask? = nil,
+        inputPaths: [String] = []
     ) -> Bool {
         preflightCredentialProjectionBeforeLaunchResult(
             task: task,
@@ -1081,7 +1077,8 @@ enum AgentRuntimeLaunchPreflight {
             lease: lease,
             workspaceAccess: workspaceAccess,
             request: request,
-            launchTask: launchTask
+            launchTask: launchTask,
+            inputPaths: inputPaths
         ).didPass
     }
 

@@ -19,7 +19,7 @@ enum AgentContinuationPrompt {
         let policy = AskGitPullRequestWorkflowPolicy.appendingProviderGuidance(
             to: base, task: task, permissionPolicy: permissionPolicy, contextText: contextText
         )
-        return runEnvironment.appendingReadOnlyInputGuidance(to:
+        return runEnvironment.appendingContainerGuidance(to:
             GitHubCapabilityLaunchContext.appendingProviderGuidance(to: policy, repositoryStatus: repositoryStatus))
     }
 }

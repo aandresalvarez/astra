@@ -256,6 +256,18 @@ struct ContainerGoogleCloudCommandTests {
             #expect(text.contains("The `Google Cloud commands:` line above says whether `gcloud` and `bq` run in this task's container"))
             #expect(text.contains("BigQuery data access is not available through host-control"))
         }
+
+        for task in [connectedTask, plainTask] {
+            let relay = try #require(AgentPromptExecutionEnvironmentSection.section(
+                for: task, codeDir: root, runtimeProfile: .defaultProfile(for: .openCodeCLI)
+            )).text
+            #expect(relay.contains("The `Google Cloud commands:` line above says whether `gcloud` and `bq` run in this task's container"))
+            #expect(!relay.contains("report BigQuery data access as unavailable"))
+        }
+        #expect(DockerWorkspaceRelayPromptGuidance.connectorAPIGuidance.contains(
+            "The `Google Cloud commands:` line of the Execution Environment section says whether `gcloud` and `bq` run in this task's container"
+        ))
+        #expect(!DockerWorkspaceRelayPromptGuidance.connectorAPIGuidance.contains("report BigQuery data access as unavailable"))
     }
 
     @MainActor

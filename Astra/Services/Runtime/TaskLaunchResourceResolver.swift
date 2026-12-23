@@ -177,6 +177,7 @@ enum TaskLaunchResourceResolver {
 
         appendExecutionEnvironmentGrants(
             environment,
+            shellRoute: resolvedRuntimeProfile.dockerWorkspaceShellRoute,
             task: task,
             runID: runID,
             fileManager: fileManager,
@@ -220,7 +221,7 @@ enum TaskLaunchResourceResolver {
             executionEnvironmentKind: environment.kind.rawValue,
             providerPlacement: environment.effectiveProviderPlacement.rawValue,
             workspaceCommandPlacement: environment.workspaceCommandPlacement,
-            shellRoute: environment.workspaceShellRoute,
+            shellRoute: environment.shellRouteRecord(for: resolvedRuntimeProfile),
             hostPathGrants: uniqueHostPathGrants(hostPathGrants),
             containerMounts: uniqueContainerMounts(containerMounts),
             environmentGrants: uniqueEnvironmentGrants(environmentGrants),
@@ -1188,6 +1189,7 @@ enum TaskLaunchResourceResolver {
 
     private static func appendExecutionEnvironmentGrants(
         _ environment: WorkspaceExecutionEnvironment,
+        shellRoute: DockerWorkspaceShellRoute?,
         task: AgentTask,
         runID: UUID?,
         fileManager: FileManager,
@@ -1234,15 +1236,17 @@ enum TaskLaunchResourceResolver {
             controlPlaneResources.append(RuntimeControlPlaneResource(
                 capability: "docker_workspace_shell",
                 source: .dockerEnvironment,
-                placement: "docker_workspace_mcp",
-                readiness: DockerWorkspaceMCPProjection.isEnabled(for: environment) ? .ready : .unavailable,
-                reason: "Project shell commands for this task are routed through ASTRA's Docker workspace MCP tools.",
-                failureText: DockerWorkspaceMCPProjection.isEnabled(for: environment)
+                placement: shellRoute == .commandLine ? "docker_workspace_cli_relay" : "docker_workspace_mcp",
+                readiness: shellRoute != nil ? .ready : .unavailable,
+                reason: shellRoute == .commandLine
+                    ? "Project shell commands for this task go to its container through the astra-workspace command."
+                    : "Project shell commands for this task are routed through ASTRA's Docker workspace MCP tools.",
+                failureText: shellRoute != nil
                     ? nil
                     : "The selected runtime cannot route workspace shell commands through ASTRA's Docker executor.",
-                repairAction: DockerWorkspaceMCPProjection.isEnabled(for: environment)
+                repairAction: shellRoute != nil
                     ? nil
-                    : "Switch this task to a runtime that supports ASTRA workspace MCP tools or run project commands on Host."
+                    : "Choose another runtime for this task, or run project commands on Host."
             ))
         }
 
@@ -1256,7 +1260,7 @@ enum TaskLaunchResourceResolver {
                 path: normalizedPath(dockerConfigDirectory),
                 access: .readWrite,
                 source: .dockerEnvironment,
-                reason: "Docker workspace MCP helper uses an ASTRA-managed Docker client config instead of the user's ~/.docker/config.json.",
+                reason: "ASTRA's Docker workspace helper uses an ASTRA-managed Docker client config instead of the user's ~/.docker/config.json.",
                 sensitivity: .normal,
                 lifetime: .run,
                 exists: true
@@ -1264,7 +1268,7 @@ enum TaskLaunchResourceResolver {
             environmentGrants.append(RuntimeEnvironmentGrant(
                 key: "DOCKER_CONFIG",
                 source: .dockerEnvironment,
-                reason: "Docker workspace MCP helper points Docker CLI at ASTRA's task-scoped client config.",
+                reason: "ASTRA's Docker workspace helper points Docker CLI at ASTRA's task-scoped client config.",
                 sensitivity: .normal,
                 valueProjected: true
             ))

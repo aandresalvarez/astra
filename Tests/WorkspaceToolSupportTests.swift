@@ -1101,6 +1101,24 @@ struct WorkspaceToolSupportTests {
         #expect(cancelled.status == .cancelled)
     }
 
+    @Test("A job file the container made too large is not read")
+    func managedJobStoreRefusesOversizedRecords() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("astra-workspace-job-size-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = WorkspaceManagedJobStore(rootPath: root.path)
+        let job = try store.create(command: "echo ok", timeoutSeconds: nil, label: nil, progressProbe: nil, runtime: "docker")
+        let metadata = root.appendingPathComponent(job.jobID).appendingPathComponent("job.json")
+        let handle = try FileHandle(forWritingTo: metadata)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(repeating: 0x20, count: 1024))
+        // Spaces after the JSON still decode: a small file loads.
+        #expect(try store.load(jobID: job.jobID).jobID == job.jobID)
+        try handle.write(contentsOf: Data(repeating: 0x20, count: WorkspaceManagedJobStore.maximumRecordBytes))
+        try handle.close()
+        #expect(throws: (any Error).self) { try store.load(jobID: job.jobID) }
+    }
+
     @Test("Workspace managed job store persists canonical job ids")
     func workspaceManagedJobStorePersistsCanonicalJobIDs() throws {
         let root = FileManager.default.temporaryDirectory

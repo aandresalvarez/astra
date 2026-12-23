@@ -342,10 +342,14 @@ enum AgentPromptBuilder {
               ) else { return }
         appendSection(sshBlock, kind: .supportingContext, to: &sections, sourcePointers: sshSourcePointers(workspace: ws))
     }
-    private static func appendWorkspacePaths(for task: AgentTask, to sections: inout [PromptContextSection]) {
+    private static func appendWorkspacePaths(
+        for task: AgentTask, runtimeProfile: AgentRuntimeCapabilityProfile, to sections: inout [PromptContextSection]
+    ) {
         let access = TaskWorkspaceAccess(task: task)
         let codeDir = access.codeWorkingDirectory
-        if let section = AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: codeDir) { sections.append(section) }
+        if let section = AgentPromptExecutionEnvironmentSection.section(
+            for: task, codeDir: codeDir, runtimeProfile: runtimeProfile
+        ) { sections.append(section) }
         if codeDir != access.effectiveWorkspacePath {
             appendSection(
                 "WORKING DIRECTORY: Your process is running in \(codeDir). This is the primary code directory for this workspace. All relative paths resolve from here.",
@@ -1155,7 +1159,12 @@ enum AgentPromptBuilder {
             to sections: inout [PromptContextSection]
         ) {
             appendSSHContext(for: context.task, to: &sections)
-            appendWorkspacePaths(for: context.task, to: &sections)
+            appendWorkspacePaths(
+                for: context.task,
+                runtimeProfile: context.runtimeCapabilityProfile
+                    ?? AgentRuntimeCapabilityProfileService.detectedProfile(for: context.runtime),
+                to: &sections
+            )
         }
     }
 
