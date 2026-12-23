@@ -36,6 +36,10 @@ import Foundation
 /// - An external diff or `textconv` program cannot be switched off by a
 ///   setting (an empty value makes Git fail), so `--no-ext-diff` and
 ///   `--no-textconv` are added to the commands that draw a diff.
+///   `diff.submodule` is set to `short`: with `diff`, Git draws a submodule's
+///   changes with a second `git diff` that does not get those options.
+/// - Git enters submodules, whose own configuration can name all of the
+///   above. Their names are read too, see `HostGitSafetyReading.swift`.
 /// - `core.gitProxy` and `remote.<name>.uploadpack` take the *first* value, so
 ///   the repository's would win. The proxy is switched off through
 ///   `GIT_PROXY_COMMAND`; a repository that names its own upload or receive
@@ -102,8 +106,10 @@ public enum HostGitSafety {
         return arguments[command] != "config"
     }
 
-    public static func listingArguments(checkout: String) -> [String] {
-        ["-C", checkout, "config", "--list", "--show-scope", "-z"]
+    static let listing = ["config", "--list", "--show-scope", "-z"]
+
+    static func listingArguments(checkout: String) -> [String] {
+        ["-C", checkout] + listing
     }
 
     // MARK: - The decision
@@ -189,6 +195,7 @@ public enum HostGitSafety {
         set("gpg.ssh.defaultkeycommand", own("gpg.ssh.defaultkeycommand") ?? "")
         // `ext::<command>` runs the command as the transport.
         set("protocol.ext.allow", own("protocol.ext.allow") ?? "never")
+        set("diff.submodule", "short")
 
         // An empty value empties the list, URL-specific helpers included.
         set("credential.helper", "")
@@ -299,13 +306,14 @@ public enum HostGitSafety {
         }.filter { seen.insert(Array($0.utf8)).inserted }
     }
 
-    /// The submodules for which the repository's value is the one Git would
-    /// use, and is a command.
+    /// The submodules a repository names an update command for. A later value
+    /// that is no command does not count, because it may come from another
+    /// repository: a submodule can use the same name.
     private static func submodulesWithCommand(in entries: [ConfigEntry]) -> [String] {
-        names(in: entries, section: "submodule", variables: ["update"]).filter { name in
-            let last = entries.last { sameKey($0.key, "submodule.\(name).update") }
-            return last?.isRepository == true && last?.value?.utf8.first == UInt8(ascii: "!")
-        }
+        names(
+            in: entries.filter { $0.value?.utf8.first == UInt8(ascii: "!") },
+            section: "submodule", variables: ["update"]
+        )
     }
 
     /// Whether each name `overrides` has to give back to Git arrives as the

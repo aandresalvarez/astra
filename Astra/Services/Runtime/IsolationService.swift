@@ -197,7 +197,8 @@ enum IsolationService {
         }
         let safe = HostGitSafety.invocation(checkout: directory, arguments: args) { arguments, environment in
             let listed = launch(arguments, environment)
-            return listed.exitCode == 0 ? listed.stdout : nil
+            guard listed.exitCode >= 0 else { return .unfinished }
+            return listed.exitCode == 0 ? .printed(listed.stdout) : .failed
         }
         let result = launch(safe.arguments, safe.environment)
         let stdout = String(data: result.stdout, encoding: .utf8) ?? ""

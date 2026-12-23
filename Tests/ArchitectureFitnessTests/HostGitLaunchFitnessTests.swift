@@ -163,7 +163,7 @@ struct HostGitLaunchFitnessTests {
         }
         guard mayNameGit(source) else { return [] }
         let launch = #"(?<![=!]= )"/[^"\s]*/git"|\[\s*"git"\s*[,\]]|\bdetectExecutable(?:Path)?\(\s*(?:named:\s*)?"(?:git|gh)""#
-        let helper = #"\bHost(?:Control)?GitSafety\.(?:prepared|invocation|fixed|environment|listingArguments)\("#
+        let helper = #"\bHost(?:Control)?GitSafety\.(?:prepared|invocation|fixed|environment|configuration)\("#
         func matches(_ line: String, _ pattern: String) -> Bool {
             line.range(of: pattern, options: .regularExpression) != nil
         }

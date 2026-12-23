@@ -338,6 +338,8 @@ struct HostGitSafetyTests {
         #expect((status == 0) == name.isEmpty)
         #expect(repository.fired() == [])
 
+        // Changed again, or Git trusts the index and does not read it.
+        try touch(repository.checkout.appendingPathComponent("a.odd"), "y\n")
         try plainGit(["-c", "core.fsmonitor=false", "add", "a.odd"], in: repository.checkout)
         #expect(repository.fired().contains("odd-clean"), "the trap must be live")
     }
@@ -367,7 +369,7 @@ struct HostGitSafetyTests {
             checkout: repository.checkout.path, arguments: ["status"], environment: environment)
         #expect(safe.environment["GIT_DIR"] == "/dev/null")
         let synchronous = HostGitSafety.invocation(
-            checkout: repository.checkout.path, arguments: ["status"], environment: environment) { _, _ in nil }
+            checkout: repository.checkout.path, arguments: ["status"], environment: environment) { _, _ in .unfinished }
         #expect(synchronous.environment["GIT_DIR"] == "/dev/null")
         // A question that reads no file and needs no listing still works.
         #expect(HostGitSafety.fixed(arguments: ["config", "--get", "x.y"]).environment["GIT_DIR"] == nil)
@@ -397,6 +399,111 @@ struct HostGitSafetyTests {
         }
         #expect(await sshCommand(.onPath) == "other-installation-ssh")
         #expect(await sshCommand(.apple) == "ssh")
+    }
+
+    /// A folder with its own `.git`, recorded in the index as a submodule but
+    /// in no `.gitmodules`: what anything that can write the checkout can add.
+    private func plantSubmodule(at path: String, in parent: URL, clean: String) throws -> URL {
+        let folder = parent.appendingPathComponent(path, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try plainGit(["init", "-q", "-b", "main"], in: folder)
+        let file = folder.appendingPathComponent("f")
+        try "x\n".write(to: file, atomically: true, encoding: .utf8)
+        try plainGit(["add", "f"], in: folder)
+        try plainGit(["-c", "user.name=ASTRA Tests", "-c", "user.email=astra-tests@example.invalid",
+                      "-c", "commit.gpgsign=false", "commit", "-q", "-m", "one"], in: folder)
+        let head = try String(contentsOf: folder.appendingPathComponent(".git/refs/heads/main"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        try recordSubmodule(path, commit: head, in: parent)
+        try plainGit(["config", "filter.planted.clean", clean], in: folder)
+        try "* filter=planted\n"
+            .write(to: folder.appendingPathComponent(".git/info/attributes"), atomically: true, encoding: .utf8)
+        try touch(file, "y\n")
+        return folder
+    }
+
+    /// Without the checkout's own traps, which plain Git would spring.
+    private func recordSubmodule(_ path: String, commit: String, in parent: URL) throws {
+        try plainGit(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+                      "update-index", "--add", "--cacheinfo", "160000,\(commit),\(path)"], in: parent)
+    }
+
+    /// New content of the same length with an old date: Git has to read the
+    /// file, through its filter, to know whether it changed.
+    private func touch(_ file: URL, _ text: String) throws {
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_000_000_000)], ofItemAtPath: file.path)
+    }
+
+    @Test("A submodule added to the checkout, and one inside it, run no program of their own")
+    func plantedSubmodulesRunNothing() async throws {
+        let repository = try trapped()
+        let checkout = repository.checkout
+        let outer = try plantSubmodule(at: "planted", in: checkout, clean: try repository.program("outer-clean", body: "cat"))
+        let inner = try plantSubmodule(at: "deep/inner", in: outer, clean: try repository.program("inner-clean", body: "cat"))
+        try plainGit(["config", "diff.external", try repository.program("outer-diff")], in: outer)
+        try plainGit(["config", "diff.submodule", "diff"], in: checkout)
+        let below = checkout.appendingPathComponent("folder/below", isDirectory: true)
+        try FileManager.default.createDirectory(at: below, withIntermediateDirectories: true)
+
+        func changeBoth(_ text: String) throws {
+            try touch(outer.appendingPathComponent("f"), text)
+            try touch(inner.appendingPathComponent("f"), text)
+        }
+        let path = checkout.path
+        _ = await GitService.shared.getStatusFiles(at: path)
+        for (index, arguments) in [["status", "--porcelain"], ["diff"], ["add", "-A"], ["describe", "--always", "--dirty"]]
+            .enumerated() {
+            try changeBoth("\(index)\n")
+            #expect(try await safeGit(arguments, in: repository).status == 0, "\(arguments)")
+            #expect(repository.fired() == [], "\(arguments)")
+        }
+        // A workspace may be a folder inside the repository.
+        try changeBoth("a\n")
+        _ = await GitService.shared.getStatusFiles(at: below.path)
+        try changeBoth("b\n")
+        _ = TaskForkPolicyService.runGit(workingPath: path, arguments: ["status", "--porcelain"])
+        #expect(repository.fired() == [])
+        #expect(try relay("github", ["pr", "status"], in: repository, body: "/usr/bin/git status --porcelain").contains("planted"))
+        #expect(repository.fired() == ["stand-in-github"])
+
+        // Both traps are live, and the change inside is still reported.
+        try changeBoth("c\n")
+        #expect(try await safeGit(["status", "--porcelain"], in: repository).output.contains("planted"))
+        try plainGit(["-c", "core.fsmonitor=false", "status", "--porcelain"], in: checkout)
+        #expect(Set(repository.fired()).isSuperset(of: ["outer-clean", "inner-clean"]))
+    }
+
+    @Test("A fetch that enters a submodule runs no upload program the submodule names")
+    func submoduleUploadProgram() async throws {
+        let repository = try trapped()
+        let planted = try plantSubmodule(at: "planted", in: repository.checkout, clean: "cat")
+        try plainGit(["remote", "add", "origin", repository.checkout.path], in: planted)
+        try plainGit(["config", "remote.origin.uploadpack", try repository.program("sub-upload")], in: planted)
+        let settings = await HostGitSafety.prepared(
+            checkout: repository.checkout.path, arguments: ["fetch"], environment: repository.environment).environment
+        let keys = (0..<(Int(settings["GIT_CONFIG_COUNT"] ?? "") ?? 0)).compactMap { settings["GIT_CONFIG_KEY_\($0)"] }
+        #expect(keys.contains("protocol.allow"))
+    }
+
+    @Test("A submodule that is a link back to the checkout, or not a repository, ends the search")
+    func searchEnds() async throws {
+        let repository = try trapped()
+        let checkout = repository.checkout
+        let commit = String(repeating: "1", count: 40)
+        try FileManager.default.createSymbolicLink(
+            atPath: checkout.appendingPathComponent("loop").path, withDestinationPath: checkout.path)
+        let broken = checkout.appendingPathComponent("broken", isDirectory: true)
+        try FileManager.default.createDirectory(at: broken, withIntermediateDirectories: true)
+        try "gitdir: ../nowhere\n".write(to: broken.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
+        for name in ["loop", "broken", "absent"] {
+            try recordSubmodule(name, commit: commit, in: checkout)
+        }
+        let safe = await HostGitSafety.prepared(
+            checkout: checkout.path, arguments: ["status"], environment: repository.environment)
+        #expect(safe.environment["GIT_DIR"] == nil)
+        #expect(repository.fired() == [])
     }
 
     // MARK: - Each way ASTRA starts Git
@@ -667,6 +774,16 @@ struct HostGitSafetyTests {
             entry("local", "remote.cafe\u{0301}.uploadpack", "/repo/upload")
         ], environment: [:])
         #expect(value("protocol.allow", in: otherSpelling) == "never")
+    }
+
+    @Test("Only questions about history and references skip the submodules")
+    func commandsThatEnterSubmodules() {
+        for arguments in [["status"], ["-c", "a.b=c", "diff"], ["add", "-A"], ["fetch"], ["checkout", "main"], []] {
+            #expect(HostGitSafety.entersSubmodules(arguments), "\(arguments)")
+        }
+        for arguments in [["rev-parse", "HEAD"], ["--no-optional-locks", "log", "-1"], ["branch", "--list"]] {
+            #expect(!HostGitSafety.entersSubmodules(arguments), "\(arguments)")
+        }
     }
 
     @Test("Only a submodule's update command is replaced")

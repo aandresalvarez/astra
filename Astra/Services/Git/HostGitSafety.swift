@@ -28,7 +28,9 @@ extension HostGitSafety {
     /// Arguments and environment for one Git command inside `checkout`.
     ///
     /// `arguments` are what follows `git` (any `-C` included). Git lists the
-    /// checkout's configuration first, about 20 ms, on a dispatch worker.
+    /// checkout's configuration first, about 20 ms, on a dispatch worker; a
+    /// command that enters submodules costs one more question, and two for
+    /// each submodule.
     static func prepared(
         checkout: String,
         arguments: [String],
@@ -36,7 +38,8 @@ extension HostGitSafety {
         program: Program = .onPath
     ) async -> Invocation {
         guard needsListing(arguments) else { return fixed(arguments: arguments, environment: base) }
-        let configuration = await readConfiguration(checkout: checkout, environment: base, program: program)
+        let configuration = await readConfiguration(
+            checkout: checkout, arguments: arguments, environment: base, program: program)
         report(configuration, checkout: checkout)
         return plan(configuration: configuration, arguments: arguments, environment: base)
     }
@@ -51,18 +54,16 @@ extension HostGitSafety {
     }
 
     /// `prepared` for the few callers that still start Git synchronously.
-    /// They list the configuration with their own launcher: `listing` runs
-    /// Git with the arguments and environment it is given and returns what
-    /// Git printed, or nil if Git failed.
+    /// They read the configuration with their own launcher: `ask` runs Git
+    /// with the arguments and environment it is given.
     static func invocation(
         checkout: String,
         arguments: [String],
         environment base: [String: String] = ProcessInfo.processInfo.environment,
-        listing: (_ arguments: [String], _ environment: [String: String]) -> Data?
+        ask: (_ arguments: [String], _ environment: [String: String]) -> Answer
     ) -> Invocation {
         guard needsListing(arguments) else { return fixed(arguments: arguments, environment: base) }
-        let configuration = listing(listingArguments(checkout: checkout), baseEnvironment(base))
-            .map(parse(listing:)) ?? .unavailable
+        let configuration = Self.configuration(checkout: checkout, arguments: arguments, environment: base, ask: ask)
         report(configuration, checkout: checkout)
         return plan(configuration: configuration, arguments: arguments, environment: base)
     }
@@ -92,48 +93,53 @@ extension HostGitSafety {
 
     /// About 20 ms on an idle Mac. The rest is room for a busy one, because
     /// giving up means the command does not run.
-    private static let listingTimeout: TimeInterval = 10
+    private static let readingTimeout: TimeInterval = 10
 
-    /// Lists the configuration Git would use in `checkout`. Reading
-    /// configuration starts no program: no hook, filter or monitor is
-    /// involved, and none of the values is used before it is overridden.
+    /// Reads the configuration `arguments` would use in `checkout`. Reading
+    /// it starts no program: no hook, filter or monitor is involved, and none
+    /// of the values is used before it is overridden.
     static func readConfiguration(
         checkout: String,
+        arguments: [String],
         environment base: [String: String],
         program: Program
     ) async -> Configuration {
-        let arguments = listingArguments(checkout: checkout)
-        let environment = baseEnvironment(base)
-        return await BlockingWork.run {
-            let process = Process()
-            switch program {
-            case .onPath:
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-                process.arguments = ["git"] + arguments
-            case .apple:
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-                process.arguments = arguments
+        await BlockingWork.run {
+            // One limit for all the questions, however many submodules.
+            let limit = Date().addingTimeInterval(readingTimeout)
+            return configuration(checkout: checkout, arguments: arguments, environment: base) { arguments, environment in
+                let remaining = limit.timeIntervalSinceNow
+                guard remaining > 0 else { return .unfinished }
+                let process = Process()
+                switch program {
+                case .onPath:
+                    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                    process.arguments = ["git"] + arguments
+                case .apple:
+                    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+                    process.arguments = arguments
+                }
+                process.environment = environment
+                let output = Pipe()
+                process.standardOutput = output
+                process.standardError = FileHandle.nullDevice
+                process.standardInput = FileHandle.nullDevice
+                do {
+                    try process.run()
+                } catch {
+                    return .unfinished
+                }
+                // SIGKILL: a child started from a dispatch worker can have SIGTERM
+                // blocked, and the read below would then never end.
+                let deadline = DispatchWorkItem { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + remaining, execute: deadline)
+                // Drain before waiting: a long listing fills the pipe.
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                deadline.cancel()
+                guard process.terminationReason == .exit else { return .unfinished }
+                return process.terminationStatus == 0 ? .printed(data) : .failed
             }
-            process.environment = environment
-            let output = Pipe()
-            process.standardOutput = output
-            process.standardError = FileHandle.nullDevice
-            process.standardInput = FileHandle.nullDevice
-            do {
-                try process.run()
-            } catch {
-                return .unavailable
-            }
-            // SIGKILL: a child started from a dispatch worker can have
-            // SIGTERM blocked, and the read below would then never end.
-            let deadline = DispatchWorkItem { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + listingTimeout, execute: deadline)
-            // Drain before waiting: a long listing fills the pipe.
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            deadline.cancel()
-            guard process.terminationReason == .exit, process.terminationStatus == 0 else { return .unavailable }
-            return parse(listing: data)
         }
     }
 }

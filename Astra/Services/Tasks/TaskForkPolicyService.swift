@@ -230,7 +230,8 @@ enum TaskForkPolicyService {
         }
         let safe = HostGitSafety.invocation(checkout: workingPath, arguments: arguments) { arguments, environment in
             let listed = launch(arguments, environment)
-            return listed.exitCode == 0 ? listed.output : nil
+            guard listed.exitCode >= 0 else { return .unfinished }
+            return listed.exitCode == 0 ? .printed(listed.output) : .failed
         }
         let result = launch(["-C", workingPath] + safe.arguments, safe.environment)
         return GitCommandResult(output: String(data: result.output, encoding: .utf8) ?? "", exitCode: result.exitCode)
