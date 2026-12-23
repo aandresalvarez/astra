@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 @testable import ASTRA
@@ -9,15 +10,26 @@ struct ShelfBrowserLifetimeTests {
     func readinessDoesNotSpinAfterCancellation() async {
         let session = ShelfBrowserSession()
         defer { session.teardown() }
-        let clock = ContinuousClock()
-        let start = clock.now
+        // Every look at the browser republishes the address, so count looks, not
+        // seconds: a busy main actor makes a look late, it never adds one. Both
+        // waits also answer false when their 20 seconds run out.
+        var looks = 0
+        let observer = session.$currentURL.dropFirst().sink { _ in looks += 1 }
+        defer { observer.cancel() }
+
         let wait = Task { await session.waitForControlledBrowserReady(timeoutSeconds: 20) }
-        await Task.yield()
+        for _ in 0..<10_000 where looks == 0 { await Task.yield() }
+        #expect(looks > 0)
         wait.cancel()
+        let looksAtCancellation = looks
         #expect(await wait.value == false)
+        #expect(looks == looksAtCancellation)
+
         session.controlledBrowser.reportOperationFailure(ControlledBrowserProfileLease.Failure.busy)
+        let looksBeforeReservation = looks
         #expect(await session.waitForControlledBrowserReady(timeoutSeconds: 20) == false)
-        #expect(start.duration(to: clock.now) < .seconds(2))
+        // One pass looks on entry and again before it answers; a second pass looks a third time.
+        #expect(looks - looksBeforeReservation <= 2)
     }
 
     @Test("A shared browser revokes credentials on A to B to A")
