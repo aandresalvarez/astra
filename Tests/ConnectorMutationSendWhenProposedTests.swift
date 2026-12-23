@@ -415,12 +415,54 @@ struct ConnectorMutationSendWhenProposedTests {
         #expect((fields["parent"] as? [String: Any])?["key"] as? String == "STAR-1")
     }
 
-    /// The run's outcome is not part of the decision: the write happened when
-    /// the agent asked, as its own `git push` would have.
-    @Test("A run that already failed or was cancelled still gets its request answered")
+    /// The provider can still ask in the seconds after Stop, and a request
+    /// made just before it can reach the app just after.
+    @Test("A write asked for by a run the user stopped is not sent, now or later")
+    func stoppedRunSendsNothing() async throws {
+        let fixture = try Fixture()
+        let sender = Sender()
+        let staged = try fixture.stage()
+        TaskRunLifecycleService.cancelTask(fixture.task, modelContext: fixture.context, source: .userAction)
+        let handler = fixture.handler(level: .autonomous, sender: sender)
+
+        let outcome = await handler.sendStagedConnectorMutation(staged.request)
+
+        #expect(outcome == .refused(message: "This run was stopped, so ASTRA did not send this proposal."))
+        #expect(sender.requests.isEmpty)
+        #expect(fixture.receipts().isEmpty)
+        #expect(fixture.task.status == .cancelled)
+        // Nor is it offered to the user as a write waiting for them.
+        #expect(ConnectorMutationRequirementResolver.pendingMutations(task: fixture.task).isEmpty)
+        #expect(ConnectorMutationDiscovery.recordStagedMutations(
+            task: fixture.task, run: fixture.run, modelContext: fixture.context
+        ).isEmpty)
+
+        // The user goes on in the same task: that run writes, the stopped one
+        // still does not.
+        fixture.task.status = .running
+        let followUp = TaskRun(task: fixture.task)
+        fixture.context.insert(followUp)
+        try fixture.context.save()
+        guard case .refused = await handler.sendStagedConnectorMutation(try fixture.stage(summary: "Late").request) else {
+            Issue.record("The stopped run's write was sent"); return
+        }
+        let next = BrokeredExternalActionHandler(
+            modelContext: fixture.context, taskID: fixture.task.id, runID: followUp.id, policyLevel: .autonomous,
+            makeCoordinator: { fixture.coordinator(sender: sender, context: $0) }
+        )
+        guard case .performed = await next.sendStagedConnectorMutation(try fixture.stage(summary: "Next").request) else {
+            Issue.record("The follow-up's write was not sent"); return
+        }
+        #expect(sender.requests.count == 1)
+    }
+
+    /// How a run ended on its own is not part of the decision: the write
+    /// happened when the agent asked, as its own `git push` would have.
+    @Test("A run that already ended or failed on its own still gets its request answered")
     func runOutcomeDoesNotDecide() async throws {
         let fixture = try Fixture()
         fixture.run.status = .failed
+        fixture.run.completedAt = Date()
         let sender = Sender()
 
         let outcome = await fixture.handler(level: .autonomous, sender: sender).sendStagedConnectorMutation(try fixture.stage().request)

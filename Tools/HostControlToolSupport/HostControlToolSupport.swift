@@ -766,6 +766,7 @@ public final class HostControlMCPServer {
     private let mailReader: (any BrokeredMailReading)?
     private let credentialOpener: BrokeredCredentialOpener?
     private let processLimits: HostControlProcessLimits
+    private let refusesNewCalls = LockedFlag()
     private lazy var server = MCPServer(
         name: "astra-host-control",
         tools: { [weak self] in
@@ -814,12 +815,18 @@ public final class HostControlMCPServer {
         server.handleLine(line)
     }
 
+    /// Refuses every tool call from now on. One already being answered goes on.
+    public func refuseNewCalls() { _ = refusesNewCalls.setIfUnset() }
+
     public func cancelActiveOperations() {
         cancellationRegistry.cancelAll()
         mailReader?.cancelPendingReads()
     }
 
     private func handleToolCall(_ call: MCPToolCall) -> MCPServerReply {
+        guard !refusesNewCalls.isSet else {
+            return .error(code: -32000, message: "This run was stopped, so ASTRA did nothing for this request.")
+        }
         let normalizedToolName = normalizedToolName(call.name)
         guard toolIsAllowed(normalizedToolName) else {
             return .error(code: -32602, message: HostControlSSHRoute.toolNotEnabledMessage(
