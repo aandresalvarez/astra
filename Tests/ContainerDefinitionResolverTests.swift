@@ -10,7 +10,8 @@ struct ContainerDefinitionResolverTests {
     private let host = ["HOME": "/Users/me", "USER": "me", "FIXTURE_TOKEN": "a-secret"]
 
     private func definitions(_ project: ContainerProjectFixture) -> [ResolvedContainerDefinition] {
-        ContainerDefinitionResolver.definitions(folder: project.path, title: "App", hostEnvironment: host)
+        // As on a Mac without the dev container build tool; with it: `DevContainerFeatureBuildTests`.
+        ContainerDefinitionResolver.definitions(folder: project.path, title: "App", hostEnvironment: host, featureTool: false)
     }
 
     private func only(_ project: ContainerProjectFixture) throws -> ResolvedContainerDefinition {
@@ -349,9 +350,11 @@ struct ContainerDefinitionResolverTests {
         } }
         """#)
         #expect(definition.environment.containerVariables == [
-            "HOST_HOME": "/Users/me", "WITH_DEFAULT": "none", "COUNT": "3", "FLAG": "true"
+            "HOST_HOME": "/Users/me", "WITH_DEFAULT": "none", "COUNT": "3", "FLAG": "true",
+            // Only the image can answer, so it is filled in when the container is made.
+            "FROM_IMAGE": "${containerEnv:PATH}:/x"
         ])
-        #expect(items(definition) == ["Variable FROM_IMAGE", "Variable SECRET"])
+        #expect(items(definition) == ["Variable SECRET"])
     }
 
     @Test("What the commands ask for wins over how the container starts, and may refer to it")

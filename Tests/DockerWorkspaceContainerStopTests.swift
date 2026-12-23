@@ -4,8 +4,8 @@ import ASTRAModels
 import ASTRACore
 @testable import ASTRA
 
-/// The workspace tool is the provider's child, so a provider that kills it
-/// leaves the container running. ASTRA stops it after the provider ends.
+/// A task's container is made before its provider starts and serves the next
+/// run too. ASTRA stops it after the provider ends.
 @Suite("Workspace container stop", .serialized)
 @MainActor
 struct DockerWorkspaceContainerStopTests {
@@ -18,7 +18,16 @@ struct DockerWorkspaceContainerStopTests {
         init(stop: String = "exit 0") throws {
             root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-container-stop-\(UUID())")
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            let script = "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$*\" \"$DOCKER_HOST\" \"${DOCKER_CONTEXT-unset}\" >> '\(log.path)'\n\(stop)\n"
+            let script = """
+            #!/bin/sh
+            printf '%s|%s|%s\\n' "$*" "$DOCKER_HOST" "${DOCKER_CONTEXT-unset}" >> '\(log.path)'
+            case "$1 $2" in
+              stop*) \(stop) ;;
+              "image inspect") echo '{"Id":"sha256:test","Config":{}}' ;;
+              "container inspect") echo 'Error: No such container' >&2; exit 1 ;;
+              *) exit 0 ;;
+            esac
+            """
             try script.write(to: docker, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: docker.path)
         }
@@ -27,9 +36,12 @@ struct DockerWorkspaceContainerStopTests {
             DockerRuntimeResolver.resolution(executablePath: docker.path, environment: ["PATH": "/usr/bin:/bin"])
         }
 
-        func lines() -> [String] {
+        func calls() -> [String] {
             ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
         }
+
+        /// The stops, apart from what prepares the container before the run.
+        func lines() -> [String] { calls().filter { $0.hasPrefix("stop") } }
 
         func remove() { try? FileManager.default.removeItem(at: root) }
     }
@@ -76,10 +88,35 @@ struct DockerWorkspaceContainerStopTests {
         let (task, result) = await runProvider(docker, runID: runID)
 
         #expect(result.exitCode == 0)
-        let name = DockerWorkspaceMCPProjection.containerName(taskID: task.id, runID: runID)
+        let name = DockerWorkspaceMCPProjection.containerName(taskID: task.id)
         #expect(docker.lines() == ["stop --time 5 \(name)|unix:///tmp/checked.sock|"])
         #expect(result.executionStopProof?.container?.name == name)
         #expect(result.executionStopProof?.containerEnded == true)
+    }
+
+    @Test("The container is ready before the provider starts, and one that cannot be made blocks the run")
+    func containerComesFirst() async throws {
+        let docker = try FakeDocker()
+        defer { docker.remove() }
+        let (_, result) = await runProvider(docker)
+        #expect(result.exitCode == 0)
+        let calls = docker.calls().map { String($0.prefix { $0 != " " && $0 != "|" }) }
+        // The `exec` marks the container as made completely.
+        #expect(calls == ["image", "container", "run", "create", "start", "exec", "stop"])
+
+        let refusing = try FakeDocker()
+        defer { refusing.remove() }
+        let script = try String(contentsOf: refusing.docker, encoding: .utf8)
+        try script.replacingOccurrences(of: "  *) exit 0", with: "  run*) echo 'exec: \"sh\": executable file not found' >&2; exit 127 ;;\n  *) exit 0")
+            .write(to: refusing.docker, atomically: false, encoding: .utf8)
+        let marker = refusing.root.appendingPathComponent("ran")
+        let provider = refusing.root.appendingPathComponent("provider")
+        try "#!/bin/sh\ntouch '\(marker.path)'\n".write(to: provider, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: provider.path)
+        let (_, blocked) = await runProvider(refusing, executable: provider.path)
+        #expect(blocked.runtimeStopReason == "docker_image_without_shell")
+        #expect(blocked.error?.contains("no shell") == true)
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
     }
 
     @Test("No answer from Docker, or one from an unchecked daemon, leaves the container unconfirmed",
@@ -126,19 +163,20 @@ struct DockerWorkspaceContainerStopTests {
 
         let (_, result) = await runProvider(docker, environment: .host)
 
-        #expect(docker.lines().isEmpty)
+        #expect(docker.calls().isEmpty)
         #expect(result.executionStopProof != nil && result.executionStopProof?.container == nil)
     }
 
-    @Test("A provider that never launched has no container to stop")
-    func failedLaunchAsksNothing() async throws {
+    @Test("A provider that never launched leaves no container running")
+    func failedLaunchStopsTheContainer() async throws {
         let docker = try FakeDocker()
         defer { docker.remove() }
 
         let (_, result) = await runProvider(docker, executable: "/nonexistent/provider")
 
         #expect(result.exitCode != 0)
-        #expect(docker.lines().isEmpty)
+        #expect(docker.calls().contains { $0.hasPrefix("start ") })
+        #expect(docker.lines().count == 1)
     }
 
     @Test("Only Docker's own answer counts as stopped or not running")

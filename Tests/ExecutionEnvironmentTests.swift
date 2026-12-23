@@ -261,7 +261,7 @@ struct ExecutionEnvironmentTests {
         let mount = try #require(context.runSnapshot.mounts.first { $0.hostPath == attachment })
         #expect(mount.containerPath == "/mnt/astra/input-1")
         #expect(mount.access == .readOnly)
-        let prompt = context.appendingReadOnlyInputGuidance(to: "Summarize the attachment.")
+        let prompt = context.appendingContainerGuidance(to: "Summarize the attachment.")
         #expect(prompt.contains("\(attachment) -> /mnt/astra/input-1 (read-only)"))
         #expect(prompt.contains("host paths are not available inside the container"))
     }
@@ -308,7 +308,7 @@ struct ExecutionEnvironmentTests {
 
         let mount = try #require(context.runSnapshot.mounts.first { $0.hostPath == approvedFile })
         #expect(mount.access == .readOnly)
-        let prompt = context.appendingReadOnlyInputGuidance(to: "Use the approved path.")
+        let prompt = context.appendingContainerGuidance(to: "Use the approved path.")
         #expect(prompt.contains("\(approvedFile) -> \(mount.containerPath) (read-only)"))
     }
 
@@ -879,7 +879,7 @@ struct ExecutionEnvironmentTests {
         defer { try? FileManager.default.removeItem(atPath: home) }
         let gcloudDirectory = try writeADCFile(inHome: home)
         let container = try makeContainer()
-        let context = container.mainContext
+        let context = try container.mainContext.trustingContainerCredential(in: root)
         func makeTask() -> (AgentTask, TaskRun) {
             let workspace = Workspace(name: "Docker", primaryPath: root)
             workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(WorkspaceExecutionEnvironment(
@@ -929,7 +929,7 @@ struct ExecutionEnvironmentTests {
         defer { try? FileManager.default.removeItem(atPath: home) }
         let gcloudDirectory = try writeADCFile(inHome: home)
         let container = try makeContainer()
-        let context = container.mainContext
+        let context = try container.mainContext.trustingContainerCredential(in: root)
         let workspace = Workspace(name: "Docker", primaryPath: root)
         let environment = WorkspaceExecutionEnvironment(
             id: "image:test",
@@ -952,6 +952,9 @@ struct ExecutionEnvironmentTests {
         context.insert(task)
         context.insert(previousRun)
         context.insert(retryRun)
+        // A launch works on a copy made before the credential is connected.
+        let launch = DetachedLaunchProjection(AgentTaskLaunchSnapshot(task: task), from: task)
+        defer { withExtendedLifetime(launch) {} }
 
         let result = AgentRuntimeLaunchPreflight.preflightCredentialProjectionBeforeLaunchResult(
             task: task,
@@ -959,8 +962,10 @@ struct ExecutionEnvironmentTests {
             modelContext: context,
             phase: "retry",
             codeDirectory: root,
+            launchTask: launch.task,
             homeDirectoryPath: home
         )
+        #expect(DockerExecutionPlanner.resolveEnvironment(for: launch.task).effectiveCredentialProjections.map(\.hostPath) == [gcloudDirectory])
 
         #expect(result.didPass)
         #expect(result.status == .credentialProjectionPassed)
@@ -1602,7 +1607,7 @@ struct ExecutionEnvironmentTests {
         #expect(viewModel.statusMessage == "GCP credentials are connected. Retry this task.")
 
         let container = try makeContainer()
-        let context = container.mainContext
+        let context = try container.mainContext.trustingContainerCredential(in: root)
         context.insert(workspace)
         context.insert(task)
         let retryRun = TaskRun(task: task)

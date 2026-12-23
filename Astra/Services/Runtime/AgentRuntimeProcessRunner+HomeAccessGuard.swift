@@ -21,12 +21,22 @@ extension AgentRuntimeProcessRunner {
         if let failure = sharedConfigurationFailure(context) { return .blocked(failure) }
         let outcome = sandboxedPlan(adapter: adapter, context: context)
         guard case .plan(let original) = outcome else { return outcome }
+        // Before the probe below, which already starts the image with the plan's mounts.
+        if let block = containerCredentialBlock(for: original, context: context) { return .blocked(block) }
         let plan = await RuntimeHomeAccessContainerPreflight.prepare(original, resumeSessionID: context.nativeContinuationSessionID)
         guard !cancelled() else { return .blocked(Self.cancelledHomeLaunch) }
         let message = await homeAccessCheck(plan, context.nativeContinuationSessionID)
         guard !cancelled() else { return .blocked(Self.cancelledHomeLaunch) }
         if let failure = sharedConfigurationFailure(context) { return .blocked(failure) }
-        guard let message else { return .plan(plan) }
+        guard let message else {
+            // Last, so nothing is started for a run that another check blocks.
+            if let block = await prepareWorkspaceContainer(for: plan, context: context) { return .blocked(block) }
+            guard !cancelled() else {
+                return .blocked(await endingUnusedWorkspaceContainer(Self.cancelledHomeLaunch, plan: plan,
+                    taskID: context.taskSnapshot.id, localEndpoint: context.executionPolicy.localDockerEndpoint))
+            }
+            return await planWithWorkspaceRoute(plan, context: context)
+        }
         AppLogger.audit(.workerBlocked, category: "Worker", taskID: context.taskSnapshot.id, fields: [
             "runtime": plan.runtime.rawValue,
             "reason": RuntimeHomeAccessService.launchStopReason,
@@ -70,7 +80,7 @@ extension AgentRuntimeProcessRunner {
         return .blocked(AgentUtilityRunResult(exitCode: -1, output: "", error: message))
     }
 
-    private static var cancelledHomeLaunch: AgentProcessResult {
+    static var cancelledHomeLaunch: AgentProcessResult {
         AgentProcessResult(exitCode: -1, error: "Run cancelled before provider launch.",
                            runtimeStopReason: "cancelled", runtimeStopMessage: "Run cancelled before provider launch.")
     }

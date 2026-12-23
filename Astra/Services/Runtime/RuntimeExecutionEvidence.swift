@@ -131,6 +131,13 @@ struct RuntimeRecoveryLimits: Codable, Equatable, Sendable {
     var tokensRemaining: Int { tokenCeiling == Int.max ? Int.max : max(0, tokenCeiling - tokensSpent) }
 }
 
+/// A container and the Docker it is in. Another Docker does not know it, and
+/// its "no such container" would say nothing.
+struct RuntimePreparationContainer: Codable, Equatable, Sendable {
+    var name: String
+    var endpoint: String?
+}
+
 struct RuntimeExecutionOwnerRecord: Codable, Equatable, Sendable {
     enum State: String, Codable, Sendable {
         case notStarted, preparing, launching, working, waitingForInput, finished, stopped, unverified
@@ -161,6 +168,11 @@ struct RuntimeExecutionOwnerRecord: Codable, Equatable, Sendable {
     /// Optional presentation facts owned by this execution; older journals decode unchanged.
     var preparationStage: String? = nil
     var preparationResource: String? = nil
+    /// Containers in which project code may run before a provider exists: the
+    /// task's own, where the project's setup runs. A name leaves the list when Docker
+    /// confirms that container is stopped or gone, and all of them when a
+    /// provider starts, whose stop proof answers from then on.
+    var preparationContainers: [RuntimePreparationContainer]? = nil
     /// Successful launches in the bound run, retained when a fallback clears its current process.
     var providerLaunchCount: Int? = nil
     var resourcesReleased: Bool? = nil
@@ -217,14 +229,14 @@ struct RuntimeExecutionOwnerRecord: Codable, Equatable, Sendable {
     var canAcceptUserTurn: Bool { canReplace }
 
     var canRecoverPreparation: Bool {
-        state == .preparing && providerProcess == nil && !hasUnverifiedTools && appProcess.presence == .absent
+        state == .preparing && providerProcess == nil && !hasUnverifiedTools && preparationContainers == nil && appProcess.presence == .absent
             && settlementInProgress != true && settlementLocalWorkStopped != false
     }
 
     var canBeginNewTurn: Bool { state == .finished && canAcceptUserTurn }
 
     var canReplace: Bool {
-        guard settlementInProgress != true, settlementLocalWorkStopped != false,
+        guard settlementInProgress != true, settlementLocalWorkStopped != false, preparationContainers == nil,
               !hasUnverifiedTools || endedBeforeLaunch else { return false }
         if state == .notStarted { return true }
         guard state == .stopped || state == .finished,

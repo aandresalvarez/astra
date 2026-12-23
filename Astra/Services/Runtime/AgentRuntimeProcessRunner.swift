@@ -61,7 +61,7 @@ final class AgentRuntimeProcessRunner {
     typealias GitCredentialContextProvider = @MainActor (AgentRuntimeProcessLaunchContext) -> GitCredentialSandboxContext
     typealias DockerRuntimeProvider = @Sendable () -> DockerRuntimeResolution?
 
-    private var executionOwner: RuntimeExecutionOwner?
+    private(set) var executionOwner: RuntimeExecutionOwner?
     @MainActor func configureExecutionOwner(_ owner: RuntimeExecutionOwner?) {
         let previous = executionOwner
         executionOwner = owner
@@ -84,6 +84,8 @@ final class AgentRuntimeProcessRunner {
     private var activeRecovery: RuntimeRecoverySession?
     var providerStateWaitTimeoutSeconds: TimeInterval = 120
     private var supervisionPreparation: Task<RuntimeSupervisionFiles, Never>?
+    var workspaceContainerPreparation: Task<Result<Void, WorkspaceContainerProblem>, Never>?
+    var workspaceContainerService = WorkspaceContainerService()
     @MainActor func configureSupervision(_ context: RuntimeSupervisionContext?) { supervisionContext = context }
     let homeAccessCancellation = RuntimeHomeAccessCancellationGate()
     private let sandboxSettingsProvider: SandboxSettingsProvider
@@ -103,9 +105,7 @@ final class AgentRuntimeProcessRunner {
                 repositoryPath: context.workspacePath,
             )
         },
-        dockerRuntimeProvider: @escaping DockerRuntimeProvider = {
-            DockerRuntimeResolver.resolve()
-        },
+        dockerRuntimeProvider: @escaping DockerRuntimeProvider = { DockerRuntimeResolver.resolve() },
         hostControlBrokerSessionManager: any HostControlBrokerSessionManaging = HostControlBrokerSessionManager()
     ) {
         self.sandboxSettingsProvider = sandboxSettingsProvider
@@ -117,6 +117,7 @@ final class AgentRuntimeProcessRunner {
     func cancel() {
         activeRecovery?.finish()
         supervisionPreparation?.cancel()
+        workspaceContainerPreparation?.cancel()
         activeSupervision?.finish()
         homeAccessCancellation.invalidate()
         currentProcess?.terminate()
@@ -395,8 +396,8 @@ final class AgentRuntimeProcessRunner {
         }
         var appliedBoundarySurfaces: Set<ReadOnlyBoundarySurface> = []
         if readOnlyInputBoundary.requiresContainerReadOnlyMounts {
-            let unprotectedPaths = readOnlyInputBoundary.unprotectedContainerPaths(
-                in: plan.executionEnvironment.mounts
+            let unprotectedPaths = ContainerCredentialLaunchGate.requiredInputs(
+                readOnlyInputBoundary.unprotectedContainerPaths(in: plan.executionEnvironment.mounts), in: plan.executionEnvironment, taskID: context.taskSnapshot.id
             )
             guard unprotectedPaths.isEmpty else {
                 let result = readOnlyInputBoundary.unavailableResult(
@@ -867,7 +868,7 @@ final class AgentRuntimeProcessRunner {
             await releaseWriterIfStopped(writerLease)
             return blockedResult
         }
-        let result = await runProcess(
+        let result = await endingUnusedWorkspaceContainer(runProcess(
             adapter: adapter,
             plan: plan,
             sharedStateKey: launchContext.sharedStateKey,
@@ -887,7 +888,7 @@ final class AgentRuntimeProcessRunner {
             localDockerEndpoint: executionPolicy.localDockerEndpoint,
             onInteractiveAsk: onInteractiveAsk,
             onLine: onLine
-        )
+        ), plan: plan, taskID: task.id, localEndpoint: executionPolicy.localDockerEndpoint)
         await releaseWriterIfStopped(writerLease)
         return result
     }
@@ -1258,7 +1259,7 @@ final class AgentRuntimeProcessRunner {
                         (!plan.executionEnvironment.providerRunsInsideContainer && processEvidence.toolsStopped)),
                     managedSSHOnly: processEvidence.managedSSHOnly,
                     observingLocalSurvivors: !plan.executionEnvironment.providerRunsInsideContainer && processEvidence.localObservationCanSettle,
-                    containerName: DockerWorkspaceMCPProjection.containerName(for: plan.executionEnvironment, taskID: taskID, runID: runID))
+                    containerName: DockerWorkspaceMCPProjection.containerName(for: plan.executionEnvironment, taskID: taskID))
                 let stopProof = processResult.executionStopProof
                 let cleanupUncertainty = processEvidence.cleanupUncertainty
                     + (stopProof?.localSurvivors?.survivors.map { "local_survivor:\($0.name)" } ?? [])
@@ -1279,10 +1280,9 @@ final class AgentRuntimeProcessRunner {
                 do { try owner?.launched(process) }
                 catch { process.terminate() } // never return while the original child can still execute
                 hostControlBrokerSessionManager.registerProviderProcess(
-                    taskID: taskID,
-                    runID: runID,
-                    processID: process.processIdentifier
+                    taskID: taskID, runID: runID, processID: process.processIdentifier
                 )
+                plan.workspaceCommandRelay?.registerProviderProcess(process.processIdentifier)
             } catch {
                 owner?.didNotLaunch()
                 Self.cleanupBrowserToolShim(at: plan.browserShimDirectory, taskID: taskID)

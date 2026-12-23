@@ -229,7 +229,7 @@ struct ContainerDefinitionPlanningTests {
 
     // MARK: - Variables and prompt
 
-    @Test("The project's variables travel apart from ASTRA's, and only when there are any")
+    @Test("The project's variables go into the container the app makes, and not to the workspace tool")
     func projectVariables() throws {
         let project = try ContainerProjectFixture("F8-dev-container-build")
         defer { project.remove() }
@@ -238,17 +238,19 @@ struct ContainerDefinitionPlanningTests {
         let variables = DockerWorkspaceMCPProjection.environmentVariables(
             task: task, environment: environment, currentDirectory: project.path, runID: nil
         )
-        let key = DockerWorkspaceMCPProjection.projectVariablesEnvironmentKey
-        let carried = try JSONDecoder().decode([String: String].self, from: Data(try #require(variables[key]).utf8))
-
-        #expect(carried == environment.containerVariables)
-        #expect(variables["ASTRA_WORKSPACE_DOCKER_ENV"]?.contains("PROJECT_HOME") == false)
+        #expect(!variables.values.contains { $0.contains("PROJECT_HOME") })
         #expect(variables["ASTRA_WORKSPACE_DOCKER_WORKDIR"] == "/srv/fixture")
-        let resolved = DockerWorkspaceMCPProjection.resolvedServer(
-            task: task, environment: environment, currentDirectory: project.path, runID: nil
-        )
-        let server = try #require(resolved)
-        #expect(server.permittedEnvironmentKeys.contains(key))
+        #expect(variables["ASTRA_WORKSPACE_DOCKER_CONTAINER"] == DockerWorkspaceMCPProjection.containerName(taskID: task.id))
+
+        let planned = try DockerExecutionPlanner.plan(
+            base: base(project.path), environment: environment, task: task, runID: UUID()
+        ).get()
+        let container = try #require(WorkspaceContainerSpecification(
+            environment: planned.executionEnvironment, currentDirectory: project.path, taskID: task.id
+        ))
+        #expect(container.configuration.projectEnvironment == environment.containerVariables)
+        #expect(container.configuration.workdir == "/srv/fixture" && container.setupDirectory == "/srv/fixture")
+        #expect(container.volumes.map(\.containerPath) == ["/srv/fixture/.venv", "/var/cache/fixture"])
     }
 
     @Test("The prompt names the real path and what the container lacks")
@@ -262,11 +264,22 @@ struct ContainerDefinitionPlanningTests {
         let text = try #require(AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: project.path)).text
 
         #expect(text.contains("Container working directory: /srv/fixture\n"))
-        #expect(text.contains("`/srv/fixture/.venv`"))
-        #expect(text.contains("has not mounted: /srv/fixture/.venv, /var/cache/fixture"))
-        #expect(text.contains("setup commands have not been run"))
+        // The container's own packages are in a volume, not the Mac's folder.
+        #expect(!text.contains("host-created virtual environments"))
+        #expect(text.contains("not the Mac's: /srv/fixture/.venv, /var/cache/fixture"))
+        func told(_ environment: WorkspaceExecutionEnvironment) -> String {
+            AgentRuntimeRunEnvironmentContext(taskSnapshot: environment, runSnapshot: environment).appendingContainerGuidance(to: "Run")
+        }
+        #expect(told(environment).contains("ASTRA runs the project's container setup commands"))
         #expect(text.contains("not applied by ASTRA: Privileged mode."))
         #expect(!text.contains("/workspace/"))
+
+        // Beside a credential nobody said yes to, nothing of the project's ran, and the agent is given the setup to run.
+        environment.setCredentialProjections([.gcpADC()])
+        let beside = told(environment)
+        #expect(beside.contains("ASTRA did not run the container setup and start commands saved with this task"))
+        #expect(beside.contains("Its setup is: `echo created > .venv/created"))
+        #expect(!beside.contains("ASTRA runs the project's container setup commands"))
     }
 
     // MARK: - Environments saved before this
@@ -317,7 +330,6 @@ struct ContainerDefinitionPlanningTests {
             task: task, environment: environment, currentDirectory: project.path, runID: runID
         )
         #expect(variables["ASTRA_WORKSPACE_DOCKER_IMAGE"] == "astra-app:latest")
-        #expect(variables[DockerWorkspaceMCPProjection.projectVariablesEnvironmentKey] == nil)
         #expect(DockerImageBuildRequest(environment: environment) == nil)
 
         // The prompt is the same one, with nothing about a definition.

@@ -1,6 +1,7 @@
 import Foundation
 import SwiftData
 import ASTRACore
+import WorkspaceToolSupport
 import ASTRAModels
 import ASTRAPersistence
 
@@ -1449,6 +1450,8 @@ enum AgentPolicyManifestService {
     ) -> ProviderPolicyRender {
         let usesDockerWorkspaceExecutor = DockerWorkspaceMCPProjection.isEnabled(for: executionEnvironment)
             && runtimeCapabilityProfile.canDeliverDockerWorkspaceShellMCP
+        let usesWorkspaceCLIRelay = DockerWorkspaceMCPProjection.isEnabled(for: executionEnvironment)
+            && runtimeCapabilityProfile.usesDockerWorkspaceCLIRelay
         let permissionPolicy = PermissionPolicy(providerMode: render.permissionMode)
         let usesHostControlCLIRelay = !hostControlTools.isEmpty
             && runtimeCapabilityProfile.usesHostControlCLIRelay
@@ -1456,9 +1459,9 @@ enum AgentPolicyManifestService {
             environment: executionEnvironment,
             permissionPolicy: permissionPolicy,
             requiredTools: requiredHostControlTools,
-            usesHostControlCLIRelay: usesHostControlCLIRelay
+            usesCLIRelay: usesHostControlCLIRelay || usesWorkspaceCLIRelay
         )
-        guard usesDockerWorkspaceExecutor || !hostControlTools.isEmpty else {
+        guard usesDockerWorkspaceExecutor || usesWorkspaceCLIRelay || !hostControlTools.isEmpty else {
             return render
         }
         var updated = render
@@ -1482,11 +1485,6 @@ enum AgentPolicyManifestService {
                 )
             } else if usesHostControlCLIRelay {
                 updated.allowedShellPatterns = uniqueStrings(updated.allowedShellPatterns + [HostControlCLIRelayPolicy.manifestMarker])
-                if permissionPolicy == .autonomous {
-                    updated.allowedTools = uniqueStrings(updated.allowedTools + ["Bash"])
-                } else {
-                    updated.askFirstTools = uniqueStrings(updated.askFirstTools + ["Bash"])
-                }
             } else if !requiredHostControlTools.isEmpty {
                 // Blocked only when the turn actually needs the plane. A runtime
                 // that cannot carry an *offered* route simply does not get it:
@@ -1507,8 +1505,30 @@ enum AgentPolicyManifestService {
                 ))
             }
         }
+        // A relay is a command in the provider's own shell.
+        if usesHostControlCLIRelay || usesWorkspaceCLIRelay {
+            if permissionPolicy == .autonomous {
+                updated.allowedTools = uniqueStrings(updated.allowedTools + ["Bash"])
+            } else {
+                updated.askFirstTools = uniqueStrings(updated.askFirstTools + ["Bash"])
+            }
+        }
         if deniesNativeShellForHostControl {
             updated.deniedTools = uniqueStrings(updated.deniedTools + ["Bash", "shell"])
+        }
+        if usesWorkspaceCLIRelay {
+            updated.runtimeSupportTools.append(DockerWorkspaceShellRoute.supportTool)
+            updated.diagnostics.append(PolicyDiagnostic(
+                id: "container.workspace-cli-relay",
+                severity: .info,
+                title: "Project commands use ASTRA's container command",
+                message: "This provider takes no MCP server from ASTRA, so it runs project commands in the container with `\(WorkspaceToolCLI.commandName)` from its own shell. That shell still runs on the Mac. A command it runs there with a tool the container has is marked in the conversation.",
+                affectedCapability: "docker_workspace_shell"
+            ))
+        }
+        guard usesDockerWorkspaceExecutor || !hostControlTools.isEmpty else {
+            updated.runtimeSupportTools.sort { $0.name < $1.name }
+            return updated
         }
         updated.diagnostics.append(PolicyDiagnostic(
             id: "container.host-control-plane-routing",

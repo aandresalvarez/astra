@@ -903,16 +903,13 @@ struct HostControlToolSupportTests {
         LOG='\(quotedDockerLogPath)'
         printf '%s\\n' "$*" >> "$LOG"
         case "$1" in
-          inspect) exit 1 ;;
-          rm) exit 0 ;;
-          run) echo container-id; exit 0 ;;
+          inspect) echo true 2026-12-20T10:00:00Z ;;
           exec)
             if [ "$2" = "-d" ]; then exit 0; fi
             echo /usr/local/bin/sqlfmt
             echo sqlfmt 0.1.0
             exit 0
             ;;
-          stop) exit 0 ;;
           *) exit 99 ;;
         esac
         """.write(to: docker, atomically: true, encoding: .utf8)
@@ -951,7 +948,6 @@ struct HostControlToolSupportTests {
             "progress_probe": "dbt"
         ])
         #expect(try resultText(start).contains("command: cd /workspace && dbt build --select +death"))
-        executor.cleanup()
 
         let hostLogText = try String(contentsOf: hostLog, encoding: .utf8)
         #expect(hostLogText.contains("gh pr view 123 --comments"))

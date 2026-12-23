@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import MCPServerKit
 
@@ -25,8 +26,8 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
     public var runID: String
     public var mounts: [WorkspaceDockerMount]
     public var containerEnvironment: [String: String]
-    /// Variables the project's own container definition declares. They reach
-    /// the container only, never the Docker client this tool runs.
+    /// Variables the project's own container definition declares. They go into
+    /// the container when the app makes it, never to a Docker client.
     public var projectEnvironment: [String: String]
     public var jobRootHostPath: String
     public var jobRootContainerPath: String
@@ -37,6 +38,8 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
     public var dockerHost: String?
     /// True when ASTRA chose the container `PATH`, so the image's own is merged in.
     public var usesDefaultContainerPATH: Bool
+    /// How the caller reaches the tool, so that a refusal names what it can use.
+    public var toolNames: WorkspaceToolNames = .mcp
 
     public init(
         dockerExecutable: String,
@@ -112,8 +115,6 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
             runID: runID,
             mounts: mounts,
             containerEnvironment: decodedContainerEnvironment,
-            projectEnvironment: clean(env["ASTRA_WORKSPACE_DOCKER_PROJECT_ENV"])
-                .flatMap { try? JSONDecoder().decode([String: String].self, from: Data($0.utf8)) } ?? [:],
             jobRootHostPath: clean(env["ASTRA_WORKSPACE_JOB_ROOT_HOST"]),
             jobRootContainerPath: clean(env["ASTRA_WORKSPACE_JOB_ROOT_CONTAINER"]),
             dockerClientConfigPath: clean(env["DOCKER_CONFIG"]),
@@ -2303,14 +2304,14 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         if command.isRecursiveScanDepthLimit {
             return [
                 "workspace command is too deeply nested to prove it avoids host control-plane CLIs.",
-                "ASTRA is failing closed because host capability metadata and credentials must be handled through ASTRA's host capability layer, not through workspace_shell.",
-                "Use workspace_shell only for project commands that belong inside the container image."
+                "ASTRA is failing closed because host capability metadata and credentials must be handled through ASTRA's host capability layer, not through \(toolNames.shell).",
+                "Use \(toolNames.shell) only for project commands that belong inside the container image."
             ].joined(separator: "\n")
         }
         return [
             "workspace command tried to run the host control-plane CLI '\(command.tool)' inside the Docker workspace.",
-            "\(command.capability) metadata and credentials must be handled through ASTRA's host capability layer, not through workspace_shell.",
-            "Use workspace_shell only for project commands that belong inside the container image. Enable or repair the \(command.capability) capability if this task needs \(command.capability) access."
+            "\(command.capability) metadata and credentials must be handled through ASTRA's host capability layer, not through \(toolNames.shell).",
+            "Use \(toolNames.shell) only for project commands that belong inside the container image. Enable or repair the \(command.capability) capability if this task needs \(command.capability) access."
         ].joined(separator: "\n")
     }
 
@@ -2426,23 +2427,23 @@ private struct WorkspaceAmbiguousMount {
     var containerPaths: [String]
 }
 
-private enum WorkspaceCommandRoutingPolicy {
+enum WorkspaceCommandRoutingPolicy {
     static let maxShortShellSeconds: TimeInterval = 120
     static let maxJobWaitSeconds: TimeInterval = 30
 
-    static func shortShellRejectionMessage(command: String, timeoutSeconds: TimeInterval) -> String? {
+    static func shortShellRejectionMessage(command: String, timeoutSeconds: TimeInterval, names: WorkspaceToolNames) -> String? {
         if timeoutSeconds > maxShortShellSeconds {
             return [
-                "workspace_shell is limited to short checks of \(Int(maxShortShellSeconds)) seconds or less.",
-                "Start long-running workspace work with workspace_job_start, then poll with workspace_job_status, workspace_job_tail, or short workspace_job_wait calls."
+                "\(names.shell) is limited to short checks of \(Int(maxShortShellSeconds)) seconds or less.",
+                "Start long-running workspace work with \(names.jobStart), then poll with \(names.jobStatus), \(names.jobTail), or short \(names.jobWait) calls."
             ].joined(separator: "\n")
         }
 
         if let command = firstLongRunningCommand(in: command) {
             return [
-                "workspace_shell received a long-running project command: \(command.displayName).",
-                "Use workspace_job_start for builds, tests, dbt runs, migrations, installs, and other commands that may run while the provider is quiet.",
-                "Then inspect progress with workspace_job_status and workspace_job_tail."
+                "\(names.shell) received a long-running project command: \(command.displayName).",
+                "Use \(names.jobStart) for builds, tests, dbt runs, migrations, installs, and other commands that may run while the provider is quiet.",
+                "Then inspect progress with \(names.jobStatus) and \(names.jobTail)."
             ].joined(separator: "\n")
         }
         return nil
@@ -2512,12 +2513,12 @@ public struct WorkspaceCommandResult: Equatable, Sendable {
 
 public protocol WorkspaceCommandExecutor: AnyObject {
     func run(command: String, timeoutSeconds: TimeInterval) -> WorkspaceCommandResult
-    func cleanup()
 }
 
+/// Runs commands in the container ASTRA prepared for the task. It never makes,
+/// stops or removes one: the container serves the task's next run too.
 public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
-    private let configuration: WorkspaceToolConfiguration
-    private var containerStarted = false
+    let configuration: WorkspaceToolConfiguration
 
     public init(configuration: WorkspaceToolConfiguration) {
         self.configuration = configuration
@@ -2530,13 +2531,14 @@ public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
                 command: command,
                 exitCode: 2,
                 stdout: "",
-                stderr: "workspace_shell requires a non-empty command",
+                stderr: "\(configuration.toolNames.shell) requires a non-empty command",
                 workingDirectory: configuration.workdir
             )
         }
         if let message = WorkspaceCommandRoutingPolicy.shortShellRejectionMessage(
             command: trimmed,
-            timeoutSeconds: timeoutSeconds
+            timeoutSeconds: timeoutSeconds,
+            names: configuration.toolNames
         ) {
             return WorkspaceCommandResult(
                 command: command,
@@ -2557,18 +2559,6 @@ public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
                 workingDirectory: configuration.workdir
             )
         }
-        let start = ensureContainerStarted()
-        guard start.exitCode == 0 else {
-            return WorkspaceCommandResult(
-                command: command,
-                exitCode: start.exitCode,
-                stdout: start.stdout,
-                stderr: start.stderr.isEmpty ? "Failed to start Docker workspace container" : start.stderr,
-                timedOut: start.timedOut,
-                routedCommand: pathResolution.command,
-                workingDirectory: configuration.workdir
-            )
-        }
         var result = explainingContainerFailure(runDockerCommand(
             arguments: ["exec", "-i", "--workdir", configuration.workdir, configuration.containerName, "sh", "-c", pathResolution.command],
             commandLabel: command,
@@ -2579,98 +2569,30 @@ public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
         return result
     }
 
-    /// A command that never ran, because the container is gone or its image has
-    /// no shell, says why. A command that ran keeps its own output.
+    /// A command that never ran because the container is not running says so.
+    /// A command that ran keeps its own output.
     public func explainingContainerFailure(_ result: WorkspaceCommandResult) -> WorkspaceCommandResult {
-        // The command's own output can use Docker's words, so each reason is
-        // confirmed with Docker before it replaces what the command printed.
-        if result.exitCode != 0, DockerWorkspaceContainerStart.reportsRefusedShell(result.stderr) {
-            let probe = probeShell()
-            if probe.exitCode != 0, let noShell = DockerWorkspaceContainerStart.failureMessage(
-                stderr: probe.stderr, image: configuration.image
-            ) {
-                var explained = result
-                explained.stderr = noShell
-                return explained
-            }
-        }
+        // The command's own output can use Docker's words, so Docker confirms
+        // it before the reason replaces what the command printed. Only a
+        // definite answer counts.
         guard result.exitCode != 0,
               DockerWorkspaceContainerStart.reportsContainerGone(result.stderr) else { return result }
-        let state = runDockerCommand(
-            arguments: ["inspect", "-f", "{{.State.Running}}", configuration.containerName],
-            commandLabel: "docker inspect",
-            timeoutSeconds: 10
-        )
-        // Only a definite answer counts. When Docker is slow or fails, the
-        // command's output stands and `cleanup` still stops the container.
+        let state = containerState(configuration.containerName)
         guard DockerWorkspaceContainerStart.confirmsContainerGone(
             exitCode: state.exitCode, stdout: state.stdout, stderr: state.stderr
         ) else { return result }
-        containerStarted = false
-        let probe = probeShell()
         var explained = result
-        explained.stderr = DockerWorkspaceContainerStart.containerGoneMessage(
-            probeStderr: probe.stderr, probeSucceeded: probe.exitCode == 0, image: configuration.image
-        )
+        explained.stderr = DockerWorkspaceContainerStart.containerGoneMessage
         return explained
     }
 
-    private func probeShell() -> WorkspaceCommandResult {
+    /// Whether a container is running, and when Docker last started it.
+    func containerState(_ name: String) -> WorkspaceCommandResult {
         runDockerCommand(
-            arguments: DockerWorkspaceContainerStart.shellProbeArguments(image: configuration.image),
-            commandLabel: "docker run",
-            timeoutSeconds: 30
-        )
-    }
-
-    public func cleanup() {
-        guard containerStarted else { return }
-        _ = runDockerCommand(arguments: ["stop", configuration.containerName], commandLabel: "docker stop", timeoutSeconds: 10)
-        containerStarted = false
-    }
-
-    public func ensureContainerStarted() -> WorkspaceCommandResult {
-        let inspect = runDockerCommand(
-            arguments: ["inspect", "-f", "{{.State.Running}}", configuration.containerName],
+            arguments: ["inspect", "-f", "{{.State.Running}} {{.State.StartedAt}}", name],
             commandLabel: "docker inspect",
-            timeoutSeconds: 5
+            timeoutSeconds: 10
         )
-        if inspect.exitCode == 0,
-           inspect.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "true" {
-            containerStarted = true
-            return inspect
-        }
-        containerStarted = false
-
-        _ = runDockerCommand(arguments: ["rm", "-f", configuration.containerName], commandLabel: "docker rm", timeoutSeconds: 10)
-
-        // Only a `PATH` ASTRA chose is merged; one the launch set is used as is.
-        let imageEnvironment = configuration.usesDefaultContainerPATH ? runDockerCommand(
-            arguments: DockerWorkspaceContainerStart.imageEnvironmentArguments + [configuration.image],
-            commandLabel: "docker image inspect",
-            timeoutSeconds: 5
-        ) : nil
-        let args = DockerWorkspaceContainerStart.arguments(
-            configuration: configuration,
-            imagePATH: imageEnvironment.flatMap {
-                $0.exitCode == 0 ? DockerWorkspaceContainerStart.imagePATH(fromEnvironmentLines: $0.stdout) : nil
-            }
-        )
-
-        var result = runDockerCommand(
-            arguments: args,
-            commandLabel: "docker run",
-            timeoutSeconds: 30,
-            environment: dockerClientEnvironment(configuration.containerEnvironment)
-        )
-        if result.exitCode == 0 {
-            containerStarted = true
-        } else if let message = DockerWorkspaceContainerStart.failureMessage(
-            stderr: result.stderr, image: configuration.image
-        ) {
-            result.stderr = message
-        }
-        return result
     }
 
     public func runDockerCommand(
@@ -2764,7 +2686,7 @@ public final class WorkspaceToolDiagnosticsRecorder: @unchecked Sendable {
         self.fileURL = diagnosticsDirectory.appendingPathComponent("workspace_tool_activity.jsonl", isDirectory: false)
         self.taskID = configuration.taskID
         self.runID = configuration.runID
-        self.route = "docker_workspace_mcp"
+        self.route = configuration.toolNames.diagnosticsRoute
         self.subagentParentID = configuration.subagentParentID
         self.fileManager = fileManager
     }
@@ -2851,19 +2773,35 @@ public final class WorkspaceToolDiagnosticsRecorder: @unchecked Sendable {
         }
         lock.lock()
         defer { lock.unlock() }
-        do {
-            try fileManager.createDirectory(at: diagnosticsDirectory, withIntermediateDirectories: true)
-            if !fileManager.fileExists(atPath: fileURL.path) {
-                fileManager.createFile(atPath: fileURL.path, contents: nil)
-            }
-            let handle = try FileHandle(forWritingTo: fileURL)
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-            try handle.write(contentsOf: line)
-        } catch {
-            // Diagnostics should never make the workspace tool fail. The
-            // provider-facing command result remains the source of truth.
+        // Diagnostics never make the workspace tool fail: every failure here
+        // skips the row. The provider-facing command result remains the truth.
+        // The folder, and its parents only when they are missing too.
+        if mkdir(diagnosticsDirectory.path, 0o755) != 0, errno == ENOENT {
+            try? fileManager.createDirectory(at: diagnosticsDirectory.deletingLastPathComponent(), withIntermediateDirectories: true)
+            _ = mkdir(diagnosticsDirectory.path, 0o755)
         }
+        // The folder is the container's to write, and this may run in
+        // ASTRA: follow no link at the folder or the file, and append only
+        // to a plain file with one name, so a link cannot aim it elsewhere.
+        let folder = open(diagnosticsDirectory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard folder >= 0 else { return }
+        defer { close(folder) }
+        // One appending write: the kernel places it at the end, so two
+        // recorders on one file (concurrent relay requests) never overwrite.
+        // Opening one new file this way from several threads at once can fail
+        // with ENOENT although the folder is there (macOS 27); it passes on a
+        // second try, so a few tries, never a wait.
+        var descriptor: Int32 = -1
+        for _ in 0..<8 {
+            descriptor = openat(folder, fileURL.lastPathComponent,
+                                O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o644)
+            if descriptor >= 0 || errno != ENOENT { break }
+        }
+        guard descriptor >= 0 else { return }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else { return }
+        _ = line.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
     }
 
     private static func timestamp() -> String {
@@ -2924,10 +2862,6 @@ public final class WorkspaceMCPServer {
         server.handleLine(line)
     }
 
-    public func cleanup() {
-        executor.cleanup()
-    }
-
     private func handleToolCall(_ call: MCPToolCall) -> MCPServerReply {
         switch call.name {
         case "workspace_shell":
@@ -2965,7 +2899,7 @@ public final class WorkspaceMCPServer {
         return .result([
             "content": [[
                 "type": "text",
-                "text": formatted(result)
+                "text": WorkspaceToolText.describe(result)
             ]],
             "isError": result.exitCode != 0 || result.timedOut
         ])
@@ -3015,7 +2949,7 @@ public final class WorkspaceMCPServer {
         return .result([
             "content": [[
                 "type": "text",
-                "text": formatted(tail)
+                "text": WorkspaceToolText.describe(tail)
             ]],
             "isError": false
         ])
@@ -3077,76 +3011,10 @@ public final class WorkspaceMCPServer {
         .result([
             "content": [[
                 "type": "text",
-                "text": formatted(job)
+                "text": WorkspaceToolText.describe(job)
             ]],
             "isError": job.status == .failed || job.status == .timedOut
         ])
-    }
-
-    private func formatted(_ result: WorkspaceCommandResult) -> String {
-        var lines = [
-            "command: \(result.command)",
-            "exit_code: \(result.exitCode)"
-        ]
-        if result.timedOut {
-            lines.append("timed_out: true")
-        }
-        lines += [
-            "stdout:",
-            result.stdout.isEmpty ? "<empty>" : result.stdout,
-            "stderr:",
-            result.stderr.isEmpty ? "<empty>" : result.stderr
-        ]
-        return lines.joined(separator: "\n")
-    }
-
-    private func formatted(_ job: WorkspaceManagedJobRecord) -> String {
-        var lines = [
-            "job_id: \(job.jobID)",
-            "status: \(job.status.rawValue)",
-            "runtime: \(job.runtime)",
-            "command: \(job.command)"
-        ]
-        if let label = job.label {
-            lines.append("label: \(label)")
-        }
-        if let progressProbe = job.progressProbe {
-            lines.append("progress_probe: \(progressProbe)")
-        }
-        if let exitCode = job.exitCode {
-            lines.append("exit_code: \(exitCode)")
-        }
-        if let lastHeartbeatAt = job.lastHeartbeatAt {
-            lines.append("last_heartbeat_at: \(iso8601(lastHeartbeatAt))")
-        }
-        if let lastOutputAt = job.lastOutputAt {
-            lines.append("last_output_at: \(iso8601(lastOutputAt))")
-        }
-        if let completedAt = job.completedAt {
-            lines.append("completed_at: \(iso8601(completedAt))")
-        }
-        if let message = job.message {
-            lines.append("message: \(message)")
-        }
-        lines += [
-            "stdout_log: \(job.stdoutLogPath.isEmpty ? "<unavailable>" : job.stdoutLogPath)",
-            "stderr_log: \(job.stderrLogPath.isEmpty ? "<unavailable>" : job.stderrLogPath)",
-            "heartbeat: \(job.heartbeatPath.isEmpty ? "<unavailable>" : job.heartbeatPath)",
-            "result: \(job.resultPath.isEmpty ? "<unavailable>" : job.resultPath)"
-        ]
-        return lines.joined(separator: "\n")
-    }
-
-    private func formatted(_ tail: WorkspaceManagedJobTail) -> String {
-        [
-            "job_id: \(tail.jobID)",
-            "stream: \(tail.stream)",
-            tail.text.isEmpty ? "<empty>" : tail.text
-        ].joined(separator: "\n")
-    }
-
-    private func iso8601(_ date: Date) -> String {
-        ISO8601DateFormatter().string(from: date)
     }
 
     private func toolSchemas() -> [[String: Any]] {
@@ -3266,7 +3134,11 @@ public final class WorkspaceMCPServer {
 }
 
 public enum AstraWorkspaceToolMain {
-    public static func run() {
+    public static func run(
+        arguments: [String] = Array(CommandLine.arguments.dropFirst()),
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) {
+        guard arguments.isEmpty else { return WorkspaceToolCLI.main(arguments: arguments, environment: environment) }
         do {
             let configuration = try WorkspaceToolConfiguration.fromEnvironment()
             let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
@@ -3277,7 +3149,6 @@ public enum AstraWorkspaceToolMain {
                 jobManager: jobManager,
                 diagnosticsRecorder: recorder
             )
-            defer { server.cleanup() }
             while let line = readLine() {
                 if let response = server.handleLine(line) {
                     FileHandle.standardOutput.write(Data((response + "\n").utf8))
@@ -3304,8 +3175,6 @@ private final class FailingWorkspaceCommandExecutor: WorkspaceCommandExecutor {
     func run(command: String, timeoutSeconds _: TimeInterval) -> WorkspaceCommandResult {
         WorkspaceCommandResult(command: command, exitCode: 2, stdout: "", stderr: message)
     }
-
-    func cleanup() {}
 }
 
 public struct WorkspaceToolError: LocalizedError {
@@ -3410,9 +3279,17 @@ private enum ProcessRunner {
 /// lock; a concurrently running drain then finds the fd AND the buffer both
 /// empty and finalizes the result before the first reader's bytes were ever
 /// folded in.
+///
+/// It keeps the first and the last `keptBytesPerEnd` bytes and counts what it
+/// left out between them: a command that prints without end, such as `yes`,
+/// must not fill the memory of the process that runs it, which for the
+/// command relay is ASTRA itself.
 private final class LockedData: @unchecked Sendable {
+    static let keptBytesPerEnd = 1 << 20
     private let lock = NSLock()
     private var data = Data()
+    private var tail = Data()
+    private var leftOut = 0
 
     func append(_ chunk: Data) {
         lock.lock()
@@ -3428,13 +3305,26 @@ private final class LockedData: @unchecked Sendable {
 
     func appendLocked(_ chunk: Data) {
         guard !chunk.isEmpty else { return }
-        data.append(chunk)
+        let room = max(0, Self.keptBytesPerEnd - data.count)
+        data.append(chunk.prefix(room))
+        guard chunk.count > room else { return }
+        tail.append(chunk.dropFirst(room))
+        // Trimmed only once it is twice its size, so that each byte is copied
+        // a bounded number of times.
+        if tail.count > 2 * Self.keptBytesPerEnd {
+            leftOut += tail.count - Self.keptBytesPerEnd
+            tail = Data(tail.suffix(Self.keptBytesPerEnd))
+        }
     }
 
     var stringValue: String {
         lock.lock()
-        let snapshot = data
+        var snapshot = data
+        let end = tail.suffix(Self.keptBytesPerEnd)
+        let omitted = leftOut + tail.count - end.count
         lock.unlock()
+        if omitted > 0 { snapshot.append(Data("\n… \(omitted) bytes of output left out …\n".utf8)) }
+        snapshot.append(end)
         return String(data: snapshot, encoding: .utf8) ?? String(decoding: snapshot, as: UTF8.self)
     }
 }

@@ -23,6 +23,11 @@ struct TaskRuntimeAdmissionCandidate {
 
     var blockingReason: String? {
         if let incompatibility = incompatibilities.first {
+            // A provider with no way into the container says so plainly.
+            if case .missingDockerWorkspaceShell = incompatibility,
+               let phrasing = incompatibility.launchBlockPhrasing(runtime: runtime, suggestedRuntime: nil) {
+                return phrasing.message
+            }
             return incompatibility.userFacingName
         }
         return policyDiagnostics.first {

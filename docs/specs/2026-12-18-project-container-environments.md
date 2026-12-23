@@ -1,7 +1,7 @@
 # Project container environments
 
-Status: written 2026-12-18. PR 1 is built in the PR that adds this file, and PR 2 in the one after
-it; the other increments are not. The four recommendations in "Decisions for the owner" are the basis for the work. Each
+Status: written 2026-12-18. PR 1 is built in the PR that adds this file; PR 2, PR 3 and PR 4 are
+built, each in its own; the other increments are not. The four recommendations in "Decisions for the owner" are the basis for the work. Each
 increment is its own PR.
 
 This plan is for any project that uses Docker, not for one repository. A production workspace is
@@ -202,8 +202,9 @@ have.
   starts.
 - One container serves a task across its runs. It is stopped when a run ends and started again for
   the next one.
-- Credentials the project needs are connected when they exist on the Mac, as launch preflight
-  already does for Google credentials.
+- Credentials the project needs are connected when they exist on the Mac, once the person has said
+  yes for that project (PR 3b). Launch preflight does the connecting, as it already does for Google
+  credentials.
 - Commands reach the container over MCP where the provider takes MCP, and over a shell command
   where it does not.
 - Any Docker whose socket is on this Mac is local, whatever its context is called.
@@ -257,7 +258,8 @@ Two layers of checks:
 
 - **In CI.** Unit tests with a fake Docker runner. GitHub's macOS runners have no Docker, so these
   assert the exact Docker commands ASTRA would issue and how it reads their answers.
-- **Against real Docker, run locally.** `script/docker_any_image_smoke.sh` runs the fixtures
+- **Against real Docker, run locally.** `script/docker_any_image_smoke.sh` (until PR 3, which moves
+  its fixtures to `script/docker_project_definition_smoke.sh`) runs the fixtures
   through the workspace tool, beside the older `script/docker_workspace_smoke.sh`. Each PR pastes
   its output. It is run on Docker Desktop and, where one is installed, on one other local runtime
   (Colima or OrbStack).
@@ -376,36 +378,91 @@ Not covered by PR 2, and stated so the next increments pick it up:
   the image preflight that only checks: build or pull if the fingerprint's image is missing, create
   named volumes, create or start the task's container, run the create command once, run the start
   command.
-- State is read from Docker, not stored a second time: labels on the image and container carry the
-  workspace, task and fingerprint; a marker in an ASTRA-owned volume records that the create
-  command ran for a fingerprint. The service answers "what state is this environment in" by
-  inspection, and the box and the preflight both ask it.
-- The container is named for the task and its mount plan. A run whose mount plan is unchanged
-  starts the same container; one whose plan changed (a read-only run, a new input folder) gets a
-  new container on the same volumes, so setup is not repeated.
+- State is read from Docker, not stored a second time: labels on a container carry the app channel,
+  the checkout, the task and a digest of everything it was made from. The service answers "what
+  state is this environment in" by inspection.
+- The create commands run once in the task's own container, when it is made, as dev container
+  tools do. The container then holds a file that says it was made and set up completely, also
+  when there is no setup to run; one without it, as after a failed setup or a quit, is removed and
+  made again. An earlier version of this PR ran setup in a
+  container of its own and kept the result as an image that tasks shared. That saved a few seconds
+  for a new task (5 s against 1 s on the reference project, with the packages already in the
+  volumes), and it needed two promises that were hard to keep: that nothing of a task's ever
+  reached the shared image, and that a second container's life was tracked as closely as the
+  task's. 21 of that version's 30 review findings were about those two.
+- The container is named for the task and for the copy of ASTRA that made it, because an imported
+  workspace keeps its task IDs. A run whose digest is unchanged starts the same container. One
+  whose plan changed (a read-only run, a new input folder) gets a new container on the same
+  volumes, and setup runs in it again; what earlier runs installed into the volumes is still there.
+- A run that may only read the checkout is not blocked when setup fails: the task says that setup
+  could not run and goes on. A later run that may write gets another container, and the whole setup.
+- Setup runs in the task's container, so it would have what the task has, a connected credential
+  included. So beside a credential ASTRA does not run the project's setup or start commands at
+  all: the task says so once, and the agent is given the setup commands to run when the work
+  needs them. A project that needs no credential is set up as before. The one-time question per
+  project (a separate PR, decided 2026-12-21) is what will let ASTRA run them for a project the
+  person trusts.
+- A start command that fails does not stop the run, as in the dev container tools. The task says so
+  once for each command, whichever message it first fails on. On the reference project the start script ends in a command that needs an
+  add-on ASTRA leaves out; stopping there would have stopped every message.
+- Leaving these commands out is not a wall against a project that means harm: its own image
+  decides which programs exist in the container, and the agent runs the project's commands as
+  part of the work. Choosing Container for a project means trusting its code with what is
+  connected to it.
+- Known limit: setup is serialized per checkout within one running copy of ASTRA. Two copies on the
+  same data folder (two development builds side by side) that prepare the same checkout at the
+  same moment can install into its volumes at once. Releasing the checkout and recovering a
+  cut-short preparation are coordinated across copies.
+- Known limit: a container is named after its task's id. Importing the same workspace twice gives
+  two tasks one id, and so one container. Deleting one of them leaves the container while the other
+  is stored, and a checkout runs one writer at a time; two such tasks in different folders would
+  still take turns replacing it.
+- Known limit: preparation is not cut short by a run's time limit. A first build that outlasts the
+  limit ends that run, and the next message finds the image built; cutting it short would start
+  the build again every time.
+- Known limit: a new volume is handed to the container's user at its top folder only, and dev
+  container tools do not do that much. A project that changes its user after packages were
+  installed has to change their owner in its setup.
+- Known limit: after a quit in the middle of a run, a container on a Docker that is no longer the
+  selected one keeps running until that Docker is selected again; the launch sweep stops it then.
+- Known limit: what setup installs outside the volumes and the checkout is installed again for
+  each new container. A project that installs a lot that way is better served by doing it in its
+  Dockerfile, which Docker caches.
 - `astra-workspace` stops creating and removing containers. It runs commands in the one the service
   prepared.
-- A run's end stops the container. Removing it happens when the task is deleted or archived, when
-  the definition changes, and in a sweep at app launch for containers whose task no longer exists.
-  The sweep touches only containers that carry ASTRA's labels.
+- When a definition names its own path for the checkout and ASTRA mounts it elsewhere, that path is
+  replaced in the setup and start commands and in the variables as well as in the volumes. Text that
+  only looks like it, inside a longer name or below another folder, stays.
+- Project code can run in a container before any provider exists. The task's receipt names each such
+  container and its Docker before that, and drops it when that Docker confirms that it is stopped
+  or gone. Until then
+  the checkout stays reserved, also after ASTRA quits. A pass at launch, and again while Docker does
+  not answer, stops what is left and ends the hold; a restart of the Mac ends it too.
+- A run's end stops the container. Removing it happens when the task is deleted or marked done, when
+  the definition changes, and in a sweep at app launch for containers whose task is done or no
+  longer exists. A run that waits for an approval counts as at work.
+  The sweep touches only what carries the label of the same app channel and App Support folder.
 - Named volumes belong to the checkout: the workspace's root checkout shares one set; a task
-  worktree gets its own, removed with the worktree, so two branches with different lock files do
-  not fight over one set of installed packages.
-- Build and setup are serialized per fingerprint, as image builds already are per tag.
+  worktree gets its own, so two branches with different lock files do not fight over one set of
+  installed packages. The launch sweep removes the volumes of a checkout whose folder is gone, and
+  never an image.
+- Builds are serialized per tag. Making a container and setting it up is serialized per checkout,
+  because the tasks of one checkout share its volumes.
 - Preparation writes typed task events (building, setting up, ready, failed with the step's output)
   and the existing `executionEnvironmentChanged` audit records.
 
 Validation:
 
 - Service tests with a fake Docker runner: each state is derived from inspection results; build is
-  skipped when the image exists; the create command runs once across two runs and again after the
-  fingerprint changes; a failed create command blocks the launch and leaves no marker; two
-  simultaneous preparations of one fingerprint build once.
+  skipped when the image exists; the create command runs once across two runs of a container and
+  again after the fingerprint changes; a failed create command blocks the launch and leaves no
+  container; a container whose setup was cut short is replaced; two tasks of one checkout set up
+  one after the other.
 - Sweep tests: a labelled container without a task is removed; an unlabelled container and a
   container of a live task are not.
 - Tool tests: the tool never issues `run`, `stop` or `rm`.
 - Matrix: F8 in full and F15, each as two consecutive tool sessions. A file written to a named
-  volume in the first is present in the second, and the setup marker is written once.
+  volume in the first is present in the second, and setup runs once per container.
 - By hand on the reference workspace in the dev app, two messages in one task:
   - Message 1: preparation events appear; the project's tools answer (`dbt --version`).
   - Message 2: the container is ready in a few seconds; `dbt deps` and `dbt parse` work with no
@@ -415,20 +472,369 @@ Validation:
   - Deleting the task removes the container.
 - Launch time of message 2 against today's per-run container, reported in the PR.
 
+### PR 3b. Ask once per project before a credential is connected to its container
+
+**Confirmed by the owner on 2026-12-22: the question is shown in Auto too.** The standing rule is
+that Auto asks nothing and that credential boundaries are not prompts. This question is the one
+exception, and it is shown at every permission level. The reasoning: the rule is about what the
+agent does in a run, and the person has already given that order. This is a different decision,
+about a project. Its image and its commands decide which programs exist in the container, nobody
+reviewed them, and with the credential connected one of them can read it and send it away. In
+Auto nobody else would make that decision, so the level cannot answer it. It is asked once per
+project and never per run, and it does not go through `ExternalActionPolicy`, so the level still
+decides everything the agent does.
+
+**What this PR turns on.** By the owner's decision of 2026-12-21, PR 3 runs none of the project's
+setup or start commands beside a connected credential. So until this PR, a project that needs
+Google Cloud and has setup commands (dbt with BigQuery, for example) is not set up automatically:
+the agent is told the commands and runs them when asked. The answer to this question is what
+turns them on. This PR is therefore a visible function, not only a safeguard.
+
+Status: built on top of the merged PR 3, except the rule for saved mounts, which is designed here
+and left for a change of its own (see "Settings that came from a workspace file").
+
+PR 3 says that choosing Container for a project means trusting its code with what is connected to
+its container. This question is where the person decides whether a credential is connected at
+all.
+
+#### One question, one answer
+
+- The first time a task in container mode would get the person's Google credential, the launch
+  stops before a container is made and the task's decision card asks: **Connect your Google
+  credential to this project's container?** Two buttons: **Connect** and **Not now**.
+- The card is one line, so the conversation carries the explanation, written by the run that
+  stopped: "`<project folder>` runs its commands in a container the project defines. With your
+  Google credential connected, any program in that container can read it, including code the
+  project brings with it. ASTRA then also runs the project's own setup and start commands in that
+  container. Connect is remembered for this project. Not now applies to this task only." For an
+  image a person named, the text names the image instead. The sentence about commands is there
+  only when the project's files give commands. The card's details repeat the text.
+- Nothing failed, so nothing says it did. The run that stopped reads **Paused for your answer**,
+  and its recorded error is not drawn as a red "Run stopped" block: the conversation already
+  carries the question. The second check's refusal keeps its own stop reason
+  (`container_credential_refused`) and is still shown as an error.
+- When the container would also get a folder from outside the project, the text lists it: "The
+  container also gets these folders: ...". A folder a workspace file slipped in is then in front
+  of the person at the moment they decide about the credential.
+- **Connect** is remembered for the project. The run starts again with the credential, and the
+  project's setup and start commands run beside it. No later task of that project is asked. The
+  conversation says so once.
+- **Not now** starts the run again with no credential in its container: no mount, no variables. The
+  project's commands run as they do for any project that has no credential, because nothing of
+  the person's is beside them. The conversation says so once, and the agent's instructions say
+  that the credential is not connected and that it reports what it could not check.
+- **Not now holds for the task**, across its messages and retries. A new task of the project asks
+  again. "Not now" is about the work at hand, and a task is that unit. Asking with every message
+  would nag; never asking again would turn "not now" into "never", with the way back hidden in a
+  detail row.
+- One answer, not two. There is no "connect the credential but do not run the project's commands".
+  A program the agent runs for the task (the project's own tools) reads the credential just as a
+  setup command would, so the second switch would be a decision with no protection behind it.
+- A trusted project launches with no question. A project that needs no credential is never asked,
+  and PR 3 runs its commands as before. Host mode does not change: nothing is mounted there and
+  nothing is asked.
+- A project whose saved environment already carries the credential, connected before this change,
+  is asked once on its next launch.
+- A task nobody is watching waits for the answer, like any other question in a task.
+- Building the project's image is not gated. A build sees the project's own files and nothing
+  else: no credential, no other folder. PR 2 already refuses a build that is not the one the
+  project's files ask for.
+
+#### How the answer reaches the container
+
+PR 3 gives the shape: setup runs once in the task's own container when `WorkspaceContainerService`
+makes it, every container is marked ready (`/.astra-setup-done`) whether or not setup ran, and
+`WorkspaceContainerSpecification.leavesOutProjectCommands` is true for an environment with a
+credential and any command.
+
+- The question is asked in the launch preflight, at the point where the credential would be added
+  to the environment and before any container is made. Without an answer there is no container
+  with a credential mount.
+- PR 3's rule stays as the fallback and gets one exception. The project's commands run beside a
+  credential only when the store holds the project's answer and the commands are the ones the
+  project's files give now (see "Settings that came from a workspace file"):
+  `ContainerCredentialLaunchGate.runsProjectCommands`. The runner asks it through the run's owner
+  on the main actor and hands the result to the specification as a value
+  (`runsProjectCommandsBesideCredential`), never through the environment, which a workspace file
+  can write. With no task behind the launch, or no record, the result is "leave them out".
+- One value, three readers: the service that runs the commands, the plan's digest, and the
+  agent's instructions (which must not say "setup was not run" for a trusted project). The owner
+  decides it once per launch, from the launch's own checkout and mounts, and the worker adds the
+  sentence to the prompt after that. A prompt built earlier, from the task alone, does not say it.
+- **The digest must carry the answer.** A container made under PR 3's rule has the credential,
+  was marked ready without setup, and has the same mounts and commands as the trusted plan. With
+  the same digest it would be reused and setup would never run. So a mark is added to the plan's
+  digest when the project's commands run beside a credential. The earlier container then has
+  another digest and is replaced, and setup runs once in the new one. Containers of projects
+  without a credential keep their digest and are not replaced by this change.
+- "Not now" is `declinedCredentialIDs` on the task's environment snapshot, as built. It is
+  written with `decline(_:onlyIn:)`; PR 5 uses it for
+  Disconnect without naming a task, so that no goes wherever the environment is copied. For the
+  task itself both mean the same: its container gets no credential. Without the mount the plan has another digest, so the container is made anew and
+  its setup runs without the credential.
+- The second check (below) still refuses a plan that carries a credential for a project without a
+  record, so "credential connected, project not trusted" is not a state a container is made in.
+  PR 3's rule covers it all the same, in case a path gets around both.
+
+#### What "project" means
+
+- The repository, by the path of its shared Git directory on this Mac. Every worktree of one
+  repository is the same project, so a task in its own worktree is not asked again. A folder
+  without Git is itself the project.
+- PR 3 names volumes and labels by checkout path, because two branches must not share installed
+  packages. Trust is about whose code runs, and all worktrees of a repository run that
+  repository's code, so the identity here is wider.
+- The identity is never read from the checkout's own `.git` pointer alone. A linked worktree,
+  ASTRA's own task worktrees included, counts as its repository only when that repository lists
+  the folder in its own registry and the two point at each other. Otherwise a project could write
+  a `.git` file that points at a trusted repository and inherit its answer.
+- The project is always the checkout the task works in, never the folder a saved environment
+  names. An imported environment could name a project the person already said yes to.
+- The answer also covers where the container's programs come from: the project's own definition
+  (the files of that same project still ask for exactly that build), or one named image. The same
+  folder with another named image is asked again. Without this, an imported workspace that points
+  at a trusted folder and names its own image would get the credential unasked.
+- Not the remote URL, which project code can rewrite, and not the workspace's ID, which an
+  imported workspace keeps.
+- Known limit: a different repository cloned later at the same path inherits the answer.
+- Known limit: trust follows the project, not one version of its files. A trusted project that
+  changes its setup commands in a later commit runs the new ones unasked.
+- Known limit, by the owner's decision: for a named image the yes is kept by the image's name. If
+  someone replaces an approved image under the same name, the new one gets the credential without a
+  question. ASTRA downloads a named image only when it is missing; otherwise the image changes when
+  someone pulls or rebuilds it.
+
+#### What "Not now" covers
+
+"Not now" covers every path by which the task's container could get the credential: the connected
+credential, any mount that shows its folder, and the checkout itself. It does not cover the folders
+the agent can read on the Mac, which come from the workspace's own folders and are the same with or
+without a container.
+
+Known limit: a Google credentials folder that does not exist when a run starts cannot be asked
+about. If the person signs in to Google Cloud while a container that has `~/.config` is running,
+that run can read the new credential. The next run asks.
+
+The answer itself is kept out of a container's reach. No container starts, with or without a
+credential, while it could write to the folder that keeps the answers, to one that holds that
+folder, or to one that holds ASTRA's database: a program that can write there can write its own yes
+(`ContainerCredentialLaunchGate.writableAnswersFolder`, checked on the final mounts). Other folders
+an imported workspace can bring are the change of their own named below.
+
+#### Settings that came from a workspace file
+
+A saved environment is JSON in the workspace, and `Import Workspace` reads it from a file that
+can travel with a repository. It can carry setup and start commands, mounts of any folder of the
+Mac, and a credential. None of that is an answer, and one rule keeps a saved command from riding
+on an answer the person gave to the real project:
+
+- **Beside a credential, saved commands count only when the project's files say the same now.**
+  The commands that run beside a credential are the ones the project's own definition gives at
+  that moment, for the image the environment carries
+  (`ContainerCredentialSubject.commandsAreTheProjects`). Commands in a saved environment that
+  the project's files do not give (an import's, or ones the project has since changed) are left
+  out by PR 3's rule. The task says so once, with the reason and the way to fix it: move the task
+  to the project's current container in the Environment box. The agent is given the commands, as
+  in PR 3. The project's files are those of the folder the definition was read from: a task in
+  another worktree of the project can run the setup that folder gives, because the yes covers the
+  project and not one version of its files. A named image has no commands of its own, so commands saved beside a named image never
+  run beside a credential.
+- So a hostile file cannot add a command beside the credential of a project the person trusts,
+  and there is no second question for it. A credential the file carries is asked about like any
+  other.
+
+What this does not close: folders a workspace file brings. A saved environment can carry a mount
+of any folder, and the import takes a file's `additionalPaths` as written, so a file can name a
+folder anywhere on the Mac. Host mode hands those folders to the agent just as container mode
+mounts them, and a project without a credential runs its commands beside them without a
+question. A rule about credentials does not close that; it is about what `Import Workspace`
+accepts. What this PR does is list every folder from outside the project in the question, when
+there is one. The designed rule for the rest (a saved mount counts only when it is the project's
+checkout, a folder of the workspace, or something the definition asks for; the import keeps only
+folders inside the imported root) was approved on 2026-12-22 as a change of its own: it touches the
+mount planner, which keeps saved mounts on purpose for worktrees and nested repositories, and
+`Astra/Services/Persistence/`, a code-owner path.
+
+#### Where the answer lives
+
+- In a folder of ASTRA's own Application Support (`ContainerCredentialTrust`), one small file per
+  project, container source and credential, written only by `ContainerCredentialTrustService`. It
+  follows `TaskWorktreeOwnershipStore`: app-owned state that an import must not be able to carry.
+  It is not in the project's folders, not in a workspace file, and not in anything `Import
+  Workspace` reads, so a repository or an imported workspace cannot grant itself trust. No
+  SwiftData model and no schema change.
+- A credential or a command already written into a saved environment (by an imported workspace
+  file, by an older build, or by the box) is not trust. The launch reads the store, and without a
+  record it asks first.
+- Every change is a typed task event (`container.credential_trust`) on the task where it
+  happened and an `execution_environment.changed` audit record. The events are the visible
+  record; only the store is authority. An imported event grants nothing.
+- "Not now" is kept on the task's environment snapshot, the owner of what that task's container
+  gets. An imported snapshot can therefore only withhold. It names the task it was said in
+  (`credentialsDeclinedInTask`): a chained, corrective or forked task starts from a copy of that
+  snapshot, and there the answer does not count, so a project that needs Google Cloud asks again.
+  The copy does not carry the credential itself. Where ASTRA finds no need for Google Cloud in
+  the project, the person connects it in the new task by hand.
+- The task's "Not now" comes before the project's yes: when the checkout itself holds the credential
+  and another task connects the project, this task still gets no container.
+- A "Not now" whose checkout holds the credential stops the run in the preflight, before the task is
+  isolated. A copy of that checkout would hold the credential in a folder nothing recognizes.
+- A task moved to another container from the Container panel keeps its "Not now"
+  (`WorkspaceExecutionEnvironment.keepDeclines(of:for:)`); connecting the credential there by hand
+  takes it back. The same for an image the person names there, and for a task moved back to Drafts.
+- The project's yes is read again right before the container is started or made. A build can take
+  minutes, and the person can take the yes back in them.
+- One function decides whether a task said "Not now": `WorkspaceExecutionEnvironment.declines(_:for:)`.
+  It needs the task's id, and the two saved fields behind it are private, so no launch, retry,
+  chained, corrective or forked task can read the answer without saying whose it is.
+- The question looks at everything the launch would mount, also what one message attached and what
+  the person let the run read. An input that "Not now" keeps out is in no mount, so the launch does
+  not ask the container to protect it.
+- The project's commands run beside a credential only with the variables and volumes the project's
+  files give. A variable such as `BASH_ENV`, added by a workspace file, would make an unchanged
+  command run something else.
+- The last check and the commands use the checkout the launch was admitted with, not the one the
+  task may have moved to while it waited.
+- If the store cannot be read, the project counts as not trusted and the question is asked.
+- A second check sits before anything is started from the launch plan, whichever side the
+  provider runs on: a plan that holds the credential, connected or through any mount, for a
+  project without a record stops the launch. A launch with no task behind it is refused the same
+  way. It is there so that a path around the preflight fails closed.
+- A mount that reaches the Google credentials folder under another name (the folder, one inside
+  it, or one that holds it) is asked about like the credential itself, whether the environment
+  saved it or the launch plans it from the workspace's folders. The question names a folder that
+  shows more than the credential. "Not now" keeps every such mount out of the container; the
+  mount planner does it, since a workspace's folders are planned on every launch. The checkout
+  itself cannot be left out, so when it holds the credential the second check stops the launch
+  and says so. The project's commands count such a mount as a credential beside them.
+- An imported environment can connect a Google credentials folder that is not this Mac user's own.
+  It counts as the credential too, the question names it, and the environment remembers it after
+  "Not now", so that no other mount shows it (`ContainerCredentialLaunchGate.googleFolders`).
+- The question is about the environment the launch will really use. A request made before the
+  person answered works on an older copy of the task; that copy is what is asked about, and after
+  "Not now" it loses the credential before anything reads it.
+- Yes is saved only for the question that was shown. If the task would now connect to another
+  project or container than the card named, nothing is saved and the run that follows asks about
+  that one.
+
+#### Taking the answer back
+
+- No new always-visible control. In the one row of PR 5, the expanded detail lists the connected
+  credential with **Disconnect**. Disconnect forgets the answer for the project, and the next run
+  that would connect the credential asks again. Until PR 5, the box's existing `GCP credentials`
+  row does the same when it disconnects.
+- Every trusted project has a connected credential, so Disconnect is always there to press. This
+  asks nothing more of PR 5 than calling the service from Disconnect.
+- Only the answer to the question grants. **Connect** in the detail row, and the box connecting on
+  its own, write the environment and nothing else, so the next launch still asks once.
+- Containers already running keep what they were made with until their run ends. The next run's
+  container is made without the credential.
+
+#### Known gaps in what is built
+
+An independent review of the first part found these, besides what was fixed.
+
+- Closed since: saved setup commands rode on a project's answer. The rule in "Settings that came
+  from a workspace file" leaves them out.
+- Saved mounts of other folders (anything but the Google credentials folder) are mounted without
+  a question. They are listed in the question when there is one. Closed by the approved
+  change to imported folders, which is not built yet.
+- After a normal Connect, the old Environment box has no direct way to forget: the credential is
+  written to the task, and the box's row for that task only says it is connected. It works from
+  the workspace-level row, in two clicks. PR 5's Disconnect in the expanded detail is the real
+  way back and must call the service.
+
+#### Validation
+
+Built and tested: store tests (asked once and remembered; a record for another image or another
+repository does not count; forgetting makes the next launch ask; an unreadable record asks).
+Identity tests (root checkout, registered worktree, two forged `.git` pointers, folder without
+Git). Preflight tests with a temporary store: the question stops the launch and mounts nothing;
+the answer then launches with the mount; Not now gives a plan with no credential mount, one
+notice and the prompt line, and does not ask again in that task; a saved environment that already
+carries the credential, as an import would, still asks; files in the project and a task history
+that says "connected" grant nothing; an environment that names a trusted project's folder is
+still asked about for its own checkout; a trusted project launches with no question; a saved
+mount of the credential folder is asked about; a launch that works on an older copy of the task
+is asked about that copy; yes for a card that names another project saves nothing. A test of the
+second check with a fake Docker, with and without a task behind the launch, for both placements
+of the provider. The gate takes no permission level, so there is no branch for Auto to test. The
+two real-Docker scripts still pass.
+
+For the commands: beside a credential they run only after yes, not without a credential in the
+plan (nothing is left out there), and not with no store to ask; the agent's instructions say
+"runs" for a trusted project and give the commands otherwise; a command a workspace file added to
+a trusted project's environment is left out; commands beside a named image are left out; commands
+the project has since changed are left out. A service test: a container made with the credential
+and marked ready without setup is replaced once the specification carries the yes, setup runs
+once, the next start runs only the start command, and a plan without a credential keeps its
+digest. The same through the runner with a run's owner and the store. The question's text says
+that yes also runs the commands and lists a folder of the workspace from outside the project; a
+named image with neither gets neither sentence.
+
+#### Answered by the owner
+
+- 2026-12-21: a trusted project's start commands run, together with its setup commands. Without
+  the answer PR 3 runs neither beside a credential.
+- 2026-12-22: the question is shown in Auto (see the top of this section).
+- 2026-12-22: no third answer ("Never for this project") for now. "Not now" keeps applying to one
+  task, and a new task asks again. To look at again if the repeated question proves annoying.
+- 2026-12-22: a workspace file may not bring folders unseen. `Import Workspace` keeps only folders
+  inside the imported root and shows the others as a list the person adds by hand, and a saved
+  mount counts only when ASTRA would plan it itself. Approved as its own PR, because it changes
+  `Astra/Services/Persistence/` (a code-owner path) and the mount planner, and affects host mode
+  too. Not built yet.
+- 2026-12-22: once is enough for a named image. The yes is kept by the image's name, and ASTRA does
+  not ask again when the image behind that name changes (see the known limit above).
+- 2026-12-22: two choices made here stand. This PR lists saved mounts from outside the project in
+  the question and does not filter them. A task that started before its project changed its setup
+  commands runs none of them beside a credential until it is moved to the project's current
+  container.
+
 ### PR 4. Container commands for every provider
 
 - `astra-workspace` gains a command-line mode beside its MCP mode: `astra-workspace exec -- …` and
   `astra-workspace job start|status|tail|wait|cancel`, on the same executor, path mapping and
   host-command refusals. It is put on the provider's `PATH` the way `astra-host-control` is.
 - The capability profile gains a workspace relay beside the host-control relay. A provider that
-  takes MCP keeps MCP. One that does not (Antigravity, Cursor, OpenCode, and Codex where the
+  takes MCP keeps MCP. One that does not (Antigravity, OpenCode, and Codex where the
   organization refuses MCP servers) gets the relay, and `missingDockerWorkspaceShell` no longer
-  blocks it.
+  blocks it. Cursor does not get it yet: the relay answers only a helper started below the run's own
+  provider, and where Cursor starts its commands could not be checked without a signed-in Cursor. A
+  Cursor task in Container mode stays blocked, as before, and the task says so in one sentence.
 - The prompt section states the one route the run has, as the host-control contract does.
 - A relay run keeps the provider's own shell, because the relay is called through it. ASTRA cannot
   stop such a provider from running a project command on the host; it can say so and show it. The
   run is recorded with `shell_route=astra_workspace_cli_relay`, and a host shell command that names
   a tool the container provides is marked in the transcript.
+
+How it works:
+
+- A provider's own sandbox can refuse Docker, so the command does not call Docker itself. It leaves
+  its request in a folder made for that run, and ASTRA runs it in the task's container with the
+  tool's own executor. ASTRA answers only its own helper, started below that run's provider (a headless run of each
+  relay provider showed its commands start directly below the process ASTRA launched), and closes the
+  folder when the run ends. The request only says that a call waits: any process of the same user can
+  rewrite a file in `/tmp`, so ASTRA reads the command from the helper's own arguments and current
+  folder, as the kernel reports them, and answers each helper process once. Those commands run from ASTRA, not from the provider, so the container's
+  stop first closes the relay and waits for a command still running. The container's settings never
+  enter the provider's environment.
+- Under a policy that asks, the inner command is judged, not the word `astra-workspace`. A call with
+  anything beside it (`; curl …`) is judged as the host command it is, and so is a program of that
+  name other than ASTRA's helper (`./astra-workspace`). A `job start` is recorded as the command it
+  starts, never as its action, because its answer says only that the job started.
+- The mark compares the programs of the run's host commands with what is on the container's `PATH`,
+  read once before the provider starts. It leaves out programs every system has (`ls`, `cat`) and `git`,
+  and it is one line for the run. If ASTRA restarts during the run, nothing is marked.
+- A command's output keeps the first and last 128 KB of each stream, less when both streams are long
+  so that the answer fits ASTRA's 1 MB message, and no more than 1 MB of each end is held while it
+  runs. Input typed into the command is
+  refused with a message, because the container would not get it.
+- A Copilot too old for an extra MCP file has no route and is still blocked, with the reason.
+
+A long preparation does not hold up other Antigravity tasks. An Antigravity run waits for a writer
+that came before it, but it writes no shared launch state, so it holds no lease while its container
+is built.
 
 Validation: compatibility tests giving each known provider profile its route (MCP, relay, or
 blocked with the reason), including Codex with MCP refused. Command-line parsing and output tests
@@ -472,13 +878,83 @@ the database service by name, and both are gone after the task is deleted.
 
 ### PR 7. Dev container features
 
-- When a definition lists features and the dev container build tool is installed, ASTRA builds the
-  image with it and then runs the container itself, under the boundary. A feature that needs
-  privileged mode or the Docker socket at run time is installed but will not work, and is reported.
-- When the tool is not installed, features are reported as left out, with installing the tool as
-  the fix. ASTRA does not download it on its own.
+- When a definition lists features and the dev container build tool (`devcontainer`, from
+  `@devcontainers/cli`) is installed, ASTRA has it build the image, and then makes and starts the
+  container itself, under the boundary, like any other. The tool only builds: ASTRA starts
+  `devcontainer build`, never `up` or `exec`.
+- When the tool is not installed, the features are left out and the report says so, with the
+  install command as the fix. ASTRA does not download the tool on its own.
+- The tool is looked for in the folders installs use (`~/.local/bin`, `/opt/homebrew/bin`,
+  `/usr/local/bin`, `~/.npm-global/bin`, `~/.devcontainers/bin`) and then on the `PATH` of the
+  person's login shell, so an app opened from the Dock finds what a terminal finds. A copy inside
+  the workspace folder does not count: a project cannot supply the program ASTRA runs on the Mac.
+  The task says which path builds.
+- The tool runs on the Mac, so it is given as little as a build needs:
+  - It reads a definition ASTRA writes into a folder of its own: the image or the Dockerfile build
+    (stage, context, arguments), the features, and the users the definition names (`remoteUser`,
+    `containerUser`), which a feature's install script sets its tools up for. Nothing else. The
+    project's file is not handed over, so its commands meant for the Mac, its raw Docker options and its mounts never
+    reach the tool.
+  - Every path and name is an argument: ASTRA's folder, the definition in it, the image name, the
+    Docker program, and a folder for the tool's own data.
+  - It is started with a short list of the Mac's variables: where Docker and the person's Docker
+    sign-ins are, and how to reach the network. A token in the person's shell is not among them.
+  - A value of the Mac reaches a feature's options only by the rules PR 2 has for build arguments.
+    A definition that would still hold `${…}` text for the tool to fill in is not handed over, and
+    its features are reported as left out.
+  - What the tool downloads goes into ASTRA's folder, which is removed after the build.
+- Building with the tool downloads each feature's code from the registry the project names and
+  runs it while the image is built, inside Docker. That is the trust a Dockerfile build already
+  has: choosing Container for a project means trusting its code. The build is the same whatever is
+  connected to the container, and is never given a credential.
+- The image is found again from Docker by its name (`astra-<folder>:def-<digest>`), as a Dockerfile
+  build is; nothing records built images, and the sweep still removes no image. The name covers the
+  definition file, the Dockerfile, the image the features go on, the features with their options
+  as written, the users they are installed for, the project's feature lock file, and that the
+  features are in the image. So one definition has one image
+  without the tool and another with it, and each is its own environment: installing the tool later
+  gives a new container with the features, the way an edited definition does.
+- The project's feature lock file (`devcontainer-lock.json`), when it is inside the workspace
+  folder, pins the versions. The tool gets a copy, and the project's file is not written to.
+- The build has the time limit of any image build and ends with its task when that is cancelled;
+  the programs the tool started end with it. Docker names an image only once its build has
+  finished, so a build that does not finish leaves no image under the name.
+- After the build ASTRA reads what the image says about itself (the `devcontainer.metadata` label
+  the tool writes). A feature that asks for privileged mode, added capabilities, security options
+  or the Docker socket is installed and gets none of them, and the task says once which feature
+  will not work fully and why. The same is said of a mount, a start script or a setup command that
+  a feature brings: ASTRA makes the mounts and runs the commands the project's own definition
+  names, and no others.
 
-Validation: build-request tests for both cases. Matrix row F10 with the tool installed and without.
+Not covered by PR 7:
+
+- A feature that is a folder of the project (`./my-feature`) is left out and reported, because the
+  tool reads ASTRA's definition and not the project's folder.
+- Features in a private registry are found through the person's Docker sign-in (`docker login`). A
+  token that is only in the shell (`GITHUB_TOKEN`) is not passed to the tool.
+- The user that a feature or a base image suggests in its own metadata is not applied. The user the
+  definition names is, as before.
+- What a feature needs is known only once the image is built. It is said in the task, not in the
+  Environment box before a first build, and the agent's instructions do not carry it.
+- A task keeps the environment it is pinned to. After the tool is installed, the Environment box
+  offers the container with its features as another environment, and a task is moved to it there.
+- On a Docker without BuildKit the tool leaves one helper image of its own
+  (`dev_container_feature_content_temp`), which ASTRA does not remove.
+- A tool that is installed where only the person's shell `PATH` finds it (a Node version manager's
+  folder) is found once ASTRA has read that `PATH`, a moment after it opens. Until then the
+  Environment box can show the container without its features.
+
+Validation: build-request tests for both cases through the fake runner: the exact command, the
+variables and the definition the tool is given, and the report when it is missing. The same through
+a real process that stands in for the tool. A test that the build is the same beside a connected
+credential and names neither its folder nor its variables. A test that a feature asking for
+privileged mode or the Docker socket gets an ordinary container and is reported, and that the
+planner's refusals hold. Matrix row F10 with the tool installed and without.
+
+A check for a real project, with the real tool: a definition whose features add a user and `sudo`,
+and whose start command uses them, gets a container where the user exists, `sudo` is present and the
+start command exits 0. Without the tool the same project reports the missing user and the failed
+start command.
 
 ## Limits that hold for every project
 
@@ -488,6 +964,10 @@ Validation: build-request tests for both cases. Matrix row F10 with the tool ins
   a project needs inside the container (private package registries, cloud keys) are a separate
   piece of work. GitHub, Jira and the other connectors keep working through the host.
 - Long-running managed jobs need `setsid` in the image, as today.
+- A relay answer travels back as a file in `/tmp`. Another process of the same user can rewrite it,
+  so it could show the agent output that its command did not print. That runs nothing in the
+  container. Changing which command runs would need a debugger's access to the helper, which the
+  hardened runtime refuses without root.
 - Remote Docker (a TCP or SSH endpoint) stays refused. A remote daemon reached through a socket
   file that some other program forwards to this Mac looks local and is not refused; ASTRA cannot
   tell the two apart from the endpoint.
@@ -510,6 +990,8 @@ Validation: build-request tests for both cases. Matrix row F10 with the tool ins
 3. **Credentials connect automatically, with no toggle.** Preflight already connects Google
    credentials when the project needs them and they exist. Removing the toggle makes that the only
    path; disconnecting stays in the expanded row. Recommendation: accept.
+   Changed on 2026-12-21: there is still no toggle, and ASTRA asks once per project before the
+   first connection. See PR 3b.
 4. **The relay is guidance and a record, not a wall.** For providers without MCP the choice is this
    or no container support at all. Recommendation: accept, and say so in the expanded row for those
    providers.

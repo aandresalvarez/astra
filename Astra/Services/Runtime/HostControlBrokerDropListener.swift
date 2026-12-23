@@ -16,8 +16,8 @@ import ASTRACore
 /// claimed once, by whichever pass reaches it first.
 final class HostControlBrokerDropListener: @unchecked Sendable {
     private let token: String
-    private let authorize: (Int32) -> Bool
-    private let handle: (String) -> String
+    /// The answer to a request, or nil to refuse its writer.
+    private let answer: (String, Int32, HostControlBrokerFileDrop.RequestFile) -> String?
     private let watchQueue = DispatchQueue(label: "com.coral.astra.host-control-broker.drop-watch")
     private let workQueue = DispatchQueue(
         label: "com.coral.astra.host-control-broker.drop-work",
@@ -36,14 +36,19 @@ final class HostControlBrokerDropListener: @unchecked Sendable {
     /// enough that a coalesced event never reads as a hung broker.
     private static let pollInterval: DispatchTimeInterval = .milliseconds(250)
 
-    init(
+    convenience init(
         token: String,
         authorize: @escaping (Int32) -> Bool,
         handle: @escaping (String) -> String
     ) {
+        self.init(token: token, answer: { line, processID, _ in authorize(processID) ? handle(line) : nil })
+    }
+
+    /// `answer` is given the request, the process it names, and the file it
+    /// was read from, so that one step can check the writer and answer it.
+    init(token: String, answer: @escaping (String, Int32, HostControlBrokerFileDrop.RequestFile) -> String?) {
         self.token = token
-        self.authorize = authorize
-        self.handle = handle
+        self.answer = answer
     }
 
     /// Creates the drop directory and starts watching it. Returns the path, or
@@ -151,18 +156,18 @@ final class HostControlBrokerDropListener: @unchecked Sendable {
 
     private func serve(id: String, directory: String) {
         let requestURL = HostControlBrokerFileDrop.requestURL(directory: directory, id: id)
-        let payload = readRequest(at: requestURL)
+        let read = readRequest(at: requestURL)
         // Claimed means consumed. Removing before the work starts keeps the
         // token's life on disk as short as it can be, and means a crash mid-call
         // cannot leave a request to be served twice.
         try? FileManager.default.removeItem(at: requestURL)
-        guard let payload,
-              HostControlBrokerFileDrop.tokensMatch(payload.token, token) else {
+        guard let read, HostControlBrokerFileDrop.tokensMatch(read.0.token, token) else {
             // No reply. A writer that does not hold this run's token learns
             // nothing from us, not even that the file was read.
             return
         }
-        guard authorize(payload.processID) else {
+        let (payload, file) = read
+        guard let reply = answer(payload.line, payload.processID, file) else {
             // The token was right and the caller was not. That is worth saying:
             // it is a real helper on a real run, and the alternative is a
             // five-minute wait for a timeout that explains nothing.
@@ -176,15 +181,24 @@ final class HostControlBrokerDropListener: @unchecked Sendable {
             )
             return
         }
-        respond(id: id, directory: directory, line: handle(payload.line))
+        respond(id: id, directory: directory, line: reply)
     }
 
-    private func readRequest(at url: URL) -> HostControlBrokerFileDrop.Request? {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-        let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
-        guard size > 0, size <= HostControlBrokerFileDrop.maximumMessageBytes else { return nil }
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(HostControlBrokerFileDrop.Request.self, from: data)
+    /// The request, and the file it came from: one descriptor answers both,
+    /// so the file checked is the file read.
+    private func readRequest(at url: URL) -> (HostControlBrokerFileDrop.Request, HostControlBrokerFileDrop.RequestFile)? {
+        // Non-blocking, so a FIFO of that name fails `fstat`'s check below
+        // instead of holding a worker until something writes to it.
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_size > 0, info.st_size <= HostControlBrokerFileDrop.maximumMessageBytes else { return nil }
+        var bytes = [UInt8](repeating: 0, count: Int(info.st_size))
+        guard Darwin.read(descriptor, &bytes, bytes.count) == bytes.count,
+              let request = try? JSONDecoder().decode(HostControlBrokerFileDrop.Request.self, from: Data(bytes)) else { return nil }
+        return (request, .init(device: UInt32(bitPattern: info.st_dev), inode: UInt64(info.st_ino)))
     }
 
     private func respond(id: String, directory: String, line: String) {

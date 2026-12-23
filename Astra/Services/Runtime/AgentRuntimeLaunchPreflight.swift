@@ -757,16 +757,31 @@ enum AgentRuntimeLaunchPreflight {
         lease: [TaskResourceLockClaim]? = nil,
         workspaceAccess: TaskExecutionResourceAccess = .exclusive,
         request: TaskTurnRequest? = nil,
+        launchTask: AgentTask? = nil,
+        inputPaths: [String] = [],
         homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path,
         fileManager: FileManager = .default
     ) -> AgentRuntimeLaunchPreflightResult {
         let runtime = registeredLaunchRuntime(task: task, run: run)
+        ContainerCredentialLaunchGate.keepDeclinedOut(task: task, launchTask: launchTask, homeDirectoryPath: homeDirectoryPath)
+        if let stopped = ContainerCredentialLaunchGate.stopForDeclinedCheckout(
+            task: task, launchTask: launchTask, run: run, codeDirectory: codeDirectory, modelContext: modelContext,
+            phase: phase, homeDirectoryPath: homeDirectoryPath
+        ) { return stopped }
         var report = ExecutionEnvironmentCredentialReadinessService.evaluate(
             task: task,
             codeDirectory: codeDirectory,
             homeDirectoryPath: homeDirectoryPath,
             fileManager: fileManager
         )
+        if let question = ContainerCredentialLaunchGate.question(
+            task: task, launchTask: launchTask, report: report, codeDirectory: codeDirectory, modelContext: modelContext,
+            inputPaths: inputPaths, homeDirectoryPath: homeDirectoryPath, fileManager: fileManager
+        ) {
+            return ContainerCredentialLaunchGate.ask(
+                question, task: task, run: run, runtime: runtime, modelContext: modelContext, phase: phase
+            )
+        }
         var fields = report.auditFields
         fields["phase"] = phase.rawValue
         fields["runtime"] = runtime.rawValue
@@ -778,6 +793,7 @@ enum AgentRuntimeLaunchPreflight {
         if report.shouldBlockLaunch,
            autoProjectRequiredDockerCredentialsIfPossible(
                task: task,
+               launchTask: launchTask,
                run: run,
                modelContext: modelContext,
                report: report,
@@ -849,36 +865,18 @@ enum AgentRuntimeLaunchPreflight {
 
     private static func autoProjectRequiredDockerCredentialsIfPossible(
         task: AgentTask,
+        launchTask: AgentTask?,
         run: TaskRun,
         modelContext: ModelContext,
         report: ExecutionEnvironmentCredentialReadinessReport,
         homeDirectoryPath: String,
         fileManager: FileManager
     ) -> Bool {
-        guard report.requiredProjectionIDs.contains(ExecutionEnvironmentCredentialProjection.gcpADCID) else {
-            return false
-        }
-        switch report.state {
-        case .hostCredentialAvailableButNotProjected,
-             .pinnedTaskSnapshotMissingProjection,
-             .projectedButHostCredentialMissing:
-            break
-        case .notRequired,
-             .requiredButHostCredentialMissing,
-             .ready,
-             .failed:
-            return false
-        }
-
-        let gcloudDirectory = ExecutionEnvironmentCredentialProjection
-            .defaultGCPADCHostPath(homeDirectory: homeDirectoryPath)
-        let adcFile = (gcloudDirectory as NSString)
-            .appendingPathComponent(ExecutionEnvironmentCredentialProjection.gcpADCFileName)
-        var isDirectory = ObjCBool(false)
-        guard fileManager.fileExists(atPath: adcFile, isDirectory: &isDirectory),
-              !isDirectory.boolValue else {
-            return false
-        }
+        // The same test the question before this is asked on, so nothing is
+        // connected here that the person was not asked about.
+        guard let gcloudDirectory = ContainerCredentialLaunchGate.connectableGoogleFolder(
+            report: report, homeDirectoryPath: homeDirectoryPath, fileManager: fileManager
+        ) else { return false }
 
         var environment = DockerExecutionPlanner.resolveEnvironment(for: task)
         guard environment.isContainerized else { return false }
@@ -892,6 +890,14 @@ enum AgentRuntimeLaunchPreflight {
             return false
         }
         task.executionEnvironmentSnapshotJSON = json
+        // The launch works on a copy made before this, and mounts what the copy has.
+        if let launchTask, launchTask !== task {
+            var launched = DockerExecutionPlanner.resolveEnvironment(for: launchTask)
+            launched.setCredentialProjections(projections)
+            if launched.isContainerized, let copy = ExecutionEnvironmentStore.encodeSnapshot(launched) {
+                launchTask.executionEnvironmentSnapshotJSON = copy
+            }
+        }
         task.updatedAt = Date()
         run.executionEnvironmentSnapshotJSON = json
         WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
@@ -912,7 +918,8 @@ enum AgentRuntimeLaunchPreflight {
         run: TaskRun,
         modelContext: ModelContext,
         phase: RunPhase,
-        imageReadinessChecker: any DockerImageReadinessChecking = DockerImageReadinessService()
+        imageReadinessChecker: any DockerImageReadinessChecking = DockerImageReadinessService(),
+        localDockerEndpoint: @Sendable () async -> String? = { await DockerContextProbe.currentLocalEndpoint() }
     ) async -> AgentRuntimeLaunchPreflightResult {
         let environment = DockerExecutionPlanner.resolveEnvironment(for: task)
         let runtime = registeredLaunchRuntime(task: task, run: run)
@@ -924,7 +931,7 @@ enum AgentRuntimeLaunchPreflight {
             "execution_environment_id": environment.id,
             "execution_environment_provider_placement": environment.effectiveProviderPlacement.rawValue,
             "workspace_command_placement": environment.workspaceCommandPlacement,
-            "shell_route": environment.workspaceShellRoute
+            "shell_route": environment.shellRouteRecord(for: AgentRuntimeCapabilityProfileService.defaultProfile(for: runtime))
         ]
 
         guard environment.isContainerized else {
@@ -976,6 +983,19 @@ enum AgentRuntimeLaunchPreflight {
 
         fields["container_image"] = image
         let readiness = await imageReadinessChecker.checkImageReadiness(image)
+        // An image that is not here yet is not a problem: the launch builds or
+        // downloads it (`WorkspaceContainerService`), on the Docker found now.
+        if readiness.state == .missing, DockerWorkspaceMCPProjection.isEnabled(for: environment),
+           let endpoint = await localDockerEndpoint() {
+            fields["result"] = "image_prepared_at_launch"
+            fields["diagnostic_result"] = AgentRuntimeLaunchPreflightResult.Status.dockerImageAvailabilityPassed.rawValue
+            fields["docker_endpoint"] = "reported_local_socket"
+            AppLogger.audit(.taskStarted, category: "Worker", taskID: task.id, fields: fields, level: .debug, fieldMaxLength: 240)
+            return AgentRuntimeLaunchPreflightResult(
+                status: .dockerImageAvailabilityPassed, phase: phase, reason: nil,
+                detail: "The launch prepares the image.", auditFields: fields, localDockerEndpoint: endpoint
+            )
+        }
         switch readiness.state {
         case .ready:
             fields["result"] = "image_available"
@@ -1044,7 +1064,9 @@ enum AgentRuntimeLaunchPreflight {
         codeDirectory: String,
         lease: [TaskResourceLockClaim]? = nil,
         workspaceAccess: TaskExecutionResourceAccess = .exclusive,
-        request: TaskTurnRequest? = nil
+        request: TaskTurnRequest? = nil,
+        launchTask: AgentTask? = nil,
+        inputPaths: [String] = []
     ) -> Bool {
         preflightCredentialProjectionBeforeLaunchResult(
             task: task,
@@ -1054,7 +1076,9 @@ enum AgentRuntimeLaunchPreflight {
             codeDirectory: codeDirectory,
             lease: lease,
             workspaceAccess: workspaceAccess,
-            request: request
+            request: request,
+            launchTask: launchTask,
+            inputPaths: inputPaths
         ).didPass
     }
 

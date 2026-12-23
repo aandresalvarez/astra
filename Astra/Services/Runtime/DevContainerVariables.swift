@@ -23,7 +23,7 @@ struct DevContainerVariables {
             case .hostVariable(let name):
                 return "It copies \(name) from this Mac. ASTRA does not pass the Mac's own variables into a project's container."
             case .containerVariable(let name):
-                return "It uses \(name) from inside the running container, which ASTRA does not read yet."
+                return "It uses \(name) from inside the container, which is not known before the container is made."
             }
         }
     }
@@ -39,6 +39,10 @@ struct DevContainerVariables {
     var hostEnvironment: [String: String]
     /// Variables the definition itself sets in the container.
     var containerEnvironment: [String: String] = [:]
+    /// Whether a variable only the image can answer stays as written, for the
+    /// container service to fill in (`expandingContainerValues`). Off for what
+    /// has to be known before there is an image, such as a path.
+    var keepsImageVariables = false
 
     func expand(_ text: String) -> Expansion {
         var result = Expansion(value: "")
@@ -85,9 +89,25 @@ struct DevContainerVariables {
             return .unresolved(.hostVariable(name))
         case "containerEnv":
             guard !name.isEmpty else { return .notASubstitution }
-            if let value = containerEnvironment[name] ?? fallback { return .value(value) }
+            if let value = containerEnvironment[name] { return .value(value) }
+            if keepsImageVariables { return .notASubstitution }
+            if let fallback { return .value(fallback) }
             return .unresolved(.containerVariable(name))
         default: return .notASubstitution
         }
+    }
+
+    /// Fills in what was left for the image to answer. A name the image does
+    /// not set gives the default, or nothing.
+    static func expandingContainerValues(in text: String, image: [String: String]) -> String {
+        var result = ""
+        var rest = Substring(text)
+        while let open = rest.range(of: "${containerEnv:"), let close = rest[open.upperBound...].firstIndex(of: "}") {
+            let parts = rest[open.upperBound..<close].split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            result += rest[..<open.lowerBound]
+            result += image[String(parts[0])] ?? (parts.count > 1 ? String(parts[1]) : "")
+            rest = rest[rest.index(after: close)...]
+        }
+        return result + rest
     }
 }

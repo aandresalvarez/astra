@@ -242,6 +242,7 @@ struct ProviderMCPRefusalCapabilityTests {
         #expect(!refused.supportsTaskScopedMCPDelivery)
         #expect(!refused.canDeliverHostControlPlaneMCP)
         #expect(!refused.canDeliverDockerWorkspaceShellMCP)
+        #expect(refused.usesDockerWorkspaceCLIRelay)
         #expect(refused.observedEvidence.contains("codex-mcp-list:servers-disabled(Baseline)"))
         // Browser control survives: it has a shell transport that is not MCP.
         #expect(refused.canUseBrowserBridgeTransport)
@@ -279,19 +280,21 @@ struct ProviderMCPRefusalCapabilityTests {
         #expect(found.isEmpty)
     }
 
-    /// The relay carries host control and nothing else, so a turn that needs a
-    /// workspace shell over MCP is still blocked — and this is the case that
-    /// keeps the wording honest, because it is the one a user still sees.
-    @Test("A workspace-shell turn is blocked with the provider named, and Claude Code offered")
+    /// Both of a turn's needs have a command of their own in the provider's
+    /// shell now, so the refusal blocks only a runtime with no such shell.
+    @Test("A workspace-shell turn is blocked only without a relay: with the provider named, and Claude Code offered")
     func workspaceShellTurnIsBlocked() {
         let requirements = TaskRuntimeRequirementSet(
             hostControlTools: [], requiresDockerWorkspaceShell: true, requiresBrowserControl: false
         )
+        var profile = codexProfile(.serversDisabled(policyName: "Baseline"))
+        #expect(TaskRuntimeCompatibilityService.incompatibilities(
+            runtime: .codexCLI, requirements: requirements, profile: profile, isRuntimeUsable: true
+        ).isEmpty)
+
+        profile.supportsDockerWorkspaceCLIRelay = false
         let found = TaskRuntimeCompatibilityService.incompatibilities(
-            runtime: .codexCLI,
-            requirements: requirements,
-            profile: codexProfile(.serversDisabled(policyName: "Baseline")),
-            isRuntimeUsable: true
+            runtime: .codexCLI, requirements: requirements, profile: profile, isRuntimeUsable: true
         )
         #expect(found == [.providerMCPServersDisabled(policyName: "Baseline")])
 
@@ -343,9 +346,10 @@ struct ProviderMCPRefusalCapabilityTests {
         let requirements = TaskRuntimeRequirementSet(
             hostControlTools: [], requiresDockerWorkspaceShell: true, requiresBrowserControl: false
         )
+        var profile = codexProfile(.serversDisabled(policyName: nil))
+        profile.supportsDockerWorkspaceCLIRelay = false
         let found = TaskRuntimeCompatibilityService.incompatibilities(
-            runtime: .codexCLI, requirements: requirements,
-            profile: codexProfile(.serversDisabled(policyName: nil)), isRuntimeUsable: true
+            runtime: .codexCLI, requirements: requirements, profile: profile, isRuntimeUsable: true
         )
         #expect(found == [.providerMCPServersDisabled(policyName: nil)])
         let block = TaskRuntimeCompatibilityService.launchBlock(
