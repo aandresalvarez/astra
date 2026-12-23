@@ -17,32 +17,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  focused-swift-tests:
-    name: Focused Swift tests
-    runs-on: macos-26
-    # A signal in a few minutes: script self-tests, the small standalone
-    # packages, architecture fitness, and the Git contract lane. This job does
-    # not compile the root package. ASTRA_PREPUSH_SKIP_ROOT_TESTS turns off the
-    # root-package lanes of script/prepush.sh because the test shards below
-    # run every root-package test, so one run compiles the app once, not twice.
-    # The switch has no effect outside GitHub Actions or on the release gate.
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Run focused protection checks
-        env:
-          ASTRA_PREPUSH_SKIP_ROOT_TESTS: "1"
-        run: |
-          python3 script/ci_source_mtimes_tests.py
-          python3 script/ci_test_shards_tests.py
-          script/prepush.sh
-
   build-app-and-tests:
-    name: Build app and tests
+    name: Focused checks, then build app and tests
+    # Runs the focused checks first, then builds. They were a macOS job of
+    # their own: two minutes of work that waited for a second runner, and a
+    # pull request failed whenever GitHub had none to give it. They still
+    # answer first. When they fail, the build and the test shards do not run.
+    # The required check "Focused Swift tests" below reports their result.
+    #
     # Compiles the root package once per run and hands the build to the test
     # shards below through the build cache.
     # Cold compilation takes 17 to 22 minutes, so every run restores the
@@ -67,11 +49,29 @@ jobs:
     outputs:
       build-key: ${{ steps.toolchain.outputs.key }}
       already-tested: ${{ steps.tested.outputs.already }}
+      focused-outcome: ${{ steps.focused.outcome }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
+
+      - name: Run focused protection checks
+        # Script self-tests, the small standalone packages, architecture
+        # fitness, and the Git contract lane. Each package builds in its own
+        # folder, so this step does not touch the root build restored below.
+        # ASTRA_PREPUSH_SKIP_ROOT_TESTS turns off the root-package lanes of
+        # script/prepush.sh because the test shards below run every
+        # root-package test, so one run compiles the app once, not twice. The
+        # switch has no effect outside GitHub Actions or on the release gate.
+        id: focused
+        timeout-minutes: 15
+        env:
+          ASTRA_PREPUSH_SKIP_ROOT_TESTS: "1"
+        run: |
+          python3 script/ci_source_mtimes_tests.py
+          python3 script/ci_test_shards_tests.py
+          script/prepush.sh
 
       - name: Identify the Swift toolchain
         id: toolchain
@@ -145,6 +145,30 @@ jobs:
           done
           echo "already=$already" >> "$GITHUB_OUTPUT"
           echo "Tests already passed for this tree: $already ($reason)." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  focused-swift-tests:
+    name: Focused Swift tests
+    # The required check for the focused step of the job above. It passes only
+    # when that step itself reported success in a job that was not cancelled.
+    # A step that failed, was skipped or never started, and a job that got no
+    # runner, leave another outcome or an empty one, and both fail here. It
+    # runs even then, because GitHub counts a skipped required check as
+    # passed. A build that fails after the focused checks passed does not fail
+    # this check: "Full Swift test suite" reports the build.
+    needs: build-app-and-tests
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require the focused protection checks
+        env:
+          JOB_RESULT: ${{ needs.build-app-and-tests.result }}
+          FOCUSED_OUTCOME: ${{ needs.build-app-and-tests.outputs.focused-outcome }}
+        run: |
+          echo "Focused checks: ${FOCUSED_OUTCOME:-no result}. The job they ran in: $JOB_RESULT."
+          [[ "$FOCUSED_OUTCOME" == "success" ]] || exit 1
+          [[ "$JOB_RESULT" == "success" || "$JOB_RESULT" == "failure" ]]
 
   swift-test-shards:
     name: Swift tests (shard ${{ matrix.shard }} of 3)
