@@ -89,6 +89,7 @@ enum TaskDecisionDockContextBuilder {
         var failureReason: String?
         var launchBlock: TaskRunLaunchBlockPayload?
         var repair: RepairAction? = nil
+        var containerCredentialQuestion: ContainerCredentialQuestion? = nil
         var artifactPaths: [String]
         var extraDetails: [TaskDecisionDockDetail]
         var recoveryBlockMessage: String? = nil
@@ -166,6 +167,7 @@ enum TaskDecisionDockContextBuilder {
             failureReason: input.failureReason,
             launchBlock: input.launchBlock,
             repair: input.repair,
+            containerCredentialQuestion: input.containerCredentialQuestion,
             artifactPaths: input.artifactPaths,
             extraDetails: input.extraDetails,
             visibleThreadAffordances: visibleThreadAffordances(

@@ -26,7 +26,7 @@ enum AgentPromptExecutionEnvironmentSection {
         let containerCodeDir = codeDirMapper.containerPath(forHostPath: codeDir) ?? environment.containerWorkingDirectory
         let taskDir = TaskWorkspaceAccess(task: task).taskFolder
         let containerTaskDir = mapper.containerPath(forHostPath: taskDir) ?? "/astra/task"
-        let credentialLine = credentialProjectionLine(for: environment)
+        let credentialLine = credentialProjectionLine(for: environment, taskID: task.id)
         if environment.workspaceCommandsRunInsideContainer {
             let profile = runtimeProfile ?? AgentRuntimeCapabilityProfileService.detectedProfile(for: task.resolvedRuntimeID)
             let usesRelay = profile.dockerWorkspaceShellRoute == .commandLine
@@ -108,14 +108,6 @@ enum AgentPromptExecutionEnvironmentSection {
         if !volumes.isEmpty {
             lines.append("These folders are Docker volumes that hold the container's own Linux files, not the Mac's: \(volumes.joined(separator: ", ")). They stay between messages and are shared by the tasks of this checkout. Installing packages there does not change the project's files on the Mac.")
         }
-        if WorkspaceContainerSpecification.leavesOutProjectCommands(environment) {
-            let setup = (environment.setupCommands ?? []).filter { $0.phase == .create }.prefix(6).map { "`\(WorkspaceContainerSpecification.line($0))`" }
-            lines.append("ASTRA did not run the project's container setup and start commands, because a credential is connected. "
-                + (setup.isEmpty ? "" : "Its setup is: \(setup.joined(separator: "; ")). If a tool or package the work needs is missing, run that first. ")
-                + "If the work needs a service the start commands start, look in the project's container definition and start only that.")
-        } else if environment.setupCommands?.contains(where: { $0.phase == .create }) == true {
-            lines.append("ASTRA runs the project's container setup commands when it first makes the container. Do not repeat them unless a package is missing or a dependency file changed since; then use the project's own command.")
-        }
         let leftOut = (environment.leftOutItems ?? []).prefix(12).map(\.item)
         if !leftOut.isEmpty {
             lines.append("Asked for by the project's container definition and not applied by ASTRA: \(leftOut.joined(separator: "; ")).")
@@ -140,9 +132,16 @@ enum AgentPromptExecutionEnvironmentSection {
         return "\nDo not use host-created virtual environments from bind-mounted workspace paths, such as `\(path)`; macOS virtualenv symlinks and compiled extensions are not portable to Linux containers."
     }
 
-    private static func credentialProjectionLine(for environment: WorkspaceExecutionEnvironment) -> String {
+    private static func credentialProjectionLine(for environment: WorkspaceExecutionEnvironment, taskID: UUID) -> String {
         let projections = environment.effectiveCredentialProjections
-        guard !projections.isEmpty else { return "Credential projections: none." }
+        guard !projections.isEmpty else {
+            guard environment.declines(ExecutionEnvironmentCredentialProjection.gcpADCID, for: taskID) else {
+                return "Credential projections: none."
+            }
+            return "Credential projections: none. The person chose not to connect their Google credential to this container for this task. "
+                + "Do not expect Google Cloud access from inside the container, and do not ask for the credential file. "
+                + "Say what could not be checked."
+        }
         let summary = projections
             .map { "\($0.displayName) mounted \($0.access == .readOnly ? "read-only" : "read-write") at \($0.containerPath)" }
             .joined(separator: "; ")

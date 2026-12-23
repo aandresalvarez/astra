@@ -16,6 +16,10 @@ final class RuntimeExecutionOwner {
     let isRecovery: Bool
     var receiptURL: URL? { lease?.recordURL }
     var remoteWorkExcluded = false
+    /// The checkout this launch works in, as it was when the launch was
+    /// admitted. The task can move to another one while the run waits.
+    var launchCheckout: String?
+    private var projectCommandDecision: Bool?
     private let task: AgentTask
     private let context: ModelContext
     private var run: TaskRun?
@@ -685,6 +689,45 @@ final class RuntimeExecutionOwner {
     func confirmPreparationLater(_ cleanup: WorkspaceContainerCleanup) {
         guard record.preparationContainers != nil else { return }
         WorkspaceContainerPreparationRecovery.start(in: context, cleanup: cleanup)
+    }
+
+    /// Why this run's container must not be made: it would hold a credential
+    /// for a project the person did not say yes to. Nil lets it be made.
+    func containerCredentialRefusal(for environment: WorkspaceExecutionEnvironment) -> String? {
+        // A task that is gone has nobody who said yes.
+        guard task.isLive else {
+            return ContainerCredentialLaunchGate.refusal(environment: environment, taskID: nil, checkout: "", modelContext: nil)
+        }
+        return ContainerCredentialLaunchGate.refusal(
+            environment: environment, taskID: task.id, checkout: containerCheckout, modelContext: context
+        )
+    }
+
+    /// A folder that would let this run's container write the person's answers.
+    func writableAnswersFolder(in environment: WorkspaceExecutionEnvironment) -> String? {
+        ContainerCredentialLaunchGate.writableAnswersFolder(in: environment, modelContext: context)
+    }
+
+    private var containerCheckout: String { launchCheckout ?? TaskWorkspaceAccess(task: task).codeWorkingDirectory }
+
+    /// Decides, once for this launch, whether the project's own setup and
+    /// start commands run beside the credential in its container. The agent
+    /// is told this answer and the container is made with it.
+    func decideContainerProjectCommands(for environment: WorkspaceExecutionEnvironment) -> Bool {
+        let decision = projectCommandsAreAllowed(for: environment)
+        projectCommandDecision = decision
+        return decision
+    }
+
+    /// What was decided for this launch; worked out now when nothing was.
+    func runsContainerProjectCommands(for environment: WorkspaceExecutionEnvironment) -> Bool {
+        task.isLive && (projectCommandDecision ?? projectCommandsAreAllowed(for: environment))
+    }
+
+    private func projectCommandsAreAllowed(for environment: WorkspaceExecutionEnvironment) -> Bool {
+        task.isLive && ContainerCredentialLaunchGate.runsProjectCommands(
+            environment: environment, checkout: containerCheckout, modelContext: context
+        )
     }
 
     /// Keeps an event with the task itself. A launch works on a copy of the
