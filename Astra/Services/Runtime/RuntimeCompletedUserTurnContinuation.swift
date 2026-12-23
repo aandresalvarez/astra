@@ -166,7 +166,8 @@ enum RuntimeCompletedUserTurnContinuation {
               proof.process.presence == .absent,
               let runID = saved.runID, let run = task.runs.first(where: { $0.id == runID }),
               proof.processGroupEmpty || (!requiresSuccess && proof.groupObservedEmptyAt != nil
-                && run.typedStopReason == .providerRunWallClockExceeded),
+                && run.typedStopReason == .providerRunWallClockExceeded)
+                || (!requiresSuccess && saved.stoppedGroupMayEmptyLater && proof.process.processAndGroupAreAbsent),
               settledOutcome(run, requiresSuccess: requiresSuccess,
                 cancelled: cancelledAttempt(saved, task: task, context: context)), run.completedAt != nil,
               task.runs.filter({ !ignored.contains($0.id) }).max(by: { $0.startedAt < $1.startedAt })?.id == runID,
@@ -191,6 +192,41 @@ enum RuntimeCompletedUserTurnContinuation {
         case .failed, .timeout, .budgetExceeded: return true
         case .running, .completed, .cancelled: return false
         }
+    }
+
+    /// This run ended cleanly and still reserves its folder only for a
+    /// stopped run before it, whose tools were proven stopped and whose group
+    /// is gone. Its own validation may run; the reservation stays for Retry
+    /// and other tasks. The flag passes from each execution to the next, so
+    /// every one back to where it began has to be clean by itself.
+    static func onlyReservesForStoppedGroup(_ saved: RuntimeExecutionOwnerRecord, context: ModelContext) -> Bool {
+        guard saved.inheritedToolUncertainty == true, endedCleanly(saved),
+              let history = try? RuntimeExecutionOwner.store(in: context).retainedExecutions(of: saved) else { return false }
+        for earlier in history {
+            guard endedCleanly(earlier) || stoppedCleanly(earlier) else { return false }
+            if earlier.inheritedToolUncertainty != true { return stoppedCleanly(earlier) }
+        }
+        return false
+    }
+
+    /// Nothing but what it inherited stands in the way of replacing it. A
+    /// workspace decision's uncertainty is about other tasks, never this.
+    private static func endedCleanly(_ saved: RuntimeExecutionOwnerRecord) -> Bool {
+        guard saved.workspaceContinuationRequestID == nil,
+              saved.state != .notStarted || !saved.hasProviderLaunch else { return false }
+        var own = saved
+        own.inheritedToolUncertainty = false
+        return own.canReplace || own.canRecoverPreparation
+    }
+
+    /// Asked only of a retained receipt. Its group was found empty before the
+    /// next message was admitted, which is what retained it, so the group is
+    /// not asked again: its number may belong to another process by now.
+    private static func stoppedCleanly(_ saved: RuntimeExecutionOwnerRecord) -> Bool {
+        var own = saved
+        own.inheritedToolUncertainty = false
+        return saved.workspaceContinuationRequestID == nil && own.stoppedGroupMayEmptyLater && !own.hasUnverifiedTools
+            && own.settlementInProgress != true && own.settlementLocalWorkStopped != false
     }
 
     static func permits(task: AgentTask, request: TaskTurnRequest?, context: ModelContext) -> Bool {
