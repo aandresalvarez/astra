@@ -27,6 +27,7 @@ enum AgentPromptExecutionEnvironmentSection {
         let taskDir = TaskWorkspaceAccess(task: task).taskFolder
         let containerTaskDir = mapper.containerPath(forHostPath: taskDir) ?? "/astra/task"
         let credentialLine = credentialProjectionLine(for: environment, taskID: task.id)
+            + googleCloudCommandsLine(for: environment, task: task, codeDir: codeDir)
         if environment.workspaceCommandsRunInsideContainer {
             let profile = runtimeProfile ?? AgentRuntimeCapabilityProfileService.detectedProfile(for: task.resolvedRuntimeID)
             let usesRelay = profile.dockerWorkspaceShellRoute == .commandLine
@@ -136,6 +137,24 @@ enum AgentPromptExecutionEnvironmentSection {
         let path = (checkout as NSString).appendingPathComponent(".venv")
         guard !volumes.contains(path) else { return "" }
         return "\nDo not use host-created virtual environments from bind-mounted workspace paths, such as `\(path)`; macOS virtualenv symlinks and compiled extensions are not portable to Linux containers."
+    }
+
+    /// Asks the configuration the task's container is made from, so this line
+    /// and the container shell follow one rule. It is written before the run's
+    /// inputs are known; the shell decides with them. Empty when the provider
+    /// runs in the container itself: its commands do not pass through that shell.
+    private static func googleCloudCommandsLine(
+        for environment: WorkspaceExecutionEnvironment, task: AgentTask, codeDir: String
+    ) -> String {
+        guard environment.workspaceCommandsRunInsideContainer else { return "" }
+        var planned = environment
+        planned.mounts = DockerExecutionPlanner.mountPlan(currentDirectory: codeDir, environment: environment, task: task)
+        let connected = WorkspaceContainerSpecification(environment: planned, currentDirectory: codeDir, taskID: task.id)?
+            .configuration.connectsGoogleCredential ?? false
+        return "\n" + HostControlPlanePromptGuidance.dockerGoogleCloudCommands(
+            credentialInContainer: connected,
+            declined: environment.declines(ExecutionEnvironmentCredentialProjection.gcpADCID, for: task.id)
+        )
     }
 
     private static func credentialProjectionLine(for environment: WorkspaceExecutionEnvironment, taskID: UUID) -> String {
