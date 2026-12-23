@@ -4,6 +4,7 @@ import Testing
 import ASTRACore
 import ASTRAModels
 import ASTRAPersistence
+import WorkspaceToolSupport
 @testable import ASTRA
 
 extension ModelContext {
@@ -73,6 +74,7 @@ struct ContainerCredentialTrustTests {
         #expect(passed.didPass)
         #expect(passed.auditFields["auto_projected_credentials"] == "true")
         #expect(DockerExecutionPlanner.resolveEnvironment(for: task).effectiveCredentialProjections.map(\.hostPath) == [f.gcloud])
+        #expect(try f.containerShell(task).containerCommand(for: "bq ls").errorMessage == nil)
         #expect(f.kinds(task) == [.asked, .connected])
 
         // Another task of the project launches with no question.
@@ -153,6 +155,9 @@ struct ContainerCredentialTrustTests {
         let prompt = try #require(AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: f.root)?.text)
         #expect(prompt.contains("The person chose not to connect their Google credential"))
         #expect(prompt.contains("Google Cloud commands: no Google credential is connected to this container"))
+        for command in ["bq ls", "gcloud storage ls"] {
+            #expect(try f.containerShell(task).containerCommand(for: command).errorMessage?.contains("host control-plane CLI") == true)
+        }
 
         // A credential that reaches the task's environment some other way is
         // taken out again before anything reads it.
@@ -1123,6 +1128,14 @@ struct ContainerCredentialTrustTests {
                 task: task, run: run, modelContext: context, phase: "test",
                 codeDirectory: codeDirectory ?? root, launchTask: launchTask, inputPaths: inputPaths, homeDirectoryPath: home
             )
+        }
+
+        /// What the helper that runs the task's container commands is given.
+        func containerShell(_ task: AgentTask) throws -> WorkspaceToolConfiguration {
+            try .fromEnvironment(DockerWorkspaceMCPProjection.environmentVariables(
+                task: task, environment: DockerExecutionPlanner.resolveEnvironment(for: task), currentDirectory: root,
+                runID: nil, dockerRuntime: .environmentLookup
+            ))
         }
 
         func allEvents(_ task: AgentTask) -> [TaskEvent] {

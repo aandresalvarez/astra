@@ -333,6 +333,11 @@ extension HeadlessChatScenarioTests {
 
     // MARK: - Task cancellation mid-run
 
+    // Stop signals the provider's whole group, so the fake's `sleep` can end a
+    // moment before its shell does. The shell then went on and printed the line
+    // that only a provider nobody stopped may reach. Each fake ends with its
+    // `sleep`; one that Stop did not reach sleeps on and prints it.
+
     @Test("Copilot task cancellation mid-run kills process and sets cancelled status")
     func copilotCancellationMidRun() async throws {
         let harness = try HeadlessChatHarness()
@@ -344,7 +349,7 @@ extension HeadlessChatScenarioTests {
             script: Self.copilotScript(body: """
             printf 'launched\\n' > '\(launchMarker.path)'
             printf '%s\\n' '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Working..."}}'
-            sleep 30
+            sleep 30 || exit 1
             printf '%s\\n' '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Should never appear"}}'
             exit 0
             """)
@@ -386,7 +391,7 @@ extension HeadlessChatScenarioTests {
             script: Self.claudeScript(body: """
             printf 'launched\\n' > '\(launchMarker.path)'
             printf '%s\\n' '{"type":"system","subtype":"init","session_id":"session-cancel","model":"claude-sonnet-4-6"}'
-            sleep 30
+            sleep 30 || exit 1
             printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"duration_ms":12,"num_turns":1,"result":"Should never appear","usage":{"input_tokens":3,"output_tokens":5}}'
             exit 0
             """)
@@ -432,7 +437,7 @@ extension HeadlessChatScenarioTests {
             fi
             printf 'launched\\n' > '\(launchMarker.path)'
             printf '%s\\n' 'Working on it...'
-            sleep 30
+            sleep 30 || exit 1
             printf '%s\\n' 'Should never appear'
             exit 0
             """

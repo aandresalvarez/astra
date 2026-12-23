@@ -11,23 +11,35 @@ final class RuntimeExecutionOwnerStore {
     init(root: URL) { self.root = root }
 
     enum Failure: Error { case busy, unsafePath, unreadable, writeFailed }
+    /// The lock itself, shared by a lease and its siblings and given up when
+    /// the last of them is gone. It is unlocked, not only closed: a program
+    /// this process is starting at that moment holds a copy of every
+    /// descriptor until its exec, and closing alone left the lock held by
+    /// that copy. The next `acquire` then read a finished task as at work.
+    private final class HeldLock {
+        let descriptor: Int32
+        init(_ descriptor: Int32) { self.descriptor = descriptor }
+        deinit { flock(descriptor, LOCK_UN); close(descriptor) }
+    }
+
     final class Lease {
-        private var descriptor: Int32
+        private let lock: HeldLock
+        private var descriptor: Int32 { lock.descriptor }
         private(set) var recordURL: URL
         private let taskID: UUID
         private let taskOwnerID: PersistentIdentifier?
-        init(descriptor: Int32, recordURL: URL, taskID: UUID, taskOwnerID: PersistentIdentifier?) {
-            self.taskID = taskID; self.descriptor = descriptor; self.recordURL = recordURL; self.taskOwnerID = taskOwnerID
+        convenience init(descriptor: Int32, recordURL: URL, taskID: UUID, taskOwnerID: PersistentIdentifier?) {
+            self.init(lock: HeldLock(descriptor), recordURL: recordURL, taskID: taskID, taskOwnerID: taskOwnerID)
         }
-        deinit { close(descriptor) }
+        private init(lock: HeldLock, recordURL: URL, taskID: UUID, taskOwnerID: PersistentIdentifier?) {
+            self.taskID = taskID; self.lock = lock; self.recordURL = recordURL; self.taskOwnerID = taskOwnerID
+        }
         /// Another scoped copy of the same portable task ID, under this same
         /// lock. Copies share one lock file, so a second `acquire` would be
         /// refused by this lease. The lock is held until both are gone.
         func sibling(taskOwnerID owner: PersistentIdentifier?, in store: RuntimeExecutionOwnerStore) throws -> Lease {
             let url = try store.recordURL(taskID, owner: owner)
-            let copy = fcntl(descriptor, F_DUPFD_CLOEXEC, 0)
-            guard copy >= 0 else { throw Failure.busy }
-            return Lease(descriptor: copy, recordURL: url, taskID: taskID, taskOwnerID: owner)
+            return Lease(lock: lock, recordURL: url, taskID: taskID, taskOwnerID: owner)
         }
         /// Verify the actual held lock when a caller also owns a pinned journal directory.
         func verifiedTaskLock(in directory: Int32) throws -> stat {

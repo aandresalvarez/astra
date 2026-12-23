@@ -116,7 +116,7 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
                     hostPath: $0.hostPath, containerPath: $0.containerPath, access: $0.access.rawValue, role: $0.role.rawValue
                 )
             },
-            containerEnvironment: DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment),
+            containerEnvironment: DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment, taskID: taskID),
             projectEnvironment: environment.containerVariables ?? [:],
             unsetProjectEnvironment: environment.unsetContainerVariables ?? []
         )

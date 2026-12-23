@@ -231,6 +231,85 @@ struct ContainerGoogleCloudCommandTests {
     }
 
     @MainActor
+    @Test("After Not now the task's container shell refuses gcloud and bq, whatever its environment still carries")
+    func notNowKeepsRefusing() throws {
+        let root = try makeTempDir("docker-google-not-now")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let (task, connected) = makeTask(connectingCredential: true, in: root)
+        let (other, _) = makeTask(connectingCredential: true, in: root)
+        let credential = ExecutionEnvironmentCredentialProjection.gcpADCID
+
+        // The answer disconnects the credential. One that comes back some
+        // other way does not count for the task that said no.
+        var declined = connected
+        declined.decline(credential, onlyIn: task.id)
+        var carrying = declined
+        carrying.setCredentialProjections(connected.effectiveCredentialProjections)
+        #expect(carrying.declines(credential, for: task.id) && !carrying.effectiveCredentialProjections.isEmpty)
+
+        for environment in [declined, carrying] {
+            task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
+            #expect(DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment, taskID: task.id).isEmpty)
+            for shell in try shells(task: task, environment: environment, root: root) {
+                #expect(!shell.connectsGoogleCredential)
+                // `PATH` for the project's own tools stays; nothing leads to the credential.
+                #expect(shell.containerEnvironment.allSatisfy { name, value in
+                    !name.hasPrefix("CLOUDSDK_") && !name.hasPrefix("GOOGLE_") && !value.contains("gcloud")
+                })
+                #expect(shell.containerCommand(for: "bq ls").errorMessage?.contains("host control-plane CLI 'bq'") == true)
+                #expect(shell.containerCommand(for: "gcloud storage ls").errorMessage?.contains("host control-plane CLI 'gcloud'") == true)
+            }
+            let prompt = try #require(AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: root)).text
+            #expect(prompt.contains("so ASTRA refuses `gcloud` and `bq` in it."))
+            // The person just said no; the agent does not ask for it again.
+            #expect(!prompt.contains("connecting Google Cloud to the project's container"))
+        }
+
+        // The no was said in one task and is not another task's.
+        other.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(carrying)
+        for shell in try shells(task: other, environment: carrying, root: root) {
+            #expect(shell.connectsGoogleCredential)
+            #expect(shell.containerCommand(for: "bq ls").errorMessage == nil)
+        }
+    }
+
+    /// The two a launch makes: what the helper reads, and what the container is made from.
+    @MainActor
+    private func shells(
+        task: AgentTask, environment: WorkspaceExecutionEnvironment, root: String
+    ) throws -> [WorkspaceToolConfiguration] {
+        var planned = environment
+        planned.mounts = DockerExecutionPlanner.mountPlan(currentDirectory: root, environment: environment, task: task)
+        let specification = try #require(
+            WorkspaceContainerSpecification(environment: planned, currentDirectory: root, taskID: task.id)
+        )
+        return [
+            try WorkspaceToolConfiguration.fromEnvironment(DockerWorkspaceMCPProjection.environmentVariables(
+                task: task, environment: environment, currentDirectory: root, runID: UUID(), dockerRuntime: .environmentLookup
+            )),
+            specification.configuration
+        ]
+    }
+
+    @MainActor
+    @Test("A provider that reaches the container through its own shell is told the same")
+    func relayPromptSaysWhereGoogleCloudCommandsRun() throws {
+        let root = try makeTempDir("docker-google-relay")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+
+        for connectingCredential in [true, false] {
+            let (task, _) = makeTask(connectingCredential: connectingCredential, in: root)
+            let text = try #require(AgentPromptExecutionEnvironmentSection.section(
+                for: task, codeDir: root, runtimeProfile: .defaultProfile(for: .openCodeCLI)
+            )).text
+            #expect(text.contains("astra-workspace exec -- "))
+            #expect(text.contains("so `gcloud` and `bq` run in the container") == connectingCredential)
+            #expect(text.contains("so ASTRA refuses `gcloud` and `bq` in it.") == !connectingCredential)
+            #expect(text.contains("run them there, inside `astra-workspace`, and not through `astra-host-control`"))
+        }
+    }
+
+    @MainActor
     @Test("The agent is told where gcloud and bq run, with and without the credential")
     func promptSaysWhereGoogleCloudCommandsRun() throws {
         let root = try makeTempDir("docker-google-prompt")
@@ -248,6 +327,7 @@ struct ContainerGoogleCloudCommandTests {
         let plain = try #require(AgentPromptExecutionEnvironmentSection.section(for: plainTask, codeDir: root)).text
         #expect(plain.contains("Credential projections: none."))
         #expect(plain.contains("Google Cloud commands: no Google credential is connected to this container, so ASTRA refuses `gcloud` and `bq` in it."))
+        #expect(plain.contains("connecting Google Cloud to the project's container would let `bq` run there"))
         #expect(plain.contains("BigQuery data access has no route in this task unless an approved BigQuery capability is listed"))
         #expect(!plain.contains("the Google credential is connected to this container"))
 
