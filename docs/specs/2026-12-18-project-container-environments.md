@@ -599,6 +599,10 @@ credential and any command.
 - Known limit: a different repository cloned later at the same path inherits the answer.
 - Known limit: trust follows the project, not one version of its files. A trusted project that
   changes its setup commands in a later commit runs the new ones unasked.
+- Known limit, by the owner's decision: for a named image the yes is kept by the image's name. If
+  someone replaces an approved image under the same name, the new one gets the credential without a
+  question. ASTRA downloads a named image only when it is missing; otherwise the image changes when
+  someone pulls or rebuilds it.
 
 #### Settings that came from a workspace file
 
@@ -754,6 +758,8 @@ named image with neither gets neither sentence.
   mount counts only when ASTRA would plan it itself. Approved as its own PR, because it changes
   `Astra/Services/Persistence/` (a code-owner path) and the mount planner, and affects host mode
   too. Not built yet.
+- 2026-12-22: once is enough for a named image. The yes is kept by the image's name, and ASTRA does
+  not ask again when the image behind that name changes (see the known limit above).
 - 2026-12-22: two choices made here stand. This PR lists saved mounts from outside the project in
   the question and does not filter them. A task that started before its project changed its setup
   commands runs none of them beside a credential until it is moved to the project's current
