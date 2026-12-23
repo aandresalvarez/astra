@@ -66,6 +66,9 @@ enum ShellCommandScratchFiles {
     private static let word = try? NSRegularExpression(
         pattern: #"([^\s"'`|&;<>()]+)"#)
 
+    private static let elsewhere = try? NSRegularExpression(
+        pattern: #"(?<![\w./-])(?:docker|podman|nerdctl|kubectl|ssh)[ \t][^&]*"#)
+
     /// One line of the request. A `cd` counts only as a step of its own that
     /// `&&` joins to the next, and only for the rest of that chain: anywhere
     /// else the command may go on in the folder it started in.
@@ -97,10 +100,21 @@ enum ShellCommandScratchFiles {
             let moves = ShellCommandScratchFiles.matches(
                 of: ShellCommandScratchFiles.anyMove, in: line
             ).map { (start: $0.whole.lowerBound, folder: plain[$0.whole.upperBound] ?? "-") }
-            func isScratch(_ path: String, at start: String.Index) -> Bool {
-                let folder = moves
-                    .filter { $0.start < start && scopes.isOpen($0.start, at: start) }
-                    .reduce("") { $1.folder.hasPrefix("-") ? "" : ShellCommandScratchFiles.resolve($1.folder, in: $0) }
+            // A container or another computer has folders of its own.
+            let elsewhere = ShellCommandScratchFiles.matches(
+                of: ShellCommandScratchFiles.elsewhere, in: line).map(\.whole)
+            func isScratch(_ path: String, at word: Range<String.Index>) -> Bool {
+                let start = word.lowerBound
+                let counts = !elsewhere.contains { $0.contains(start) }
+                let folder = moves.reduce("") { folder, move in
+                    guard counts, move.start < start else { return folder }
+                    switch scopes.reach(of: move.start, at: word) {
+                    case .ended: return folder
+                    case .unclear: return ""
+                    case .counts:
+                        return move.folder.hasPrefix("-") ? "" : ShellCommandScratchFiles.resolve(move.folder, in: folder)
+                    }
+                }
                 return !path.hasPrefix("-") && ShellCommandScratchFiles.isScratch(
                     ShellCommandScratchFiles.resolve(path, in: folder))
             }
@@ -115,7 +129,7 @@ enum ShellCommandScratchFiles {
                     .components(separatedBy: CharacterSet(charactersIn: "=:")).last { !$0.isEmpty } ?? ""
                 let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: ",!?"))
                 let text = trimmed.hasSuffix(".") ? String(trimmed.dropLast()) : trimmed
-                let mention = Mention(range: word, text: text, isScratch: isScratch(text, at: word.lowerBound))
+                let mention = Mention(range: word, text: text, isScratch: isScratch(text, at: word))
                 if mention.isScratch, targets.contains(where: { $0.overlaps(word) }) {
                     writes.append(mention)
                 } else {
@@ -149,10 +163,22 @@ enum ShellCommandScratchFiles {
     /// inside a subshell, or inside the quoted command of another shell, ends
     /// with it, and so does one before `||`, `;`, `&` or the end of a sentence.
     private struct Scopes {
-        private var changes: [(start: String.Index, open: [Int])] = []
+        private struct Level {
+            let id: Int
+            /// Changes where a chain of `&&` ends inside this level.
+            var chain: Int
+            let mark: Character
+            /// The first character inside.
+            let start: String.Index
+            var isQuote: Bool { "'\"`".contains(mark) }
+        }
+
+        private let line: String
+        private var changes: [(start: String.Index, open: [Level])] = []
 
         init(_ line: String) {
-            var open: [(id: Int, mark: Character)] = [(0, " ")]
+            self.line = line
+            var open = [Level(id: 0, chain: 0, mark: " ", start: line.startIndex)]
             var next = 1
             var previous: Character = " "
             for index in line.indices {
@@ -161,7 +187,7 @@ enum ShellCommandScratchFiles {
                 defer { previous = character }
                 switch character {
                 case "(":
-                    open.append((next, character))
+                    open.append(Level(id: next, chain: next, mark: character, start: following))
                 case ")":
                     guard open.last?.mark == "(" else { continue }
                     open.removeLast()
@@ -177,30 +203,53 @@ enum ShellCommandScratchFiles {
                     default:
                         break
                     }
-                    open[open.count - 1].id = next
+                    open[open.count - 1].chain = next
                 case "'" where previous.isLetter && following < line.endIndex && line[following].isLetter:
                     continue // An apostrophe, as in "don't".
                 case "'", "\"", "`":
                     if let start = open.lastIndex(where: { $0.mark == character }) {
                         open.removeSubrange(start...)
                     } else {
-                        open.append((next, character))
+                        open.append(Level(id: next, chain: next, mark: character, start: following))
                     }
                 default:
                     continue
                 }
                 next += 1
-                changes.append((following, open.map(\.id)))
+                changes.append((following, open))
             }
         }
 
-        /// Whether what was open at `start` is still open at `index`.
-        func isOpen(_ start: String.Index, at index: String.Index) -> Bool {
-            scope(at: index).starts(with: scope(at: start))
+        enum Reach {
+            /// The `cd` ran in the shell that writes the word.
+            case counts
+            /// It may have, or it may have failed.
+            case unclear
+            /// Its subshell or quoted command is over.
+            case ended
         }
 
-        private func scope(at index: String.Index) -> [Int] {
-            changes.last { $0.start <= index }?.open ?? [0]
+        /// How far a `cd` at `start` reaches. Text in quotes can be a command
+        /// for a shell that runs somewhere else, so it is unclear there;
+        /// quotes around the word alone are only quotes.
+        func reach(of start: String.Index, at word: Range<String.Index>) -> Reach {
+            let outer = scope(at: start)
+            var inner = scope(at: word.lowerBound)
+            if let last = inner.last, last.isQuote, last.start == word.lowerBound, last.id != outer.last?.id,
+               scope(at: word.upperBound).last?.id == last.id, isQuote(at: word.upperBound) {
+                inner.removeLast()
+            }
+            guard inner.map(\.id).starts(with: outer.map(\.id)) else { return .ended }
+            let isSameChain = inner.map(\.chain).starts(with: outer.map(\.chain))
+            return isSameChain && !inner.dropFirst(outer.count).contains(where: \.isQuote) ? .counts : .unclear
+        }
+
+        private func isQuote(at index: String.Index) -> Bool {
+            index < line.endIndex && "'\"`".contains(line[index])
+        }
+
+        private func scope(at index: String.Index) -> [Level] {
+            changes.last { $0.start <= index }?.open ?? [Level(id: 0, chain: 0, mark: " ", start: line.startIndex)]
         }
     }
 

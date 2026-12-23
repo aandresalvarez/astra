@@ -94,6 +94,7 @@ struct TaskTextOnlyDeliverableTests {
         "Don't stop on errors. Show me the output of: cd /tmp && echo \"$(date)\" > settings.yml && (cat settings.yml)",
         "Show me the output of: docker exec app sh -c 'cd /tmp && echo x > settings.yml && make >> settings.yml'",
         "Show me the output of: cd /tmp && cd check && echo x > settings.yml && cat settings.yml",
+        "Show me the output of: cd /tmp && echo x > \"settings.yml\" && cat 'settings.yml'",
         "Show me the output of: cd /tmp && make > preview.html && cat preview.html",
         "Show me the output of: cd /tmp && (true; echo x | tee settings.yml) 2>&1 && ls . && cat settings.yml"
     ])
@@ -124,6 +125,12 @@ struct TaskTextOnlyDeliverableTests {
         "Show me the output of: cd /tmp | cat && bash gen > report.md",
         "Show me the output of: cd /tmp & wait; bash gen > report.md",
         "Show me the output of: cd /tmp/missing; bash gen > report.md",
+        "Show me the output of: cd /tmp && (cd /work; bash gen > report.md)",
+        "Show me the output of: cd /tmp && (cd /work || exit; bash gen > report.md)",
+        // Written by a container, whose folders are its own.
+        "Show me the output of: cd /tmp && docker exec --workdir /app runner sh -c 'echo x > report.md'",
+        "Show me the output of: cd /tmp && bash -c 'docker exec runner sh -c \"echo x > report.md\"'",
+        "Show me the output of: cd /tmp && echo x > report.md && docker exec -i runner tee report.md",
         // Asked for after the command.
         "Show me the output of: cd /tmp && bash gen > report.md. Required deliverable: report.md.",
         "Show me the output of: cd /tmp && bash gen > report.md. The project needs **report.md**.",
