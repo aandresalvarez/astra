@@ -655,7 +655,7 @@ final class AgentRuntimeWorker {
             runtime: selectedRuntime
         )
 
-        let codeDir = TaskWorkspaceAccess(task: launchTask).codeWorkingDirectory
+        let codeDir = TaskWorkspaceAccess(task: launchTask).codeWorkingDirectory; executionOwner.launchCheckout = codeDir
         if TaskExecutionResourceClaimResolver.hasWorkspacePathDrift(
             request: turnBegin.request, task: launchTask,
             lease: executionPolicy.admittedResourceClaims, workspaceAccess: executionWorkspaceAccess
@@ -707,12 +707,14 @@ final class AgentRuntimeWorker {
         guard dockerPreflight.didPass else { return }
         executionPolicy.localDockerEndpoint = dockerPreflight.localDockerEndpoint
 
+        let approvedSandboxPaths = TaskLaunchResourceResolver.approvedSandboxReadablePaths(
+            from: executionPolicy.permissionGrantsOverride ?? [], homeDirectoryPath: FileManager.default.homeDirectoryForCurrentUser.path)
         guard AgentRuntimeLaunchPreflight.preflightCredentialProjectionBeforeLaunch(
-            task: task,
-            run: run,
+            task: task, run: run,
             modelContext: modelContext,
             phase: auditPhase,
-            codeDirectory: codeDir, lease: executionPolicy.admittedResourceClaims, workspaceAccess: executionWorkspaceAccess, request: turnBegin.request, launchTask: launchTask
+            codeDirectory: codeDir, lease: executionPolicy.admittedResourceClaims, workspaceAccess: executionWorkspaceAccess, request: turnBegin.request, launchTask: launchTask,
+            inputPaths: AgentRuntimeRunEnvironmentContext.readOnlyInputPaths(for: launchTask, contextText: providerLaunchContextText, approvedSandboxReadablePaths: approvedSandboxPaths)
         ) else {
             return
         }
@@ -759,9 +761,6 @@ final class AgentRuntimeWorker {
             }
         }
 
-        let approvedSandboxPaths = TaskLaunchResourceResolver.approvedSandboxReadablePaths(
-            from: executionPolicy.permissionGrantsOverride ?? [],
-            homeDirectoryPath: FileManager.default.homeDirectoryForCurrentUser.path)
         let runEnvironment = AgentRuntimeRunEnvironmentContext.prepare(
             task: executionTask, currentDirectory: executionPath, providerLaunchContextText: providerLaunchContextText,
             workspaceAccess: executionWorkspaceAccess,

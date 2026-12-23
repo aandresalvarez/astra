@@ -107,8 +107,9 @@ extension ContainerCredentialSubject {
     /// commands this environment carries, for the image it carries. A saved
     /// environment is not proof of that: a workspace file can add a command to
     /// one that points at a project the person said yes to, and the project
-    /// may have changed its commands since. An image a person named has no
-    /// commands of its own.
+    /// may have changed its commands since. The variables and volumes count
+    /// too: a variable such as `BASH_ENV` makes an unchanged command run
+    /// something else. An image a person named has no commands of its own.
     static func commandsAreTheProjects(_ environment: WorkspaceExecutionEnvironment, checkout: String) -> Bool {
         guard environment.isProjectDefinition, let commands = environment.setupCommands, !commands.isEmpty,
               let folder = environment.sourcePath,
@@ -117,6 +118,8 @@ extension ContainerCredentialSubject {
         else { return false }
         return ContainerDefinitionResolver.definitions(folder: folder, title: "").contains {
             $0.isUsable && $0.environment.image == environment.image && $0.environment.setupCommands == commands
+                && ($0.environment.containerVariables ?? [:]) == (environment.containerVariables ?? [:])
+                && ($0.environment.namedVolumes ?? []) == (environment.namedVolumes ?? [])
         }
     }
 }
@@ -401,7 +404,7 @@ enum ContainerCredentialTrustService {
         environment.setCredentialProjections(environment.effectiveCredentialProjections.filter { $0.id != credentialID })
         environment.mounts.removeAll { ContainerCredentialLaunchGate.reachesGoogleFolder($0, homeDirectoryPath: homeDirectoryPath) }
         if declining {
-            environment.declinedCredentialIDs = Array(Set((environment.declinedCredentialIDs ?? []) + [credentialID])).sorted()
+            environment.decline(credentialID, onlyIn: task.id)
         }
         guard let json = ExecutionEnvironmentStore.encodeSnapshot(environment) else { return }
         task.executionEnvironmentSnapshotJSON = json

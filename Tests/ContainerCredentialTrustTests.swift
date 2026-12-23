@@ -148,7 +148,7 @@ struct ContainerCredentialTrustTests {
         }
         let environment = DockerExecutionPlanner.resolveEnvironment(for: task)
         #expect(environment.effectiveCredentialProjections.isEmpty)
-        #expect(environment.declinedCredentialIDs == [credential])
+        #expect(environment.declines(credential, for: task.id))
         #expect(f.kinds(task) == [.asked, .notNow])
         let prompt = try #require(AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: f.root)?.text)
         #expect(prompt.contains("The person chose not to connect their Google credential"))
@@ -166,6 +166,60 @@ struct ContainerCredentialTrustTests {
         #expect(f.preflight(later, laterRun).reason == stop)
     }
 
+    @Test("Not now is not handed to a chained, corrective or forked task, which starts from a copy of the environment")
+    func notNowStaysWithItsTask() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let (task, run) = f.task()
+        #expect(f.preflight(task, run).reason == stop)
+        #expect(ContainerCredentialTrustService.answer(.notNow, task: task, modelContext: f.context))
+
+        ChainedTaskSubmissionService.create(from: task, run: run, modelContext: f.context, goal: "Follow up")
+        let chained = try #require(try f.context.fetch(FetchDescriptor<AgentTask>()).first { $0.chainedFromID == task.id })
+        let planID = UUID()
+        TaskCorrectiveWorkService.recordProposedStep(
+            planID: planID, sourceRunID: run.id, failedAssertionID: "tests-pass", failureSummary: "Tests failed",
+            suggestedRepair: "Fix the tests", task: task, run: run, modelContext: f.context
+        )
+        let corrective = try #require(TaskCorrectiveWorkService.createCorrectiveTask(
+            from: task, correctiveStepID: TaskCorrectiveWorkQueries.correctiveStepID(planID: planID, failedAssertionID: "tests-pass"),
+            modelContext: f.context
+        ))
+        run.status = .completed
+        let forked = try AgentTaskForkService.fork(from: task, upToRun: run, in: f.context)
+
+        for child in [chained, corrective, forked] {
+            let copied = DockerExecutionPlanner.resolveEnvironment(for: child)
+            #expect(copied.declines(credential, for: task.id) && !copied.declines(credential, for: child.id))
+            #expect(TaskExecutionResourceClaimResolver.launchEnvironment(for: child) == copied)
+            #expect(AgentPromptExecutionEnvironmentSection.section(for: child, codeDir: f.root)?.text.contains("chose not to connect") == false)
+            #expect(f.preflight(child, f.run(child)).reason == stop)
+            #expect(f.kinds(child).last == .asked)
+        }
+        // The task it was said in keeps it.
+        #expect(f.preflight(task, f.run(task)).didPass)
+        // Each of them can say no for itself, and that is not the source's.
+        #expect(ContainerCredentialTrustService.answer(.notNow, task: chained, modelContext: f.context))
+        #expect(f.preflight(chained, f.run(chained)).didPass)
+        #expect(!DockerExecutionPlanner.resolveEnvironment(for: chained).declines(credential, for: task.id))
+
+        // One that names no task holds wherever it is.
+        var environment = f.environment()
+        environment.decline(credential, onlyIn: nil)
+        let (withheld, withheldRun) = f.task(environment: environment)
+        #expect(f.preflight(withheld, withheldRun).didPass)
+        environment.decline(credential, onlyIn: task.id)
+        #expect(environment.declines(credential, for: chained.id))
+        environment.allowAgain(credential)
+        #expect(environment == f.environment())
+
+        // What was saved before the answer named its task still counts.
+        let saved = #"{"declinedCredentialIDs":["gcp_adc"]}"#
+        var fields = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(f.environment())) as? [String: Any])
+        fields.merge(try #require(try JSONSerialization.jsonObject(with: Data(saved.utf8)) as? [String: Any])) { _, new in new }
+        let older = try JSONDecoder().decode(WorkspaceExecutionEnvironment.self, from: JSONSerialization.data(withJSONObject: fields))
+        #expect(older.declines(credential, for: task.id))
+    }
+
     // MARK: - Nothing but the answer grants
 
     @Test("A saved environment that already carries the credential, as an imported one can, is not an answer")
@@ -181,12 +235,12 @@ struct ContainerCredentialTrustTests {
         #expect(f.preflight(task, run).reason == stop)
         #expect(run.status == .failed)
         // Where the container is made, the same plan is refused.
-        #expect(ContainerCredentialLaunchGate.refusal(environment: imported, checkout: f.root, modelContext: f.context) != nil)
-        #expect(ContainerCredentialLaunchGate.refusal(environment: imported, checkout: f.root, modelContext: nil) != nil)
-        #expect(ContainerCredentialLaunchGate.refusal(environment: f.environment(), checkout: f.root, modelContext: f.context) == nil)
+        #expect(ContainerCredentialLaunchGate.refusal(environment: imported, taskID: nil, checkout: f.root, modelContext: f.context) != nil)
+        #expect(ContainerCredentialLaunchGate.refusal(environment: imported, taskID: nil, checkout: f.root, modelContext: nil) != nil)
+        #expect(ContainerCredentialLaunchGate.refusal(environment: f.environment(), taskID: nil, checkout: f.root, modelContext: f.context) == nil)
 
         try f.context.trustingContainerCredential(in: f.root)
-        #expect(ContainerCredentialLaunchGate.refusal(environment: imported, checkout: f.root, modelContext: f.context) == nil)
+        #expect(ContainerCredentialLaunchGate.refusal(environment: imported, taskID: nil, checkout: f.root, modelContext: f.context) == nil)
         #expect(f.preflight(task, f.run(task)).didPass)
     }
 
@@ -225,9 +279,9 @@ struct ContainerCredentialTrustTests {
             )
             return environment
         }
-        func refusal(_ environment: WorkspaceExecutionEnvironment, checkout: String) -> String? {
+        func refusal(_ environment: WorkspaceExecutionEnvironment, checkout: String, task: AgentTask? = nil) -> String? {
             ContainerCredentialLaunchGate.refusal(
-                environment: environment, checkout: checkout, modelContext: f.context, homeDirectoryPath: f.home
+                environment: environment, taskID: task?.id, checkout: checkout, modelContext: f.context, homeDirectoryPath: f.home
             )
         }
         for folder in [f.gcloud, config] {
@@ -251,7 +305,13 @@ struct ContainerCredentialTrustTests {
         let (inside, insideRun) = f.task(root: config)
         #expect(f.preflight(inside, insideRun, codeDirectory: config).reason == stop)
         #expect(ContainerCredentialTrustService.answer(.notNow, task: inside, modelContext: f.context))
-        #expect(refusal(plan(inside, checkout: config), checkout: config)?.contains("holds it") == true)
+        #expect(refusal(plan(inside, checkout: config), checkout: config, task: inside)?.contains("holds it") == true)
+        // Also after another task said yes for the project.
+        let (other, otherRun) = f.task(root: config)
+        #expect(f.preflight(other, otherRun, codeDirectory: config).reason == stop)
+        #expect(ContainerCredentialTrustService.answer(.connect, task: other, modelContext: f.context))
+        #expect(refusal(plan(other, checkout: config), checkout: config) == nil)
+        #expect(refusal(plan(inside, checkout: config), checkout: config, task: inside)?.contains("holds it") == true)
 
         // Yes for the project lets the folder in.
         let (task, _) = f.task(root: plain)
@@ -260,6 +320,41 @@ struct ContainerCredentialTrustTests {
         #expect(f.preflight(task, f.run(task), codeDirectory: plain).didPass)
         #expect(plan(task, checkout: plain).mounts.contains { $0.hostPath == config })
         #expect(refusal(plan(task, checkout: plain), checkout: plain) == nil)
+    }
+
+    @Test("A credential folder attached to one message is asked about, and Not now leaves it out without blocking the run")
+    func attachedCredentialFolder() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let plain = try f.folder("plain", needsGoogle: false)
+        let (task, run) = f.task(root: plain)
+        #expect(f.preflight(task, run, codeDirectory: plain).didPass)
+        #expect(f.preflight(task, f.run(task), codeDirectory: plain, inputPaths: [f.gcloud]).reason == stop)
+
+        #expect(ContainerCredentialTrustService.answer(.notNow, task: task, modelContext: f.context))
+        #expect(f.preflight(task, f.run(task), codeDirectory: plain, inputPaths: [f.gcloud]).didPass)
+        var launched = DockerExecutionPlanner.resolveEnvironment(for: task)
+        launched.mounts = DockerExecutionPlanner.mountPlan(
+            currentDirectory: plain, environment: launched, task: task,
+            additionalReadOnlyInputPaths: [f.gcloud], homeDirectoryPath: f.home
+        )
+        #expect(!ContainerCredentialLaunchGate.reachesGoogleCredential(launched, homeDirectoryPath: f.home))
+        // The container is not asked to protect what it does not get.
+        let note = (f.base as NSString).appendingPathComponent("note.txt")
+        try "note".write(toFile: note, atomically: true, encoding: .utf8)
+        let boundary = ReadOnlyInputEnforcementBoundary(paths: [f.gcloud, note], executionEnvironment: launched)
+        let missing = boundary.unprotectedContainerPaths(in: launched.mounts)
+        #expect(missing.count == 2)
+        func required(_ environment: WorkspaceExecutionEnvironment) -> [String] {
+            ContainerCredentialLaunchGate.requiredInputs(missing, in: environment, taskID: task.id, homeDirectoryPath: f.home)
+        }
+        #expect(required(launched) == missing.filter { $0.hasSuffix("note.txt") })
+        // One that a mount still shows stays required, and so does every input of a task that declined nothing.
+        var shown = launched
+        shown.mounts.append(.init(hostPath: f.home, containerPath: "/home-folder", access: .readWrite, role: .additionalPath))
+        #expect(required(shown) == missing)
+        var undeclined = launched
+        undeclined.allowAgain(credential)
+        #expect(required(undeclined) == missing)
     }
 
     @Test("The launch is asked about what it will run, also when its copy of the task is older than the task")
@@ -282,7 +377,7 @@ struct ContainerCredentialTrustTests {
         #expect(f.preflight(task, f.run(task), launchTask: queued.task).didPass)
         let launched = DockerExecutionPlanner.resolveEnvironment(for: queued.task)
         #expect(launched.effectiveCredentialProjections.isEmpty)
-        #expect(launched.declinedCredentialIDs == [credential])
+        #expect(launched.declines(credential, for: task.id))
     }
 
     @Test("Yes is saved only for the question that was shown")
@@ -536,6 +631,14 @@ struct ContainerCredentialTrustTests {
         #expect(!runs(added))
         #expect(try instructions(added).contains("ASTRA did not run the container setup and start commands"))
 
+        // So does a variable or a volume only the workspace file has: `BASH_ENV` runs what it names before any command.
+        var variables = environment
+        variables.containerVariables = (variables.containerVariables ?? [:]).merging(["BASH_ENV": "$(id)"]) { _, new in new }
+        #expect(!runs(variables))
+        var volumes = environment
+        volumes.namedVolumes = (volumes.namedVolumes ?? []) + [.init(name: "other", containerPath: "/usr/local/bin")]
+        #expect(!runs(volumes))
+
         // The same holds when the credential comes through a mount and not as a connected one.
         var mounted = environment
         mounted.setCredentialProjections([])
@@ -686,6 +789,16 @@ struct ContainerCredentialTrustTests {
         #expect(docker.calls.contains { $0.first == "create" })
         #expect(runner.containerCredentialBlock(for: plan(), context: launchContext()) == nil)
 
+        // The task moved to another checkout while the run waited: the launch's own one decides.
+        let answered = TaskWorkspaceAccess(task: task).codeWorkingDirectory
+        owner.launchCheckout = answered
+        task.workspace?.primaryPath = h.workspaceURL.deletingLastPathComponent().path
+        #expect(TaskWorkspaceAccess(task: task).codeWorkingDirectory != answered)
+        #expect(runner.containerCredentialBlock(for: plan(), context: launchContext()) == nil)
+        owner.launchCheckout = nil
+        #expect(runner.containerCredentialBlock(for: plan(), context: launchContext()) != nil)
+        task.workspace?.primaryPath = folder
+
         // A launch with no owner has nobody who could have said yes, also for
         // a provider that runs inside the container.
         let ownerless = AgentRuntimeProcessRunner(dockerRuntimeProvider: { runtime })
@@ -781,11 +894,11 @@ struct ContainerCredentialTrustTests {
         }
 
         func preflight(
-            _ task: AgentTask, _ run: TaskRun, codeDirectory: String? = nil, launchTask: AgentTask? = nil
+            _ task: AgentTask, _ run: TaskRun, codeDirectory: String? = nil, launchTask: AgentTask? = nil, inputPaths: [String] = []
         ) -> AgentRuntimeLaunchPreflightResult {
             AgentRuntimeLaunchPreflight.preflightCredentialProjectionBeforeLaunchResult(
                 task: task, run: run, modelContext: context, phase: "test",
-                codeDirectory: codeDirectory ?? root, launchTask: launchTask, homeDirectoryPath: home
+                codeDirectory: codeDirectory ?? root, launchTask: launchTask, inputPaths: inputPaths, homeDirectoryPath: home
             )
         }
 

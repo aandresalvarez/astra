@@ -565,9 +565,10 @@ credential and any command.
   digest when the project's commands run beside a credential. The earlier container then has
   another digest and is replaced, and setup runs once in the new one. Containers of projects
   without a credential keep their digest and are not replaced by this change.
-- "Not now" is `declinedCredentialIDs` on the task's environment snapshot, as built. PR 5 uses the
-  same field for Disconnect, and both now mean the same thing: this task's container gets no
-  credential. Without the mount the plan has another digest, so the container is made anew and
+- "Not now" is `declinedCredentialIDs` on the task's environment snapshot, as built. It is
+  written with `decline(_:onlyIn:)`; PR 5 uses it for
+  Disconnect without naming a task, so that no goes wherever the environment is copied. For the
+  task itself both mean the same: its container gets no credential. Without the mount the plan has another digest, so the container is made anew and
   its setup runs without the credential.
 - The second check (below) still refuses a plan that carries a credential for a project without a
   record, so "credential connected, project not trusted" is not a state a container is made in.
@@ -644,7 +645,24 @@ mount planner, which keeps saved mounts on purpose for worktrees and nested repo
   happened and an `execution_environment.changed` audit record. The events are the visible
   record; only the store is authority. An imported event grants nothing.
 - "Not now" is kept on the task's environment snapshot, the owner of what that task's container
-  gets. An imported snapshot can therefore only withhold.
+  gets. An imported snapshot can therefore only withhold. It names the task it was said in
+  (`credentialsDeclinedInTask`): a chained, corrective or forked task starts from a copy of that
+  snapshot, and there the answer does not count, so a project that needs Google Cloud asks again.
+  The copy does not carry the credential itself. Where ASTRA finds no need for Google Cloud in
+  the project, the person connects it in the new task by hand.
+- The task's "Not now" comes before the project's yes: when the checkout itself holds the credential
+  and another task connects the project, this task still gets no container.
+- One function decides whether a task said "Not now": `WorkspaceExecutionEnvironment.declines(_:for:)`.
+  It needs the task's id, and the two saved fields behind it are private, so no launch, retry,
+  chained, corrective or forked task can read the answer without saying whose it is.
+- The question looks at everything the launch would mount, also what one message attached and what
+  the person let the run read. An input that "Not now" keeps out is in no mount, so the launch does
+  not ask the container to protect it.
+- The project's commands run beside a credential only with the variables and volumes the project's
+  files give. A variable such as `BASH_ENV`, added by a workspace file, would make an unchanged
+  command run something else.
+- The last check and the commands use the checkout the launch was admitted with, not the one the
+  task may have moved to while it waited.
 - If the store cannot be read, the project counts as not trusted and the question is asked.
 - A second check sits before anything is started from the launch plan, whichever side the
   provider runs on: a plan that holds the credential, connected or through any mount, for a

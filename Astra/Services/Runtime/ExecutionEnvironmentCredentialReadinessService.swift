@@ -105,7 +105,7 @@ enum ExecutionEnvironmentCredentialReadinessService {
         }
 
         // The person disconnected them, so the container does without.
-        guard environment.declinedCredentialIDs?.contains(ExecutionEnvironmentCredentialProjection.gcpADCID) != true else {
+        guard !environment.declines(ExecutionEnvironmentCredentialProjection.gcpADCID, for: task.id) else {
             return ExecutionEnvironmentCredentialReadinessReport(
                 state: .notRequired, requiredProjectionIDs: [], requiredCredentialKinds: [], evidence: requirement.evidence,
                 hostCredentialPath: nil, projectedContainerPath: nil, projectedEnvironmentKeys: [], isTaskSnapshotStale: false,

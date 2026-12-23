@@ -26,7 +26,7 @@ enum AgentPromptExecutionEnvironmentSection {
         let containerCodeDir = codeDirMapper.containerPath(forHostPath: codeDir) ?? environment.containerWorkingDirectory
         let taskDir = TaskWorkspaceAccess(task: task).taskFolder
         let containerTaskDir = mapper.containerPath(forHostPath: taskDir) ?? "/astra/task"
-        let credentialLine = credentialProjectionLine(for: environment)
+        let credentialLine = credentialProjectionLine(for: environment, taskID: task.id)
         if environment.workspaceCommandsRunInsideContainer {
             let profile = runtimeProfile ?? AgentRuntimeCapabilityProfileService.detectedProfile(for: task.resolvedRuntimeID)
             let usesRelay = profile.dockerWorkspaceShellRoute == .commandLine
@@ -148,10 +148,10 @@ enum AgentPromptExecutionEnvironmentSection {
         return "\nDo not use host-created virtual environments from bind-mounted workspace paths, such as `\(path)`; macOS virtualenv symlinks and compiled extensions are not portable to Linux containers."
     }
 
-    private static func credentialProjectionLine(for environment: WorkspaceExecutionEnvironment) -> String {
+    private static func credentialProjectionLine(for environment: WorkspaceExecutionEnvironment, taskID: UUID) -> String {
         let projections = environment.effectiveCredentialProjections
         guard !projections.isEmpty else {
-            guard environment.declinedCredentialIDs?.contains(ExecutionEnvironmentCredentialProjection.gcpADCID) == true else {
+            guard environment.declines(ExecutionEnvironmentCredentialProjection.gcpADCID, for: taskID) else {
                 return "Credential projections: none."
             }
             return "Credential projections: none. The person chose not to connect their Google credential to this container for this task. "

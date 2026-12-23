@@ -124,7 +124,7 @@ extension AgentRuntimeProcessRunner {
         if let executionOwner {
             refusal = executionOwner.containerCredentialRefusal(for: environment)
         } else {
-            refusal = ContainerCredentialLaunchGate.refusal(environment: environment, checkout: "", modelContext: nil)
+            refusal = ContainerCredentialLaunchGate.refusal(environment: environment, taskID: nil, checkout: "", modelContext: nil)
         }
         guard let refusal else { return nil }
         ContainerCredentialTrustService.audit(

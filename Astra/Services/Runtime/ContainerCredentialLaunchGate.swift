@@ -37,25 +37,21 @@ enum ContainerCredentialLaunchGate {
     /// The task itself decides, and the copy a launch works on follows it: a
     /// request made before the answer still carries what was true then.
     static func keepDeclinedOut(task: AgentTask, launchTask: AgentTask?, homeDirectoryPath: String) {
-        let declined = isDeclined(DockerExecutionPlanner.resolveEnvironment(for: task))
+        let declined = DockerExecutionPlanner.resolveEnvironment(for: task).declines(credentialID, for: task.id)
         for copy in [task, launchTask].compactMap({ $0 }) {
             var environment = DockerExecutionPlanner.resolveEnvironment(for: copy)
             guard environment.isContainerized else { continue }
             if declined {
-                guard !isDeclined(environment) || reachesGoogleCredential(environment, homeDirectoryPath: homeDirectoryPath)
+                guard !environment.declines(credentialID, for: copy.id) || reachesGoogleCredential(environment, homeDirectoryPath: homeDirectoryPath)
                 else { continue }
                 ContainerCredentialTrustService.withhold(
                     from: copy, credentialID: credentialID, declining: true, homeDirectoryPath: homeDirectoryPath
                 )
-            } else if isDeclined(environment) {
-                environment.declinedCredentialIDs?.removeAll { $0 == credentialID }
+            } else if environment.declines(credentialID, for: copy.id) {
+                environment.allowAgain(credentialID)
                 copy.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment) ?? copy.executionEnvironmentSnapshotJSON
             }
         }
-    }
-
-    private nonisolated static func isDeclined(_ environment: WorkspaceExecutionEnvironment) -> Bool {
-        environment.declinedCredentialIDs?.contains(credentialID) == true
     }
 
     /// Whether the container this environment describes would hold the Google
@@ -110,10 +106,10 @@ enum ContainerCredentialLaunchGate {
     /// container without it; `refusal` stops a launch whose checkout holds
     /// the credential.
     nonisolated static func keepingDeclinedOut(
-        _ mounts: [ExecutionEnvironmentMount], environment: WorkspaceExecutionEnvironment,
+        _ mounts: [ExecutionEnvironmentMount], environment: WorkspaceExecutionEnvironment, taskID: UUID,
         currentDirectory: String, homeDirectoryPath: String
     ) -> [ExecutionEnvironmentMount] {
-        guard isDeclined(environment) else { return mounts }
+        guard environment.declines(credentialID, for: taskID) else { return mounts }
         let checkout = ContainerCredentialProject.canonical(currentDirectory)
         return mounts.filter {
             !reachesGoogleFolder($0, homeDirectoryPath: homeDirectoryPath)
@@ -121,17 +117,38 @@ enum ContainerCredentialLaunchGate {
         }
     }
 
+    /// The inputs among `missing` that the container still has to show
+    /// read-only. One that "not now" keeps out is in no mount at all, so there
+    /// is nothing of it to protect there; the Mac's own protection of it does
+    /// not change. One that a remaining mount still shows stays required.
+    nonisolated static func requiredInputs(
+        _ missing: [String], in environment: WorkspaceExecutionEnvironment, taskID: UUID,
+        homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
+    ) -> [String] {
+        guard environment.declines(credentialID, for: taskID) else { return missing }
+        let mounted = environment.mounts.map { ContainerCredentialProject.canonical($0.hostPath) }
+        return missing.filter { path in
+            let input = ContainerCredentialProject.canonical(path)
+            let withheld = ExecutionEnvironmentMount(hostPath: input, containerPath: "/", access: .readOnly, role: .additionalPath)
+            return !reachesGoogleFolder(withheld, homeDirectoryPath: homeDirectoryPath)
+                || mounted.contains { isInside($0, input) || isInside(input, $0) }
+        }
+    }
+
     /// Whether this launch must stop to ask. True also for a credential the
     /// saved environment already carries: an imported workspace, an older
     /// build or the box can have written it there, and none of them is the
     /// person's answer. The environment asked about is the one the launch
-    /// works on, which is what the container is made from.
+    /// works on, which is what the container is made from. `inputPaths` are
+    /// the files this message attached and the ones the person let the run
+    /// read, which the container gets and the task does not keep.
     static func question(
         task: AgentTask,
         launchTask: AgentTask? = nil,
         report: ExecutionEnvironmentCredentialReadinessReport,
         codeDirectory: String,
         modelContext: ModelContext,
+        inputPaths: [String] = [],
         homeDirectoryPath: String,
         fileManager: FileManager
     ) -> ContainerCredentialQuestion? {
@@ -140,11 +157,12 @@ enum ContainerCredentialLaunchGate {
         let carries = reachesGoogleCredential(environment, homeDirectoryPath: homeDirectoryPath)
         var planned = environment
         planned.mounts = DockerExecutionPlanner.mountPlan(
-            currentDirectory: codeDirectory, environment: environment, task: launchTask ?? task, homeDirectoryPath: homeDirectoryPath
+            currentDirectory: codeDirectory, environment: environment, task: launchTask ?? task,
+            additionalReadOnlyInputPaths: inputPaths, homeDirectoryPath: homeDirectoryPath
         )
         // "Not now" withholds a credential ASTRA would connect. It does not
         // let through one that is already in the plan.
-        if isDeclined(environment), !carries { return nil }
+        if environment.declines(credentialID, for: task.id), !carries { return nil }
         guard carries || connectableGoogleFolder(report: report, homeDirectoryPath: homeDirectoryPath, fileManager: fileManager) != nil
             || reachesGoogleCredential(planned, homeDirectoryPath: homeDirectoryPath)
         else { return nil }
@@ -246,17 +264,19 @@ enum ContainerCredentialLaunchGate {
     /// but for "not now" where the checkout itself holds the credential; it is
     /// here so that a path around the preflight fails closed.
     static func refusal(
-        environment: WorkspaceExecutionEnvironment, checkout: String, modelContext: ModelContext?,
+        environment: WorkspaceExecutionEnvironment, taskID: UUID?, checkout: String, modelContext: ModelContext?,
         homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) -> String? {
         guard environment.isContainerized, reachesGoogleCredential(environment, homeDirectoryPath: homeDirectoryPath) else { return nil }
+        // The task's own answer comes first: another task of the project may
+        // have said yes since.
+        if let taskID, environment.declines(credentialID, for: taskID) {
+            return "ASTRA did not start this project's container. You chose not to connect your Google credential, and the folder this task works in holds it, so it cannot be left out. Run the task on this Mac instead, or start a new task and connect the credential."
+        }
         if let modelContext,
            ContainerCredentialTrustService.isTrusted(
                ContainerCredentialSubject.resolve(environment: environment, checkout: checkout), modelContext: modelContext
            ) { return nil }
-        if isDeclined(environment), environment.effectiveCredentialProjections.isEmpty {
-            return "ASTRA did not start this project's container. You chose not to connect your Google credential, and the folder this task works in holds it, so it cannot be left out. Run the task on this Mac instead, or start a new task and connect the credential."
-        }
         return "ASTRA did not start this project's container, because it would have held your Google credential and you were not asked first. Retry the task."
     }
 }

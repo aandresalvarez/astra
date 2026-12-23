@@ -758,6 +758,7 @@ enum AgentRuntimeLaunchPreflight {
         workspaceAccess: TaskExecutionResourceAccess = .exclusive,
         request: TaskTurnRequest? = nil,
         launchTask: AgentTask? = nil,
+        inputPaths: [String] = [],
         homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path,
         fileManager: FileManager = .default
     ) -> AgentRuntimeLaunchPreflightResult {
@@ -771,7 +772,7 @@ enum AgentRuntimeLaunchPreflight {
         )
         if let question = ContainerCredentialLaunchGate.question(
             task: task, launchTask: launchTask, report: report, codeDirectory: codeDirectory, modelContext: modelContext,
-            homeDirectoryPath: homeDirectoryPath, fileManager: fileManager
+            inputPaths: inputPaths, homeDirectoryPath: homeDirectoryPath, fileManager: fileManager
         ) {
             return ContainerCredentialLaunchGate.ask(
                 question, task: task, run: run, runtime: runtime, modelContext: modelContext, phase: phase
@@ -1060,7 +1061,8 @@ enum AgentRuntimeLaunchPreflight {
         lease: [TaskResourceLockClaim]? = nil,
         workspaceAccess: TaskExecutionResourceAccess = .exclusive,
         request: TaskTurnRequest? = nil,
-        launchTask: AgentTask? = nil
+        launchTask: AgentTask? = nil,
+        inputPaths: [String] = []
     ) -> Bool {
         preflightCredentialProjectionBeforeLaunchResult(
             task: task,
@@ -1071,7 +1073,8 @@ enum AgentRuntimeLaunchPreflight {
             lease: lease,
             workspaceAccess: workspaceAccess,
             request: request,
-            launchTask: launchTask
+            launchTask: launchTask,
+            inputPaths: inputPaths
         ).didPass
     }
 

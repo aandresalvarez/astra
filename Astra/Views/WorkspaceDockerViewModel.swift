@@ -720,7 +720,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         projections.append(ExecutionEnvironmentCredentialProjection.gcpADC(hostPath: gcpADCHostPath))
         // Connecting here takes back an earlier "not now"; the next launch
         // still asks before a project that has no yes gets the credential.
-        environment.declinedCredentialIDs?.removeAll { $0 == ExecutionEnvironmentCredentialProjection.gcpADCID }
+        environment.allowAgain(ExecutionEnvironmentCredentialProjection.gcpADCID)
         environment.setCredentialProjections(projections)
         if canPatchPinnedTask, !canChangeActiveEnvironment {
             updatePinnedTaskCredentialProjection(environment, alsoUpdateWorkspaceDefault: canRepairCredentialProjection)

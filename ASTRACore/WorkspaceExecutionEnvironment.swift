@@ -254,9 +254,38 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     public var setupCommands: [ExecutionEnvironmentSetupCommand]?
     public var leftOutItems: [ExecutionEnvironmentLeftOutItem]?
     public var featureBuild: ExecutionEnvironmentFeatureBuild?
-    /// Credentials the person disconnected, by projection ID. A launch does not
-    /// connect them again.
-    public var declinedCredentialIDs: [String]?
+    // The credentials the person said no to, by projection ID, and the task it
+    // was said in. A chained, corrective or forked task starts from a copy of
+    // its source's environment, so nothing may read the first without the
+    // second. Private for that reason: `declines(_:for:)` is the one place
+    // that decides whether a task said no.
+    private var declinedCredentialIDs: [String]?
+    private var credentialsDeclinedInTask: UUID?
+
+    /// Whether the person said no to this credential for `taskID`. True for
+    /// every task when the no was not about one task.
+    public func declines(_ credentialID: String, for taskID: UUID) -> Bool {
+        guard declinedCredentialIDs?.contains(credentialID) == true else { return false }
+        return credentialsDeclinedInTask == nil || credentialsDeclinedInTask == taskID
+    }
+
+    /// Keeps the person's no: for one task, or, with nil, wherever this
+    /// environment goes. A no for everything is not narrowed by a later one.
+    public mutating func decline(_ credentialID: String, onlyIn taskID: UUID?) {
+        if let taskID, declines(credentialID, for: taskID) { return }
+        // The IDs share one task. Those of another task's copy are not kept.
+        let kept = credentialsDeclinedInTask == taskID ? declinedCredentialIDs ?? [] : []
+        declinedCredentialIDs = Set(kept + [credentialID]).sorted()
+        credentialsDeclinedInTask = taskID
+    }
+
+    /// Takes back every no to this credential.
+    public mutating func allowAgain(_ credentialID: String) {
+        declinedCredentialIDs?.removeAll { $0 == credentialID }
+        guard declinedCredentialIDs?.isEmpty != false else { return }
+        declinedCredentialIDs = nil
+        credentialsDeclinedInTask = nil
+    }
 
     public init(
         version: Int = WorkspaceExecutionEnvironment.currentSchemaVersion,

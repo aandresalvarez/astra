@@ -869,7 +869,7 @@ enum DockerExecutionPlanner {
             appendMount(projection.mount, avoidContainerCollision: true)
         }
         return ContainerCredentialLaunchGate.keepingDeclinedOut(
-            mounts, environment: environment, currentDirectory: currentDirectory, homeDirectoryPath: homeDirectoryPath
+            mounts, environment: environment, taskID: task.id, currentDirectory: currentDirectory, homeDirectoryPath: homeDirectoryPath
         )
     }
 

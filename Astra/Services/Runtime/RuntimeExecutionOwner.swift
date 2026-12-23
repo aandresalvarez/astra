@@ -16,6 +16,9 @@ final class RuntimeExecutionOwner {
     let isRecovery: Bool
     var receiptURL: URL? { lease?.recordURL }
     var remoteWorkExcluded = false
+    /// The checkout this launch works in, as it was when the launch was
+    /// admitted. The task can move to another one while the run waits.
+    var launchCheckout: String?
     private let task: AgentTask
     private let context: ModelContext
     private var run: TaskRun?
@@ -692,18 +695,20 @@ final class RuntimeExecutionOwner {
     func containerCredentialRefusal(for environment: WorkspaceExecutionEnvironment) -> String? {
         // A task that is gone has nobody who said yes.
         guard task.isLive else {
-            return ContainerCredentialLaunchGate.refusal(environment: environment, checkout: "", modelContext: nil)
+            return ContainerCredentialLaunchGate.refusal(environment: environment, taskID: nil, checkout: "", modelContext: nil)
         }
         return ContainerCredentialLaunchGate.refusal(
-            environment: environment, checkout: TaskWorkspaceAccess(task: task).codeWorkingDirectory, modelContext: context
+            environment: environment, taskID: task.id, checkout: containerCheckout, modelContext: context
         )
     }
+
+    private var containerCheckout: String { launchCheckout ?? TaskWorkspaceAccess(task: task).codeWorkingDirectory }
 
     /// Whether the project's own setup and start commands run beside the
     /// credential in this run's container.
     func runsContainerProjectCommands(for environment: WorkspaceExecutionEnvironment) -> Bool {
         task.isLive && ContainerCredentialLaunchGate.runsProjectCommands(
-            environment: environment, checkout: TaskWorkspaceAccess(task: task).codeWorkingDirectory, modelContext: context
+            environment: environment, checkout: containerCheckout, modelContext: context
         )
     }
 

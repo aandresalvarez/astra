@@ -22,10 +22,6 @@ struct AgentRuntimeRunEnvironmentContext: Sendable, Equatable {
             currentDirectory: currentDirectory,
             workspaceAccess: workspaceAccess
         )
-        let attachmentPaths = AgentRuntimeAttachmentProjection.readablePaths(
-            for: task,
-            contextText: providerLaunchContextText
-        )
         // Canonicalize, dedupe, and sort exactly how `ReadOnlyResourceContract.paths`
         // orders the read-only *input* grants (task inputs, current-message
         // attachments, and approved sandbox retries) it hands the real launch-time
@@ -33,16 +29,9 @@ struct AgentRuntimeRunEnvironmentContext: Sendable, Equatable {
         // matching its ordering keeps the advertised `/mnt/astra/input-N` mapping in
         // this prompt guidance from drifting out of sync with what actually gets
         // mounted, which would otherwise point the provider at the wrong file.
-        var seenCanonical: Set<String> = []
-        let additionalReadOnlyInputPaths = (attachmentPaths + approvedSandboxReadablePaths)
-            .compactMap { path -> String? in
-                guard let canonical = ExecutionSandbox.canonicalize(path),
-                      seenCanonical.insert(canonical).inserted else {
-                    return nil
-                }
-                return canonical
-            }
-            .sorted()
+        let additionalReadOnlyInputPaths = readOnlyInputPaths(
+            for: task, contextText: providerLaunchContextText, approvedSandboxReadablePaths: approvedSandboxReadablePaths
+        )
         let runSnapshot = DockerExecutionPlanner.snapshotForRun(
             task: task,
             currentDirectory: currentDirectory,
@@ -53,6 +42,16 @@ struct AgentRuntimeRunEnvironmentContext: Sendable, Equatable {
             taskSnapshot: taskSnapshot,
             runSnapshot: runSnapshot
         )
+    }
+
+    /// The task's inputs, this message's attachments and the paths the person
+    /// let the run read: what the container gets read-only besides its folders.
+    @MainActor
+    static func readOnlyInputPaths(
+        for task: AgentTask, contextText: String, approvedSandboxReadablePaths: [String]
+    ) -> [String] {
+        let attached = AgentRuntimeAttachmentProjection.readablePaths(for: task, contextText: contextText)
+        return Set((attached + approvedSandboxReadablePaths).compactMap { ExecutionSandbox.canonicalize($0) }).sorted()
     }
 
     func appendingReadOnlyInputGuidance(to prompt: String) -> String {
