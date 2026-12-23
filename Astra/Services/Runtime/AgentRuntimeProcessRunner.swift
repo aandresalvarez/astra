@@ -396,8 +396,8 @@ final class AgentRuntimeProcessRunner {
         }
         var appliedBoundarySurfaces: Set<ReadOnlyBoundarySurface> = []
         if readOnlyInputBoundary.requiresContainerReadOnlyMounts {
-            let unprotectedPaths = readOnlyInputBoundary.unprotectedContainerPaths(
-                in: plan.executionEnvironment.mounts
+            let unprotectedPaths = ContainerCredentialLaunchGate.requiredInputs(
+                readOnlyInputBoundary.unprotectedContainerPaths(in: plan.executionEnvironment.mounts), in: plan.executionEnvironment, taskID: context.taskSnapshot.id
             )
             guard unprotectedPaths.isEmpty else {
                 let result = readOnlyInputBoundary.unavailableResult(

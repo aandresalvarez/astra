@@ -581,7 +581,8 @@ enum DockerExecutionPlanner {
         environment: WorkspaceExecutionEnvironment,
         task: AgentTask,
         workspaceAccess: TaskExecutionResourceAccess = .exclusive,
-        additionalReadOnlyInputPaths: [String] = []
+        additionalReadOnlyInputPaths: [String] = [],
+        homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) -> [ExecutionEnvironmentMount] {
         var mounts = environment.mounts
         let taskAccess = TaskWorkspaceAccess(task: task)
@@ -892,7 +893,9 @@ enum DockerExecutionPlanner {
         for projection in environment.effectiveCredentialProjections {
             appendMount(projection.mount, avoidContainerCollision: true)
         }
-        return mounts
+        return ContainerCredentialLaunchGate.keepingDeclinedOut(
+            mounts, environment: environment, taskID: task.id, currentDirectory: currentDirectory, homeDirectoryPath: homeDirectoryPath
+        )
     }
 
     static func snapshotForRun(

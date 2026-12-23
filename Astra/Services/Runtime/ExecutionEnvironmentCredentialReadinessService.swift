@@ -104,6 +104,15 @@ enum ExecutionEnvironmentCredentialReadinessService {
             )
         }
 
+        // The person disconnected them, so the container does without.
+        guard !environment.declines(ExecutionEnvironmentCredentialProjection.gcpADCID, for: task.id) else {
+            return ExecutionEnvironmentCredentialReadinessReport(
+                state: .notRequired, requiredProjectionIDs: [], requiredCredentialKinds: [], evidence: requirement.evidence,
+                hostCredentialPath: nil, projectedContainerPath: nil, projectedEnvironmentKeys: [], isTaskSnapshotStale: false,
+                detail: "Google Cloud credentials were disconnected from this container.", remediation: nil
+            )
+        }
+
         let gcloudDirectory = ExecutionEnvironmentCredentialProjection
             .defaultGCPADCHostPath(homeDirectory: homeDirectoryPath)
         let adcFile = (gcloudDirectory as NSString)

@@ -269,6 +269,7 @@ struct WorkspaceContainerPreparationHoldTests {
 
         var connected = environment
         connected.setCredentialProjections([.gcpADC()])
+        try h.context.trustingContainerCredential(in: TaskWorkspaceAccess(task: task).codeWorkingDirectory, image: "project:1")
         for _ in 0..<2 { #expect(await prepare(runner, task: task, folder: folder, connected) == nil) }
         #expect(owner.savedPayloads(WorkspaceContainerPreparationEvent.eventType).filter { $0.contains("start_skipped") }.count == 1)
     }

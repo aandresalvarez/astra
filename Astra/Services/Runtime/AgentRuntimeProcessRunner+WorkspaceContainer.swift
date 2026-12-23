@@ -16,6 +16,7 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
         case setupSkipped = "setup_skipped"
         case startFailed = "start_failed"
         case startSkipped = "start_skipped"
+        case composeStartSkipped = "compose_start_skipped"
         case userMissing = "user_missing"
         case serviceFailed = "service_failed"
         case ready
@@ -46,7 +47,12 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
         case .startFailed:
             return "One of the project's start commands failed, and the work goes on without it.\(detail.map { "\n\($0)" } ?? "")"
         case .startSkipped:
-            return "ASTRA did not run the project's setup and start commands, because your Google credential is connected to its container. "
+            return "ASTRA did not run the setup and start commands saved with this task beside your Google credential, "
+                + "because the project's own files do not give the same commands now. They can still be run as part of the work; "
+                + "until then some tools may be missing. To have ASTRA run them, move the task to the project's current container "
+                + "in the Environment box.\(detail.map { "\n\($0)" } ?? "")"
+        case .composeStartSkipped:
+            return "ASTRA does not run a Compose project's setup and start commands beside your Google credential. "
                 + "They can still be run as part of the work; until then some tools may be missing.\(detail.map { "\n\($0)" } ?? "")"
         case .userMissing:
             return "The project asks for the container user \(detail ?? ""), which its image does not have. Commands run as the image's own user."
@@ -82,8 +88,8 @@ extension WorkspaceContainerPreparationEvent {
         case .startFailed(let command, let output, _):
             let reason = output.split(separator: "\n").last.map(String.init) ?? ""
             self.init(stage: .startFailed, image: image, detail: "`\(command)`: \(reason)")
-        case .startSkipped(let commands):
-            self.init(stage: .startSkipped, image: image, detail: commands.map { "`\($0)`" }.joined(separator: "\n"))
+        case .startSkipped(let commands, let fromCompose):
+            self.init(stage: fromCompose ? .composeStartSkipped : .startSkipped, image: image, detail: commands.map { "`\($0)`" }.joined(separator: "\n"))
         case .userMissing(let user): self.init(stage: .userMissing, image: image, detail: user)
         case .downloadingService(let image): self.init(stage: .downloading, image: image)
         case .serviceFailed(let service, let detail): self.init(stage: .serviceFailed, image: image, detail: "\(service): \(detail)")
@@ -114,6 +120,40 @@ extension WorkspaceContainerPreparationEvent {
 }
 
 extension AgentRuntimeProcessRunner {
+    /// Why nothing may be started from this plan: it carries a credential for
+    /// a project the person did not say yes to, or could write that yes
+    /// itself. Checked before any container
+    /// is made from the plan, whichever side the provider runs on. A launch
+    /// with no owner has no task whose person could have answered.
+    @MainActor
+    func containerCredentialBlock(
+        for plan: AgentRuntimeProcessLaunchPlan, context: AgentRuntimeProcessLaunchContext
+    ) -> AgentProcessResult? {
+        let environment = plan.executionEnvironment
+        let refusal: String?
+        let answersFolder: String?
+        if let executionOwner {
+            answersFolder = executionOwner.writableAnswersFolder(in: environment)
+        } else {
+            answersFolder = ContainerCredentialLaunchGate.writableAnswersFolder(in: environment, modelContext: nil)
+        }
+        if let answersFolder {
+            refusal = ContainerCredentialLaunchGate.answersFolderRefusal(answersFolder)
+        } else if let executionOwner {
+            refusal = executionOwner.containerCredentialRefusal(for: environment)
+        } else {
+            refusal = ContainerCredentialLaunchGate.refusal(environment: environment, taskID: nil, checkout: "", modelContext: nil)
+        }
+        guard let refusal else { return nil }
+        ContainerCredentialTrustService.audit(
+            answersFolder == nil ? "trust_missing_at_container" : "trust_folder_writable", subject: .resolve(environment: environment, checkout: context.workspacePath),
+            taskID: context.taskSnapshot.id, level: .error
+        )
+        return AgentProcessResult(
+            exitCode: -1, error: refusal, runtimeStopReason: ContainerCredentialTrustEvent.refusedStopReason, runtimeStopMessage: refusal
+        )
+    }
+
     /// Makes the container the launch plan describes ready. Nil lets the
     /// provider start; otherwise why it must not.
     @MainActor
@@ -122,8 +162,10 @@ extension AgentRuntimeProcessRunner {
         context: AgentRuntimeProcessLaunchContext
     ) async -> AgentProcessResult? {
         let taskID = context.taskSnapshot.id
+        if let block = containerCredentialBlock(for: plan, context: context) { return block }
         guard let specification = WorkspaceContainerSpecification(
-            environment: plan.executionEnvironment, currentDirectory: context.workspacePath, taskID: taskID
+            environment: plan.executionEnvironment, currentDirectory: context.workspacePath, taskID: taskID,
+            runsProjectCommandsBesideCredential: executionOwner?.runsContainerProjectCommands(for: plan.executionEnvironment) ?? false
         ), let runtime = dockerRuntimeProvider(), !runtime.usesEnvironmentLookup else { return nil }
         let docker = DockerContextSnapshot(name: "", endpoint: context.executionPolicy.localDockerEndpoint).pinning(runtime)
         let image = specification.configuration.image
@@ -138,9 +180,13 @@ extension AgentRuntimeProcessRunner {
         let service = workspaceContainerService
         let owner = executionOwner
         let endpoint = context.executionPolicy.localDockerEndpoint
+        let environment = plan.executionEnvironment
         let work = Task.detached {
             defer { stream.finish() }
             return await service.prepare(specification, docker: docker, hold: { container, mayRun in
+                if mayRun, let refusal = await owner?.containerCredentialRefusal(for: environment) {
+                    throw WorkspaceContainerProblem.credentialRefused(refusal)
+                }
                 try await owner?.holdPreparation(container: container, endpoint: endpoint, mayRun: mayRun)
             }, report: { stream.yield($0) })
         }
