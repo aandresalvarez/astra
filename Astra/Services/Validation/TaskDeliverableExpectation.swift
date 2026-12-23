@@ -269,7 +269,9 @@ enum TaskDeliverableExpectation {
                 filenames.formUnion(persistentOutputFilenames(in: proseOutputSegment(from: line)))
             }
         }
-        return filenames.subtracting(transientOutputFilenames(in: text))
+        return filenames
+            .subtracting(transientOutputFilenames(in: text))
+            .subtracting(ShellCommandScratchFiles.filenames(in: text))
     }
 
     static func hasArtifact(

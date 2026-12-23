@@ -84,6 +84,37 @@ struct TaskTextOnlyDeliverableTests {
         #expect(TaskDeliverableExpectation.requiresStandaloneArtifact(AgentTask(title: "Task", goal: goal)))
     }
 
+    @Test("A file a command only writes to a scratch folder is not a deliverable", arguments: [
+        "Run these two commands exactly. Show me the output, or the exact error. Command one: gh pr list - Command two: mkdir -p /tmp/d && cd /tmp/d && echo '{name: t}' > dbt_project.yml && echo '{t: {target: dev}}' > profiles.yml && uvx --from dbt-bigquery dbt show --inline 'select 1' --profiles-dir .",
+        "Show me the output of:\necho '{}' > /tmp/check/profiles.yml && dbt debug --profiles-dir /tmp/check",
+        "Show me the output of: cd \"/tmp\" && mkdir d && cd d && echo x | tee -a settings.yml && cat settings.yml",
+        "Show me the output of: mkdir -p ~/.dbt && echo '{}' > ~/.dbt/profiles.yml && dbt debug",
+        "Show me the output of: cd $TMPDIR && echo '{}' >> profiles.yml && dbt debug"
+    ])
+    func scratchFilesOfACommandAreNotOwed(goal: String) {
+        let task = AgentTask(title: String(goal.prefix(60)), goal: goal)
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(task).isEmpty)
+        #expect(!TaskDeliverableExpectation.requiresDeliverableArtifact(task))
+    }
+
+    @Test("A file the request asks for stays owed when a command names it too", arguments: [
+        // Written in the workspace.
+        "Show me the output of: bash gen > report.md",
+        "Show me the output of: cd reports && bash gen > report.md",
+        "Show me the output of: cd ~/Documents/project && bash gen > report.md",
+        "Show me the output of: cd /tmp/../work && bash gen > report.md",
+        // Written before the command leaves the workspace.
+        "Show me the output of: bash gen > report.md && cd /tmp && ls",
+        // Asked for in the request's own words.
+        "Create report.md. You can start with: cd /tmp && bash gen > report.md",
+        "Show me the output of: cd /tmp && bash gen > report.md. Then save report.md in the project.",
+        "Show me the output of: cd /tmp && bash gen > report.md && cp report.md /work",
+        "Create report.md\nShow me the output of: cd /tmp && bash gen > report.md"
+    ])
+    func filesTheRequestAsksForStayOwed(goal: String) {
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(AgentTask(title: "Task", goal: goal)) == ["report.md"])
+    }
+
     @Test("List normalization preserves negation, text objects, and instruction boundaries", arguments: [
         "Do not create the following artifacts:\n1. a website",
         "Never generate these outputs:\n- a script",
