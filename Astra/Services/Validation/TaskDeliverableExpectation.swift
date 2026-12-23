@@ -243,7 +243,7 @@ enum TaskDeliverableExpectation {
         var filenames: Set<String> = []
         var acceptsDeliverableListItems = false
         for rawLine in text.components(separatedBy: .newlines) {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = removingRequestToSeeOutput(from: rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !line.isEmpty else {
                 acceptsDeliverableListItems = false
                 continue
@@ -269,9 +269,7 @@ enum TaskDeliverableExpectation {
                 filenames.formUnion(persistentOutputFilenames(in: proseOutputSegment(from: line)))
             }
         }
-        return filenames
-            .subtracting(transientOutputFilenames(in: text))
-            .subtracting(ShellCommandScratchFiles.filenames(in: text))
+        return filenames.subtracting(transientOutputFilenames(in: text))
     }
 
     static func hasArtifact(
@@ -444,6 +442,18 @@ enum TaskDeliverableExpectation {
         line.hasSuffix(":") && line.count <= 120
     }
 
+    /// "Show me the output" asks to see what a command prints, in the answer.
+    /// It must not read as "output:", which names files to deliver, or every
+    /// file name in the command becomes one the run owes. Anything else on the
+    /// line that asks for a file still counts.
+    private static func removingRequestToSeeOutput(from line: String) -> String {
+        line.replacingOccurrences(
+            of: #"(?i)\bshow\s+me\s+(?:the\s+|its\s+|their\s+)?(?:(?:exact|full|complete|raw|command|terminal)\s+)*outputs?\b(?!\s+(?:files?|filenames?|artifacts?|folders?|as|in|into|to)\b)"#,
+            with: "show me",
+            options: .regularExpression
+        )
+    }
+
     private static func lineStatesNamedOutput(_ line: String) -> Bool {
         let lower = line.lowercased()
         return outputActionRange(in: lower) != nil
@@ -507,11 +517,10 @@ enum TaskDeliverableExpectation {
     /// requires removing it. Ambiguous or multi-file instructions remain
     /// fail-closed so a cleanup aside cannot erase a real requested output.
     private static func persistentDeliverableText(from rawText: String) -> String {
-        // In this order: the first filter recognizes its lines by the name.
-        ShellCommandScratchFiles.removingFilenames(from: deliverableRelevantText(from: rawText)
+        deliverableRelevantText(from: rawText)
             .components(separatedBy: .newlines)
             .filter { transientOutputFilenames(in: $0).isEmpty }
-            .joined(separator: "\n"))
+            .joined(separator: "\n")
     }
 
     private static func deliverableIntentText(for task: AgentTask) -> String {

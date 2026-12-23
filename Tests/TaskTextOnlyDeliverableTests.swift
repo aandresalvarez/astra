@@ -84,95 +84,39 @@ struct TaskTextOnlyDeliverableTests {
         #expect(TaskDeliverableExpectation.requiresStandaloneArtifact(AgentTask(title: "Task", goal: goal)))
     }
 
-    @Test("A file a command only writes to a scratch folder is not a deliverable", arguments: [
+    @Test("Asking to see a command's output does not make its files deliverables", arguments: [
         "Run these two commands exactly. Show me the output, or the exact error. Command one: gh pr list - Command two: mkdir -p /tmp/d && cd /tmp/d && echo '{name: t}' > dbt_project.yml && echo '{t: {target: dev}}' > profiles.yml && uvx --from dbt-bigquery dbt show --inline 'select 1' --profiles-dir .",
+        "Show me the output of: cat settings.yml",
         "Show me the output of:\necho '{}' > /tmp/check/profiles.yml && dbt debug --profiles-dir /tmp/check",
-        "Show me the output of: cd \"/tmp\" && mkdir d && cd d && echo x | tee -a settings.yml && cat settings.yml",
-        "Show me the output of: mkdir -p ~/.dbt && echo '{}' > ~/.dbt/profiles.yml && dbt debug",
-        "Show me the output of: cd $TMPDIR && echo '{}' >> profiles.yml && dbt debug",
-        "Show me the output of: rm -f /tmp/profiles.yml && echo '{}' > /tmp/profiles.yml && dbt debug",
-        "Don't stop on errors. Show me the output of: cd /tmp && echo \"$(date)\" > settings.yml && (cat settings.yml)",
-        "Show me the output of: docker exec app sh -c 'cd /tmp && echo x > settings.yml && make >> settings.yml'",
-        "Show me the output of: cd /tmp && cd check && echo x > settings.yml && cat settings.yml",
-        "Show me the output of: cd /tmp && echo x > \"settings.yml\" && cat 'settings.yml'",
-        "Show me the output of: cd /tmp && make > preview.html && cat preview.html",
-        "Show me the output of: cd /tmp && (true; echo x | tee settings.yml) 2>&1 && ls . && cat settings.yml"
+        "Please show me the full output of `python3 check.py`.",
+        "Show me the exact command output of: docker exec app cat settings.yml"
     ])
-    func scratchFilesOfACommandAreNotOwed(goal: String) {
+    func seeingAnOutputIsNotADeliverable(goal: String) {
         let task = AgentTask(title: String(goal.prefix(60)), goal: goal)
         #expect(TaskDeliverableExpectation.requiredOutputFilenames(task).isEmpty)
         #expect(!TaskDeliverableExpectation.requiresDeliverableArtifact(task))
     }
 
-    @Test("A file the request asks for stays owed when a command names it too", arguments: [
-        // Written in the workspace.
-        "Show me the output of: bash gen > report.md",
-        "Show me the output of: cd reports && bash gen > report.md",
-        "Show me the output of: cd ~/Documents/project && bash gen > report.md",
-        "Show me the output of: cd /tmp/../work && bash gen > report.md",
-        // Written before the command leaves the workspace.
-        "Show me the output of: bash gen > report.md && cd /tmp && ls",
-        // Written after a `cd` that no longer counts.
-        "Show me the output of: (cd /tmp && pwd) && bash gen > report.md",
-        "Show me the output of: sh -c 'cd /tmp && ls' && bash gen > report.md",
-        "Show me the output of: cd /tmp && ls && cd - && bash gen > report.md",
-        "Show me the output of: cd /tmp && ls && cd && bash gen > report.md",
-        "Show me the output of: cd /tmp && pushd /work && bash gen > report.md",
-        // Written where the `cd` may not have happened.
-        "Show me the output of: printf '%s' cd /tmp > report.md",
-        "Show me the output of: echo Step: cd /tmp && bash gen > report.md",
-        "Show me the output of: cd /tmp/missing || bash gen > report.md",
-        "Show me the output of: cd /tmp/missing && ls || bash gen > report.md",
-        "Show me the output of: cd /tmp | cat && bash gen > report.md",
-        "Show me the output of: cd /tmp & wait; bash gen > report.md",
-        "Show me the output of: cd /tmp/missing; bash gen > report.md",
-        "Show me the output of: cd /tmp && (cd /work; bash gen > report.md)",
-        "Show me the output of: cd /tmp && (cd /work || exit; bash gen > report.md)",
-        // Written by a container, whose folders are its own.
-        "Show me the output of: cd /tmp && docker exec --workdir /app runner sh -c 'echo x > report.md'",
-        "Show me the output of: cd /tmp && bash -c 'docker exec runner sh -c \"echo x > report.md\"'",
-        "Show me the output of: cd /tmp && echo x > report.md && docker exec -i runner tee report.md",
-        // Asked for after the command.
-        "Show me the output of: cd /tmp && bash gen > report.md. Required deliverable: report.md.",
-        "Show me the output of: cd /tmp && bash gen > report.md. The project needs **report.md**.",
-        "Show me the output of: echo x > /tmp/report.md\nRequired deliverable: /tmp/report.md",
-        "Required deliverable: /tmp/report.md.\nShow me the output of: echo x > /tmp/report.md",
+    @Test("A file the request asks for stays owed beside a request to see an output", arguments: [
+        "Create report.md. Then show me the output of: cat report.md",
+        "Show me the output of: bash gen > report.md. Then save report.md in the project.",
+        "Show me the output of: bash gen > report.md. Required deliverable: report.md.",
+        "Show me the output of: echo x > /tmp/report.md\nRequired deliverables:\n- /tmp/report.md",
+        "Required deliverables:\n- /tmp/report.md\nShow me the output of: printf x > /tmp/report.md",
+        "Required output file: printf x > /tmp/report.md",
         "Output file: /tmp/report.md\nShow me the output of: echo x > /tmp/report.md",
-        // Written in both places.
-        "Show me the output of: echo a > /tmp/report.md && echo b > /work/report.md",
-        "Show me the output of: echo a > /tmp/report.md && echo b > report.md",
-        "Show me the output of: echo a | tee /tmp/report.md report.md",
-        "Show me the output of: echo a > /tmp/report.md && cp /tmp/report.md ./report.md && echo b > /tmp/report.md",
-        "Show me the output of: cd /tmp && echo a > report.md && pandoc report.md --output=/work/report.md",
-        // Asked for in the request's own words.
-        "Create report.md. You can start with: cd /tmp && bash gen > report.md",
-        "Show me the output of: cd /tmp && bash gen > report.md. Then save report.md in the project.",
-        "Show me the output of: cd /tmp && bash gen > report.md && cp report.md /work",
-        "Create report.md\nShow me the output of: cd /tmp && bash gen > report.md"
+        "Show me the output file report.md",
+        "Show me the output as report.md",
+        "Outputs: report.md"
     ])
     func filesTheRequestAsksForStayOwed(goal: String) {
         #expect(TaskDeliverableExpectation.requiredOutputFilenames(AgentTask(title: "Task", goal: goal)) == ["report.md"])
     }
 
-    @Test("A scratch file does not keep a file with a longer name, or the other way round")
-    func scratchFileWithALongerNeighbor() {
-        let goal = "Show me the output of: echo a > /tmp/report.md && echo b > final-report.md"
-        #expect(TaskDeliverableExpectation.requiredOutputFilenames(AgentTask(title: "Task", goal: goal)) == ["final-report.md"])
-        let page = "Create final-preview.html. First show me: echo a > /tmp/preview.html && cat /tmp/preview.html"
+    @Test("Asking to see an output does not change the rest of the request")
+    func seeingAnOutputLeavesTheRequestAlone() {
+        let page = "Show me the output of: cd /tmp && echo x | tee report.md, then create an HTML page"
         #expect(TaskDeliverableExpectation.requiresStandaloneArtifact(AgentTask(title: "Task", goal: page)))
-    }
-
-    @Test("Leaving out a scratch file does not change the rest of the request")
-    func scratchFileLeavesTheRequestAlone() {
-        for goal in [
-            "Show me the output of: cd /tmp && echo x | tee report.md, then create an HTML page",
-            "Show me the output of: cd /tmp && echo x | tee report.md then create an HTML page"
-        ] {
-            #expect(TaskDeliverableExpectation.requiresStandaloneArtifact(AgentTask(title: "Task", goal: goal)), "\(goal)")
-        }
-        let named = "Show me the output of: cd /tmp && echo x | tee report.md, then create index.html"
-        #expect(TaskDeliverableExpectation.requiredOutputFilenames(AgentTask(title: "Task", goal: named)) == ["index.html"])
-        // A temporary script the request also deletes.
         let probe = "Inspect source.csv.\nCreate a temporary script by running echo x > /tmp/probe.py, then delete it."
         #expect(!TaskDeliverableExpectation.requiresDeliverableArtifact(AgentTask(title: "Task", goal: probe)))
     }
