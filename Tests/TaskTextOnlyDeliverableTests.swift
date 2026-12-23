@@ -162,6 +162,21 @@ struct TaskTextOnlyDeliverableTests {
         #expect(TaskDeliverableExpectation.requiresStandaloneArtifact(AgentTask(title: "Task", goal: page)))
     }
 
+    @Test("Leaving out a scratch file does not change the rest of the request")
+    func scratchFileLeavesTheRequestAlone() {
+        for goal in [
+            "Show me the output of: cd /tmp && echo x | tee report.md, then create an HTML page",
+            "Show me the output of: cd /tmp && echo x | tee report.md then create an HTML page"
+        ] {
+            #expect(TaskDeliverableExpectation.requiresStandaloneArtifact(AgentTask(title: "Task", goal: goal)), "\(goal)")
+        }
+        let named = "Show me the output of: cd /tmp && echo x | tee report.md, then create index.html"
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(AgentTask(title: "Task", goal: named)) == ["index.html"])
+        // A temporary script the request also deletes.
+        let probe = "Inspect source.csv.\nCreate a temporary script by running echo x > /tmp/probe.py, then delete it."
+        #expect(!TaskDeliverableExpectation.requiresDeliverableArtifact(AgentTask(title: "Task", goal: probe)))
+    }
+
     @Test("List normalization preserves negation, text objects, and instruction boundaries", arguments: [
         "Do not create the following artifacts:\n1. a website",
         "Never generate these outputs:\n- a script",

@@ -23,7 +23,10 @@ enum ShellCommandScratchFiles {
         let texts = text.components(separatedBy: .newlines)
         guard texts.allSatisfy({ $0.utf8.count <= 4_000 }) else { return [] }
         let lines = texts.map(Line.init)
+        // Only names with an extension: those are the ones asked for, and a
+        // plain word could be part of what the person wrote.
         let written = Set(lines.flatMap(\.scratchWrites).map(\.filename))
+            .filter { !($0 as NSString).pathExtension.isEmpty }
         return written.filter { name in !lines.contains { $0.asksFor(name) } }
     }
 
@@ -62,7 +65,7 @@ enum ShellCommandScratchFiles {
     private static let redirection = try? NSRegularExpression(
         pattern: #">>?\|?\s*["']?([^\s"'`|&;<>()]+)"#)
     private static let tee = try? NSRegularExpression(
-        pattern: #"(?<![\w./-])tee((?:[ \t]+["']?[^\s"'`|&;<>()]+["']?)+)"#)
+        pattern: #"(?<![\w./-])tee((?:[ \t]+(?!(?:and|then)\b)["']?[^\s"'`|&;<>(),]+["']?)+)"#)
     private static let word = try? NSRegularExpression(
         pattern: #"([^\s"'`|&;<>()]+)"#)
 

@@ -507,10 +507,11 @@ enum TaskDeliverableExpectation {
     /// requires removing it. Ambiguous or multi-file instructions remain
     /// fail-closed so a cleanup aside cannot erase a real requested output.
     private static func persistentDeliverableText(from rawText: String) -> String {
-        ShellCommandScratchFiles.removingFilenames(from: deliverableRelevantText(from: rawText))
+        // In this order: the first filter recognizes its lines by the name.
+        ShellCommandScratchFiles.removingFilenames(from: deliverableRelevantText(from: rawText)
             .components(separatedBy: .newlines)
             .filter { transientOutputFilenames(in: $0).isEmpty }
-            .joined(separator: "\n")
+            .joined(separator: "\n"))
     }
 
     private static func deliverableIntentText(for task: AgentTask) -> String {
