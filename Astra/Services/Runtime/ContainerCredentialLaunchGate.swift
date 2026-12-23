@@ -37,13 +37,18 @@ enum ContainerCredentialLaunchGate {
     /// The task itself decides, and the copy a launch works on follows it: a
     /// request made before the answer still carries what was true then.
     static func keepDeclinedOut(task: AgentTask, launchTask: AgentTask?, homeDirectoryPath: String) {
-        let declined = DockerExecutionPlanner.resolveEnvironment(for: task).declines(credentialID, for: task.id)
+        let live = DockerExecutionPlanner.resolveEnvironment(for: task)
+        let declined = live.declines(credentialID, for: task.id)
         for copy in [task, launchTask].compactMap({ $0 }) {
             var environment = DockerExecutionPlanner.resolveEnvironment(for: copy)
             guard environment.isContainerized else { continue }
             if declined {
-                guard !environment.declines(credentialID, for: copy.id) || reachesGoogleCredential(environment, homeDirectoryPath: homeDirectoryPath)
-                else { continue }
+                // The folders too: the copy may name another one, or none.
+                if copy !== task {
+                    environment.keepDeclines(of: live, for: task.id)
+                    copy.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment) ?? copy.executionEnvironmentSnapshotJSON
+                }
+                guard reachesGoogleCredential(environment, homeDirectoryPath: homeDirectoryPath) else { continue }
                 ContainerCredentialTrustService.withhold(
                     from: copy, credentialID: credentialID, declining: true, homeDirectoryPath: homeDirectoryPath
                 )
@@ -307,6 +312,45 @@ enum ContainerCredentialLaunchGate {
            ContainerCredentialTrustService.isTrusted(
                ContainerCredentialSubject.resolve(environment: environment, checkout: checkout), modelContext: modelContext
            ) { return nil }
-        return "ASTRA did not start this project's container, because it would have held your Google credential and you were not asked first. Retry the task."
+        return "ASTRA did not start this project's container, because it would have held your Google credential and this project has no Connect from you. Retry the task and ASTRA asks first."
+    }
+
+    // MARK: - The folder that keeps the answers
+
+    /// A folder this container could write to that holds, is or lies in the
+    /// one the person's answers are kept in, or that holds ASTRA's database.
+    /// A program that can write there can write its own yes, so no container
+    /// gets it, with or without a credential. ASTRA's other folders stay
+    /// allowed: the copy a task works in is one of them.
+    static func writableAnswersFolder(
+        in environment: WorkspaceExecutionEnvironment, modelContext: ModelContext?
+    ) -> String? {
+        guard environment.isContainerized else { return nil }
+        var kept: [String]
+        if let modelContext {
+            kept = [ContainerCredentialTrustStore(for: modelContext).directory.path]
+            for store in modelContext.container.configurations where !store.isStoredInMemoryOnly {
+                kept += ["", "-wal", "-shm"].map { store.url.path + $0 }
+            }
+        } else {
+            let support = AppChannelStoragePaths.applicationSupportDirectory()
+            kept = [ContainerCredentialTrustStore.directory(forStoreAt: support.appendingPathComponent("default.store"), applicationSupport: support).path]
+        }
+        return environment.mounts.first { mount in
+            let path = canonicalPath(mount)
+            return mount.access == .readWrite && kept.contains { holds(path, $0) || holds($0, path) }
+        }?.hostPath
+    }
+
+    static func answersFolderRefusal(_ folder: String) -> String {
+        "ASTRA did not start this project's container. It could write to \(folder), where ASTRA keeps its own data and your answers about credentials. Remove that folder from the workspace or from its container settings, or run the task on this Mac."
+    }
+
+    /// Whether `folder` is `path` or holds it, also when it is a folder of
+    /// the Mac's data volume above everything the person has.
+    private static func holds(_ folder: String, _ path: String) -> Bool {
+        let folder = ContainerCredentialProject.canonical(folder)
+        let path = ContainerCredentialProject.canonical(path)
+        return isInside(path, folder) || isInside("/System/Volumes/Data" + path, folder)
     }
 }

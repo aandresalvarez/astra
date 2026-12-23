@@ -112,7 +112,8 @@ extension WorkspaceContainerPreparationEvent {
 
 extension AgentRuntimeProcessRunner {
     /// Why nothing may be started from this plan: it carries a credential for
-    /// a project the person did not say yes to. Checked before any container
+    /// a project the person did not say yes to, or could write that yes
+    /// itself. Checked before any container
     /// is made from the plan, whichever side the provider runs on. A launch
     /// with no owner has no task whose person could have answered.
     @MainActor
@@ -121,14 +122,22 @@ extension AgentRuntimeProcessRunner {
     ) -> AgentProcessResult? {
         let environment = plan.executionEnvironment
         let refusal: String?
+        let answersFolder: String?
         if let executionOwner {
+            answersFolder = executionOwner.writableAnswersFolder(in: environment)
+        } else {
+            answersFolder = ContainerCredentialLaunchGate.writableAnswersFolder(in: environment, modelContext: nil)
+        }
+        if let answersFolder {
+            refusal = ContainerCredentialLaunchGate.answersFolderRefusal(answersFolder)
+        } else if let executionOwner {
             refusal = executionOwner.containerCredentialRefusal(for: environment)
         } else {
             refusal = ContainerCredentialLaunchGate.refusal(environment: environment, taskID: nil, checkout: "", modelContext: nil)
         }
         guard let refusal else { return nil }
         ContainerCredentialTrustService.audit(
-            "trust_missing_at_container", subject: .resolve(environment: environment, checkout: context.workspacePath),
+            answersFolder == nil ? "trust_missing_at_container" : "trust_folder_writable", subject: .resolve(environment: environment, checkout: context.workspacePath),
             taskID: context.taskSnapshot.id, level: .error
         )
         return AgentProcessResult(
@@ -162,9 +171,13 @@ extension AgentRuntimeProcessRunner {
         let service = workspaceContainerService
         let owner = executionOwner
         let endpoint = context.executionPolicy.localDockerEndpoint
+        let environment = plan.executionEnvironment
         let work = Task.detached {
             defer { stream.finish() }
             return await service.prepare(specification, docker: docker, hold: { container, mayRun in
+                if mayRun, let refusal = await owner?.containerCredentialRefusal(for: environment) {
+                    throw WorkspaceContainerProblem.credentialRefused(refusal)
+                }
                 try await owner?.holdPreparation(container: container, endpoint: endpoint, mayRun: mayRun)
             }, report: { stream.yield($0) })
         }

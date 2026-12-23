@@ -369,8 +369,71 @@ struct ContainerCredentialTrustTests {
         #expect(required(undeclined) == missing)
     }
 
+    @Test("A launch made before Not now also learns which folders it was about")
+    func folderDeclinedAfterTheLaunchWasMade() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let plain = try f.folder("plain", needsGoogle: false)
+        let elsewhere = (f.base as NSString).appendingPathComponent("backup")
+        let gcloud = (elsewhere as NSString).appendingPathComponent(".config/gcloud")
+        try FileManager.default.createDirectory(atPath: gcloud, withIntermediateDirectories: true)
+        func environment(connecting folder: String) -> WorkspaceExecutionEnvironment {
+            var environment = f.environment()
+            environment.setCredentialProjections([.gcpADC(hostPath: folder)])
+            environment.mounts = [.init(hostPath: elsewhere, containerPath: "/saved", access: .readOnly, role: .additionalPath)]
+            return environment
+        }
+        let (task, run) = f.task(root: plain, environment: environment(connecting: gcloud))
+        #expect(f.preflight(task, run, codeDirectory: plain).reason == stop)
+        #expect(ContainerCredentialTrustService.answer(.notNow, task: task, modelContext: f.context))
+        // The copy, with and without a no of its own, still names only this Mac user's folder.
+        for declined in [false, true] {
+            let copy = AgentTask(title: "Copy", goal: "Run", workspace: nil)
+            copy.id = task.id
+            var saved = environment(connecting: f.gcloud)
+            if declined { saved.decline(credential, onlyIn: task.id) }
+            copy.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(saved)
+            ContainerCredentialLaunchGate.keepDeclinedOut(task: task, launchTask: copy, homeDirectoryPath: f.home)
+            let launched = DockerExecutionPlanner.resolveEnvironment(for: copy)
+            #expect(launched.declines(credential, for: task.id) && launched.effectiveCredentialProjections.isEmpty)
+            #expect(launched.declinedCredentialFolders?.contains { $0.hasSuffix("backup/.config/gcloud") } == true)
+            #expect(launched.mounts.isEmpty)
+        }
+    }
+
+    @Test("No container can write where the answers are kept, with or without a credential")
+    func answersFolder() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let data = URL(fileURLWithPath: f.base).appendingPathComponent("Data", isDirectory: true)
+        let copies = data.appendingPathComponent("WorkspaceCopies/project", isDirectory: true)
+        try FileManager.default.createDirectory(at: copies, withIntermediateDirectories: true)
+        let container = try ModelContainer(
+            for: ASTRASchema.current, migrationPlan: ASTRAMigrationPlan.self,
+            configurations: [ModelConfiguration(url: data.appendingPathComponent("app.store"))]
+        )
+        let answers = ContainerCredentialTrustStore(for: container.mainContext).directory
+        func found(_ path: String, _ access: ExecutionEnvironmentMountAccess = .readWrite) -> String? {
+            var environment = f.environment()
+            environment.mounts = [.init(hostPath: path, containerPath: "/data", access: access, role: .additionalPath)]
+            return ContainerCredentialLaunchGate.writableAnswersFolder(in: environment, modelContext: container.mainContext)
+        }
+        // Before the first answer the folder does not exist yet.
+        #expect(!FileManager.default.fileExists(atPath: answers.path))
+        #expect(found(data.path) == data.path && found(answers.path) == answers.path)
+        try FileManager.default.createDirectory(at: answers.appendingPathComponent("inside"), withIntermediateDirectories: true)
+        let link = (f.base as NSString).appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: data.path)
+        let database = data.appendingPathComponent("app.store").path
+        for path in [f.base, f.base + "/DATA", "/System/Volumes/Data", data.path, answers.path, answers.path + "/inside", link, database, database + "-wal", "/"] {
+            #expect(found(path) == path, "\(path)")
+            #expect(found(path, .readOnly) == nil)
+        }
+        // The copy a task works in lies beside them and is no way in.
+        #expect(found(copies.path) == nil && found(f.root) == nil)
+        withExtendedLifetime(container) {}
+    }
+
     @Test("Not now stays with a task that is moved to another container, also once the project has a yes")
-    func moveToAnotherContainer() throws {
+    func moveToAnotherContainer() async throws {
         let f = try Fixture(); defer { f.cleanup() }
         let (task, run) = f.task()
         #expect(f.preflight(task, run).reason == stop)
@@ -387,7 +450,7 @@ struct ContainerCredentialTrustTests {
         workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(newer)
         try f.context.trustingContainerCredential(in: f.root)
 
-        let panel = WorkspaceDockerViewModel()
+        let panel = WorkspaceDockerViewModel(imageInventory: NamedImage(), imagePreparer: NamedImage())
         panel.setWorkspaceForTesting(workspace, selectedTask: task)
         func expectDeclined(_ id: String) {
             let environment = ExecutionEnvironmentStore.decode(task.executionEnvironmentSnapshotJSON)
@@ -407,9 +470,20 @@ struct ContainerCredentialTrustTests {
         expectDeclined("host")
         panel.switchPinnedTaskToWorkspaceEnvironment()
         expectDeclined("image:newer")
+        // Moved back to Drafts on the board, where this Mac is saved as no environment at all.
+        task.status = .draft
+        panel.selectHost()
+        expectDeclined("host")
+        panel.selectCandidate(DockerWorkspaceCandidate(environment: newer, isRunnable: true))
+        expectDeclined("image:newer")
+        // An image the person names becomes the workspace's too, which has no task's answer.
+        #expect(await panel.useImage(named: "python:3.12") == nil)
+        expectDeclined("image:python:3.12")
+        #expect(!ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON).declines(credential, for: task.id))
         // Another task of the project has its own answer.
         let environment = ExecutionEnvironmentStore.decode(task.executionEnvironmentSnapshotJSON)
         #expect(!environment.declines(credential, for: UUID()))
+        #expect(environment.declinedCredentialFolders?.isEmpty == false)
         var others = newer
         others.keepDeclines(of: environment, for: UUID())
         #expect(others == newer)
@@ -906,6 +980,20 @@ struct ContainerCredentialTrustTests {
         #expect(docker.calls.contains { $0.first == "create" })
         #expect(runner.containerCredentialBlock(for: plan(), context: launchContext()) == nil)
 
+        // The person took the yes back while the image was made ready: nothing is created.
+        let answers = ContainerCredentialTrustStore(for: h.context)
+        let project = ContainerCredentialProject.identity(ofFolder: folder).project
+        docker.containers = [:]
+        let before = docker.calls.filter { $0.first == "create" }.count
+        docker.onProbe = { _ in
+            _ = try? answers.remove(project: project, credentialID: ExecutionEnvironmentCredentialProjection.gcpADCID)
+            return StatefulFakeDocker.ok()
+        }
+        #expect(await prepare()?.runtimeStopReason == ContainerCredentialTrustEvent.refusedStopReason)
+        #expect(docker.calls.filter { $0.first == "create" }.count == before && docker.containers.isEmpty)
+        docker.onProbe = { _ in StatefulFakeDocker.ok() }
+        try h.context.trustingContainerCredential(in: folder, image: "project:1")
+
         // The task moved to another checkout while the run waited: the launch's own one decides.
         let answered = TaskWorkspaceAccess(task: task).codeWorkingDirectory
         owner.launchCheckout = answered
@@ -925,9 +1013,26 @@ struct ContainerCredentialTrustTests {
         #expect(ownerless.containerCredentialBlock(for: plan(), context: launchContext())?.runtimeStopReason == ContainerCredentialTrustEvent.refusedStopReason)
         environment.setCredentialProjections([])
         #expect(ownerless.containerCredentialBlock(for: plan(), context: launchContext()) == nil)
+
+        // No credential here, and the container could write the person's yes itself.
+        #expect(runner.containerCredentialBlock(for: plan(), context: launchContext()) == nil)
+        environment.mounts.append(.init(hostPath: h.rootURL.path, containerPath: "/data", access: .readWrite, role: .additionalPath))
+        let created = docker.calls.filter { $0.first == "create" }.count
+        let kept = try #require(await prepare())
+        #expect(kept.runtimeStopReason == ContainerCredentialTrustEvent.refusedStopReason)
+        #expect(kept.runtimeStopMessage?.contains("your answers about credentials") == true)
+        #expect(docker.calls.filter { $0.first == "create" }.count == created)
     }
 
     // MARK: - Fixture
+
+    private struct NamedImage: DockerImagePreparing, DockerImageInventoryListing {
+        func listLoadedImages() async -> Result<[DockerImageReference], DockerImageInventoryError> { .success([]) }
+
+        func prepareImage(_ image: String) async -> Result<DockerImagePreparationSummary, DockerImagePreparationError> {
+            .success(DockerImagePreparationSummary(image: image, imageID: "sha256:named", downloaded: false))
+        }
+    }
 
     /// A project that needs Google Cloud, a Mac that has the credential, and a
     /// store with no answers.

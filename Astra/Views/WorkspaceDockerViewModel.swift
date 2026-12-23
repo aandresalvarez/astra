@@ -272,8 +272,12 @@ final class WorkspaceDockerViewModel: ObservableObject {
     /// credentials the person declined for that task still declined.
     private func keepingTaskDeclines(in environment: WorkspaceExecutionEnvironment) -> WorkspaceExecutionEnvironment {
         guard let selectedTask else { return environment }
+        return Self.keepingDeclines(of: selectedTask, in: environment)
+    }
+
+    private static func keepingDeclines(of task: AgentTask, in environment: WorkspaceExecutionEnvironment) -> WorkspaceExecutionEnvironment {
         var kept = environment
-        kept.keepDeclines(of: ExecutionEnvironmentStore.decode(selectedTask.executionEnvironmentSnapshotJSON), for: selectedTask.id)
+        kept.keepDeclines(of: ExecutionEnvironmentStore.decode(task.executionEnvironmentSnapshotJSON), for: task.id)
         return kept
     }
 
@@ -940,9 +944,13 @@ final class WorkspaceDockerViewModel: ObservableObject {
             ])
             errorMessage = nil
             if let askedTask, !askedTask.isDeleted, (askedTask.modelContext != nil) == askedTaskWasStored,
-               askedTask.status == .draft, askedTask.executionEnvironmentSnapshotJSON != json {
-                askedTask.executionEnvironmentSnapshotJSON = json
-                askedTask.updatedAt = Date()
+               askedTask.status == .draft {
+                // The workspace's default carries no task's "not now"; the task keeps its own.
+                let taskJSON = ExecutionEnvironmentStore.encode(Self.keepingDeclines(of: askedTask, in: environment))
+                if askedTask.executionEnvironmentSnapshotJSON != taskJSON {
+                    askedTask.executionEnvironmentSnapshotJSON = taskJSON
+                    askedTask.updatedAt = Date()
+                }
             }
             syncSelectedEnvironment()
             await refresh()
@@ -986,7 +994,11 @@ final class WorkspaceDockerViewModel: ObservableObject {
             return
         }
 
-        let json = isPinnedTaskRetarget
+        // A draft on this Mac is saved as nothing, which would lose a "not now".
+        let keepsDecline = selectedTask.map {
+            environment.declines(ExecutionEnvironmentCredentialProjection.gcpADCID, for: $0.id)
+        } ?? false
+        let json = isPinnedTaskRetarget || keepsDecline
             ? ExecutionEnvironmentStore.encodeSnapshot(environment)
             : ExecutionEnvironmentStore.encode(environment)
         if let selectedTask {

@@ -611,6 +611,16 @@ credential, any mount that shows its folder, and the checkout itself. It does no
 the agent can read on the Mac, which come from the workspace's own folders and are the same with or
 without a container.
 
+Known limit: a Google credentials folder that does not exist when a run starts cannot be asked
+about. If the person signs in to Google Cloud while a container that has `~/.config` is running,
+that run can read the new credential. The next run asks.
+
+The answer itself is kept out of a container's reach. No container starts, with or without a
+credential, while it could write to the folder that keeps the answers, to one that holds that
+folder, or to one that holds ASTRA's database: a program that can write there can write its own yes
+(`ContainerCredentialLaunchGate.writableAnswersFolder`, checked on the final mounts). Other folders
+an imported workspace can bring are the change of their own named below.
+
 #### Settings that came from a workspace file
 
 A saved environment is JSON in the workspace, and `Import Workspace` reads it from a file that
@@ -625,7 +635,9 @@ on an answer the person gave to the real project:
   the project's files do not give (an import's, or ones the project has since changed) are left
   out by PR 3's rule. The task says so once, with the reason and the way to fix it: move the task
   to the project's current container in the Environment box. The agent is given the commands, as
-  in PR 3. A named image has no commands of its own, so commands saved beside a named image never
+  in PR 3. The project's files are those of the folder the definition was read from: a task in
+  another worktree of the project can run the setup that folder gives, because the yes covers the
+  project and not one version of its files. A named image has no commands of its own, so commands saved beside a named image never
   run beside a credential.
 - So a hostile file cannot add a command beside the credential of a project the person trusts,
   and there is no second question for it. A credential the file carries is asked about like any
@@ -669,7 +681,9 @@ mount planner, which keeps saved mounts on purpose for worktrees and nested repo
   isolated. A copy of that checkout would hold the credential in a folder nothing recognizes.
 - A task moved to another container from the Container panel keeps its "Not now"
   (`WorkspaceExecutionEnvironment.keepDeclines(of:for:)`); connecting the credential there by hand
-  takes it back.
+  takes it back. The same for an image the person names there, and for a task moved back to Drafts.
+- The project's yes is read again right before the container is started or made. A build can take
+  minutes, and the person can take the yes back in them.
 - One function decides whether a task said "Not now": `WorkspaceExecutionEnvironment.declines(_:for:)`.
   It needs the task's id, and the two saved fields behind it are private, so no launch, retry,
   chained, corrective or forked task can read the answer without saying whose it is.

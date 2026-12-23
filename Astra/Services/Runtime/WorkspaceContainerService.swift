@@ -9,12 +9,14 @@ enum WorkspaceContainerProblem: LocalizedError, Equatable, Sendable {
     case noShell(String)
     case setupFailed(command: String, output: String)
     case docker(String)
+    /// The project has no yes for the credential this container would hold.
+    case credentialRefused(String)
 
     var errorDescription: String? {
         switch self {
         case .cancelled: return "Preparing the container was cancelled."
         case .imageUnavailable(let detail): return detail
-        case .noShell(let message): return message
+        case .noShell(let message), .credentialRefused(let message): return message
         case .setupFailed(let command, let output):
             let reason = output.isEmpty ? "It printed nothing." : output
             return "The project's container setup did not finish. The command was:\n\n\(command)\n\n\(reason)"
@@ -32,6 +34,7 @@ enum WorkspaceContainerProblem: LocalizedError, Equatable, Sendable {
         case .noShell: return "docker_image_without_shell"
         case .setupFailed: return "docker_container_setup_failed"
         case .docker: return "docker_container_start_failed"
+        case .credentialRefused: return ContainerCredentialTrustEvent.refusedStopReason
         }
     }
 }
@@ -258,6 +261,9 @@ private struct Preparation: Sendable {
     private func create(image: Image, digest: String) async throws {
         let user = try await usableUser(of: image)
         try await withCheckout {
+            // Asked again: the image and the wait for this turn can take
+            // minutes, in which the person can take back a yes.
+            try await hold(specification.containerName, true)
             do {
                 try await createMissingVolumes()
                 var labels = specification.labels

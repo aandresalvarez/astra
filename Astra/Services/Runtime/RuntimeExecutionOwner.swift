@@ -703,6 +703,11 @@ final class RuntimeExecutionOwner {
         )
     }
 
+    /// A folder that would let this run's container write the person's answers.
+    func writableAnswersFolder(in environment: WorkspaceExecutionEnvironment) -> String? {
+        ContainerCredentialLaunchGate.writableAnswersFolder(in: environment, modelContext: context)
+    }
+
     private var containerCheckout: String { launchCheckout ?? TaskWorkspaceAccess(task: task).codeWorkingDirectory }
 
     /// Decides, once for this launch, whether the project's own setup and
