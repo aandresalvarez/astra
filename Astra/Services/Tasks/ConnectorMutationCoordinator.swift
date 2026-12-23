@@ -34,6 +34,8 @@ enum ConnectorMutationCoordinatorError: LocalizedError, Equatable {
     /// Auto tried this one when the agent proposed it, and the agent was told
     /// why it did not go. Not a send anyone can make from the dock.
     case returnedToAgent(target: String)
+    /// Auto: the user stopped the run before its proposal went out.
+    case runStopped
 
     var errorDescription: String? {
         switch self {
@@ -90,6 +92,8 @@ enum ConnectorMutationCoordinatorError: LocalizedError, Equatable {
                 + "saved to this task (\(reason)). The change has been made — do not send it again."
         case let .proposalNotRecorded(reason):
             "ASTRA could not record this proposal on the task (\(reason)), so it did not send it."
+        case .runStopped:
+            "This run was stopped, so ASTRA did not send this proposal."
         case let .returnedToAgent(target):
             "Auto tried to send this to \(target) when the agent proposed it, and the agent was told why it "
                 + "did not go. ASTRA will not send it from here; if it is still wanted, ask the agent to propose "
@@ -709,6 +713,11 @@ final class ConnectorMutationCoordinator {
                 throw ConnectorMutationCoordinatorError.connectorChangedSinceLaunch(
                     launched: launched ?? launchBaseURL, now: prepared.destinationURL
                 )
+            }
+            // Nothing suspends between here and the request going out, so a
+            // Stop is either seen here or came after the send.
+            guard !StoppedRunRequests.wasStopped(run, task: task) else {
+                throw ConnectorMutationCoordinatorError.runStopped
             }
             return try await send(
                 task: task, proposal: prepared, authorization: .autoPolicy,

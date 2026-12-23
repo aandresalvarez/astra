@@ -19,6 +19,13 @@ struct BrowserBridgeRequest {
     func headerValue(_ name: String) -> String? {
         headers[name.lowercased()]
     }
+
+    /// The tokens the caller sent, in either header the bridge reads.
+    var accessTokens: [String] {
+        let prefix = "Bearer "
+        let bearer = headerValue("authorization").flatMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil }
+        return [headerValue("x-astra-browser-token"), bearer].compactMap { $0 }
+    }
 }
 
 struct BrowserBridgeResponse {
@@ -65,6 +72,29 @@ final class BrowserBridgeRateLimiter: @unchecked Sendable {
     }
 }
 
+/// The token of a browser session's bridge. Stop replaces it, so the stopped
+/// run is known by the token it still holds and the next run gets the new one.
+final class BrowserBridgeAccess: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: String
+    private var stopped: Set<String> = []
+
+    init(token: String = BrowserBridgeServer.generateAccessToken()) { current = token }
+
+    var token: String { lock.withLock { current } }
+
+    func refuseCurrentToken() {
+        lock.withLock {
+            stopped.insert(current)
+            current = BrowserBridgeServer.generateAccessToken()
+        }
+    }
+
+    /// A stopped token still gets in, to be told why it is refused.
+    func admits(_ token: String) -> Bool { lock.withLock { token == current || stopped.contains(token) } }
+    func isStopped(_ token: String) -> Bool { lock.withLock { stopped.contains(token) } }
+}
+
 final class BrowserBridgeServer: @unchecked Sendable {
     typealias RouteHandler = @Sendable (BrowserBridgeRequest) async -> BrowserBridgeResponse
     typealias EndpointHandler = @Sendable (String?) -> Void
@@ -78,17 +108,19 @@ final class BrowserBridgeServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.coral.astra.browser-bridge")
     private let route: RouteHandler
     private let onEndpointChanged: EndpointHandler
-    private let requiredAccessToken: String?
+    private let access: BrowserBridgeAccess?
     private let rateLimiter: BrowserBridgeRateLimiter
     private var listener: NWListener?
 
     init(
         requiredAccessToken: String? = nil,
+        access: BrowserBridgeAccess? = nil,
         rateLimiter: BrowserBridgeRateLimiter = BrowserBridgeRateLimiter(),
         route: @escaping RouteHandler,
         onEndpointChanged: @escaping EndpointHandler
     ) {
-        self.requiredAccessToken = requiredAccessToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let required = requiredAccessToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.access = access ?? (required.isEmpty ? nil : BrowserBridgeAccess(token: required))
         self.rateLimiter = rateLimiter
         self.route = route
         self.onEndpointChanged = onEndpointChanged
@@ -211,14 +243,8 @@ final class BrowserBridgeServer: @unchecked Sendable {
     }
 
     private func isAuthorized(_ request: BrowserBridgeRequest) -> Bool {
-        guard let requiredAccessToken, !requiredAccessToken.isEmpty else { return true }
-        if request.headerValue("x-astra-browser-token") == requiredAccessToken {
-            return true
-        }
-        let authorization = request.headerValue("authorization") ?? ""
-        let prefix = "Bearer "
-        guard authorization.hasPrefix(prefix) else { return false }
-        return String(authorization.dropFirst(prefix.count)) == requiredAccessToken
+        guard let access else { return true }
+        return request.accessTokens.contains(where: access.admits)
     }
 
     private static func parseRequest(from data: Data) -> RequestParseResult {

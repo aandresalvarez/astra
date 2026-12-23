@@ -51,6 +51,11 @@ final class WorkspaceCommandRelayBroker: Equatable, @unchecked Sendable {
 
     func registerProviderProcess(_ processID: Int32) { provider.register(processID) }
 
+    /// Stop was pressed: a new command is answered with a refusal, and the
+    /// folder stays so that the answer can be read.
+    func refuseNewCommands() { gate.refuse() }
+    var takesNewCommands: Bool { gate.isOpen }
+
     /// Takes no new command. One already running finishes on its own; the
     /// container's stop waits for it (`WorkspaceCommandRelayGate.closing`).
     func stop() {
@@ -228,11 +233,16 @@ final class WorkspaceCommandRelayGate: @unchecked Sendable {
         return work()
     }
 
+    /// Admits nothing more. The gate stays registered, so the container's stop
+    /// still finds it and waits for a command that is running.
+    func refuse() { lock.lock(); closed = true; lock.unlock() }
+
     func close() {
-        lock.lock(); closed = true; lock.unlock()
+        refuse()
         Self.registryLock.lock(); Self.open[ObjectIdentifier(self)] = nil; Self.registryLock.unlock()
     }
 
+    var isOpen: Bool { lock.lock(); defer { lock.unlock() }; return !closed }
     var isBusy: Bool { lock.lock(); defer { lock.unlock() }; return running > 0 }
 
     /// Closes every relay of the container and returns those that still run
