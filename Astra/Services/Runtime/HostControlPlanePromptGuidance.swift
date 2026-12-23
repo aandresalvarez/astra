@@ -95,13 +95,16 @@ enum HostControlPlanePromptGuidance {
     /// tries. `WorkspaceToolConfiguration.connectsGoogleCredential` decides
     /// both. The shell reads the run's own mounts, so where a run's input
     /// takes the credential's place in them the shell still refuses.
-    static func dockerGoogleCloudCommands(credentialInContainer: Bool) -> String {
-        credentialInContainer
+    /// `declined`: the person said not now for this task, so the agent does not
+    /// suggest connecting it again.
+    static func dockerGoogleCloudCommands(credentialInContainer: Bool, declined: Bool = false) -> String {
+        let suggestion = declined ? "" : ", and that connecting Google Cloud to the project's container would let `bq` run there"
+        return credentialInContainer
             ? """
             Google Cloud commands: the Google credential is connected to this container, so `gcloud` and `bq` run in the container like the project's other commands, signed in as the user. Run them there when the work needs them, for example `bq query` or `gcloud storage ls`. They sign in with the application default credentials, and the gcloud folder is read-only: name the project with `--project` or `--project_id` instead of `gcloud config set`, and do not sign in from the container. They act on real cloud resources with everything the user's account may do: change or delete something only when the user asked for that change.
             """
             : """
-            Google Cloud commands: no Google credential is connected to this container, so ASTRA refuses `gcloud` and `bq` in it. For read-only Google Cloud checks use ASTRA's host Google Cloud tool when this run has it. BigQuery data access has no route in this task unless an approved BigQuery capability is listed: say so, and that connecting Google Cloud to the project's container would let `bq` run there.
+            Google Cloud commands: no Google credential is connected to this container, so ASTRA refuses `gcloud` and `bq` in it. For read-only Google Cloud checks use ASTRA's host Google Cloud tool when this run has it. BigQuery data access has no route in this task unless an approved BigQuery capability is listed: say so\(suggestion).
             """
     }
 

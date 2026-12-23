@@ -934,11 +934,15 @@ enum DockerExecutionPlanner {
         return result
     }
 
+    /// With `taskID`, leaves out a credential the person declined for that
+    /// task, whatever the environment still carries. The container shell reads
+    /// these variables to tell whether `gcloud` and `bq` are connected.
     static func credentialProjectionEnvironment(
-        environment: WorkspaceExecutionEnvironment
+        environment: WorkspaceExecutionEnvironment, taskID: UUID? = nil
     ) -> [String: String] {
         var result: [String: String] = [:]
         for projection in environment.effectiveCredentialProjections {
+            if let taskID, environment.declines(projection.id, for: taskID) { continue }
             for (key, value) in projection.environment {
                 result[key] = value
             }
@@ -1270,7 +1274,7 @@ enum DockerWorkspaceMCPProjection {
         )
         let mapper = ExecutionEnvironmentPathMapper(mounts: mounts)
         let workdir = mapper.containerPath(forHostPath: currentDirectory) ?? environment.containerWorkingDirectory
-        let containerEnv = DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment)
+        let containerEnv = DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment, taskID: task.id)
         let jobRootHost = jobRootHostPath(task: task)
         let jobRootContainer = mapper.containerPath(forHostPath: jobRootHost)
             ?? (workdir as NSString).appendingPathComponent(".astra/tasks/\(String(task.id.uuidString.prefix(8)))/jobs")

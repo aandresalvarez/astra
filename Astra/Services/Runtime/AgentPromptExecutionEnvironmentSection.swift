@@ -151,7 +151,10 @@ enum AgentPromptExecutionEnvironmentSection {
         planned.mounts = DockerExecutionPlanner.mountPlan(currentDirectory: codeDir, environment: environment, task: task)
         let connected = WorkspaceContainerSpecification(environment: planned, currentDirectory: codeDir, taskID: task.id)?
             .configuration.connectsGoogleCredential ?? false
-        return "\n" + HostControlPlanePromptGuidance.dockerGoogleCloudCommands(credentialInContainer: connected)
+        return "\n" + HostControlPlanePromptGuidance.dockerGoogleCloudCommands(
+            credentialInContainer: connected,
+            declined: environment.declines(ExecutionEnvironmentCredentialProjection.gcpADCID, for: task.id)
+        )
     }
 
     private static func credentialProjectionLine(for environment: WorkspaceExecutionEnvironment, taskID: UUID) -> String {
