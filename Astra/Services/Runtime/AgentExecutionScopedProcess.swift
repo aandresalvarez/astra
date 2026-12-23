@@ -380,6 +380,19 @@ final class AgentExecutionScopedProcess: @unchecked Sendable, AgentRuntimeProces
             usleep(200_000)
         }
         ProcessGroupSpawn.signalProcessGroup(ids.processGroupID, signal: SIGKILL)
+        awaitEmptyProcessGroup(ids.processGroupID)
+    }
+
+    /// A killed member stays in its group until launchd, its parent once the
+    /// provider is gone, reaps it. The stop proof reads the group once, right
+    /// after this, and saves the answer for good, so reading it a moment too
+    /// early refused the task's next message over a process that was already
+    /// dead. A group that does not empty in time is still reported as not empty.
+    private func awaitEmptyProcessGroup(_ group: pid_t) {
+        for _ in 0..<200 {
+            if kill(-group, 0) == -1, errno == ESRCH { return }
+            usleep(10_000)
+        }
     }
 
     private func currentIDs() -> (processID: pid_t, processGroupID: pid_t, isRunning: Bool) {

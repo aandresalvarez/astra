@@ -36,6 +36,33 @@ struct RuntimeRecoveryOwnershipTests {
         #expect(try restored.read() == receipt)
     }
 
+    @Test("A released lease is free while a program being started still holds a copy of its descriptor")
+    func releasedLeaseIgnoresInheritedCopies() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ownership-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = RuntimeExecutionOwnerStore(root: root)
+        let id = UUID()
+        var lease: RuntimeExecutionOwnerStore.Lease? = try store.acquire(taskID: id)
+        // A child has every descriptor of this process until its exec. A
+        // duplicate refers to the same open file, which is what it holds.
+        var locked = stat()
+        try #require(lstat(root.appendingPathComponent(id.uuidString + ".lock").path, &locked) == 0)
+        let descriptor = try #require((0..<getdtablesize()).first { candidate in
+            var info = stat()
+            return fstat(candidate, &info) == 0 && info.st_dev == locked.st_dev && info.st_ino == locked.st_ino
+        })
+        let inherited = dup(descriptor)
+        try #require(inherited >= 0)
+        defer { close(inherited) }
+        // A sibling keeps the lock after the first lease is gone.
+        var sibling: RuntimeExecutionOwnerStore.Lease? = try lease?.sibling(taskOwnerID: nil, in: store)
+        lease = nil
+        #expect(sibling != nil)
+        #expect(throws: RuntimeExecutionOwnerStore.Failure.busy) { try store.acquire(taskID: id) }
+        sibling = nil
+        #expect(throws: Never.self) { try store.acquire(taskID: id) }
+    }
+
     @Test("Missing, stale, remote or incomplete proof never authorizes a replacement", arguments: ["missing", "execution", "process", "group", "tools", "remote", "live"])
     func stopProofMustBeComplete(fault: String) throws {
         var value = try record(taskID: UUID())
