@@ -123,6 +123,37 @@ struct RuntimeCancelledGroupLookTests {
         #expect(!ended.canReplace)
         #expect(RuntimeCompletedUserTurnContinuation.onlyReservesForStoppedGroup(ended, context: h.context)
             == (shape == "safeToolFree"))
+        // A later turn reaches the stopped run through the turns between them.
+        try store.retain(ended)
+        var later = ended
+        later.executionID = UUID(); later.retainedExecutionHead = ended.executionID
+        later.stopProof = .init(executionID: later.executionID, process: identity, reaped: true,
+            processGroupEmpty: true, toolsStopped: true, remoteWorkExcluded: true, capturedAt: Date())
+        #expect(RuntimeCompletedUserTurnContinuation.onlyReservesForStoppedGroup(later, context: h.context)
+            == (shape == "safeToolFree"))
+        // So does one that never launched, and another process that took the
+        // stopped provider's number after the message was admitted.
+        var reused = receipt
+        reused.executionID = UUID()
+        reused.providerProcess = .init(pid: getpid(), startedSeconds: 1, startedMicroseconds: 1)
+        reused.stopProof = .init(executionID: reused.executionID, process: reused.providerProcess!, reaped: true,
+            processGroupEmpty: false, toolsStopped: shape == "safeToolFree", remoteWorkExcluded: true, capturedAt: Date())
+        try store.retain(reused)
+        var unlaunched = owner.record
+        unlaunched.executionID = UUID(); unlaunched.state = .notStarted
+        unlaunched.retainedExecutionHead = reused.executionID
+        try store.retain(unlaunched)
+        later.retainedExecutionHead = unlaunched.executionID
+        #expect(RuntimeCompletedUserTurnContinuation.onlyReservesForStoppedGroup(later, context: h.context)
+            == (shape == "safeToolFree"))
+        // One of them that left tools unproven ends the allowance.
+        var unproven = ended
+        unproven.executionID = UUID()
+        unproven.stopProof = .init(executionID: unproven.executionID, process: identity, reaped: true,
+            processGroupEmpty: true, toolsStopped: false, remoteWorkExcluded: true, capturedAt: Date())
+        try store.retain(unproven)
+        later.retainedExecutionHead = unproven.executionID
+        #expect(!RuntimeCompletedUserTurnContinuation.onlyReservesForStoppedGroup(later, context: h.context))
         ended.stopProof = nil
         #expect(!RuntimeCompletedUserTurnContinuation.onlyReservesForStoppedGroup(ended, context: h.context))
         owner.finish()
