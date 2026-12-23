@@ -10,6 +10,10 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
         var labels: [String: String]; var image: String; var isRunning = false; var volumes: [String] = []
         /// The file a finished setup leaves in the container.
         var isSetUp = false
+        var network = "bridge"
+        var aliases: [String] = []
+        /// Docker remembers a network by its ID, not by its name.
+        var networkID = 0
     }
 
     private let lock = NSLock()
@@ -17,6 +21,8 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
     private var _images: [String: Image] = [:]
     private var _containers: [String: Container] = [:]
     private var _volumes: [String: [String: String]] = [:]
+    private var _networks: [String: [String: String]] = [:]
+    private var networkIDs: [String: Int] = [:]
     private var _environments: [[String: String]] = []
     private var _paths: [String] = []
     private var _definitions: [String] = []
@@ -27,6 +33,12 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
     var onExec: @Sendable ([String]) -> RunResult = { _ in StatefulFakeDocker.ok() }
     var onProbe: @Sendable ([String]) -> RunResult = { _ in StatefulFakeDocker.ok() }
     var onStart: @Sendable (String) -> RunResult = { _ in StatefulFakeDocker.ok() }
+    var onCreate: @Sendable ([String]) -> RunResult = { _ in StatefulFakeDocker.ok() }
+    /// What Docker says about a running container's health check.
+    var health: @Sendable (String) -> String = { _ in "none" }
+    var refusesConnect = false
+    /// Containers whose program ends as soon as it starts.
+    var exitsAtOnce: Set<String> = []
     /// Time a build or a setup command takes, so that two can overlap.
     var workTime: Duration = .zero
     var isDown = false
@@ -46,6 +58,10 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
     var images: [String: Image] { get { lock.withLock { _images } } set { lock.withLock { _images = newValue } } }
     var containers: [String: Container] { get { lock.withLock { _containers } } set { lock.withLock { _containers = newValue } } }
     var volumes: [String: [String: String]] { get { lock.withLock { _volumes } } set { lock.withLock { _volumes = newValue } } }
+    var networks: [String: [String: String]] {
+        get { lock.withLock { _networks } }
+        set { lock.withLock { _networks = newValue; for name in newValue.keys where networkIDs[name] == nil { made += 1; networkIDs[name] = made } } }
+    }
     var environments: [[String: String]] { lock.withLock { _environments } }
     /// The program each call started, in the order of `calls`.
     var paths: [String] { lock.withLock { _paths } }
@@ -131,30 +147,80 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
         case ("run", _): return onProbe(args)
         case ("container", "inspect"):
             guard let found = _containers[last] else { return Self.failed("Error: No such container: \(last)") }
+            if args[3].contains(".State.Health") {
+                let health = health(last)
+                // As when Docker is too busy to answer.
+                return health == "no answer" ? Self.failed("Error: daemon is busy") : Self.ok("\(found.isRunning)\t\(health)\n")
+            }
             return Self.ok("\(found.isRunning)\t\(found.labels["com.coral.astra.plan"] ?? "")\n")
         case ("create", _):
             let name = args[(args.firstIndex(of: "--name") ?? 0) + 1]
             guard _containers[name] == nil else { return Self.failed("Conflict. The container name is already in use") }
-            let entry = args.firstIndex(of: "--entrypoint") ?? 0
-            let base = args[entry + 2]
+            // The task's own container replaces the entry point; a service beside it may not.
+            let entry = args.firstIndex(of: "--entrypoint")
+            let base = entry.map { args[$0 + 2] } ?? args.dropFirst().first { image($0) != nil } ?? ""
             guard let image = image(base) else { return Self.failed("Error: No such image: \(base)") }
+            let network = args.firstIndex(of: "--network").map { args[$0 + 1] } ?? "bridge"
+            guard network == "bridge" || _networks[network] != nil else { return Self.failed("Error: network \(network) not found") }
+            let refused = onCreate(args)
+            guard refused.isSuccess else { return refused }
             let own = pairs(args, "--label")
             let mounts = args.indices.filter { args[$0] == "--volume" }.map { args[$0 + 1] }.filter { !$0.hasPrefix("/") }
             _containers[name] = Container(
                 labels: image.image.labels.merging(own) { $1 }, image: image.image.id,
-                volumes: mounts.map { String($0.split(separator: ":")[0]) }
+                volumes: mounts.map { String($0.split(separator: ":")[0]) },
+                network: network, aliases: args.indices.filter { args[$0] == "--network-alias" }.map { args[$0 + 1] },
+                networkID: networkIDs[network] ?? 0
             )
             for volume in _containers[name]!.volumes where _volumes[volume] == nil { _volumes[volume] = [:] }
             return Self.ok()
         case ("start", _), ("restart", _):
-            guard _containers[last] != nil else { return Self.failed("Error: No such container: \(last)") }
+            guard let found = _containers[last] else { return Self.failed("Error: No such container: \(last)") }
+            // A network made again under the same name is another network.
+            guard found.network == "bridge" || (_networks[found.network] != nil && networkIDs[found.network] == found.networkID) else {
+                return Self.failed("failed to set up container networking: network \(found.networkID) not found")
+            }
             let result = onStart(last)
-            if result.isSuccess { _containers[last]?.isRunning = true }
+            if result.isSuccess { _containers[last]?.isRunning = !exitsAtOnce.contains(last) }
             return result
         case ("stop", _):
-            guard _containers[last] != nil else { return Self.failed("Error: No such container: \(last)") }
-            _containers[last]?.isRunning = false
+            // After `--time 5`, one name or several.
+            let names = args.dropFirst(3)
+            guard names.allSatisfy({ _containers[$0] != nil }) else { return Self.failed("Error: No such container: \(last)") }
+            for name in names { _containers[name]?.isRunning = false }
             return Self.ok()
+        case ("logs", _): return Self.ok("the service's last words\n")
+        case ("network", "inspect"):
+            guard let labels = _networks[last] else { return Self.failed("Error response from daemon: network \(last) not found") }
+            return Self.ok((labels["com.coral.astra.app"] ?? "") + "\n")
+        case ("network", "create"):
+            guard _networks[last] == nil else { return Self.failed("network with name \(last) already exists") }
+            _networks[last] = pairs(args, "--label")
+            made += 1
+            networkIDs[last] = made
+            return Self.ok(last)
+        case ("network", "connect"):
+            let network = args[args.count - 2]
+            guard _networks[network] != nil else { return Self.failed("Error response from daemon: network \(network) not found") }
+            guard _containers[last] != nil else { return Self.failed("Error response from daemon: No such container: \(last)") }
+            guard !refusesConnect else { return Self.failed("Error response from daemon: endpoint already exists") }
+            _containers[last]?.network = network
+            _containers[last]?.networkID = networkIDs[network] ?? 0
+            if let alias = args.firstIndex(of: "--alias") { _containers[last]?.aliases = [args[alias + 1]] }
+            return Self.ok()
+        case ("network", "rm"):
+            guard _networks[last] != nil else { return Self.failed("Error response from daemon: network \(last) not found") }
+            // As Docker does, a stopped container does not keep its network.
+            guard !_containers.values.contains(where: { $0.network == last && $0.isRunning }) else {
+                return Self.failed("error while removing network: network \(last) has active endpoints")
+            }
+            _networks[last] = nil
+            networkIDs[last] = nil
+            return Self.ok()
+        case ("network", "ls"):
+            let wanted = labels(args)
+            let found = _networks.filter { network in wanted.allSatisfy { network.value[$0.key] == $0.value } }
+            return Self.ok(found.map { "\($0.key)\t\($0.value["com.coral.astra.task"] ?? "")" }.joined(separator: "\n"))
         case ("rm", _):
             guard let found = _containers[last] else { return Self.failed("Error: No such container: \(last)") }
             guard !refusesRemoval else { return Self.failed("removal of container \(last) is already in progress") }
@@ -176,7 +242,10 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
             return Self.ok()
         case ("ps", _):
             let wanted = labels(args)
-            let found = _containers.filter { container in wanted.allSatisfy { container.value.labels[$0.key] == $0.value } }
+            let found = _containers.filter { container in
+                wanted.allSatisfy { container.value.labels[$0.key] == $0.value } && (args.contains("-a") || container.value.isRunning)
+            }
+            if args.last == "{{.Names}}" { return Self.ok(found.keys.sorted().joined(separator: "\n")) }
             return Self.ok(found.map {
                 [$0.key, $0.value.isRunning ? "running" : "exited", $0.value.labels["com.coral.astra.task"] ?? ""].joined(separator: "\t")
             }.joined(separator: "\n"))

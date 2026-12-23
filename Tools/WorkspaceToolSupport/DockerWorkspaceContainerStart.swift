@@ -42,13 +42,16 @@ public enum DockerWorkspaceContainerStart {
         imagePATH: String?,
         user: String? = nil,
         volumes: [Volume] = [],
-        labels: [String: String] = [:]
+        labels: [String: String] = [:],
+        networkAliases: [String] = []
     ) -> [String] {
         var args = ["create", "-i", "--name", configuration.containerName]
         for key in labels.keys.sorted() {
             args += ["--label", "\(key)=\(labels[key] ?? "")"]
         }
         args += ["--workdir", configuration.workdir, "--network", configuration.network]
+        // The names other containers on the same network know this one by.
+        for alias in networkAliases { args += ["--network-alias", alias] }
         if let user { args += ["--user", user] }
         for mount in configuration.mounts {
             args += ["--volume", "\(mount.hostPath):\(mount.containerPath):\(mount.access)"]
@@ -63,6 +66,10 @@ public enum DockerWorkspaceContainerStart {
         }
         for key in project.keys.sorted() {
             args += ["--env", "\(key)=\(project[key] ?? "")"]
+        }
+        // A bare name removes an image value when absent from the Docker client's environment.
+        for key in configuration.unsetProjectEnvironment where configuration.containerEnvironment[key] == nil && project[key] == nil {
+            args += ["--env", key]
         }
         for key in configuration.containerEnvironment.keys.sorted() {
             if key == "PATH", let value = configuration.containerEnvironment[key] {

@@ -12,6 +12,10 @@ struct DockerImageBuildRequest: Equatable, Sendable {
     /// The folder whose definition asks for this build. `nil` when the paths
     /// are the caller's own and not a project file's.
     var workspaceFolder: String? = nil
+    /// The files the definition was read from, when reading it again takes
+    /// Docker's Compose plugin, and what they held.
+    var definitionFiles: [String]? = nil
+    var definitionFingerprint: String? = nil
     /// Set when the dev container build tool makes the image, with the
     /// definition's features in it. `dockerfilePath` is then empty when the
     /// features go on a ready-made image.
@@ -25,6 +29,22 @@ struct DockerImageBuildRequest: Equatable, Sendable {
     /// files are read the way this request read them.
     var matchesItsDefinition: Bool {
         guard let workspaceFolder else { return true }
+        if let definitionFiles {
+            // The same bytes in the same files are the same definition, and
+            // the tag is the one that definition gives. A saved copy may have
+            // come with an imported workspace: without the tag check it could
+            // name any image, and the build would put the project's own under it.
+            // Such a definition has no features built in, so one that lists
+            // them was not read from the project.
+            let contents = definitionFiles.compactMap { ContainerDefinitionResolver.read($0, fileManager: .default) }
+            guard features == nil, let definitionFingerprint, definitionFiles.contains(dockerfilePath), contents.count == definitionFiles.count,
+                  ContainerDefinitionFingerprint.content(contents) == definitionFingerprint,
+                  target.map(ContainerDefinitionResolver.isStageName) ?? true,
+                  buildArguments.keys.allSatisfy(DevContainerFile.isVariableName) else { return false }
+            return image == ContainerDefinitionFingerprint.image(
+                folder: workspaceFolder, fingerprint: definitionFingerprint, target: target, context: sourcePath, arguments: buildArguments
+            ) && (definitionFiles + [dockerfilePath, sourcePath]).allSatisfy { ContainerDefinitionResolver.isInside($0, workspaceFolder) }
+        }
         return ContainerDefinitionResolver.definitions(folder: workspaceFolder, title: "", featureTool: features != nil)
             .contains { DockerImageBuildRequest(environment: $0.environment) == self }
     }
@@ -66,6 +86,8 @@ extension DockerImageBuildRequest {
             target: environment.buildTarget,
             buildArguments: environment.buildArguments ?? [:],
             workspaceFolder: environment.sourcePath,
+            definitionFiles: environment.definitionFiles,
+            definitionFingerprint: environment.definitionFiles == nil ? nil : environment.configFingerprint,
             features: environment.featureBuild
         )
     }
