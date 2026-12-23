@@ -89,12 +89,16 @@ enum ShellCommandScratchFiles {
 
         init(_ line: String) {
             let scopes = Scopes(line)
-            let plain = Dictionary(
-                ShellCommandScratchFiles.matches(
-                    of: ShellCommandScratchFiles.plainMove,
-                    in: line
-                ).compactMap { match in match.group.map { (match.whole.upperBound, String(line[$0])) } },
-                uniquingKeysWith: { first, _ in first })
+            var plain: [String.Index: String] = [:]
+            for move in ShellCommandScratchFiles.matches(of: ShellCommandScratchFiles.plainMove, in: line) {
+                // After `:` or `.` it is a command, unless it is still text
+                // that `echo` prints.
+                let before = ".:".contains(line[move.whole.lowerBound])
+                    ? line[..<move.whole.lowerBound].components(separatedBy: "&&").last ?? "" : ""
+                guard let folder = move.group,
+                      before.range(of: #"\b(?:echo|printf)\b"#, options: .regularExpression) == nil else { continue }
+                plain[move.whole.upperBound] = String(line[folder])
+            }
             // Every other `cd`, one with an option among them, leaves it
             // unknown where the command goes.
             let moves = ShellCommandScratchFiles.matches(
@@ -146,13 +150,13 @@ enum ShellCommandScratchFiles {
         }
 
         /// Whether the line names the file outside the scratch folders, or
-        /// asks to save, copy or move it.
+        /// asks to save, copy, move or deliver it.
         func asksFor(_ filename: String) -> Bool {
             func names(_ text: String) -> Bool { !ShellCommandScratchFiles.places(of: filename, in: text).isEmpty }
             if others.contains(where: { !$0.isScratch && names($0.text) }) { return true }
             return steps.contains { step in
                 names(step) && step.range(
-                    of: #"\b(?:cp|mv|copy|move|write|create|build|make|generate|save|produce|keep|deliver|attach|give|send)\b"#,
+                    of: #"\b(?:cp|mv|copy|move|write|create|build|make|generate|save|produce|keep|deliver|attach|give|send|deliverables?|required?)\b|\boutput(?:s| files?)?\s*:"#,
                     options: .regularExpression
                 ) != nil
             }

@@ -120,6 +120,7 @@ struct TaskTextOnlyDeliverableTests {
         "Show me the output of: cd /tmp && pushd /work && bash gen > report.md",
         // Written where the `cd` may not have happened.
         "Show me the output of: printf '%s' cd /tmp > report.md",
+        "Show me the output of: echo Step: cd /tmp && bash gen > report.md",
         "Show me the output of: cd /tmp/missing || bash gen > report.md",
         "Show me the output of: cd /tmp/missing && ls || bash gen > report.md",
         "Show me the output of: cd /tmp | cat && bash gen > report.md",
@@ -134,6 +135,9 @@ struct TaskTextOnlyDeliverableTests {
         // Asked for after the command.
         "Show me the output of: cd /tmp && bash gen > report.md. Required deliverable: report.md.",
         "Show me the output of: cd /tmp && bash gen > report.md. The project needs **report.md**.",
+        "Show me the output of: echo x > /tmp/report.md\nRequired deliverable: /tmp/report.md",
+        "Required deliverable: /tmp/report.md.\nShow me the output of: echo x > /tmp/report.md",
+        "Output file: /tmp/report.md\nShow me the output of: echo x > /tmp/report.md",
         // Written in both places.
         "Show me the output of: echo a > /tmp/report.md && echo b > /work/report.md",
         "Show me the output of: echo a > /tmp/report.md && echo b > report.md",
