@@ -1088,6 +1088,12 @@ start command.
 - Only Google Application Default Credentials are connected into a container today. Other secrets
   a project needs inside the container (private package registries, cloud keys) are a separate
   piece of work. GitHub, Jira and the other connectors keep working through the host.
+- With that credential connected, the container shell runs the project's `gcloud` and `bq`
+  commands. Every program in the container can read the credential, so refusing two tool names
+  would stop the project's commands and protect nothing. Without it they are refused with a
+  message, like `gh`, `jira` and `ssh`, whose sign-in stays on the Mac. In the container ASTRA does
+  not sort Google Cloud commands into reading and changing ones; the host Google Cloud tool still
+  allows only read-only checks.
 - Long-running managed jobs need `setsid` in the image, as today.
 - A relay answer travels back as a file in `/tmp`. Another process of the same user can rewrite it,
   so it could show the agent output that its command did not print. That runs nothing in the

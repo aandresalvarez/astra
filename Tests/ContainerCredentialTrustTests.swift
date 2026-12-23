@@ -152,6 +152,7 @@ struct ContainerCredentialTrustTests {
         #expect(f.kinds(task) == [.asked, .notNow])
         let prompt = try #require(AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: f.root)?.text)
         #expect(prompt.contains("The person chose not to connect their Google credential"))
+        #expect(prompt.contains("Google Cloud commands: no Google credential is connected to this container"))
 
         // A credential that reaches the task's environment some other way is
         // taken out again before anything reads it.

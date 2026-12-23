@@ -84,6 +84,10 @@ public struct ExecutionEnvironmentCredentialProjection: Codable, Equatable, Hash
     public static let gcpADCID = "gcp_adc"
     public static let gcpADCContainerPath = "/root/.config/gcloud"
     public static let gcpADCFileName = "application_default_credentials.json"
+    /// Has `gcloud` and `bq` sign in with the file the libraries read. Without
+    /// it they open gcloud's own account store for writing, which the
+    /// read-only mount refuses, and every command that signs in fails.
+    public static let gcpADCCommandLineKey = "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE"
 
     public var id: String
     public var kind: ExecutionEnvironmentCredentialProjectionKind
@@ -122,7 +126,8 @@ public struct ExecutionEnvironmentCredentialProjection: Codable, Equatable, Hash
         hostPath: String = defaultGCPADCHostPath(),
         containerPath: String = gcpADCContainerPath
     ) -> ExecutionEnvironmentCredentialProjection {
-        ExecutionEnvironmentCredentialProjection(
+        let file = (containerPath as NSString).appendingPathComponent(gcpADCFileName)
+        return ExecutionEnvironmentCredentialProjection(
             id: gcpADCID,
             kind: .gcpADC,
             displayName: "GCP Application Default Credentials",
@@ -131,8 +136,8 @@ public struct ExecutionEnvironmentCredentialProjection: Codable, Equatable, Hash
             access: .readOnly,
             environment: [
                 "CLOUDSDK_CONFIG": containerPath,
-                "GOOGLE_APPLICATION_CREDENTIALS": (containerPath as NSString)
-                    .appendingPathComponent(gcpADCFileName)
+                "GOOGLE_APPLICATION_CREDENTIALS": file,
+                gcpADCCommandLineKey: file
             ]
         )
     }

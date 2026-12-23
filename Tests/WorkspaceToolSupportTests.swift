@@ -256,13 +256,10 @@ struct WorkspaceToolSupportTests {
             network: "bridge",
             taskID: "task-1",
             runID: "run-1",
+            // No Google credential is connected here, so `gcloud` and `bq`
+            // are among the refused tools these forms try to hide.
             mounts: [
-                WorkspaceDockerMount(hostPath: "/tmp/workspace", containerPath: "/workspace", access: "rw", role: "workspace"),
-                WorkspaceDockerMount(hostPath: "/tmp/gcloud", containerPath: "/root/.config/gcloud", access: "ro", role: "credential")
-            ],
-            containerEnvironment: [
-                "CLOUDSDK_CONFIG": "/root/.config/gcloud",
-                "GOOGLE_APPLICATION_CREDENTIALS": "/root/.config/gcloud/application_default_credentials.json"
+                WorkspaceDockerMount(hostPath: "/tmp/workspace", containerPath: "/workspace", access: "rw", role: "workspace")
             ]
         )
 
