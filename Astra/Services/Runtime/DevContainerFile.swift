@@ -30,6 +30,12 @@ struct DevContainerFile {
 
     var name: String?
     var source: Source
+    /// With `.compose`: the Compose files as written, relative to the folder
+    /// that holds this file, the service to work in, and the services the
+    /// definition asks to start with it.
+    var composeFiles: [String] = []
+    var composeService: String?
+    var composeRunServices: [String] = []
     /// Set when a substitution in the image, the build or the path has no value.
     var blockedReason: String?
     var workspacePath: String?
@@ -60,7 +66,9 @@ struct DevContainerFile {
         text: String,
         workspaceFolder: String,
         definitionPath: String,
-        hostEnvironment: [String: String]
+        hostEnvironment: [String: String],
+        checkoutPath: String? = nil,
+        serviceVariables: [String: String] = [:]
     ) throws {
         // JSON5 is a superset of what these files may hold: comments and
         // trailing commas.
@@ -74,11 +82,12 @@ struct DevContainerFile {
             devcontainerID: String(ContainerDefinitionFingerprint.digest([definitionPath]).prefix(52)),
             hostEnvironment: hostEnvironment
         )
+        substitutions.serviceEnvironment = serviceVariables
         source = .none
         name = (root["name"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         if name?.isEmpty == true { name = nil }
 
-        readWorkspacePath(root, workspaceFolder: workspaceFolder)
+        readWorkspacePath(root, workspaceFolder: workspaceFolder, checkoutPath: checkoutPath)
         readSource(root)
         // As Docker starts the container: what `runArgs` sets is there before
         // `remoteEnv`, which is only for the commands, and which wins.
@@ -94,8 +103,10 @@ struct DevContainerFile {
 
     // MARK: - Applied parts
 
-    private mutating func readWorkspacePath(_ root: [String: Any], workspaceFolder: String) {
-        let standard = "/workspaces/\((workspaceFolder as NSString).lastPathComponent)"
+    /// `checkoutPath` is where a Compose service mounts the folder, when the
+    /// definition works in one: the checkout's place is then that service's to say.
+    private mutating func readWorkspacePath(_ root: [String: Any], workspaceFolder: String, checkoutPath: String?) {
+        let standard = checkoutPath ?? "/workspaces/\((workspaceFolder as NSString).lastPathComponent)"
         var path: String?
         var folderToOpen: String?
         if let written = root["workspaceFolder"] as? String {
@@ -134,8 +145,12 @@ struct DevContainerFile {
     }
 
     private mutating func readSource(_ root: [String: Any]) {
-        if root["dockerComposeFile"] != nil {
+        if let files = root["dockerComposeFile"] {
             source = .compose
+            composeFiles = ((files as? [String]) ?? (files as? String).map { [$0] } ?? [])
+                .map { required($0, "Compose file path") }
+            composeService = (root["service"] as? String).map { required($0, "Compose service") }
+            composeRunServices = root["runServices"] as? [String] ?? []
             return
         }
         let build = root["build"] as? [String: Any] ?? [:]
@@ -439,7 +454,7 @@ struct DevContainerFile {
         if !leftOut.contains(entry) { leftOut.append(entry) }
     }
 
-    private static func leftOutBind(
+    static func leftOutBind(
         source: String, target: String, workspaceFolder: String
     ) -> ExecutionEnvironmentLeftOutItem {
         if DockerExecutionPlanner.isDockerSocketMount(rawPath: source) || target.hasSuffix("docker.sock") {

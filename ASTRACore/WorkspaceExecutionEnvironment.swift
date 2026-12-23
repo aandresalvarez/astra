@@ -251,8 +251,15 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     public var buildArguments: [String: String]?
     public var namedVolumes: [ExecutionEnvironmentNamedVolume]?
     public var containerVariables: [String: String]?
+    public var unsetContainerVariables: [String]?
     public var setupCommands: [ExecutionEnvironmentSetupCommand]?
     public var leftOutItems: [ExecutionEnvironmentLeftOutItem]?
+    /// The services a Compose file starts beside this one, in the order they
+    /// start.
+    public var companionServices: [ExecutionEnvironmentCompanionService]?
+    /// The files `configFingerprint` was made from, in that order, when the
+    /// definition cannot be read again without Docker's Compose plugin.
+    public var definitionFiles: [String]?
     public var featureBuild: ExecutionEnvironmentFeatureBuild?
     // The credentials the person said no to, by projection ID, and the task it
     // was said in. A chained, corrective or forked task starts from a copy of
@@ -332,8 +339,11 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         buildArguments: [String: String] = [:],
         namedVolumes: [ExecutionEnvironmentNamedVolume] = [],
         containerVariables: [String: String] = [:],
+        unsetContainerVariables: [String] = [],
         setupCommands: [ExecutionEnvironmentSetupCommand] = [],
         leftOutItems: [ExecutionEnvironmentLeftOutItem] = [],
+        companionServices: [ExecutionEnvironmentCompanionService] = [],
+        definitionFiles: [String] = [],
         featureBuild: ExecutionEnvironmentFeatureBuild? = nil
     ) {
         self.version = version
@@ -364,8 +374,12 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         self.namedVolumes = namedVolumes.isEmpty ? nil : namedVolumes
         let variables = containerVariables.filter { Self.cleanEnvironmentKey($0.key) == $0.key }
         self.containerVariables = variables.isEmpty ? nil : variables
+        let unset = Set(unsetContainerVariables.filter { !$0.isEmpty && Self.cleanEnvironmentKey($0) == $0 }).sorted()
+        self.unsetContainerVariables = unset.isEmpty ? nil : unset
         self.setupCommands = setupCommands.isEmpty ? nil : setupCommands
         self.leftOutItems = leftOutItems.isEmpty ? nil : leftOutItems
+        self.companionServices = companionServices.isEmpty ? nil : companionServices
+        self.definitionFiles = definitionFiles.isEmpty ? nil : definitionFiles
         self.featureBuild = featureBuild
     }
 

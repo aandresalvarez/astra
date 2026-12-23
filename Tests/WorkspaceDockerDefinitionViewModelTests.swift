@@ -403,6 +403,33 @@ struct WorkspaceDockerDefinitionViewModelTests {
 
         #expect(model.setupCandidate == nil)
         #expect(model.detectedSummary == "Detected Dev Container")
-        #expect(model.detectedHelp.contains("Compose service"))
+        #expect(model.detectedHelp.contains("names a Compose file that is not there"))
+
+        // With the file there, what is missing is the plugin that reads it.
+        try project.write("services:\n  app:\n    image: alpine:3.20\n", to: "compose.yaml")
+        await model.refresh()
+        #expect(model.setupCandidate == nil)
+        #expect(model.detectedHelp.contains("Install Docker Compose"))
+    }
+
+    @Test("A Compose project is offered with its service's image, and built when the service builds")
+    func composeProject() async throws {
+        let project = try ContainerProjectFixture("F11-compose-database")
+        defer { project.remove() }
+        let compose = try RecordedCompose("F11-compose-database", for: project)
+        let docker = Docker()
+        let model = WorkspaceDockerViewModel(
+            imageInventory: docker, imageBuilder: docker, imagePreparer: docker,
+            workspacePathResolver: FixedWorkspacePathResolver(path: "/workspace"), composeReader: compose.reader
+        )
+        model.setWorkspaceForTesting(Workspace(name: "App", primaryPath: project.path))
+
+        await model.refresh()
+
+        let candidate = try #require(model.setupCandidate)
+        #expect(candidate.environment.kind == .dockerCompose)
+        #expect(candidate.environment.companionServices?.map(\.name) == ["db"])
+        #expect(model.buildRequest?.target == "development")
+        #expect(model.setupActionSubtitle.hasSuffix("from this project's Compose file."))
     }
 }

@@ -58,9 +58,10 @@ enum ContainerDefinitionFingerprint {
 
 /// Finds the container a project defines for itself and reads it.
 ///
-/// The order is fixed: a dev container definition, then a `Dockerfile` or
-/// `Containerfile` at the folder's root. Compose files are not read here yet;
-/// `DockerWorkspaceDiscoveryService` still reports them as detected.
+/// The order is fixed: a dev container definition, then a Compose file at the
+/// folder's root, then a `Dockerfile` or `Containerfile` there. Compose needs
+/// Docker's own reader, so it is in `definitions(…compose:)`, in
+/// `ComposeDefinitionResolver.swift`; what is here reads files only.
 ///
 /// The result says what a project asked for and did not get
 /// (`leftOutItems`). Nothing a file says can widen ASTRA's boundary: the
@@ -110,7 +111,7 @@ enum ContainerDefinitionResolver {
 
     // MARK: - Dockerfile
 
-    private static func plainDockerfile(
+    static func plainDockerfile(
         folder: String, title: String, fileManager: FileManager
     ) -> ResolvedContainerDefinition? {
         guard let written = dockerfileNames
@@ -145,7 +146,7 @@ enum ContainerDefinitionResolver {
 
     // MARK: - Dev container
 
-    private static func devContainer(
+    static func devContainer(
         at path: String,
         folder: String,
         title: String,
@@ -297,7 +298,7 @@ enum ContainerDefinitionResolver {
     /// The files plus what their substitutions became. The same file gives
     /// other build arguments or variables when a value it copies from this Mac
     /// changes, and that is another environment too. How it is described is not.
-    private static func resolvedFingerprint(_ environment: WorkspaceExecutionEnvironment) -> String? {
+    static func resolvedFingerprint(_ environment: WorkspaceExecutionEnvironment) -> String? {
         var identity = environment
         identity.displayName = ""
         identity.leftOutItems = nil
@@ -323,44 +324,44 @@ enum ContainerDefinitionResolver {
 
     /// A changed definition is a different environment, so a workspace or a
     /// task that saved the earlier one keeps it until someone moves it.
-    private static func identifier(_ kind: String, path: String, fingerprint: String?) -> String {
+    static func identifier(_ kind: String, path: String, fingerprint: String?) -> String {
         guard let digest = fingerprint?.split(separator: ":").last else { return "\(kind):\(path)" }
         return "\(kind):\(path)#\(digest.prefix(12))"
     }
 
-    private static func folderName(of path: String) -> String {
+    static func folderName(of path: String) -> String {
         let folder = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
         return folder == ".devcontainer" || (path as NSString).lastPathComponent == ".devcontainer.json"
             ? "Dev Container" : folder
     }
 
-    private static func resolve(_ path: String, from base: String) -> String {
+    static func resolve(_ path: String, from base: String) -> String {
         WorkspacePathPresentation.standardizedPath(
             path.hasPrefix("/") ? path : (base as NSString).appendingPathComponent(path)
         )
     }
 
-    private static func followingLinks(_ path: String) -> String {
+    static func followingLinks(_ path: String) -> String {
         URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     }
 
     /// Judged after following symlinks, as Docker will.
-    private static func isInside(_ path: String, _ folder: String) -> Bool {
+    static func isInside(_ path: String, _ folder: String) -> Bool {
         let path = followingLinks(path)
         let folder = followingLinks(folder)
         return path == folder || path.hasPrefix(folder + "/")
     }
 
-    private static func isStageName(_ name: String) -> Bool {
+    static func isStageName(_ name: String) -> Bool {
         name.range(of: #"^[A-Za-z0-9][A-Za-z0-9_.-]*$"#, options: .regularExpression) != nil
     }
 
-    private static func isFile(_ path: String, fileManager: FileManager) -> Bool {
+    static func isFile(_ path: String, fileManager: FileManager) -> Bool {
         var isDirectory = ObjCBool(false)
         return fileManager.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
     }
 
-    private static func read(_ path: String, fileManager: FileManager) -> Data? {
+    static func read(_ path: String, fileManager: FileManager) -> Data? {
         guard let size = (try? fileManager.attributesOfItem(atPath: (path as NSString).resolvingSymlinksInPath))?[.size] as? NSNumber,
               size.intValue <= maximumFileSize else { return nil }
         return fileManager.contents(atPath: path)
