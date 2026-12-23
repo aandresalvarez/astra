@@ -124,7 +124,7 @@ struct WorkspaceContainerCompanionsTests {
             "DOCKER_API_VERSION": "1.47", "PATH": "/usr/bin:/bin", "HOME": "/Users/me", "TMPDIR": "/tmp/me",
             "SSH_AUTH_SOCK": "/tmp/agent"
         ]
-        let names = steering.keys + ["DOCKER_HOST", "DOCKER_CONTEXT", "HTTPS_PROXY", "TOKEN"]
+        let names = steering.keys + ["DOCKER_HOST", "DOCKER_CONTEXT", "HTTPS_PROXY", "TOKEN", "home"]
         var db = database
         db.unsetVariables = names
         var environment = environment(folder, services: [db])
@@ -146,7 +146,7 @@ struct WorkspaceContainerCompanionsTests {
             #expect(docker.environments[index]["HTTPS_PROXY"] == nil)
             let call = docker.calls[index]
             let bare = call.indices.filter { call[$0] == "--env" }.map { call[$0 + 1] }.filter { !$0.contains("=") }
-            #expect(bare == ["HTTPS_PROXY", "TOKEN"])
+            #expect(bare == ["HTTPS_PROXY", "TOKEN", "home"])
         }
     }
 

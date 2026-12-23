@@ -53,8 +53,7 @@ public enum DockerWorkspaceContainerStart {
     /// Docker is on this Mac, and its client adds the proxies of its settings
     /// file to a container that is not told to be without them.
     private static func steersDockerClient(_ name: String) -> Bool {
-        let name = name.uppercased()
-        return ["PATH", "HOME", "TMPDIR", "SSH_AUTH_SOCK"].contains(name) || name.hasPrefix("DOCKER_")
+        ["PATH", "HOME", "TMPDIR", "SSH_AUTH_SOCK"].contains(name) || name.hasPrefix("DOCKER_")
     }
 
     /// `docker create` arguments. The variables in `containerEnvironment` are
