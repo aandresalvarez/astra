@@ -89,6 +89,8 @@ struct TaskTextOnlyDeliverableTests {
         "Show me the output of: cat settings.yml",
         "Show me the output of:\necho '{}' > /tmp/check/profiles.yml && dbt debug --profiles-dir /tmp/check",
         "Please show me the full output of `python3 check.py`.",
+        "Run `echo x > /tmp/settings.yml` and show me the output",
+        "Run `echo x > /tmp/settings.yml` and show me the output.",
         "Show me the exact command output of: docker exec app cat settings.yml"
     ])
     func seeingAnOutputIsNotADeliverable(goal: String) {
@@ -105,7 +107,10 @@ struct TaskTextOnlyDeliverableTests {
         "Required deliverables:\n- /tmp/report.md\nShow me the output of: printf x > /tmp/report.md",
         "Required output file: printf x > /tmp/report.md",
         "Output file: /tmp/report.md\nShow me the output of: echo x > /tmp/report.md",
+        "Show me the outputs:\n- report.md",
         "Show me the output file report.md",
+        "Show me the output (as report.md)",
+        "Show me the output **file** report.md",
         "Show me the output as report.md",
         "Outputs: report.md"
     ])
@@ -117,6 +122,8 @@ struct TaskTextOnlyDeliverableTests {
     func seeingAnOutputLeavesTheRequestAlone() {
         let page = "Show me the output of: cd /tmp && echo x | tee report.md, then create an HTML page"
         #expect(TaskDeliverableExpectation.requiresStandaloneArtifact(AgentTask(title: "Task", goal: page)))
+        let named = "Required deliverable: output.csv. Show me the output.csv."
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(AgentTask(title: "Task", goal: named)) == ["output.csv"])
         let probe = "Inspect source.csv.\nCreate a temporary script by running echo x > /tmp/probe.py, then delete it."
         #expect(!TaskDeliverableExpectation.requiresDeliverableArtifact(AgentTask(title: "Task", goal: probe)))
     }
