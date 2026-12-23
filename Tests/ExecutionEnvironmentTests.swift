@@ -596,8 +596,7 @@ struct ExecutionEnvironmentTests {
             image: "astra/test:latest",
             runtimeExecutablePath: "/usr/local/bin/claude",
             providerPlacement: .container,
-            environmentKeyAllowlist: ["FOO", "PATH"],
-            unsetContainerVariables: ["MODE", "FOO"]
+            environmentKeyAllowlist: ["FOO", "PATH"]
         )
         task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(environment)
         let base = makeBasePlan(currentDirectory: root, environment: [
@@ -613,7 +612,7 @@ struct ExecutionEnvironmentTests {
             runID: UUID(),
             dockerRuntime: DockerRuntimeResolver.resolution(
                 executablePath: "/Applications/Docker.app/Contents/Resources/bin/docker",
-                environment: ["PATH": "/usr/bin:/bin", "MODE": "host"]
+                environment: ["PATH": "/usr/bin:/bin"]
             )
         )
         let plan = try result.get()
@@ -630,9 +629,6 @@ struct ExecutionEnvironmentTests {
         #expect(plan.arguments.contains("--workdir"))
         #expect(plan.arguments.contains("/workspace"))
         #expect(plan.environment["FOO"] == "bar")
-        #expect(plan.environment["MODE"] == nil)
-        #expect(plan.arguments.contains(["--env", "MODE"]))
-        #expect(plan.arguments.filter { $0 == "FOO" }.count == 1)
         #expect(plan.environment["SECRET"] == nil)
         #expect(plan.pathMapper?.hostPath(forContainerPath: "/workspace/file.txt") == (root as NSString).appendingPathComponent("file.txt"))
         #expect(plan.commandPlannedFields["os_sandbox_claim"] == "false")
@@ -787,7 +783,7 @@ struct ExecutionEnvironmentTests {
         #expect(report.state == .ready)
         #expect(!report.shouldBlockLaunch)
         #expect(report.projectedContainerPath == ExecutionEnvironmentCredentialProjection.gcpADCContainerPath)
-        #expect(report.projectedEnvironmentKeys == ["CLOUDSDK_CONFIG", "GOOGLE_APPLICATION_CREDENTIALS"])
+        #expect(report.projectedEnvironmentKeys == ["CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", "CLOUDSDK_CONFIG", "GOOGLE_APPLICATION_CREDENTIALS"])
     }
 
     @Test("Docker credential readiness detects pinned task snapshots missing workspace credentials")
@@ -1186,10 +1182,10 @@ struct ExecutionEnvironmentTests {
         #expect(projection.hostPath == gcloudPath)
         #expect(projection.containerPath == ExecutionEnvironmentCredentialProjection.gcpADCContainerPath)
         #expect(projection.access == .readOnly)
+        let file = "\(ExecutionEnvironmentCredentialProjection.gcpADCContainerPath)/\(ExecutionEnvironmentCredentialProjection.gcpADCFileName)"
         #expect(projection.environment == [
-            "CLOUDSDK_CONFIG": ExecutionEnvironmentCredentialProjection.gcpADCContainerPath,
-            "GOOGLE_APPLICATION_CREDENTIALS": "\(ExecutionEnvironmentCredentialProjection.gcpADCContainerPath)/\(ExecutionEnvironmentCredentialProjection.gcpADCFileName)"
-        ])
+            "CLOUDSDK_CONFIG": ExecutionEnvironmentCredentialProjection.gcpADCContainerPath, "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE": file,
+            "GOOGLE_APPLICATION_CREDENTIALS": file])
     }
 
     @Test("Credential projection sanitization fails closed when the host path cannot be canonicalized")

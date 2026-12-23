@@ -29,6 +29,7 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
     /// Variables the project's own container definition declares. They go into
     /// the container when the app makes it, never to a Docker client.
     public var projectEnvironment: [String: String]
+    /// Variables of the image the container is made without.
     public var unsetProjectEnvironment: [String]
     public var jobRootHostPath: String
     public var jobRootContainerPath: String
@@ -77,7 +78,7 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         self.dockerHost = Self.clean(dockerHost)
         self.containerEnvironment = normalizedEnvironment
         self.projectEnvironment = projectEnvironment.filter { Self.cleanEnvironmentKey($0.key) == $0.key }
-        self.unsetProjectEnvironment = Array(Set(unsetProjectEnvironment.filter { !$0.isEmpty && Self.cleanEnvironmentKey($0) == $0 })).sorted()
+        self.unsetProjectEnvironment = DockerWorkspaceContainerStart.removableVariables(unsetProjectEnvironment)
         self.jobRootHostPath = Self.clean(jobRootHostPath) ?? Self.defaultJobRootHostPath(taskID: taskID, mounts: mounts)
         self.jobRootContainerPath = Self.clean(jobRootContainerPath) ?? Self.defaultJobRootContainerPath(taskID: taskID, mounts: mounts)
         self.dockerClientConfigPath = Self.clean(dockerClientConfigPath)
@@ -126,6 +127,18 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
                 ?? clean(env["ASTRA_SUBAGENT_PARENT_ID"]),
             dockerHost: DockerWorkspaceContainerStart.localEndpoint(in: env)
         )
+    }
+
+    /// True when ASTRA connected the person's Google credential to this
+    /// container: their gcloud folder is mounted as a credential at the path
+    /// `CLOUDSDK_CONFIG` names. Every program in the container can read it
+    /// then, so refusing `gcloud` and `bq` by name would protect nothing and
+    /// only stop the project's own commands.
+    public var connectsGoogleCredential: Bool {
+        guard let folder = containerEnvironment["CLOUDSDK_CONFIG"].map(normalizedMountPath), folder.count > 1 else {
+            return false
+        }
+        return mounts.contains { $0.role == "credential" && normalizedMountPath($0.containerPath) == folder }
     }
 
     public func containerCommand(for rawCommand: String) -> WorkspaceCommandPathResolution {
@@ -339,6 +352,19 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
     }
 
     private func firstHostControlPlaneCommand(in command: String) -> WorkspaceControlPlaneCommand? {
+        // What these tools sign in with stays on the Mac, so in the container
+        // they could only fail. The Google ones are the exception once ASTRA
+        // has connected that credential to the container.
+        let googleCloud = connectsGoogleCredential ? [] : [
+            WorkspaceControlPlaneCommand(
+                tool: "gcloud",
+                capability: "Google Cloud"
+            ),
+            WorkspaceControlPlaneCommand(
+                tool: "bq",
+                capability: "BigQuery"
+            )
+        ]
         let commands = [
             WorkspaceControlPlaneCommand(
                 tool: "gh",
@@ -348,15 +374,8 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
             WorkspaceControlPlaneCommand(
                 tool: "jira",
                 capability: "Jira"
-            ),
-            WorkspaceControlPlaneCommand(
-                tool: "gcloud",
-                capability: "Google Cloud"
-            ),
-            WorkspaceControlPlaneCommand(
-                tool: "bq",
-                capability: "BigQuery"
-            ),
+            )
+        ] + googleCloud + [
             WorkspaceControlPlaneCommand(
                 tool: "ssh",
                 capability: "SSH"
