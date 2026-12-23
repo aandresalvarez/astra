@@ -1094,9 +1094,10 @@ start command.
 - With that credential connected, the container shell runs the project's `gcloud` and `bq`
   commands. Every program in the container can read the credential, so refusing two tool names
   would stop the project's commands and protect nothing. Without it they are refused with a
-  message, like `gh`, `jira` and `ssh`, whose sign-in stays on the Mac. In the container ASTRA does
-  not sort Google Cloud commands into reading and changing ones; the host Google Cloud tool still
-  allows only read-only checks.
+  message, like `gh`, `jira` and `ssh`, whose sign-in stays on the Mac. A task whose person said
+  "Not now" counts as without it, whatever its environment carries. In the container ASTRA does not
+  sort Google Cloud commands into reading and changing ones; the host Google Cloud tool still allows
+  only read-only checks.
 - Long-running managed jobs need `setsid` in the image, as today.
 - A relay answer travels back as a file in `/tmp`. Another process of the same user can rewrite it,
   so it could show the agent output that its command did not print. That runs nothing in the
