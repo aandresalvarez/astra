@@ -92,7 +92,10 @@ struct TaskTextOnlyDeliverableTests {
         "Show me the output of: cd $TMPDIR && echo '{}' >> profiles.yml && dbt debug",
         "Show me the output of: rm -f /tmp/profiles.yml && echo '{}' > /tmp/profiles.yml && dbt debug",
         "Don't stop on errors. Show me the output of: cd /tmp && echo \"$(date)\" > settings.yml && (cat settings.yml)",
-        "Show me the output of: docker exec app sh -c 'cd /tmp && echo x > settings.yml && make >> settings.yml'"
+        "Show me the output of: docker exec app sh -c 'cd /tmp && echo x > settings.yml && make >> settings.yml'",
+        "Show me the output of: cd /tmp && cd check && echo x > settings.yml && cat settings.yml",
+        "Show me the output of: cd /tmp && make > preview.html && cat preview.html",
+        "Show me the output of: cd /tmp && (true; echo x | tee settings.yml) 2>&1 && ls . && cat settings.yml"
     ])
     func scratchFilesOfACommandAreNotOwed(goal: String) {
         let task = AgentTask(title: String(goal.prefix(60)), goal: goal)
@@ -113,6 +116,17 @@ struct TaskTextOnlyDeliverableTests {
         "Show me the output of: sh -c 'cd /tmp && ls' && bash gen > report.md",
         "Show me the output of: cd /tmp && ls && cd - && bash gen > report.md",
         "Show me the output of: cd /tmp && ls && cd && bash gen > report.md",
+        "Show me the output of: cd /tmp && pushd /work && bash gen > report.md",
+        // Written where the `cd` may not have happened.
+        "Show me the output of: printf '%s' cd /tmp > report.md",
+        "Show me the output of: cd /tmp/missing || bash gen > report.md",
+        "Show me the output of: cd /tmp/missing && ls || bash gen > report.md",
+        "Show me the output of: cd /tmp | cat && bash gen > report.md",
+        "Show me the output of: cd /tmp & wait; bash gen > report.md",
+        "Show me the output of: cd /tmp/missing; bash gen > report.md",
+        // Asked for after the command.
+        "Show me the output of: cd /tmp && bash gen > report.md. Required deliverable: report.md.",
+        "Show me the output of: cd /tmp && bash gen > report.md. The project needs **report.md**.",
         // Written in both places.
         "Show me the output of: echo a > /tmp/report.md && echo b > /work/report.md",
         "Show me the output of: echo a > /tmp/report.md && echo b > report.md",
@@ -127,6 +141,14 @@ struct TaskTextOnlyDeliverableTests {
     ])
     func filesTheRequestAsksForStayOwed(goal: String) {
         #expect(TaskDeliverableExpectation.requiredOutputFilenames(AgentTask(title: "Task", goal: goal)) == ["report.md"])
+    }
+
+    @Test("A scratch file does not keep a file with a longer name, or the other way round")
+    func scratchFileWithALongerNeighbor() {
+        let goal = "Show me the output of: echo a > /tmp/report.md && echo b > final-report.md"
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(AgentTask(title: "Task", goal: goal)) == ["final-report.md"])
+        let page = "Create final-preview.html. First show me: echo a > /tmp/preview.html && cat /tmp/preview.html"
+        #expect(TaskDeliverableExpectation.requiresStandaloneArtifact(AgentTask(title: "Task", goal: page)))
     }
 
     @Test("List normalization preserves negation, text objects, and instruction boundaries", arguments: [

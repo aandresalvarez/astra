@@ -507,7 +507,7 @@ enum TaskDeliverableExpectation {
     /// requires removing it. Ambiguous or multi-file instructions remain
     /// fail-closed so a cleanup aside cannot erase a real requested output.
     private static func persistentDeliverableText(from rawText: String) -> String {
-        deliverableRelevantText(from: rawText)
+        ShellCommandScratchFiles.removingFilenames(from: deliverableRelevantText(from: rawText))
             .components(separatedBy: .newlines)
             .filter { transientOutputFilenames(in: $0).isEmpty }
             .joined(separator: "\n")

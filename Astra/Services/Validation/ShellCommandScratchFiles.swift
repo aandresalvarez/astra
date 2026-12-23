@@ -15,13 +15,60 @@ import Foundation
 enum ShellCommandScratchFiles {
     /// Lowercased names, as `TaskDeliverableExpectation` compares them.
     static func filenames(in text: String) -> Set<String> {
-        guard text.contains(">") || text.contains("tee ") else { return [] }
-        let lines = text.components(separatedBy: .newlines).map(Line.init)
+        // A pasted log is no command to follow, and following one this long
+        // takes seconds.
+        guard text.utf8.count <= 16_000, text.contains(">") || text.contains("tee "),
+              text.range(of: #"tmp|/dev/shm|/\."#, options: [.regularExpression, .caseInsensitive]) != nil
+        else { return [] }
+        let texts = text.components(separatedBy: .newlines)
+        guard texts.allSatisfy({ $0.utf8.count <= 4_000 }) else { return [] }
+        let lines = texts.map(Line.init)
         let written = Set(lines.flatMap(\.scratchWrites).map(\.filename))
         return written.filter { name in !lines.contains { $0.asksFor(name) } }
     }
 
-    /// One line of the request. A `cd` counts until its line ends.
+    /// `text` without those names, for a check that reads words such as
+    /// `make` and `html` as a request for a page.
+    static func removingFilenames(from text: String) -> String {
+        filenames(in: text).reduce(text) { rest, name in
+            places(of: name, in: rest).reversed().reduce(into: rest) { $0.removeSubrange($1) }
+        }
+    }
+
+    /// Where `text` names the whole file: `report.md` is not in
+    /// `final-report.md`, and is in `**report.md**` and before a full stop.
+    private static func places(of filename: String, in text: String) -> [Range<String.Index>] {
+        func isPartOfName(_ character: Character) -> Bool {
+            character.isLetter || character.isNumber || "_-.".contains(character)
+        }
+        var found: [Range<String.Index>] = []
+        var start = text.startIndex
+        while let range = text.range(of: filename, options: .caseInsensitive, range: start..<text.endIndex) {
+            start = range.upperBound
+            if let before = text[..<range.lowerBound].last, isPartOfName(before) { continue }
+            let after = text[range.upperBound...].prefix(2)
+            if let next = after.first, isPartOfName(next), next != "." || after.dropFirst().first.map(isPartOfName) == true {
+                continue
+            }
+            found.append(range)
+        }
+        return found
+    }
+
+    private static let plainMove = try? NSRegularExpression(
+        pattern: #"(?:^\s*(?:[-*$]\s+|\d+[.)]\s+)?|&&\s*|[;:.(]\s*|["'`])cd[ \t]+["']?([^\s"'`|&;<>()]+)["']?(?=\s*&&)"#)
+    private static let anyMove = try? NSRegularExpression(
+        pattern: #"(?<![\w./-])(?:cd|pushd|popd)(?![\w./-])(?:[ \t]+["']?[^\s"'`|&;<>()]+["']?(?=\s*&&))?"#)
+    private static let redirection = try? NSRegularExpression(
+        pattern: #">>?\|?\s*["']?([^\s"'`|&;<>()]+)"#)
+    private static let tee = try? NSRegularExpression(
+        pattern: #"(?<![\w./-])tee((?:[ \t]+["']?[^\s"'`|&;<>()]+["']?)+)"#)
+    private static let word = try? NSRegularExpression(
+        pattern: #"([^\s"'`|&;<>()]+)"#)
+
+    /// One line of the request. A `cd` counts only as a step of its own that
+    /// `&&` joins to the next, and only for the rest of that chain: anywhere
+    /// else the command may go on in the folder it started in.
     private struct Line {
         struct Mention {
             let range: Range<String.Index>
@@ -39,11 +86,17 @@ enum ShellCommandScratchFiles {
 
         init(_ line: String) {
             let scopes = Scopes(line)
-            // Without a folder, or with an option such as `-`, it is unknown
-            // where the command goes; `~` is no scratch folder.
-            let moves = ShellCommandScratchFiles.matches(of: #"(?<![\w./-])cd\b(?:[ \t]+["']?([^\s"'`|&;<>()]+))?"#, in: line).map { match in
-                (start: match.whole.lowerBound, folder: match.group.map { String(line[$0]) } ?? "~")
-            }
+            let plain = Dictionary(
+                ShellCommandScratchFiles.matches(
+                    of: ShellCommandScratchFiles.plainMove,
+                    in: line
+                ).compactMap { match in match.group.map { (match.whole.upperBound, String(line[$0])) } },
+                uniquingKeysWith: { first, _ in first })
+            // Every other `cd`, one with an option among them, leaves it
+            // unknown where the command goes.
+            let moves = ShellCommandScratchFiles.matches(
+                of: ShellCommandScratchFiles.anyMove, in: line
+            ).map { (start: $0.whole.lowerBound, folder: plain[$0.whole.upperBound] ?? "-") }
             func isScratch(_ path: String, at start: String.Index) -> Bool {
                 let folder = moves
                     .filter { $0.start < start && scopes.isOpen($0.start, at: start) }
@@ -52,11 +105,11 @@ enum ShellCommandScratchFiles {
                     ShellCommandScratchFiles.resolve(path, in: folder))
             }
 
-            let targets = ShellCommandScratchFiles.matches(of: #">>?\|?\s*["']?([^\s"'`|&;<>()]+)"#, in: line).compactMap(\.group)
-                + ShellCommandScratchFiles.matches(of: #"(?<![\w./-])tee((?:[ \t]+["']?[^\s"'`|&;<>()]+["']?)+)"#, in: line).compactMap(\.group)
+            let targets = ShellCommandScratchFiles.matches(of: ShellCommandScratchFiles.redirection, in: line).compactMap(\.group)
+                + ShellCommandScratchFiles.matches(of: ShellCommandScratchFiles.tee, in: line).compactMap(\.group)
             var writes: [Mention] = []
             var others: [Mention] = []
-            for word in ShellCommandScratchFiles.matches(of: #"([^\s"'`|&;<>()]+)"#, in: line).compactMap(\.group) {
+            for word in ShellCommandScratchFiles.matches(of: ShellCommandScratchFiles.word, in: line).compactMap(\.group) {
                 // `--out=file` and `host:file`; a full stop may end a sentence.
                 let path = String(line[word]).lowercased()
                     .components(separatedBy: CharacterSet(charactersIn: "=:")).last { !$0.isEmpty } ?? ""
@@ -81,9 +134,10 @@ enum ShellCommandScratchFiles {
         /// Whether the line names the file outside the scratch folders, or
         /// asks to save, copy or move it.
         func asksFor(_ filename: String) -> Bool {
-            if others.contains(where: { !$0.isScratch && $0.text.contains(filename) }) { return true }
+            func names(_ text: String) -> Bool { !ShellCommandScratchFiles.places(of: filename, in: text).isEmpty }
+            if others.contains(where: { !$0.isScratch && names($0.text) }) { return true }
             return steps.contains { step in
-                step.contains(filename) && step.range(
+                names(step) && step.range(
                     of: #"\b(?:cp|mv|copy|move|write|create|build|make|generate|save|produce|keep|deliver|attach|give|send)\b"#,
                     options: .regularExpression
                 ) != nil
@@ -91,14 +145,15 @@ enum ShellCommandScratchFiles {
         }
     }
 
-    /// Where parentheses and quotes open and close: a `cd` inside a subshell,
-    /// or inside the quoted command of another shell, ends with it.
+    /// Where parentheses, quotes and chains of `&&` begin and end: a `cd`
+    /// inside a subshell, or inside the quoted command of another shell, ends
+    /// with it, and so does one before `||`, `;`, `&` or the end of a sentence.
     private struct Scopes {
         private var changes: [(start: String.Index, open: [Int])] = []
 
         init(_ line: String) {
-            var open: [(id: Int, mark: Character)] = []
-            var next = 0
+            var open: [(id: Int, mark: Character)] = [(0, " ")]
+            var next = 1
             var previous: Character = " "
             for index in line.indices {
                 let character = line[index]
@@ -110,6 +165,19 @@ enum ShellCommandScratchFiles {
                 case ")":
                     guard open.last?.mark == "(" else { continue }
                     open.removeLast()
+                case ";", "|", "&", ".":
+                    let joined: Character? = following < line.endIndex ? line[following] : nil
+                    switch character {
+                    case "|": // `a | b` stays in the chain, `a || b` does not.
+                        guard previous == "|" else { continue }
+                    case "&": // Not `&&`, `>&2` or `&>`.
+                        guard previous != "&", joined != "&", previous != ">", joined != ">" else { continue }
+                    case ".": // The end of a sentence, not `--dir .` or `ls ..`.
+                        guard joined?.isWhitespace == true, !previous.isWhitespace, previous != "." else { continue }
+                    default:
+                        break
+                    }
+                    open[open.count - 1].id = next
                 case "'" where previous.isLetter && following < line.endIndex && line[following].isLetter:
                     continue // An apostrophe, as in "don't".
                 case "'", "\"", "`":
@@ -132,7 +200,7 @@ enum ShellCommandScratchFiles {
         }
 
         private func scope(at index: String.Index) -> [Int] {
-            changes.last { $0.start <= index }?.open ?? []
+            changes.last { $0.start <= index }?.open ?? [0]
         }
     }
 
@@ -150,11 +218,13 @@ enum ShellCommandScratchFiles {
     }
 
     private static func matches(
-        of pattern: String, in line: String
+        of pattern: NSRegularExpression?, in line: String
     ) -> [(whole: Range<String.Index>, group: Range<String.Index>?)] {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
-        return regex.matches(in: line, range: NSRange(line.startIndex..., in: line)).compactMap { match in
-            Range(match.range, in: line).map { ($0, Range(match.range(at: 1), in: line)) }
+        guard let pattern else { return [] }
+        return pattern.matches(in: line, range: NSRange(line.startIndex..., in: line)).compactMap { match in
+            Range(match.range, in: line).map {
+                ($0, match.numberOfRanges > 1 ? Range(match.range(at: 1), in: line) : nil)
+            }
         }
     }
 }
