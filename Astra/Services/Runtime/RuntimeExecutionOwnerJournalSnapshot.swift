@@ -130,6 +130,9 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
     /// covers (`canReplace`). `.unknown` counts: it reads `.absent` once that
     /// process is gone.
     static func waitsOnForeignProcess(_ record: RuntimeExecutionOwnerRecord, here: RuntimeProcessIdentity?) -> Bool {
+        // A stopped run's leftover group empties without a word from anyone,
+        // whichever app process wrote the receipt.
+        if record.stoppedGroupMayEmptyLater, record.stopProof?.process.processAndGroupAreAbsent == false { return true }
         guard record.appProcess != here else { return false }
         return [record.appProcess, record.providerProcess, record.stopProof?.process]
             .contains { $0.map { $0.presence != .absent } ?? false }

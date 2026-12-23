@@ -228,6 +228,16 @@ struct RuntimeExecutionOwnerRecord: Codable, Equatable, Sendable {
     // A new instruction cannot bypass cleanup required of an automatic retry.
     var canAcceptUserTurn: Bool { canReplace }
 
+    /// A person stopped this run and its process group was not yet empty at the
+    /// one look its exit took. Nothing else would ever look again, so the group
+    /// is asked while a message of theirs waits, sent now or saved before a
+    /// restart. It admits only this owner's next message. A run that could
+    /// reach another machine is left out: the group speaks for this Mac only.
+    var stoppedGroupMayEmptyLater: Bool {
+        guard cancellationRequested == true, resourcesReleased != true, let stopProof else { return false }
+        return stopProof.reaped && !stopProof.processGroupEmpty && stopProof.remoteWorkExcluded
+    }
+
     var canRecoverPreparation: Bool {
         state == .preparing && providerProcess == nil && !hasUnverifiedTools && preparationContainers == nil && appProcess.presence == .absent
             && settlementInProgress != true && settlementLocalWorkStopped != false

@@ -4,7 +4,6 @@ import SwiftData
 import Testing
 import ASTRACore
 import ASTRAModels
-import WorkspaceToolSupport
 @testable import ASTRAPersistence
 @testable import ASTRA
 
@@ -14,8 +13,7 @@ import WorkspaceToolSupport
 @MainActor
 struct RuntimeCancelledGroupLookTests {
     @Test("The stopped task takes its next message once the group is gone, and only that", arguments:
-        ["safe", "reusedPID", "liveGroup", "unreaped", "settling", "notCancelled", "otherRequest", "retry",
-         "unreadableJobs", "openJob", "missingJob", "endedJob"])
+        ["safe", "reusedPID", "liveGroup", "unreaped", "settling", "notCancelled", "otherRequest", "retry", "sshPossible"])
     func nextMessage(shape: String) throws {
         let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
         let task = h.makeTask(runtime: .copilotCLI, goal: "Partial work", model: "test")
@@ -44,25 +42,15 @@ struct RuntimeCancelledGroupLookTests {
         }
         receipt.providerProcess = identity
         receipt.stopProof = .init(executionID: receipt.executionID, process: identity, reaped: shape != "unreaped",
-            processGroupEmpty: false, toolsStopped: false, remoteWorkExcluded: true, capturedAt: Date())
-        if shape == "missingJob" { receipt.pendingSSHJobSetDigest = "a set the exit recorded" }
+            processGroupEmpty: false, toolsStopped: false, remoteWorkExcluded: shape != "sshPossible", capturedAt: Date())
         let store = RuntimeExecutionOwner.store(in: h.context)
         try store.acquire(taskID: task.id, taskOwnerID: task.persistentModelID).save(receipt)
         try h.context.save()
-        if shape == "unreadableJobs" {
-            let root = RemoteWorkspaceJobRegistration.directory(taskID: task.id, executionID: receipt.executionID, context: h.context)
-            try FileManager.default.createDirectory(at: root.appendingPathComponent("jobs"), withIntermediateDirectories: true)
-            try Data("{}".utf8).write(to: root.appendingPathComponent("configuration.json"))
-        }
-        if ["openJob", "missingJob", "endedJob"].contains(shape) {
-            let jobs = try sshJobs(h, task: task, owner: receipt)
-            if shape != "missingJob" { try jobs.create(sshJob(task, receipt, status: shape == "openJob" ? .running : .succeeded)) }
-        }
         let next = try followUp("Something else instead", task, h)
         if shape == "retry" { next.kind = .retry }
 
         let permitted = RuntimeCompletedUserTurnContinuation.permits(task: task, request: next, context: h.context)
-        let admits = ["safe", "endedJob"].contains(shape)
+        let admits = shape == "safe"
         #expect(permitted == admits)
         // Retry and every other task still need the original proof.
         #expect(RuntimeExecutionOwner.retryDecision(task: task, context: h.context) == .blocked)
@@ -73,11 +61,15 @@ struct RuntimeCancelledGroupLookTests {
             #expect(RuntimeExecutionOwner.acquire(task: task, context: h.context, maxRunSeconds: 60, userRequest: next) == nil)
             #expect(try RuntimeExecutionOwner.existing(task: task, context: h.context) == receipt)
             // What the task shows agrees with what admission answers.
-            if ["unreadableJobs", "openJob", "missingJob", "liveGroup"].contains(shape) {
+            if ["sshPossible", "liveGroup"].contains(shape) {
                 #expect(RuntimeRecoveryPresentation.blockedMessage(task: task, context: h.context) != nil)
             }
+            // The banner clears by itself only where the group can still empty.
+            #expect(RuntimeExecutionOwnerJournalSnapshot.waitsOnForeignProcess(receipt, here: receipt.appProcess)
+                == ["reusedPID", "liveGroup"].contains(shape))
             return
         }
+        #expect(!RuntimeExecutionOwnerJournalSnapshot.waitsOnForeignProcess(receipt, here: receipt.appProcess))
         #expect(RuntimeRecoveryPresentation.blockedMessage(task: task, context: h.context) == nil)
         // A message saved before ASTRA restarted waits on; it is not failed.
         _ = TaskTurnRequestStateMachine.transition(next, to: .waitingForResource)
@@ -86,7 +78,11 @@ struct RuntimeCancelledGroupLookTests {
         #expect(next.state.isActive && next.runID == nil)
         let queue = TaskQueue(poolSize: 0); queue.refreshResourceOwnership(in: h.context)
         let claims = queue.resourceLockClaims(for: next, task: task, runMode: "continue")
-        #expect(queue.canAcquireResourceLocks(claims, task: task, context: h.context))
+        // The stopped worker's lease was refused while the group was not empty.
+        let stale = (receipt.resourceClaims ?? []).map { $0.leased(UUID()) }
+        queue.localResourceLocks = stale
+        #expect(queue.acquireResourceLocksIfAvailable(claims, task: task, modelContext: h.context) == claims)
+        #expect(queue.localResourceLocks == claims)
         let owner = try #require(RuntimeExecutionOwner.acquire(task: task, context: h.context,
             maxRunSeconds: 60, userRequest: next, resourceClaims: claims))
         // The earlier receipt keeps the proof its exit recorded.
@@ -94,34 +90,8 @@ struct RuntimeCancelledGroupLookTests {
         #expect(try store.retainedExecutions(of: owner.record) == [receipt])
         owner.finish()
 
-        // The attempt never launched, so the stopped run still answers for the
-        // same message, and an SSH job found open since then refuses it.
+        // The attempt never launched, so the stopped run still answers for the same message.
         #expect(RuntimeCompletedUserTurnContinuation.permits(task: task, request: next, context: h.context))
-        let jobs = try sshJobs(h, task: task, owner: receipt)
-        try jobs.create(sshJob(task, receipt, status: .running))
-        #expect(!RuntimeCompletedUserTurnContinuation.permits(task: task, request: next, context: h.context))
-        #expect(RuntimeExecutionOwner.acquire(task: task, context: h.context, maxRunSeconds: 60, userRequest: next) == nil)
-    }
-
-    private func sshJobs(_ h: HeadlessChatHarness, task: AgentTask, owner: RuntimeExecutionOwnerRecord) throws -> RemoteWorkspaceJobStore {
-        let root = RemoteWorkspaceJobRegistration.directory(taskID: task.id, executionID: owner.executionID, context: h.context)
-        let receipt = try RuntimeExecutionOwner.store(in: h.context).acquire(taskID: task.id, taskOwnerID: owner.taskOwnerID).recordURL
-        var config = RemoteWorkspaceJobConfiguration(recordRootPath: root.appendingPathComponent("jobs").path,
-            sshExecutable: "/usr/bin/ssh", connections: [], taskID: task.id.uuidString, runID: owner.runID?.uuidString,
-            ownerBinding: .init(receiptPath: receipt.path, taskID: task.id.uuidString, runID: try #require(owner.runID).uuidString,
-                ownerID: owner.ownerID.uuidString, executionID: owner.executionID.uuidString))
-        config.observationSSHOptions = RemoteWorkspaceJobRegistration.observationOptions(task: task)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try RemoteWorkspaceJobProtectedFile.write(JSONEncoder().encode(config), to: root.appendingPathComponent("configuration.json"))
-        return RemoteWorkspaceJobStore(rootPath: config.recordRootPath)
-    }
-
-    private func sshJob(_ task: AgentTask, _ owner: RuntimeExecutionOwnerRecord, status: RemoteWorkspaceJobStatus) -> RemoteWorkspaceJobRecord {
-        var job = RemoteWorkspaceJobRecord(jobID: UUID().uuidString.lowercased(), taskID: task.id.uuidString,
-            runID: owner.runID?.uuidString, connection: .init(id: "fixture", name: "Fixture", target: "fixture", arguments: ["fixture"]),
-            command: "true", createdAt: Date())
-        job.ownerID = owner.ownerID.uuidString; job.executionID = owner.executionID.uuidString; job.status = status
-        return job
     }
 
     private func followUp(_ text: String, _ task: AgentTask, _ h: HeadlessChatHarness) throws -> TaskTurnRequest {

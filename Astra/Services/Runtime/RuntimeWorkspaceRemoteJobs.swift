@@ -113,20 +113,6 @@ enum RuntimeWorkspaceRemoteJobs {
         return (jobs, try evidence(found).identity)
     }
 
-    /// Every SSH job of the owner's unreleased executions is found and has
-    /// ended. A set an execution recorded at its exit must still be that set: a
-    /// missing or replaced record is not an ended job. The walk stops at a
-    /// released execution, as the release rule's does.
-    static func allEnded(task: AgentTask, owner: RuntimeExecutionOwnerRecord, context: ModelContext) throws -> Bool {
-        let retained = try RuntimeExecutionOwner.store(in: context).retainedExecutions(of: owner)
-        let held = [owner] + retained.prefix { $0.resourcesReleased != true }
-        let ids = Set(held.map(\.executionID.uuidString))
-        guard try inventory(task: task, context: context).allSatisfy({ !ids.contains($0.executionID) || $0.status.isTerminal }) else { return false }
-        guard held.contains(where: { $0.pendingSSHJobSetDigest != nil }) else { return true }
-        let identities = try lineageIdentities(task: task, owner: owner, context: context)
-        return held.allSatisfy { $0.pendingSSHJobSetDigest == nil || identities[$0.executionID] == $0.pendingSSHJobSetDigest }
-    }
-
     private static func identity(_ jobs: [ReviewedWorkspaceSSHJob]) throws -> String {
         let identities = jobs.map { [$0.executionID, $0.jobID, $0.nonce] }.sorted { $0.lexicographicallyPrecedes($1) }
         return SHA256.hash(data: try JSONEncoder().encode(identities)).map { String(format: "%02x", $0) }.joined()

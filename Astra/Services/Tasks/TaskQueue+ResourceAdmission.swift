@@ -218,6 +218,21 @@ extension TaskQueue {
         return !resourceOwnershipReadFailed && TaskExecutionResourceBroker.canAcquire(claims, active: available)
     }
 
+    /// A worker that returned before its stopped run's process group emptied
+    /// could not give up its lease, and nothing asks for it again. Admission
+    /// passes over the task's own earlier lease, so without this it stayed and
+    /// blocked other tasks after the reservation itself had ended. Only a lease
+    /// the settled receipt still covers is dropped; the receipt keeps its claims.
+    @MainActor
+    func retireSettledLocalLeases(of task: AgentTask?, in context: ModelContext?) {
+        guard let task, let context, !activeTasks.contains(task.id) else { return }
+        let earlier = localResourceLocks.filter { $0.taskID == task.id }
+        guard !earlier.isEmpty,
+              (try? RuntimeResourceOwnership.canRetireLocalClaims(earlier, task: task, context: context)) == true else { return }
+        localResourceLocks.removeAll { $0.taskID == task.id }
+        wedgedLeaseReclaimer.cancel(taskID: task.id)
+    }
+
     @MainActor
     func canAcquireResourceLock(
         for task: AgentTask,
