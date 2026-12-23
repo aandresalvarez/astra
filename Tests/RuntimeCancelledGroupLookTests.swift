@@ -79,6 +79,12 @@ struct RuntimeCancelledGroupLookTests {
             // The banner clears by itself only where the group can still empty.
             #expect(RuntimeExecutionOwnerJournalSnapshot.read(task: task, context: h.context).awaitsForeignProcessExit
                 == ["reusedPID", "liveGroup"].contains(shape))
+            if shape == "liveGroup" {
+                // Without a finished settlement the group's exit would change nothing.
+                var unsettled = receipt; unsettled.settlementInProgress = true
+                #expect(!RuntimeExecutionOwnerJournalSnapshot.waitsOnStoppedGroup(unsettled))
+                try await parkedMessageStarts(next, task, h, receipt, whenEnded: try #require(child))
+            }
             return
         }
         #expect(!RuntimeExecutionOwnerJournalSnapshot.read(task: task, context: h.context).awaitsForeignProcessExit)
@@ -108,6 +114,40 @@ struct RuntimeCancelledGroupLookTests {
         #expect(RuntimeExecutionOwner.acquire(task: other, context: h.context, maxRunSeconds: 60) == nil)
         // The attempt never launched, so the stopped run still answers for the same message.
         #expect(RuntimeCompletedUserTurnContinuation.permits(task: task, request: next, context: h.context))
+    }
+
+    /// The queue parks the message, the leftover child exits without a signal
+    /// or a journal write, and the same message reaches the provider.
+    private func parkedMessageStarts(_ request: TaskTurnRequest, _ task: AgentTask, _ h: HeadlessChatHarness,
+                                     _ receipt: RuntimeExecutionOwnerRecord, whenEnded child: Int32) async throws {
+        let launched = h.rootURL.appendingPathComponent("launched")
+        let executable = try h.writeExecutable(named: "copilot", script: HeadlessChatScenarioTests.copilotScript(body: """
+            printf '%s\\n' '{"type":"session.mcp_servers_loaded","data":{"servers":[]},"session":{"id":"next","model":"test"}}'
+            printf '%s\\n' '{"type":"assistant.message","data":{"content":"Continued"}}'
+            printf '%s\\n' '{"type":"result","sessionId":"next","exitCode":0}'
+            exit 0
+            """, argsFile: launched))
+        let worker = h.makeWorker(runtime: .copilotCLI, executablePath: executable)
+        let queue = TaskQueue(poolSize: 1, workerFactory: { worker }, sandboxEnforcementProvider: { .off })
+        queue.waitingPassFallback = .milliseconds(20)
+        #expect(queue.processQueueIfIdle(modelContext: h.context))
+        // Counted polls, so a queue that stops looking fails here, not the suite.
+        func reaches(_ done: () -> Bool) async -> Bool {
+            for _ in 0..<10_000 where !done() { try? await Task.sleep(for: .milliseconds(2)) }
+            return done()
+        }
+        #expect(await reaches { queue.waitingOwnershipPasses >= TaskQueue.waitingOwnershipRefreshInterval + 2 })
+        #expect(request.state == .waitingForResource && request.runID == nil)
+        #expect(!FileManager.default.fileExists(atPath: launched.path))
+        #expect(try RuntimeExecutionOwner.existing(task: task, context: h.context) == receipt)
+
+        kill(child, SIGKILL)
+        #expect(await reaches { request.state.isTerminal })
+        #expect(request.state == .completed && request.runID != nil)
+        #expect(FileManager.default.fileExists(atPath: launched.path))
+        let current = try #require(try RuntimeExecutionOwner.existing(task: task, context: h.context))
+        #expect(try RuntimeExecutionOwner.store(in: h.context).retainedExecutions(of: current).contains(receipt))
+        #expect(await queue.cancelAllAndWait())
     }
 
     private func followUp(_ text: String, _ task: AgentTask, _ h: HeadlessChatHarness) throws -> TaskTurnRequest {
