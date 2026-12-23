@@ -1019,7 +1019,7 @@ struct TaskThreadSnapshot: Sendable {
             let act = activity[run.id] ?? .empty
             let outputPres = outputPresByRunID[run.id] ?? .empty
 
-            let displayNotices = run.hasVPNWarning ? act.notices.filter { $0.type != "error" } : act.notices
+            let displayNotices = TaskRunNoticePresentationRules.displayed(act.notices, for: run)
             let actionableNotices = displayNotices.filter { TaskRunNoticePresentationRules.shouldShowInline($0, for: run) }
 
             let operations = RunOperationsPresentation(run: run, events: eventsByRunID[run.id] ?? [], historyIsPartial: omittedEventCount > 0)
@@ -1218,6 +1218,10 @@ struct TaskThreadSnapshot: Sendable {
                 if let text = WorkspaceContainerPreparationEvent.visibleText(payload: event.payload) {
                     items.append(.systemInfo(text: text, timestamp: event.timestamp, count: 1))
                 }
+            case ContainerCredentialTrustEvent.eventType.rawValue:
+                if let text = ContainerCredentialTrustEvent.visibleText(payload: event.payload) {
+                    items.append(.systemInfo(text: text, timestamp: event.timestamp, count: 1))
+                }
             case WorkspaceHostCommandMark.eventType.rawValue:
                 if let text = WorkspaceHostCommandMark.visibleText(payload: event.payload) {
                     items.append(.systemInfo(text: text, timestamp: event.timestamp, count: 1))
@@ -1300,6 +1304,7 @@ struct TaskThreadSnapshot: Sendable {
              TaskPlanConversationEventTypes.assistantMessage,
              "recap.result",
              WorkspaceContainerPreparationEvent.eventType.rawValue,
+             ContainerCredentialTrustEvent.eventType.rawValue,
              WorkspaceHostCommandMark.eventType.rawValue:
             return true
         case "task.approved":

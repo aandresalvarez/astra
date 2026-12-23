@@ -42,6 +42,9 @@ enum TaskDecisionDockActionKind: String, Equatable {
     case switchRuntime
     /// Run the repair a stopped run asked for (sign in, open a page).
     case runRepair
+    /// The two answers to "connect a credential to this project's container?".
+    case connectContainerCredential
+    case runWithoutContainerCredential
     case reviewProviderReservations
 }
 
@@ -136,6 +139,9 @@ struct TaskDecisionDockPresentation: Equatable {
         var launchBlock: TaskRunLaunchBlockPayload?
         /// The repair the latest run stopped for (a plugin sign-in expired).
         var repair: RepairAction?
+        /// The latest run stopped to ask before connecting a credential to the
+        /// project's container, and nobody has answered.
+        var containerCredentialQuestion: ContainerCredentialQuestion? = nil
         var artifactPaths: [String]
         var extraDetails: [TaskDecisionDockDetail] = []
         var visibleThreadAffordances: Set<TaskThreadAffordance> = []
@@ -230,6 +236,12 @@ struct TaskDecisionDockPresentation: Equatable {
 
         if context.hasRuntimePermissionRequest {
             return runtimePermissionPresentation(context)
+        }
+
+        // Asked at every permission level: it decides whether a project's
+        // code may hold a credential, not what the agent does.
+        if context.status == .pendingUser, let question = context.containerCredentialQuestion {
+            return containerCredentialPresentation(context, question: question)
         }
 
         if context.hasGitPublishRequest {
@@ -400,6 +412,35 @@ struct TaskDecisionDockPresentation: Equatable {
             )
             : nil
         return (allowOnce, allowSimilar)
+    }
+
+    /// The row carries the question and its two answers. What connecting means
+    /// is in the conversation, where the run that asked says it in full.
+    private static func containerCredentialPresentation(
+        _ context: Context, question: ContainerCredentialQuestion
+    ) -> TaskDecisionDockPresentation {
+        TaskDecisionDockPresentation(
+            id: "container-credential-question",
+            icon: "key.fill",
+            tone: .attention,
+            title: ContainerCredentialQuestion.title,
+            summary: question.summary,
+            metrics: metrics(context),
+            details: details(context, additional: [TaskDecisionDockDetail(
+                id: "container-credential", title: "What connecting means", summary: question.summary,
+                systemImage: "key", tone: .attention
+            )]),
+            primaryAction: context.canRetry ? action(
+                .connectContainerCredential, title: "Connect", systemImage: "key.fill",
+                help: "Connect the credential and remember that for this project."
+            ) : nil,
+            secondaryActions: context.canRetry ? [action(
+                .runWithoutContainerCredential, title: "Not now", systemImage: "arrow.right.circle",
+                help: "Run this task without the credential. A new task asks again."
+            )] : [],
+            overflowActions: closeOverflowActions(context, closeTitle: nil),
+            prefersExpandedDetails: true
+        )
     }
 
     private static func gitPublishPresentation(_ context: Context) -> TaskDecisionDockPresentation {
@@ -1259,6 +1300,8 @@ private extension TaskDecisionDockActionKind {
              .createCorrectionTask,
              .dismissCorrection,
              .runRepair,
+             .connectContainerCredential,
+             .runWithoutContainerCredential,
              .runApprovedPlan,
              .runTask,
              .checkTimedOutRun,

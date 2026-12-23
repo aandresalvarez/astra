@@ -265,7 +265,20 @@ final class WorkspaceDockerViewModel: ObservableObject {
               workspaceEnvironment.isContainerized else {
             return false
         }
-        return selectedEnvironment.signatureFingerprint != workspaceEnvironment.signatureFingerprint
+        return selectedEnvironment.signatureFingerprint != keepingTaskDeclines(in: workspaceEnvironment).signatureFingerprint
+    }
+
+    /// An environment to put in place of the selected task's own, with the
+    /// credentials the person declined for that task still declined.
+    private func keepingTaskDeclines(in environment: WorkspaceExecutionEnvironment) -> WorkspaceExecutionEnvironment {
+        guard let selectedTask else { return environment }
+        return Self.keepingDeclines(of: selectedTask, in: environment)
+    }
+
+    private static func keepingDeclines(of task: AgentTask, in environment: WorkspaceExecutionEnvironment) -> WorkspaceExecutionEnvironment {
+        var kept = environment
+        kept.keepDeclines(of: ExecutionEnvironmentStore.decode(task.executionEnvironmentSnapshotJSON), for: task.id)
+        return kept
     }
 
     var pinnedTaskEnvironmentActionTitle: String {
@@ -645,7 +658,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
     }
 
     func selectHost() {
-        persist(.host)
+        persist(keepingTaskDeclines(in: .host))
     }
 
     func selectCandidate(_ candidate: DockerWorkspaceCandidate) {
@@ -653,7 +666,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
             errorMessage = candidate.issue ?? "This container source is discovered but not runnable yet."
             return
         }
-        persist(candidate.environment)
+        persist(keepingTaskDeclines(in: candidate.environment))
     }
 
     func selectEnvironmentOption(_ optionID: String) {
@@ -662,13 +675,13 @@ final class WorkspaceDockerViewModel: ObservableObject {
             errorMessage = "No alternate loaded Docker environment is available for this pinned task yet."
             return
         }
-        persist(option.environment)
+        persist(keepingTaskDeclines(in: option.environment))
     }
 
     func switchPinnedTaskToWorkspaceEnvironment() {
         guard canSwitchPinnedTaskToWorkspaceEnvironment,
               let selectedTask,
-              let workspaceEnvironment = workspaceDefaultEnvironment else {
+              let workspaceEnvironment = workspaceDefaultEnvironment.map(keepingTaskDeclines(in:)) else {
             errorMessage = "No newer workspace Docker environment is available for this pinned task."
             return
         }
@@ -707,6 +720,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
             projections.removeAll { $0.id == ExecutionEnvironmentCredentialProjection.gcpADCID }
             environment.setCredentialProjections(projections)
             persist(environment)
+            forgetCredentialAnswer(for: environment)
             statusMessage = "GCP credentials disconnected"
             return
         }
@@ -717,6 +731,9 @@ final class WorkspaceDockerViewModel: ObservableObject {
         }
         projections.removeAll { $0.id == ExecutionEnvironmentCredentialProjection.gcpADCID }
         projections.append(ExecutionEnvironmentCredentialProjection.gcpADC(hostPath: gcpADCHostPath))
+        // Connecting here takes back an earlier "not now"; the next launch
+        // still asks before a project that has no yes gets the credential.
+        environment.allowAgain(ExecutionEnvironmentCredentialProjection.gcpADCID)
         environment.setCredentialProjections(projections)
         if canPatchPinnedTask, !canChangeActiveEnvironment {
             updatePinnedTaskCredentialProjection(environment, alsoUpdateWorkspaceDefault: canRepairCredentialProjection)
@@ -927,9 +944,13 @@ final class WorkspaceDockerViewModel: ObservableObject {
             ])
             errorMessage = nil
             if let askedTask, !askedTask.isDeleted, (askedTask.modelContext != nil) == askedTaskWasStored,
-               askedTask.status == .draft, askedTask.executionEnvironmentSnapshotJSON != json {
-                askedTask.executionEnvironmentSnapshotJSON = json
-                askedTask.updatedAt = Date()
+               askedTask.status == .draft {
+                // The workspace's default carries no task's "not now"; the task keeps its own.
+                let taskJSON = ExecutionEnvironmentStore.encode(Self.keepingDeclines(of: askedTask, in: environment))
+                if askedTask.executionEnvironmentSnapshotJSON != taskJSON {
+                    askedTask.executionEnvironmentSnapshotJSON = taskJSON
+                    askedTask.updatedAt = Date()
+                }
             }
             syncSelectedEnvironment()
             await refresh()
@@ -973,7 +994,11 @@ final class WorkspaceDockerViewModel: ObservableObject {
             return
         }
 
-        let json = isPinnedTaskRetarget
+        // A draft on this Mac is saved as nothing, which would lose a "not now".
+        let keepsDecline = selectedTask.map {
+            environment.declines(ExecutionEnvironmentCredentialProjection.gcpADCID, for: $0.id)
+        } ?? false
+        let json = isPinnedTaskRetarget || keepsDecline
             ? ExecutionEnvironmentStore.encodeSnapshot(environment)
             : ExecutionEnvironmentStore.encode(environment)
         if let selectedTask {
@@ -1286,6 +1311,16 @@ final class WorkspaceDockerViewModel: ObservableObject {
             return "ASTRA will launch provider CLIs with docker run using \(image), mount the workspace into the container, and record that environment on the task."
         }
         return "ASTRA will use the selected container environment when launching provider CLIs."
+    }
+
+    /// Disconnecting takes back the person's yes for this project, so the next
+    /// run that would connect the credential asks again.
+    private func forgetCredentialAnswer(for environment: WorkspaceExecutionEnvironment) {
+        guard let workspace, let modelContext = workspace.modelContext else { return }
+        ContainerCredentialTrustService.forget(
+            folders: [environment.sourcePath, workspace.activeWorkingPath, workspace.primaryPath].compactMap { $0 } + workspace.additionalPaths,
+            task: selectedTask, modelContext: modelContext
+        )
     }
 
     private var hasGCPADCProjection: Bool {
