@@ -133,6 +133,7 @@ enum RuntimeTurnSettlementService {
                 persist: verdictPersistence, autoExport: autoExport)
         }
         let mayLaunchValidation = owner.record.canReplace
+            || RuntimeCompletedUserTurnContinuation.onlyReservesForStoppedGroup(owner.record, context: modelContext)
         do { try owner.beginSettlement() } catch {
             reportPersistenceFailure(task: task, run: run, modelContext: modelContext)
             return false
