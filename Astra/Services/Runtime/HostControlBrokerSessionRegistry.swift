@@ -21,6 +21,8 @@ protocol HostControlBrokerSessionManaging: AnyObject {
     ) -> Bool
 
     func registerProviderProcess(taskID: UUID, runID: UUID?, processID: Int32)
+    /// Answers every later request of the run with a refusal, until `stop`.
+    func refuseNewRequests(taskID: UUID, runID: UUID?)
     func stop(taskID: UUID, runID: UUID?)
 }
 
@@ -63,6 +65,10 @@ final class HostControlBrokerSessionManager: HostControlBrokerSessionManaging {
             runID: runID,
             processID: processID
         )
+    }
+
+    func refuseNewRequests(taskID: UUID, runID: UUID?) {
+        HostControlBrokerSessionRegistry.shared.refuseNewRequests(taskID: taskID, runID: runID)
     }
 
     func stop(taskID: UUID, runID: UUID?) {
@@ -410,6 +416,11 @@ final class HostControlBrokerSessionRegistry: @unchecked Sendable {
         session?.registerProviderProcess(processID)
     }
 
+    func refuseNewRequests(taskID: UUID, runID: UUID?) {
+        let key = sessionKey(taskID: taskID, runID: runID)
+        lock.withLock { sessions[key] }?.refuseNewRequests()
+    }
+
     func stop(taskID: UUID, runID: UUID?) {
         let key = sessionKey(taskID: taskID, runID: runID)
         lock.lock()
@@ -544,6 +555,8 @@ private final class HostControlBrokerSession: @unchecked Sendable {
         processCondition.broadcast()
         processCondition.unlock()
     }
+
+    func refuseNewRequests() { server.refuseNewCalls() }
 
     func invalidate() {
         processCondition.lock()
