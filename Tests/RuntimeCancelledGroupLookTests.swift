@@ -83,7 +83,9 @@ struct RuntimeCancelledGroupLookTests {
                 // Without a finished settlement the group's exit would change nothing.
                 var unsettled = receipt; unsettled.settlementInProgress = true
                 #expect(!RuntimeExecutionOwnerJournalSnapshot.waitsOnStoppedGroup(unsettled))
-                try await parkedMessageStarts(next, task, h, receipt, whenEnded: try #require(child))
+                // It ends the child itself, so the cleanup must not signal that PID again.
+                let leftover = try #require(child); child = nil
+                try await parkedMessageStarts(next, task, h, receipt, whenEnded: leftover)
             }
             return
         }
