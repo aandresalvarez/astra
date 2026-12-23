@@ -14,8 +14,7 @@ enum RuntimeCompletedUserTurnContinuation {
               let request, request.modelContext === context, request.state.isActive,
               request.taskID == task.id else { return false }
         if RuntimeExecutionAdmission.resolve(request: request, task: task) == .userInstruction,
-           hasSettledTurn(saved, task: task, context: context) && remoteWorkAllows(saved, task: task, context: context)
-            || hasEndedReservation(saved, task: task, context: context) { return true }
+           hasSettledTurn(saved, task: task, context: context) || hasEndedReservation(saved, task: task, context: context) { return true }
         guard hasUnlaunchedPreparation(saved, task: task, context: context),
               request.kind == .followUp,
               let source = TaskHistoryRead.event(id: request.sourceEventID, in: task),
@@ -35,17 +34,16 @@ enum RuntimeCompletedUserTurnContinuation {
     }
 
     /// The person stopped this turn and its process group was not yet empty at
-    /// the one look its exit took. The group is asked again when they write
-    /// their next message, because nothing else would ever ask it. Like a
-    /// timed-out group's later look, that serves only this owner's own next
-    /// message, and only while no SSH job of the task is open.
-    static func needsLaterGroupLook(_ saved: RuntimeExecutionOwnerRecord) -> Bool {
-        saved.cancellationRequested == true && saved.resourcesReleased != true
-            && saved.stopProof?.processGroupEmpty == false
-    }
-
-    private static func remoteWorkAllows(_ saved: RuntimeExecutionOwnerRecord, task: AgentTask, context: ModelContext) -> Bool {
-        !needsLaterGroupLook(saved) || (try? RuntimeWorkspaceContinuation.requireNoKnownRemoteWork(task: task, context: context)) != nil
+    /// the one look its exit took. The group is asked again whenever a message
+    /// of theirs waits, sent now or saved before a restart, because nothing
+    /// else would ever ask it. Like a timed-out group's later look, that serves
+    /// only this owner's own next message, and only while every SSH job of the
+    /// owner is known and has ended. It is part of the settled answer, so the
+    /// queue, the launch and what the task shows cannot disagree.
+    private static func groupEmptiedLater(_ saved: RuntimeExecutionOwnerRecord, task: AgentTask, context: ModelContext) -> Bool {
+        guard saved.cancellationRequested == true, let proof = saved.stopProof, !proof.processGroupEmpty,
+              proof.process.processAndGroupAreAbsent else { return false }
+        return (try? RuntimeWorkspaceRemoteJobs.allEnded(task: task, owner: saved, context: context)) == true
     }
 
     static func hasCompletedTurn(_ saved: RuntimeExecutionOwnerRecord, task: AgentTask,
@@ -182,7 +180,7 @@ enum RuntimeCompletedUserTurnContinuation {
               let runID = saved.runID, let run = task.runs.first(where: { $0.id == runID }),
               proof.processGroupEmpty || (!requiresSuccess && proof.groupObservedEmptyAt != nil
                 && run.typedStopReason == .providerRunWallClockExceeded)
-                || (!requiresSuccess && needsLaterGroupLook(saved) && proof.process.processAndGroupAreAbsent),
+                || (!requiresSuccess && groupEmptiedLater(saved, task: task, context: context)),
               settledOutcome(run, requiresSuccess: requiresSuccess,
                 cancelled: cancelledAttempt(saved, task: task, context: context)), run.completedAt != nil,
               task.runs.filter({ !ignored.contains($0.id) }).max(by: { $0.startedAt < $1.startedAt })?.id == runID,
