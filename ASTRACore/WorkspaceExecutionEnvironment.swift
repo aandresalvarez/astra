@@ -84,6 +84,10 @@ public struct ExecutionEnvironmentCredentialProjection: Codable, Equatable, Hash
     public static let gcpADCID = "gcp_adc"
     public static let gcpADCContainerPath = "/root/.config/gcloud"
     public static let gcpADCFileName = "application_default_credentials.json"
+    /// Has `gcloud` and `bq` sign in with the file the libraries read. Without
+    /// it they open gcloud's own account store for writing, which the
+    /// read-only mount refuses, and every command that signs in fails.
+    public static let gcpADCCommandLineKey = "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE"
 
     public var id: String
     public var kind: ExecutionEnvironmentCredentialProjectionKind
@@ -122,7 +126,8 @@ public struct ExecutionEnvironmentCredentialProjection: Codable, Equatable, Hash
         hostPath: String = defaultGCPADCHostPath(),
         containerPath: String = gcpADCContainerPath
     ) -> ExecutionEnvironmentCredentialProjection {
-        ExecutionEnvironmentCredentialProjection(
+        let file = (containerPath as NSString).appendingPathComponent(gcpADCFileName)
+        return ExecutionEnvironmentCredentialProjection(
             id: gcpADCID,
             kind: .gcpADC,
             displayName: "GCP Application Default Credentials",
@@ -131,8 +136,8 @@ public struct ExecutionEnvironmentCredentialProjection: Codable, Equatable, Hash
             access: .readOnly,
             environment: [
                 "CLOUDSDK_CONFIG": containerPath,
-                "GOOGLE_APPLICATION_CREDENTIALS": (containerPath as NSString)
-                    .appendingPathComponent(gcpADCFileName)
+                "GOOGLE_APPLICATION_CREDENTIALS": file,
+                gcpADCCommandLineKey: file
             ]
         )
     }
@@ -251,8 +256,17 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     public var buildArguments: [String: String]?
     public var namedVolumes: [ExecutionEnvironmentNamedVolume]?
     public var containerVariables: [String: String]?
+    /// Names a Compose file passes through and nothing gives a value to. The
+    /// container is made without them, also when its image sets one.
+    public var unsetContainerVariables: [String]?
     public var setupCommands: [ExecutionEnvironmentSetupCommand]?
     public var leftOutItems: [ExecutionEnvironmentLeftOutItem]?
+    /// The services a Compose file starts beside this one, in the order they
+    /// start.
+    public var companionServices: [ExecutionEnvironmentCompanionService]?
+    /// The files `configFingerprint` was made from, in that order, when the
+    /// definition cannot be read again without Docker's Compose plugin.
+    public var definitionFiles: [String]?
     public var featureBuild: ExecutionEnvironmentFeatureBuild?
     // The credentials the person said no to, by projection ID, and the task it
     // was said in. A chained, corrective or forked task starts from a copy of
@@ -332,8 +346,11 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         buildArguments: [String: String] = [:],
         namedVolumes: [ExecutionEnvironmentNamedVolume] = [],
         containerVariables: [String: String] = [:],
+        unsetContainerVariables: [String] = [],
         setupCommands: [ExecutionEnvironmentSetupCommand] = [],
         leftOutItems: [ExecutionEnvironmentLeftOutItem] = [],
+        companionServices: [ExecutionEnvironmentCompanionService] = [],
+        definitionFiles: [String] = [],
         featureBuild: ExecutionEnvironmentFeatureBuild? = nil
     ) {
         self.version = version
@@ -364,8 +381,12 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         self.namedVolumes = namedVolumes.isEmpty ? nil : namedVolumes
         let variables = containerVariables.filter { Self.cleanEnvironmentKey($0.key) == $0.key }
         self.containerVariables = variables.isEmpty ? nil : variables
+        let unset = Set(unsetContainerVariables.filter { !$0.isEmpty && Self.cleanEnvironmentKey($0) == $0 }).sorted()
+        self.unsetContainerVariables = unset.isEmpty ? nil : unset
         self.setupCommands = setupCommands.isEmpty ? nil : setupCommands
         self.leftOutItems = leftOutItems.isEmpty ? nil : leftOutItems
+        self.companionServices = companionServices.isEmpty ? nil : companionServices
+        self.definitionFiles = definitionFiles.isEmpty ? nil : definitionFiles
         self.featureBuild = featureBuild
     }
 

@@ -1,0 +1,43 @@
+# An app that mounts the project and needs a database beside it.
+services:
+  app:
+    build:
+      context: .
+      target: development
+      args:
+        GREETING: ${FIXTURE_GREETING:-hello}
+    command: ["sh", "-c", "echo serving && sleep infinity"]
+    working_dir: /srv/app
+    volumes:
+      - .:/srv/app
+      - packages:/srv/app/node_modules
+    environment:
+      DATABASE_HOST: db
+      DATABASE_PORT: "6379"
+    env_file: [app.env]
+    ports: ["8080:80"]
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    environment:
+      DATABASE_NAME: fixture
+    volumes:
+      - data:/data
+      - ./db/init.conf:/usr/local/etc/redis/init.conf:ro
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 20
+    ports: ["6379:6379"]
+    restart: unless-stopped
+  # Not asked for by the app, so not started.
+  mail:
+    image: alpine:3.20
+    command: ["sleep", "infinity"]
+volumes:
+  packages:
+  data:

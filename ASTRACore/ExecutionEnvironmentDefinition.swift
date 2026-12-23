@@ -53,6 +53,79 @@ public struct ExecutionEnvironmentLeftOutItem: Codable, Equatable, Hashable, Sen
     }
 }
 
+/// A service the project's Compose file starts beside the workspace service,
+/// such as a database. ASTRA runs it as a container of its own on the task's
+/// network, where the other services reach it by `name`. It gets no folder of
+/// this Mac and no credential.
+public struct ExecutionEnvironmentCompanionService: Codable, Equatable, Hashable, Sendable {
+    /// When Docker should call the service healthy, as the Compose file says.
+    /// Durations are in seconds.
+    public struct HealthCheck: Codable, Equatable, Hashable, Sendable {
+        /// A shell line, run inside the service's own container. Empty when
+        /// the project turns the image's own check off.
+        public var command: String
+        public var interval: Int?
+        public var timeout: Int?
+        public var retries: Int?
+        public var startPeriod: Int?
+
+        public init(command: String, interval: Int? = nil, timeout: Int? = nil, retries: Int? = nil, startPeriod: Int? = nil) {
+            self.command = command
+            self.interval = interval
+            self.timeout = timeout
+            self.retries = retries
+            self.startPeriod = startPeriod
+        }
+    }
+
+    public var name: String
+    public var image: String
+    /// `nil` keeps the image's own; an empty list clears it.
+    public var entrypoint: [String]?
+    public var command: [String]?
+    public var variables: [String: String]?
+    /// Names the file passes through and nothing gives a value to. The
+    /// container is made without them, also when its image sets one.
+    public var unsetVariables: [String]?
+    public var user: String?
+    public var workingDirectory: String?
+    /// Folders the service keeps in volumes of its own container. They last
+    /// as long as that container does.
+    public var volumePaths: [String]?
+    public var healthCheck: HealthCheck?
+    /// Another service waits for this one to be healthy before it starts.
+    public var waitsUntilHealthy: Bool?
+    public var usesInit: Bool?
+
+    public init(
+        name: String,
+        image: String,
+        entrypoint: [String]? = nil,
+        command: [String]? = nil,
+        variables: [String: String] = [:],
+        unsetVariables: [String] = [],
+        user: String? = nil,
+        workingDirectory: String? = nil,
+        volumePaths: [String] = [],
+        healthCheck: HealthCheck? = nil,
+        waitsUntilHealthy: Bool = false,
+        usesInit: Bool = false
+    ) {
+        self.name = name
+        self.image = image
+        self.entrypoint = entrypoint
+        self.command = command
+        self.variables = variables.isEmpty ? nil : variables
+        self.unsetVariables = unsetVariables.isEmpty ? nil : Array(Set(unsetVariables)).sorted()
+        self.user = user
+        self.workingDirectory = workingDirectory
+        self.volumePaths = volumePaths.isEmpty ? nil : volumePaths
+        self.healthCheck = healthCheck
+        self.waitsUntilHealthy = waitsUntilHealthy ? true : nil
+        self.usesInit = usesInit ? true : nil
+    }
+}
+
 /// The dev container features a definition lists, when the dev container build
 /// tool installs them into the image. Absent when the definition lists none,
 /// or when the tool was not on this Mac and the features were left out.
@@ -97,7 +170,7 @@ extension WorkspaceExecutionEnvironment {
     /// The environment comes from files in the project, so `sourcePath` names
     /// the folder those files describe.
     public var isProjectDefinition: Bool {
-        kind == .dockerfile || kind == .devcontainer
+        kind == .dockerfile || kind == .devcontainer || kind == .dockerCompose
     }
 
     /// Covers the definition fields in `signatureFingerprint`. `nil` when none
@@ -110,17 +183,22 @@ extension WorkspaceExecutionEnvironment {
             var arguments: [String: String]?
             var volumes: [ExecutionEnvironmentNamedVolume]?
             var variables: [String: String]?
+            var unsetVariables: [String]?
             var setup: [ExecutionEnvironmentSetupCommand]?
             var leftOut: [ExecutionEnvironmentLeftOutItem]?
+            var companions: [ExecutionEnvironmentCompanionService]?
+            var files: [String]?
             var features: ExecutionEnvironmentFeatureBuild?
         }
         guard featureBuild != nil || buildTarget != nil || buildContextPath != nil || buildArguments != nil || namedVolumes != nil
-                || containerVariables != nil || setupCommands != nil || leftOutItems != nil else { return nil }
+                || containerVariables != nil || unsetContainerVariables != nil || setupCommands != nil || leftOutItems != nil
+                || companionServices != nil || definitionFiles != nil else { return nil }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let fields = Fields(
             target: buildTarget, context: buildContextPath, arguments: buildArguments, volumes: namedVolumes,
-            variables: containerVariables, setup: setupCommands, leftOut: leftOutItems, features: featureBuild
+            variables: containerVariables, unsetVariables: unsetContainerVariables, setup: setupCommands, leftOut: leftOutItems,
+            companions: companionServices, files: definitionFiles, features: featureBuild
         )
         guard let data = try? encoder.encode(fields) else { return nil }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()

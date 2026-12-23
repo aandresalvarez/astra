@@ -2,6 +2,7 @@ import Foundation
 import ASTRACore
 import ASTRAModels
 import ASTRAPersistence
+import WorkspaceToolSupport
 
 // Value types shared with Astra/Models/AgentTask.swift and
 // Astra/Models/TaskRun.swift (WorkspaceExecutionEnvironment,
@@ -67,6 +68,31 @@ enum DockerWorkspaceDiscoveryService {
                     isRunnable: false,
                     issue: "Compose discovery is inert until ASTRA validates service volumes, network, and hooks."
                 ))
+            }
+        }
+        return results
+    }
+
+    /// The same with the project's Compose files read, which takes Docker's
+    /// Compose plugin. A folder's definitions come in the order of their
+    /// sources, so a Compose file is listed where it can be used.
+    static func candidates(
+        primaryPath: String,
+        additionalPaths: [String],
+        fileManager: FileManager = .default,
+        compose: any ComposeProjectReading
+    ) async -> [DockerWorkspaceCandidate] {
+        var results: [DockerWorkspaceCandidate] = []
+        for descriptor in WorkspacePathPresentation.descriptors(primaryPath: primaryPath, additionalPaths: additionalPaths) {
+            guard directoryExists(descriptor.path, fileManager: fileManager) else { continue }
+            results += await ContainerDefinitionResolver.definitions(
+                folder: descriptor.path, title: descriptor.title, fileManager: fileManager, compose: compose
+            ).map {
+                DockerWorkspaceCandidate(
+                    environment: $0.environment,
+                    isRunnable: false,
+                    issue: $0.issue ?? "Its image is not on this Mac yet."
+                )
             }
         }
         return results
@@ -375,6 +401,8 @@ enum DockerExecutionPlanner {
                 dockerArgs += ["--env", key]
             }
         }
+        let unset = DockerWorkspaceContainerStart.removableVariables(environment.unsetContainerVariables ?? []).filter { allowedEnv[$0] == nil }
+        for key in unset { dockerArgs += ["--env", key] }
         dockerArgs.append("--")
         dockerArgs.append(image)
         let providerCommandIndex = dockerArgs.count
@@ -407,6 +435,7 @@ enum DockerExecutionPlanner {
         commandFields["os_sandbox_claim"] = "false"
 
         var processEnvironment = dockerRuntime.environment
+        for key in unset { processEnvironment.removeValue(forKey: key) }
         for (key, value) in allowedEnv where key != "PATH" {
             processEnvironment[key] = value
         }
