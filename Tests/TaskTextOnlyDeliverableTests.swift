@@ -89,7 +89,10 @@ struct TaskTextOnlyDeliverableTests {
         "Show me the output of:\necho '{}' > /tmp/check/profiles.yml && dbt debug --profiles-dir /tmp/check",
         "Show me the output of: cd \"/tmp\" && mkdir d && cd d && echo x | tee -a settings.yml && cat settings.yml",
         "Show me the output of: mkdir -p ~/.dbt && echo '{}' > ~/.dbt/profiles.yml && dbt debug",
-        "Show me the output of: cd $TMPDIR && echo '{}' >> profiles.yml && dbt debug"
+        "Show me the output of: cd $TMPDIR && echo '{}' >> profiles.yml && dbt debug",
+        "Show me the output of: rm -f /tmp/profiles.yml && echo '{}' > /tmp/profiles.yml && dbt debug",
+        "Don't stop on errors. Show me the output of: cd /tmp && echo \"$(date)\" > settings.yml && (cat settings.yml)",
+        "Show me the output of: docker exec app sh -c 'cd /tmp && echo x > settings.yml && make >> settings.yml'"
     ])
     func scratchFilesOfACommandAreNotOwed(goal: String) {
         let task = AgentTask(title: String(goal.prefix(60)), goal: goal)
@@ -105,6 +108,17 @@ struct TaskTextOnlyDeliverableTests {
         "Show me the output of: cd /tmp/../work && bash gen > report.md",
         // Written before the command leaves the workspace.
         "Show me the output of: bash gen > report.md && cd /tmp && ls",
+        // Written after a `cd` that no longer counts.
+        "Show me the output of: (cd /tmp && pwd) && bash gen > report.md",
+        "Show me the output of: sh -c 'cd /tmp && ls' && bash gen > report.md",
+        "Show me the output of: cd /tmp && ls && cd - && bash gen > report.md",
+        "Show me the output of: cd /tmp && ls && cd && bash gen > report.md",
+        // Written in both places.
+        "Show me the output of: echo a > /tmp/report.md && echo b > /work/report.md",
+        "Show me the output of: echo a > /tmp/report.md && echo b > report.md",
+        "Show me the output of: echo a | tee /tmp/report.md report.md",
+        "Show me the output of: echo a > /tmp/report.md && cp /tmp/report.md ./report.md && echo b > /tmp/report.md",
+        "Show me the output of: cd /tmp && echo a > report.md && pandoc report.md --output=/work/report.md",
         // Asked for in the request's own words.
         "Create report.md. You can start with: cd /tmp && bash gen > report.md",
         "Show me the output of: cd /tmp && bash gen > report.md. Then save report.md in the project.",
