@@ -206,7 +206,7 @@ enum IsolationService {
 
     /// Async git runner using AsyncProcessRunner — used from async contexts.
     private static func runGit(args: [String], in directory: String) async -> (exitCode: Int, stdout: String, stderr: String) {
-        let safe = await HostGitSafety.prepared(checkout: directory, arguments: args)
+        let safe = await HostGitSafety.prepared(checkout: directory, arguments: args, program: .apple)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = safe.arguments

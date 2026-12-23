@@ -8,7 +8,8 @@ import ASTRAPersistence
 enum RuntimeSupervisionFileCollector {
     static func captureWorkspace(root: String) async -> RuntimeSupervisionFiles {
         guard root.hasPrefix("/"), root != "/", !Task.isCancelled else { return .init(unavailable: "No authorized workspace.") }
-        let prefixCommand = await HostGitSafety.prepared(checkout: root, arguments: ["rev-parse", "--show-prefix"])
+        let prefixCommand = await HostGitSafety.prepared(
+            checkout: root, arguments: ["rev-parse", "--show-prefix"], program: .apple)
         let prefixResult = await ProcessBinaryRunner().run(path: "/usr/bin/git", args: prefixCommand.arguments,
             timeout: 2, environment: prefixCommand.environment, currentDirectory: root,
             maximumOutputBytes: 4_096, terminateProcessGroup: true)
@@ -19,7 +20,7 @@ enum RuntimeSupervisionFileCollector {
         let statusCommand = await HostGitSafety.prepared(checkout: root, arguments: [
             "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
             "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."
-        ])
+        ], program: .apple)
         let status = await ProcessBinaryRunner().run(path: "/usr/bin/git",
             args: statusCommand.arguments,
             timeout: 3, environment: statusCommand.environment, currentDirectory: root,

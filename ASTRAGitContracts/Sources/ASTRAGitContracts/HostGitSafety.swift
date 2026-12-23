@@ -29,6 +29,10 @@ import Foundation
 ///   names the repository defines are read first with `git config --list` and
 ///   each one is set again. This is the one part that is not airtight: a name
 ///   added between that read and the command is not covered.
+/// - `submodule.<name>.update` may be `!<command>`. The repository's command
+///   becomes `checkout`; its other values name no program and stay. A
+///   submodule's own submodules need nothing here: a new worktree clones
+///   each one, and Git refuses a command that comes from `.gitmodules`.
 /// - An external diff or `textconv` program cannot be switched off by a
 ///   setting (an empty value makes Git fail), so `--no-ext-diff` and
 ///   `--no-textconv` are added to the commands that draw a diff.
@@ -73,12 +77,12 @@ public enum HostGitSafety {
     /// What the checkout's configuration says, or why it could not be used.
     public enum Configuration: Equatable, Sendable {
         case entries([ConfigEntry])
-        /// Git could not list it. The harmless defaults are used and no
-        /// credential helper runs.
+        /// Git could not list it, so nobody knows which programs it names.
+        /// Git is not allowed to open the repository.
         case unavailable
-        /// The repository names a setting ASTRA cannot pass back to Git (not
-        /// UTF-8), so it cannot be overridden. Git is not allowed to open the
-        /// repository at all.
+        /// The repository names a setting ASTRA cannot pass back to Git
+        /// unchanged, so it cannot be overridden. Git is not allowed to open
+        /// the repository.
         case unusable
     }
 
@@ -89,7 +93,7 @@ public enum HostGitSafety {
         arguments: [String],
         environment base: [String: String] = ProcessInfo.processInfo.environment
     ) -> Invocation {
-        plan(configuration: .unavailable, arguments: arguments, environment: base)
+        plan(configuration: .entries([]), arguments: arguments, environment: base)
     }
 
     /// `git config` only reads and writes configuration files.
@@ -114,9 +118,7 @@ public enum HostGitSafety {
         switch configuration {
         case let .entries(listed):
             entries = listed
-        case .unavailable:
-            entries = []
-        case .unusable:
+        case .unavailable, .unusable:
             // `-C` and the working folder no longer choose the repository.
             environment["GIT_DIR"] = "/dev/null"
             entries = []
@@ -165,7 +167,8 @@ public enum HostGitSafety {
     /// Every setting Git is given again, in the order Git reads them.
     public static func overrides(entries: [ConfigEntry], environment: [String: String]) -> [Setting] {
         func own(_ keys: String...) -> String? {
-            entries.last { $0.isProtected && keys.contains($0.key) }.map { $0.value ?? "true" }
+            entries.last { entry in entry.isProtected && keys.contains { sameKey($0, entry.key) } }
+                .map { $0.value ?? "true" }
         }
         var settings: [Setting] = []
         func set(_ key: String, _ value: String) { settings.append(Setting(key: key, value: value)) }
@@ -203,6 +206,9 @@ public enum HostGitSafety {
         for name in names(in: entries, section: "merge", variables: ["driver"]) {
             set("merge.\(name).driver", own("merge.\(name).driver") ?? plainTextMergeDriver)
         }
+        for name in submodulesWithCommand(in: entries) {
+            set("submodule.\(name).update", own("submodule.\(name).update") ?? "checkout")
+        }
 
         if !remotePrograms(in: entries).isEmpty {
             // Git keeps the first `uploadpack` it reads, so this cannot be
@@ -218,8 +224,10 @@ public enum HostGitSafety {
     /// The `remote.<name>.uploadpack` and `receivepack` keys only the
     /// repository sets. Git keeps the person's own value when both exist.
     public static func remotePrograms(in entries: [ConfigEntry]) -> [String] {
-        let own = Set(entries.filter { $0.isProtected }.map(\.key))
-        return entries.filter { $0.isRepository && isRemoteProgram($0.key) && !own.contains($0.key) }.map(\.key)
+        let own = entries.filter { $0.isProtected && isRemoteProgram($0.key) }.map(\.key)
+        return entries.filter { entry in
+            entry.isRepository && isRemoteProgram(entry.key) && !own.contains { sameKey($0, entry.key) }
+        }.map(\.key)
     }
 
     /// The built-in file monitor (`true`) is part of Git, so the repository
@@ -255,29 +263,60 @@ public enum HostGitSafety {
     public static let plainTextMergeDriver = "git merge-file --marker-size=%L -L ours -L base -L theirs %A %O %B"
 
     private static func isCredentialHelper(_ key: String) -> Bool {
-        key == "credential.helper" || (key.hasPrefix("credential.") && key.hasSuffix(".helper"))
+        key == "credential.helper" || name(in: key, section: "credential", variable: "helper") != nil
     }
 
     private static func isRemoteProgram(_ key: String) -> Bool {
-        key.hasPrefix("remote.") && (key.hasSuffix(".uploadpack") || key.hasSuffix(".receivepack"))
-            && key.split(separator: ".").count >= 3
+        ["uploadpack", "receivepack"].contains { name(in: key, section: "remote", variable: $0) != nil }
     }
 
-    /// The `<name>` of every `section.<name>.<variable>` the repository sets,
-    /// in the order first seen. Git lowercases the section and the variable
-    /// and leaves the name as written.
+    /// Git compares names byte by byte. Swift calls two spellings of `é`, or
+    /// `K` and the Kelvin sign, the same string.
+    private static func sameKey(_ one: String, _ other: String) -> Bool {
+        one.utf8.elementsEqual(other.utf8)
+    }
+
+    /// The `<name>` in `section.<name>.<variable>`, which may be empty:
+    /// `[filter ""]` is a filter Git runs. Nil for another key, or one with
+    /// no name (`merge.driver`). Git lowercases the section and the variable
+    /// and leaves the name as written. Read as bytes, because a name that
+    /// starts with a combining mark joins the dot before it in a `String`.
+    private static func name(in key: String, section: String, variable: String) -> String? {
+        let bytes = Array(key.utf8)
+        let prefix = Array((section + ".").utf8)
+        let suffix = Array(("." + variable).utf8)
+        guard bytes.count >= prefix.count + suffix.count,
+              bytes.starts(with: prefix), bytes.suffix(suffix.count).elementsEqual(suffix) else { return nil }
+        return String(decoding: bytes[prefix.count..<(bytes.count - suffix.count)], as: UTF8.self)
+    }
+
+    /// The name of every filter or merge driver the repository gives a
+    /// program, in the order first seen.
     private static func names(in entries: [ConfigEntry], section: String, variables: [String]) -> [String] {
-        var seen: Set<String> = []
-        var names: [String] = []
-        for entry in entries where entry.isRepository && entry.key.hasPrefix(section + ".") {
-            for variable in variables where entry.key.hasSuffix("." + variable) {
-                let name = String(entry.key.dropFirst(section.count + 1).dropLast(variable.count + 1))
-                // `merge.driver` alone has no name between the two.
-                guard entry.key.count > section.count + variable.count + 2, !name.isEmpty else { continue }
-                if seen.insert(name).inserted { names.append(name) }
-            }
+        var seen: Set<[UInt8]> = []
+        return entries.filter(\.isRepository).flatMap { entry in
+            variables.compactMap { name(in: entry.key, section: section, variable: $0) }
+        }.filter { seen.insert(Array($0.utf8)).inserted }
+    }
+
+    /// The submodules for which the repository's value is the one Git would
+    /// use, and is a command.
+    private static func submodulesWithCommand(in entries: [ConfigEntry]) -> [String] {
+        names(in: entries, section: "submodule", variables: ["update"]).filter { name in
+            let last = entries.last { sameKey($0.key, "submodule.\(name).update") }
+            return last?.isRepository == true && last?.value?.utf8.first == UInt8(ascii: "!")
         }
-        return names
+    }
+
+    /// Whether each name `overrides` has to give back to Git arrives as the
+    /// repository wrote it. `Process` rewrites accented letters in the
+    /// environment (`é` becomes `e` and an accent), and Git would then see
+    /// another name and still run the repository's program.
+    private static func canNameBack(_ entries: [ConfigEntry]) -> Bool {
+        let names = names(in: entries, section: "filter", variables: ["clean", "smudge", "process"])
+            + names(in: entries, section: "merge", variables: ["driver"])
+            + submodulesWithCommand(in: entries)
+        return names.allSatisfy { $0.utf8.allSatisfy { $0 < 0x80 } }
     }
 
     // MARK: - Arguments
@@ -305,8 +344,10 @@ public enum HostGitSafety {
         } else {
             return arguments
         }
+        // Always added, even when the word is already there: it may be a file
+        // of that name after `--`. Git accepts the option twice.
         var result = arguments
-        result.insert(contentsOf: flags.filter { !arguments.contains($0) }, at: index + 1)
+        result.insert(contentsOf: flags, at: index + 1)
         return result
     }
 
@@ -353,6 +394,6 @@ public enum HostGitSafety {
             }
             entries.append(ConfigEntry(scope: scope, key: key, value: value))
         }
-        return .entries(entries)
+        return canNameBack(entries) ? .entries(entries) : .unusable
     }
 }

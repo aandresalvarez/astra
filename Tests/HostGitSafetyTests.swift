@@ -295,6 +295,110 @@ struct HostGitSafetyTests {
         #expect(repository.fired() == [])
     }
 
+    @Test("A submodule's update command from the repository's settings is not run; the submodule is checked out")
+    func submoduleCommandIsNotRun() async throws {
+        let repository = try trapped()
+        let checkout = repository.checkout
+        let source = repository.root.appendingPathComponent("library", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let identity = ["-c", "user.name=ASTRA Tests", "-c", "user.email=astra-tests@example.invalid", "-c", "commit.gpgsign=false"]
+        try plainGit(["init", "-q", "-b", "main"], in: source)
+        try plainGit(identity + ["commit", "-q", "--allow-empty", "-m", "one"], in: source)
+        try plainGit(identity + ["commit", "-q", "--allow-empty", "-m", "two"], in: source)
+        #expect(try await safeGit(["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", source.path, "library"],
+                                  in: repository).status == 0)
+        let library = checkout.appendingPathComponent("library")
+        try plainGit(["config", "submodule.library.update", "!" + (try repository.program("submodule-update"))], in: checkout)
+        // The command runs only when the submodule is not where the index
+        // says it should be.
+        try plainGit(["checkout", "-q", "HEAD~1"], in: library)
+        #expect(try await safeGit(["submodule", "update"], in: repository).status == 0)
+        #expect(repository.fired() == [])
+        let count = try await safeGit(["-C", "library", "rev-list", "--count", "HEAD"], in: repository).output
+        #expect(count.trimmingCharacters(in: .whitespacesAndNewlines) == "2")
+
+        // The trap is live: plain Git runs it.
+        try plainGit(["checkout", "-q", "HEAD~1"], in: library)
+        try plainGit(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "submodule", "update"], in: checkout)
+        #expect(repository.fired().contains("submodule-update"))
+    }
+
+    @Test("A filter with an empty name is set again, and one with an accented name keeps Git out",
+          arguments: ["", "caf\u{00E9}", "cafe\u{0301}", "\u{0301}x"])
+    func unusualFilterNames(name: String) async throws {
+        let repository = try trapped()
+        // Written as bytes: `Process` would rewrite an accented argument.
+        let settings = repository.checkout.appendingPathComponent(".git/config")
+        let section = "[filter \"\(name)\"]\n\tclean = \(try repository.program("odd-clean", body: "cat"))\n"
+        try (Data(contentsOf: settings) + Data(section.utf8)).write(to: settings)
+        try Data("*.odd filter=\(name)\n".utf8)
+            .write(to: repository.checkout.appendingPathComponent(".git/info/attributes"))
+        try "x\n".write(to: repository.checkout.appendingPathComponent("a.odd"), atomically: true, encoding: .utf8)
+        let status = try await safeGit(["add", "-A"], in: repository).status
+        #expect((status == 0) == name.isEmpty)
+        #expect(repository.fired() == [])
+
+        try plainGit(["-c", "core.fsmonitor=false", "add", "a.odd"], in: repository.checkout)
+        #expect(repository.fired().contains("odd-clean"), "the trap must be live")
+    }
+
+    @Test("A file named like the option that turns a program off does not turn the option off")
+    func fileNamedLikeAnOption() async throws {
+        let repository = try trapped()
+        let checkout = repository.checkout
+        try "* diff=trap\n".write(to: checkout.appendingPathComponent(".git/info/attributes"), atomically: true, encoding: .utf8)
+        for name in ["--no-textconv", "--no-ext-diff"] {
+            let file = checkout.appendingPathComponent(name)
+            try "one\n".write(to: file, atomically: true, encoding: .utf8)
+            #expect(try await safeGit(["add", "--", name], in: repository).status == 0)
+            try "two\n".write(to: file, atomically: true, encoding: .utf8)
+            let shown = try await safeGit(["diff", "--", name], in: repository)
+            #expect(shown.output.contains("+two"))
+        }
+        #expect(repository.fired() == [])
+    }
+
+    @Test("A listing that fails keeps Git out of the repository")
+    func failedListingKeepsGitOut() async throws {
+        let repository = try trapped()
+        var environment = repository.environment
+        environment["PATH"] = repository.root.path
+        let safe = await HostGitSafety.prepared(
+            checkout: repository.checkout.path, arguments: ["status"], environment: environment)
+        #expect(safe.environment["GIT_DIR"] == "/dev/null")
+        let synchronous = HostGitSafety.invocation(
+            checkout: repository.checkout.path, arguments: ["status"], environment: environment) { _, _ in nil }
+        #expect(synchronous.environment["GIT_DIR"] == "/dev/null")
+        // A question that reads no file and needs no listing still works.
+        #expect(HostGitSafety.fixed(arguments: ["config", "--get", "x.y"]).environment["GIT_DIR"] == nil)
+    }
+
+    @Test("The settings are listed with the Git that runs the command")
+    func listingUsesTheSameGit() async throws {
+        let repository = try trapped()
+        let folder = repository.root.appendingPathComponent("other-git", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Another installation, with its own system configuration file.
+        let system = repository.root.appendingPathComponent("other-system.gitconfig")
+        try "[core]\n\tsshCommand = other-installation-ssh\n".write(to: system, atomically: true, encoding: .utf8)
+        let git = folder.appendingPathComponent("git")
+        try "#!/bin/sh\nunset GIT_CONFIG_NOSYSTEM\nGIT_CONFIG_SYSTEM='\(system.path)' exec /usr/bin/git \"$@\"\n"
+            .write(to: git, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: git.path)
+        var environment = repository.environment
+        environment["PATH"] = folder.path + ":/usr/bin:/bin"
+        func sshCommand(_ program: HostGitSafety.Program) async -> String? {
+            let planned = await HostGitSafety.prepared(
+                checkout: repository.checkout.path, arguments: ["status"], environment: environment, program: program
+            ).environment
+            let index = (0..<(Int(planned["GIT_CONFIG_COUNT"] ?? "") ?? 0))
+                .first { planned["GIT_CONFIG_KEY_\($0)"] == "core.sshcommand" }
+            return index.flatMap { planned["GIT_CONFIG_VALUE_\($0)"] }
+        }
+        #expect(await sshCommand(.onPath) == "other-installation-ssh")
+        #expect(await sshCommand(.apple) == "ssh")
+    }
+
     // MARK: - Each way ASTRA starts Git
 
     @Test("GitService: status, diff, staging, commit and a new branch")
@@ -557,6 +661,27 @@ struct HostGitSafetyTests {
             entry("local", "remote.origin.uploadpack", "/repo/upload")
         ], environment: [:])
         #expect(value("protocol.allow", in: kept) == nil)
+        // Git reads these two spellings as two remotes.
+        let otherSpelling = HostGitSafety.overrides(entries: [
+            entry("global", "remote.caf\u{00E9}.uploadpack", "/own/upload"),
+            entry("local", "remote.cafe\u{0301}.uploadpack", "/repo/upload")
+        ], environment: [:])
+        #expect(value("protocol.allow", in: otherSpelling) == "never")
+    }
+
+    @Test("Only a submodule's update command is replaced")
+    func submoduleUpdates() {
+        let settings = HostGitSafety.overrides(entries: [
+            entry("global", "submodule.mine.update", "!/own/update"),
+            entry("local", "submodule.mine.update", "!/repo/update"),
+            entry("local", "submodule.a.b.update", "!/repo/update"),
+            entry("local", "submodule.skipped.update", "none"),
+            entry("local", "submodule.based.update", "rebase")
+        ], environment: [:])
+        #expect(value("submodule.mine.update", in: settings) == "!/own/update")
+        #expect(value("submodule.a.b.update", in: settings) == "checkout")
+        #expect(value("submodule.skipped.update", in: settings) == nil)
+        #expect(value("submodule.based.update", in: settings) == nil)
     }
 
     @Test("Commands that draw a diff are told to run no diff program")
@@ -566,7 +691,9 @@ struct HostGitSafetyTests {
         #expect(HostGitSafety.withoutDiffPrograms(["-c", "diff.renames=false", "-C", "/x", "log", "-1"])
             == ["-c", "diff.renames=false", "-C", "/x", "log", "--no-ext-diff", "--no-textconv", "-1"])
         #expect(HostGitSafety.withoutDiffPrograms(["show", "--no-textconv", "HEAD"])
-            == ["show", "--no-ext-diff", "--no-textconv", "HEAD"])
+            == ["show", "--no-ext-diff", "--no-textconv", "--no-textconv", "HEAD"])
+        #expect(HostGitSafety.withoutDiffPrograms(["diff", "--", "--no-textconv"])
+            == ["diff", "--no-ext-diff", "--no-textconv", "--", "--no-textconv"])
         #expect(HostGitSafety.withoutDiffPrograms(["blame", "a.txt"]) == ["blame", "--no-textconv", "a.txt"])
         #expect(HostGitSafety.withoutDiffPrograms(["status", "--porcelain"]) == ["status", "--porcelain"])
         #expect(HostGitSafety.withoutDiffPrograms(["--version"]) == ["--version"])

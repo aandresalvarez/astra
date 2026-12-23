@@ -263,7 +263,8 @@ struct GitHubRepositoryAccessProbe: Sendable {
         let safe = await HostGitSafety.prepared(
             checkout: workingDirectory,
             arguments: arguments,
-            environment: environment()
+            environment: environment(),
+            program: .apple
         )
         return await runner.run(
             path: "/usr/bin/git",

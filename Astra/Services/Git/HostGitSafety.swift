@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import os
 import ASTRACore
@@ -11,6 +12,17 @@ typealias GitLocalEnvironment = ASTRAGitContracts.GitLocalEnvironment
 /// How the app starts Git inside a workspace checkout: it lists the
 /// checkout's configuration, and `HostGitSafety.plan` decides.
 extension HostGitSafety {
+    /// The Git a caller starts. Each installation has its own system
+    /// configuration file, so the listing has to come from the same one: a
+    /// credential helper set up only for Homebrew's Git is not in Apple's.
+    enum Program {
+        /// The first `git` on the `PATH` of the command's environment, which
+        /// is also the one `gh` starts.
+        case onPath
+        /// `/usr/bin/git`.
+        case apple
+    }
+
     // MARK: - Entry points
 
     /// Arguments and environment for one Git command inside `checkout`.
@@ -20,10 +32,11 @@ extension HostGitSafety {
     static func prepared(
         checkout: String,
         arguments: [String],
-        environment base: [String: String] = ProcessInfo.processInfo.environment
+        environment base: [String: String] = ProcessInfo.processInfo.environment,
+        program: Program = .onPath
     ) async -> Invocation {
         guard needsListing(arguments) else { return fixed(arguments: arguments, environment: base) }
-        let configuration = await readConfiguration(checkout: checkout, environment: base)
+        let configuration = await readConfiguration(checkout: checkout, environment: base, program: program)
         report(configuration, checkout: checkout)
         return plan(configuration: configuration, arguments: arguments, environment: base)
     }
@@ -66,10 +79,10 @@ extension HostGitSafety {
             message = "A repository names its own program for a remote (\(programs.joined(separator: ", "))). "
                 + "ASTRA will not contact remotes from it. Move the setting to your own Git configuration to keep it."
         case .unavailable:
-            return
+            message = "Git could not list a repository's settings, so ASTRA did not run Git in it this time."
         case .unusable:
-            message = "A repository has a Git setting whose name is not UTF-8, so ASTRA cannot override it. "
-                + "ASTRA will not run Git in it."
+            message = "A repository names a Git filter, merge driver or other setting with characters ASTRA cannot pass "
+                + "back to Git, so ASTRA cannot override it. ASTRA will not run Git in it. Use plain letters in the name."
         }
         guard reported.withLock({ $0.insert(checkout + "\n" + message).inserted }) else { return }
         AppLogger.warning(message, category: "Git")
@@ -77,20 +90,30 @@ extension HostGitSafety {
 
     // MARK: - Reading the configuration
 
-    /// Longer than any healthy `git config --list`; a stalled mount is given
-    /// up on, and the harmless defaults are used.
-    private static let listingTimeout: TimeInterval = 5
+    /// About 20 ms on an idle Mac. The rest is room for a busy one, because
+    /// giving up means the command does not run.
+    private static let listingTimeout: TimeInterval = 10
 
     /// Lists the configuration Git would use in `checkout`. Reading
     /// configuration starts no program: no hook, filter or monitor is
     /// involved, and none of the values is used before it is overridden.
-    static func readConfiguration(checkout: String, environment base: [String: String]) async -> Configuration {
+    static func readConfiguration(
+        checkout: String,
+        environment base: [String: String],
+        program: Program
+    ) async -> Configuration {
         let arguments = listingArguments(checkout: checkout)
         let environment = baseEnvironment(base)
         return await BlockingWork.run {
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            process.arguments = arguments
+            switch program {
+            case .onPath:
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                process.arguments = ["git"] + arguments
+            case .apple:
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+                process.arguments = arguments
+            }
             process.environment = environment
             let output = Pipe()
             process.standardOutput = output
@@ -101,7 +124,9 @@ extension HostGitSafety {
             } catch {
                 return .unavailable
             }
-            let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
+            // SIGKILL: a child started from a dispatch worker can have
+            // SIGTERM blocked, and the read below would then never end.
+            let deadline = DispatchWorkItem { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + listingTimeout, execute: deadline)
             // Drain before waiting: a long listing fills the pipe.
             let data = output.fileHandleForReading.readDataToEndOfFile()
