@@ -207,7 +207,7 @@ final class RuntimeExecutionOwner {
                 // Unlaunched preparation retains the timeout observation without
                 // copying its stop proof. Recheck SSH work for that lineage too.
                 let lineage = [previous] + (try store.retainedExecutions(of: previous))
-                if lineage.contains(where: { $0.stopProof?.groupObservedEmptyAt != nil }) {
+                if lineage.contains(where: { $0.stopProof?.groupObservedEmptyAt != nil || RuntimeCompletedUserTurnContinuation.needsLaterGroupLook($0) }) {
                     try RuntimeWorkspaceContinuation.requireNoKnownRemoteWork(task: task, context: context)
                 }
             }

@@ -14,7 +14,8 @@ enum RuntimeCompletedUserTurnContinuation {
               let request, request.modelContext === context, request.state.isActive,
               request.taskID == task.id else { return false }
         if RuntimeExecutionAdmission.resolve(request: request, task: task) == .userInstruction,
-           hasSettledTurn(saved, task: task, context: context) || hasEndedReservation(saved, task: task, context: context) { return true }
+           hasSettledTurn(saved, task: task, context: context) && remoteWorkAllows(saved, task: task, context: context)
+            || hasEndedReservation(saved, task: task, context: context) { return true }
         guard hasUnlaunchedPreparation(saved, task: task, context: context),
               request.kind == .followUp,
               let source = TaskHistoryRead.event(id: request.sourceEventID, in: task),
@@ -31,6 +32,20 @@ enum RuntimeCompletedUserTurnContinuation {
               let previous = try? TaskTurnRequestRepository.request(id: previousID, in: context),
               !previous.state.isActive else { return false }
         return RuntimeExecutionAdmission.resolve(request: request, task: task) == .userInstruction
+    }
+
+    /// The person stopped this turn and its process group was not yet empty at
+    /// the one look its exit took. The group is asked again when they write
+    /// their next message, because nothing else would ever ask it. Like a
+    /// timed-out group's later look, that serves only this owner's own next
+    /// message, and only while no SSH job of the task is open.
+    static func needsLaterGroupLook(_ saved: RuntimeExecutionOwnerRecord) -> Bool {
+        saved.cancellationRequested == true && saved.resourcesReleased != true
+            && saved.stopProof?.processGroupEmpty == false
+    }
+
+    private static func remoteWorkAllows(_ saved: RuntimeExecutionOwnerRecord, task: AgentTask, context: ModelContext) -> Bool {
+        !needsLaterGroupLook(saved) || (try? RuntimeWorkspaceContinuation.requireNoKnownRemoteWork(task: task, context: context)) != nil
     }
 
     static func hasCompletedTurn(_ saved: RuntimeExecutionOwnerRecord, task: AgentTask,
@@ -166,7 +181,8 @@ enum RuntimeCompletedUserTurnContinuation {
               proof.process.presence == .absent,
               let runID = saved.runID, let run = task.runs.first(where: { $0.id == runID }),
               proof.processGroupEmpty || (!requiresSuccess && proof.groupObservedEmptyAt != nil
-                && run.typedStopReason == .providerRunWallClockExceeded),
+                && run.typedStopReason == .providerRunWallClockExceeded)
+                || (!requiresSuccess && needsLaterGroupLook(saved) && proof.process.processAndGroupAreAbsent),
               settledOutcome(run, requiresSuccess: requiresSuccess,
                 cancelled: cancelledAttempt(saved, task: task, context: context)), run.completedAt != nil,
               task.runs.filter({ !ignored.contains($0.id) }).max(by: { $0.startedAt < $1.startedAt })?.id == runID,
