@@ -67,14 +67,18 @@ Architecture fitness tests are independently runnable through
 - A release/tag checkout with `ASTRA_RELEASE_GATE=1`: the root focused suites
   regardless of its diff, preserving the unconditional release-number,
   update, and packaging gates before signing.
-- GitHub CI's `Focused Swift tests` job with `ASTRA_PREPUSH_SKIP_ROOT_TESTS=1`:
-  the standalone checks only. The test shards behind the `Full Swift test
-  suite` check of the same run execute every root-package test, so CI compiles
-  the root package once. The switch has no effect outside GitHub Actions, so
-  the local pre-push hook always runs its root lanes, and the release gate
-  ignores it.
-- GitHub CI's `Full Swift test suite` check: one job builds the root package
-  and saves the build, then three shard jobs run the serial suite in parts
+- GitHub CI's `Focused Swift tests` check with `ASTRA_PREPUSH_SKIP_ROOT_TESTS=1`:
+  the standalone checks only. They are the first step of the build job, so a
+  pull request needs one macOS runner less, and a small Linux job with the
+  check's name reports that step's result. It passes only when the step
+  succeeded and the job was not cancelled. The test shards behind the `Full
+  Swift test suite` check of the same run execute every root-package test, so
+  CI compiles the root package once. The switch has no effect outside GitHub
+  Actions, so the local pre-push hook always runs its root lanes, and the
+  release gate ignores it.
+- GitHub CI's `Full Swift test suite` check: after the focused checks, one job
+  builds the root package and saves the build, then three shard jobs run the
+  serial suite in parts
   from that build (`swift test --no-parallel --skip-build`). Every shard but
   the last filters on the suite names `script/ci_test_shards.json` lists for
   it, and the last shard skips exactly those names. A suite nobody listed

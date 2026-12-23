@@ -77,7 +77,7 @@ struct SwiftPMValidationArchitectureTests {
         let ciWorkflow = try fileText(".github/workflows/ci.yml", root: root)
         let prePush = try fileText("script/prepush.sh", root: root)
 
-        // The focused job may skip the pre-push root lanes only while the test
+        // The focused step may skip the pre-push root lanes only while the test
         // shards run the whole suite and the strict one-worker step.
         #expect(ciWorkflow.contains(#"ASTRA_PREPUSH_SKIP_ROOT_TESTS: "1""#))
         #expect(ciWorkflow.contains("script/swift_test.sh --no-parallel --skip-build $shard_arguments\n"))
@@ -90,6 +90,37 @@ struct SwiftPMValidationArchitectureTests {
         // Every run saves its build, so the shards and the next push reuse it.
         #expect(ciWorkflow.contains("if: steps.restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v5"))
         #expect(ciWorkflow.contains("python3 script/ci_source_mtimes.py sync .build/ci-source-mtimes.json"))
+    }
+
+    @Test("CI runs the focused checks in the build job and reports them under the required name")
+    func ciReportsFocusedChecksFromTheBuildJob() throws {
+        let ciWorkflow = try fileText(".github/workflows/ci.yml", root: repositoryRoot())
+        func job(_ id: String) throws -> String {
+            let start = try #require(ciWorkflow.range(of: "\n  \(id):\n"))
+            let rest = ciWorkflow[start.upperBound...]
+            let end = rest.range(of: #"\n  [a-z-]+:\n"#, options: .regularExpression)
+            return String(rest[..<(end?.lowerBound ?? rest.endIndex)])
+        }
+        let build = try job("build-app-and-tests")
+        let report = try job("focused-swift-tests")
+
+        // The checks run once, before the build, in a step whose failure stops
+        // the job: nothing lets the job go on past it.
+        let focused = try #require(build.range(of: "        id: focused\n"))
+        let compile = try #require(build.range(of: "        run: swift build --build-tests\n"))
+        #expect(focused.lowerBound < compile.lowerBound)
+        #expect(build.contains("          script/prepush.sh\n"))
+        #expect(ciWorkflow.components(separatedBy: "          script/prepush.sh\n").count == 2)
+        #expect(!ciWorkflow.contains("continue-on-error"))
+        #expect(build.contains("      focused-outcome: ${{ steps.focused.outcome }}\n"))
+
+        // The required name never passes by being skipped, and never on
+        // anything but that step's own success.
+        #expect(report.hasPrefix("    name: Focused Swift tests\n"))
+        #expect(report.contains("    needs: build-app-and-tests\n    if: always()\n    runs-on: ubuntu-24.04\n"))
+        #expect(report.contains("          FOCUSED_OUTCOME: ${{ needs.build-app-and-tests.outputs.focused-outcome }}\n"))
+        #expect(report.contains(#"[[ "$FOCUSED_OUTCOME" == "success" ]] || exit 1"#))
+        #expect(report.contains(#"[[ "$JOB_RESULT" == "success" || "$JOB_RESULT" == "failure" ]]"#))
     }
 
     @Test("CI test shards cover the whole suite behind one required check")
