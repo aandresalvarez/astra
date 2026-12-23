@@ -19,6 +19,11 @@ public struct RemoteWorkspaceJobOwnerBinding: Codable, Equatable, Sendable {
 
     public func authorizesHelper(_ pid: Int32, executable: String) -> Bool {
         guard let saved = try? receipt(requireActive: false), let provider = saved.providerProcess, provider.isPresent else { return false }
+        return Self.helper(pid, isExecutable: executable, startedBy: provider.pid)
+    }
+
+    /// Whether a process is ASTRA's own helper, started below this ancestor.
+    public static func helper(_ pid: Int32, isExecutable executable: String, startedBy ancestor: Int32) -> Bool {
         var path = [CChar](repeating: 0, count: 4096)
         guard proc_pidpath(pid, &path, UInt32(path.count)) > 0,
               URL(fileURLWithPath: String(cString: path)).resolvingSymlinksInPath().path
@@ -29,7 +34,7 @@ public struct RemoteWorkspaceJobOwnerBinding: Codable, Equatable, Sendable {
             let size = Int32(MemoryLayout<proc_bsdinfo>.size)
             guard proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_ppid > 1 else { return false }
             current = Int32(info.pbi_ppid)
-            if current == provider.pid { return true }
+            if current == ancestor { return true }
         }
         return false
     }

@@ -35,7 +35,7 @@ extension AgentRuntimeProcessRunner {
                 return .blocked(await endingUnusedWorkspaceContainer(Self.cancelledHomeLaunch, plan: plan,
                     taskID: context.taskSnapshot.id, localEndpoint: context.executionPolicy.localDockerEndpoint))
             }
-            return .plan(plan)
+            return await planWithWorkspaceRoute(plan, context: context)
         }
         AppLogger.audit(.workerBlocked, category: "Worker", taskID: context.taskSnapshot.id, fields: [
             "runtime": plan.runtime.rawValue,

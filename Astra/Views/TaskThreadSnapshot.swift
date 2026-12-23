@@ -1222,6 +1222,10 @@ struct TaskThreadSnapshot: Sendable {
                 if let text = ContainerCredentialTrustEvent.visibleText(payload: event.payload) {
                     items.append(.systemInfo(text: text, timestamp: event.timestamp, count: 1))
                 }
+            case WorkspaceHostCommandMark.eventType.rawValue:
+                if let text = WorkspaceHostCommandMark.visibleText(payload: event.payload) {
+                    items.append(.systemInfo(text: text, timestamp: event.timestamp, count: 1))
+                }
             case "recap.result":
                 items.append(.recapResult(text: event.payload, timestamp: event.timestamp))
             case "error":
@@ -1300,7 +1304,8 @@ struct TaskThreadSnapshot: Sendable {
              TaskPlanConversationEventTypes.assistantMessage,
              "recap.result",
              WorkspaceContainerPreparationEvent.eventType.rawValue,
-             ContainerCredentialTrustEvent.eventType.rawValue:
+             ContainerCredentialTrustEvent.eventType.rawValue,
+             WorkspaceHostCommandMark.eventType.rawValue:
             return true
         case "task.approved":
             return isRuntimePermissionApprovalEvent(event.payload)

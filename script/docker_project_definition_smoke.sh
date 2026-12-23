@@ -12,6 +12,12 @@
 #   F2 one stage          F8 dev container: build
 #   F3 two stages         F9 dev container: boundary
 #   F7 dev container: image   F14 two folders   F15 worktree
+#   F10 dev container: features
+#
+# F10 runs twice: without the dev container build tool, where the features are
+# left out, and with it, where the tool builds the image. The second needs the
+# tool (`npm install -g @devcontainers/cli`), or its path in
+# ASTRA_DEVCONTAINER_TOOL, and is reported as skipped without it.
 #
 # The rows live in Tests/ContainerProjectMatrixTests.swift, so they go through
 # the app's own resolver, build, planner and workspace tool. This script runs
@@ -38,7 +44,7 @@ BASE_IMAGES=(alpine:3.20 python:3.12-slim)
 # take what was here for something this run made.
 fixture_images() {
   "$DOCKER_BIN" image ls --format '{{.Repository}}:{{.Tag}}' \
-    | { grep -E '^astra-(f2-one-stage|f2b-occupied-workdir|f3-two-stages|f8-dev-container-build|project):def-[0-9a-f]{16}$' || [[ $? == 1 ]]; }
+    | { grep -E '^astra-(f2-one-stage|f2b-occupied-workdir|f3-two-stages|f8-dev-container-build|f10-dev-container-features|project):def-[0-9a-f]{16}$' || [[ $? == 1 ]]; }
 }
 BEFORE="$(fixture_images)" || fail "Docker did not list its images"
 made_images() {

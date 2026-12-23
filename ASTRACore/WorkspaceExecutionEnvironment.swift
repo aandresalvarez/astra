@@ -253,6 +253,7 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     public var containerVariables: [String: String]?
     public var setupCommands: [ExecutionEnvironmentSetupCommand]?
     public var leftOutItems: [ExecutionEnvironmentLeftOutItem]?
+    public var featureBuild: ExecutionEnvironmentFeatureBuild?
     /// Credentials the person disconnected, by projection ID. A launch does not
     /// connect them again.
     public var declinedCredentialIDs: [String]?
@@ -286,7 +287,8 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         namedVolumes: [ExecutionEnvironmentNamedVolume] = [],
         containerVariables: [String: String] = [:],
         setupCommands: [ExecutionEnvironmentSetupCommand] = [],
-        leftOutItems: [ExecutionEnvironmentLeftOutItem] = []
+        leftOutItems: [ExecutionEnvironmentLeftOutItem] = [],
+        featureBuild: ExecutionEnvironmentFeatureBuild? = nil
     ) {
         self.version = version
         self.id = id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "host" : id
@@ -318,6 +320,7 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         self.containerVariables = variables.isEmpty ? nil : variables
         self.setupCommands = setupCommands.isEmpty ? nil : setupCommands
         self.leftOutItems = leftOutItems.isEmpty ? nil : leftOutItems
+        self.featureBuild = featureBuild
     }
 
     public static var host: WorkspaceExecutionEnvironment {

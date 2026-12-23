@@ -926,7 +926,7 @@ enum AgentRuntimeLaunchPreflight {
             "execution_environment_id": environment.id,
             "execution_environment_provider_placement": environment.effectiveProviderPlacement.rawValue,
             "workspace_command_placement": environment.workspaceCommandPlacement,
-            "shell_route": environment.workspaceShellRoute
+            "shell_route": environment.shellRouteRecord(for: AgentRuntimeCapabilityProfileService.defaultProfile(for: runtime))
         ]
 
         guard environment.isContainerized else {

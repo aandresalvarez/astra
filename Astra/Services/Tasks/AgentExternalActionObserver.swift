@@ -77,8 +77,10 @@ enum AgentExternalActionObserver {
     }
 
     nonisolated static func verdict(for command: String) -> Verdict? {
-        let text = ProviderToolSemantics.semanticShellCommand(commandText(fromSummary: command))
-        let enterprise = enterpriseGitHub(in: command)
+        let outer = ProviderToolSemantics.semanticShellCommand(commandText(fromSummary: command))
+        // A relay call is named by the command it runs in the container.
+        let text = DockerWorkspaceShellRoute.containerCommand(in: outer).flatMap { $0.isEmpty ? nil : $0 } ?? outer
+        let enterprise = enterpriseGitHub(in: text == outer ? command : text)
         if let action = recordedAction(in: command) {
             return Verdict(action: encode(action), names: commandNames(text), webHost: firstWebURL(in: text),
                            gitHubURL: firstGitHubURL(in: text, host: enterprise?.host),
@@ -344,6 +346,15 @@ enum AgentExternalActionObserver {
     nonisolated static func recordedAction(in command: String) -> Action? {
         let text = ProviderToolSemantics.semanticShellCommand(commandText(fromSummary: command))
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        // A command for the container is what it runs there. A job's start
+        // says nothing of how the job ends, like a command sent to the
+        // background: it is recorded as the command, never as its action.
+        switch DockerWorkspaceShellRoute.containerCall(in: text) {
+        case .runs(let inner): return recordedAction(in: inner)
+        case .startsJob(let inner): return recordedAction(in: inner).map { _ in .command(inner) }
+        case .runsNothing: return nil
+        case nil: break
+        }
         guard !text.isEmpty, !LocalShellCommands.isLocal(text) else { return nil }
         // A page change in the browser is not recorded (spec decision 12): its
         // tool row already shows each click, and a row per click would bury the
@@ -452,14 +463,14 @@ enum AgentExternalActionObserver {
         guard trimmed.hasPrefix("{") else { return trimmed }
         if let data = trimmed.data(using: .utf8),
            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            for key in ["command", "cmd"] {
+            for key in ["command", "cmd", "CommandLine"] {
                 if let value = object[key] as? String { return value }
                 if let parts = object[key] as? [String] { return parts.joined(separator: " ") }
             }
             return trimmed
         }
         // Truncated JSON: read the command string up to where it stops.
-        guard let range = trimmed.range(of: #""(?:command|cmd)"\s*:\s*""#, options: .regularExpression) else {
+        guard let range = trimmed.range(of: #""(?:command|cmd|CommandLine)"\s*:\s*""#, options: .regularExpression) else {
             return trimmed
         }
         var value = ""

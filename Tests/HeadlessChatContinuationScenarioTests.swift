@@ -898,22 +898,23 @@ extension HeadlessChatScenarioTests {
         })
     }
 
-    @Test("Cursor Docker workspace follow-up stops at runtime capability gate")
-    func cursorDockerWorkspaceFollowUpStopsAtRuntimeCapabilityGate() async throws {
+    @Test("Docker workspace follow-up on a Copilot with no way into a container stops at the runtime capability gate")
+    func dockerWorkspaceFollowUpStopsAtRuntimeCapabilityGate() async throws {
         let harness = try HeadlessChatHarness()
         defer { harness.cleanup() }
 
-        let cursorPath = try harness.writeExecutable(
-            named: "cursor-agent",
+        // Its help offers no `--additional-mcp-config`.
+        let copilotPath = try harness.writeExecutable(
+            named: "copilot",
             script: """
-            printf '%s\\n' 'Cursor provider should not launch for Docker workspace host-control work'
+            printf '%s\\n' '--output-format=FORMAT --allow-tool TOOL'
             exit 0
             """
         )
         let task = harness.makeTask(
-            runtime: .cursorCLI,
+            runtime: .copilotCLI,
             goal: "run a project check inside Docker",
-            model: "composer-2.5-fast"
+            model: "gpt-5"
         )
         let dockerEnvironment = WorkspaceExecutionEnvironment(
             id: "docker:test",
@@ -936,13 +937,13 @@ extension HeadlessChatScenarioTests {
         try? harness.context.save()
 
         let worker = harness.makeWorker(
-            runtime: .cursorCLI,
-            executablePath: cursorPath,
+            runtime: .copilotCLI,
+            executablePath: copilotPath,
             permissionPolicy: .autonomous
         )
-        worker.defaultRuntimeID = .cursorCLI
+        worker.defaultRuntimeID = .copilotCLI
         worker.claudePath = harness.rootURL.appendingPathComponent("missing-claude").path
-        worker.copilotPath = harness.rootURL.appendingPathComponent("missing-copilot").path
+        worker.setExecutablePath(harness.rootURL.appendingPathComponent("missing-cursor").path, for: .cursorCLI)
         worker.setExecutablePath(harness.rootURL.appendingPathComponent("missing-codex").path, for: .codexCLI)
 
         _ = await harness.continueTask(

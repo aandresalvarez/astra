@@ -266,13 +266,13 @@ enum HostControlPlaneMCPProjection {
         environment: WorkspaceExecutionEnvironment,
         permissionPolicy: PermissionPolicy,
         requiredTools: [String],
-        usesHostControlCLIRelay: Bool
+        usesCLIRelay: Bool
     ) -> Bool {
         requiresNativeShellDenial(
             environment: environment,
             permissionPolicy: permissionPolicy,
             requiredTools: requiredTools
-        ) && !usesHostControlCLIRelay
+        ) && !usesCLIRelay
     }
 
     static func packageUsesHostControlRuntime(_ package: PluginPackage) -> Bool {
