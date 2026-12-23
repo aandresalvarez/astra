@@ -971,7 +971,7 @@ Limits:
   reading a Compose project again takes Docker. The question does not offer it, and the task and
   the agent are told which commands were left out.
 - A variable a service passes through by name (`- API_KEY`) gets no value from the Mac and is
-  reported. Compose would also take away a value the image sets under that name; here it stays.
+  reported. Its value from the image is removed unless ASTRA supplies the variable itself.
 - `network_mode: service:<name>` is not honoured. That service becomes a dependency reached by its
   name, not as localhost.
 - A project that includes, extends or takes variables from a file outside the workspace folder is

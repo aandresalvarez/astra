@@ -400,6 +400,8 @@ enum DockerExecutionPlanner {
                 dockerArgs += ["--env", key]
             }
         }
+        let unset = (environment.unsetContainerVariables ?? []).filter { allowedEnv[$0] == nil && DevContainerFile.isVariableName($0) }
+        for key in unset { dockerArgs += ["--env", key] }
         dockerArgs.append("--")
         dockerArgs.append(image)
         let providerCommandIndex = dockerArgs.count
@@ -432,6 +434,7 @@ enum DockerExecutionPlanner {
         commandFields["os_sandbox_claim"] = "false"
 
         var processEnvironment = dockerRuntime.environment
+        for key in unset { processEnvironment.removeValue(forKey: key) }
         for (key, value) in allowedEnv where key != "PATH" {
             processEnvironment[key] = value
         }

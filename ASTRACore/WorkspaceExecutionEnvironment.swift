@@ -251,6 +251,7 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     public var buildArguments: [String: String]?
     public var namedVolumes: [ExecutionEnvironmentNamedVolume]?
     public var containerVariables: [String: String]?
+    public var unsetContainerVariables: [String]?
     public var setupCommands: [ExecutionEnvironmentSetupCommand]?
     public var leftOutItems: [ExecutionEnvironmentLeftOutItem]?
     /// The services a Compose file starts beside this one, in the order they
@@ -338,6 +339,7 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         buildArguments: [String: String] = [:],
         namedVolumes: [ExecutionEnvironmentNamedVolume] = [],
         containerVariables: [String: String] = [:],
+        unsetContainerVariables: [String] = [],
         setupCommands: [ExecutionEnvironmentSetupCommand] = [],
         leftOutItems: [ExecutionEnvironmentLeftOutItem] = [],
         companionServices: [ExecutionEnvironmentCompanionService] = [],
@@ -372,6 +374,8 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         self.namedVolumes = namedVolumes.isEmpty ? nil : namedVolumes
         let variables = containerVariables.filter { Self.cleanEnvironmentKey($0.key) == $0.key }
         self.containerVariables = variables.isEmpty ? nil : variables
+        let unset = Set(unsetContainerVariables.filter { !$0.isEmpty && Self.cleanEnvironmentKey($0) == $0 }).sorted()
+        self.unsetContainerVariables = unset.isEmpty ? nil : unset
         self.setupCommands = setupCommands.isEmpty ? nil : setupCommands
         self.leftOutItems = leftOutItems.isEmpty ? nil : leftOutItems
         self.companionServices = companionServices.isEmpty ? nil : companionServices

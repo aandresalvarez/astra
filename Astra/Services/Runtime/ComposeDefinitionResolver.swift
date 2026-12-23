@@ -45,6 +45,7 @@ enum ComposeDefinitionResolver {
         var workspacePath: String?
         var user: String?
         var variables: [String: String] = [:]
+        var unsetVariables: [String] = []
         var volumes: [ExecutionEnvironmentNamedVolume] = []
         var companions: [ExecutionEnvironmentCompanionService] = []
         var leftOut: [LeftOut] = []
@@ -160,6 +161,7 @@ enum ComposeDefinitionResolver {
             namedVolumes: service.volumes.filter { !ownVolumes.contains($0.containerPath) && $0.containerPath != workspacePath }
                 + volumes,
             containerVariables: service.variables.merging(variables) { _, own in own },
+            unsetContainerVariables: service.unsetVariables.filter { variables[$0] == nil },
             setupCommands: setupCommands,
             leftOutItems: leftOut + service.leftOut,
             companionServices: service.companions,
@@ -257,6 +259,7 @@ enum ComposeDefinitionResolver {
             }
         }
         service.variables = variables(of: written, in: project, prefix: "", leftOut: &service.leftOut)
+        service.unsetVariables = written.unsetVariables.filter(DevContainerFile.isVariableName)
         let command = (written.entrypoint ?? []) + (written.command ?? [])
         if !command.isEmpty {
             service.leftOut.append(.init(
@@ -360,6 +363,7 @@ enum ComposeDefinitionResolver {
             entrypoint: service.entrypoint,
             command: service.command,
             variables: variables,
+            unsetVariables: service.unsetVariables.filter(DevContainerFile.isVariableName),
             user: service.user,
             // As written, `/` too: Docker says so when it cannot use one.
             workingDirectory: service.workingDirectory,
@@ -385,7 +389,7 @@ enum ComposeDefinitionResolver {
             leftOut.append(.init(
                 item: "\(prefix)\(prefix.isEmpty ? "Variable" : "variable") \(clipped(name))",
                 reason: DevContainerVariables.Unresolved.hostVariable(clipped(name)).reason
-                    + " A value the image sets itself stays. To give it one, write it in the project's .env file."
+                    + " To give it one, write it in the project's .env file."
             ))
         }
         if !service.variableFiles.isEmpty, !project.readVariableFiles {

@@ -84,6 +84,7 @@ public struct ExecutionEnvironmentCompanionService: Codable, Equatable, Hashable
     public var entrypoint: [String]?
     public var command: [String]?
     public var variables: [String: String]?
+    public var unsetVariables: [String]?
     public var user: String?
     public var workingDirectory: String?
     /// Folders the service keeps in volumes of its own container. They last
@@ -100,6 +101,7 @@ public struct ExecutionEnvironmentCompanionService: Codable, Equatable, Hashable
         entrypoint: [String]? = nil,
         command: [String]? = nil,
         variables: [String: String] = [:],
+        unsetVariables: [String] = [],
         user: String? = nil,
         workingDirectory: String? = nil,
         volumePaths: [String] = [],
@@ -112,6 +114,7 @@ public struct ExecutionEnvironmentCompanionService: Codable, Equatable, Hashable
         self.entrypoint = entrypoint
         self.command = command
         self.variables = variables.isEmpty ? nil : variables
+        self.unsetVariables = unsetVariables.isEmpty ? nil : Array(Set(unsetVariables)).sorted()
         self.user = user
         self.workingDirectory = workingDirectory
         self.volumePaths = volumePaths.isEmpty ? nil : volumePaths
@@ -178,6 +181,7 @@ extension WorkspaceExecutionEnvironment {
             var arguments: [String: String]?
             var volumes: [ExecutionEnvironmentNamedVolume]?
             var variables: [String: String]?
+            var unsetVariables: [String]?
             var setup: [ExecutionEnvironmentSetupCommand]?
             var leftOut: [ExecutionEnvironmentLeftOutItem]?
             var companions: [ExecutionEnvironmentCompanionService]?
@@ -185,13 +189,13 @@ extension WorkspaceExecutionEnvironment {
             var features: ExecutionEnvironmentFeatureBuild?
         }
         guard featureBuild != nil || buildTarget != nil || buildContextPath != nil || buildArguments != nil || namedVolumes != nil
-                || containerVariables != nil || setupCommands != nil || leftOutItems != nil
+                || containerVariables != nil || unsetContainerVariables != nil || setupCommands != nil || leftOutItems != nil
                 || companionServices != nil || definitionFiles != nil else { return nil }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let fields = Fields(
             target: buildTarget, context: buildContextPath, arguments: buildArguments, volumes: namedVolumes,
-            variables: containerVariables, setup: setupCommands, leftOut: leftOutItems,
+            variables: containerVariables, unsetVariables: unsetContainerVariables, setup: setupCommands, leftOut: leftOutItems,
             companions: companionServices, files: definitionFiles, features: featureBuild
         )
         guard let data = try? encoder.encode(fields) else { return nil }

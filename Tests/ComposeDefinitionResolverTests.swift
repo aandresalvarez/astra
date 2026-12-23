@@ -554,8 +554,21 @@ struct ComposeDefinitionResolverTests {
             + #""depends_on":{"db":{"condition":"service_started"}}},"db":{"image":"postgres:16","environment":{"DB_KEY":null}}}}"#
         let found = try #require(await definitions(project, compose: RecordedCompose(answer: answer).reader).first)
         #expect(found.isUsable && found.environment.containerVariables == ["MODE": "dev"])
+        #expect(found.environment.unsetContainerVariables == ["API_KEY"])
+        #expect(found.environment.companionServices?.first?.unsetVariables == ["DB_KEY"])
         #expect(items(found) == ["Variable API_KEY", "Service db: variable DB_KEY"])
         #expect(reason("Variable API_KEY", in: found)?.contains("write it in the project's .env file") == true)
+    }
+
+    @Test("The resolved variable-file pass replaces unset names as well as values")
+    func resolvedVariableFileUnsets() throws {
+        let first = #"{"services":{"app":{"env_file":[{"path":"/workspace/app.env"}],"environment":{"OLD":null,"NEW":"value"}}}}"#
+        let second = #"{"services":{"app":{"environment":{"OLD":"value","NEW":null}}}}"#
+        let original = try #require(ComposeProject(json: Data(first.utf8)))
+        let resolved = try #require(ComposeProject(json: Data(second.utf8)))
+        let result = try #require(original.takingVariables(from: resolved, inside: "/workspace").services["app"])
+        #expect(result.environment == ["OLD": "value"])
+        #expect(result.unsetVariables == ["NEW"])
     }
 
     // MARK: - Compose's own notation

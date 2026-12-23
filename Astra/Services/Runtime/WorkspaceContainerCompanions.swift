@@ -70,6 +70,9 @@ extension WorkspaceContainerSpecification {
         for path in service.volumePaths ?? [] { args += ["--volume", path] }
         let variables = service.variables ?? [:]
         for key in variables.keys.sorted() { args += ["--env", "\(key)=\(variables[key] ?? "")"] }
+        for key in (service.unsetVariables ?? []).filter({ DevContainerFile.isVariableName($0) && variables[$0] == nil }).sorted() {
+            args += ["--env", key]
+        }
         if let check = service.healthCheck, check.command.isEmpty {
             args.append("--no-healthcheck")
         } else if let check = service.healthCheck {
@@ -169,7 +172,7 @@ struct WorkspaceContainerCompanions: Sendable {
                         // the middle may still have made it.
                         isNew = true
                         made.containers.append(name)
-                        try await create(arguments, name: name)
+                        try await create(arguments, name: name, service: service)
                     }
                     if let detail = try await unhealthy(name, waits: service.waitsUntilHealthy == true) {
                         await report(.serviceFailed(service: service.name, detail: detail))
@@ -276,8 +279,12 @@ struct WorkspaceContainerCompanions: Sendable {
         return specification.companionCreateArguments(service, imageID: imageID, labels: labels)
     }
 
-    private func create(_ arguments: [String], name: String) async throws {
-        let created = try await run(arguments)
+    private func create(_ arguments: [String], name: String, service: ExecutionEnvironmentCompanionService) async throws {
+        var environment = docker.environment
+        for key in service.unsetVariables ?? [] where DevContainerFile.isVariableName(key) && service.variables?[key] == nil {
+            environment.removeValue(forKey: key)
+        }
+        let created = try await run(arguments, timeout: WorkspaceContainerService.dockerTimeout, environment: environment)
         guard created.isSuccess else { throw Problem.docker(Self.lastLine(created)) }
         let started = try await run(["start", name])
         guard started.isSuccess else { throw Problem.docker(Self.lastLine(started)) }
@@ -390,8 +397,8 @@ struct WorkspaceContainerCompanions: Sendable {
         try await run(arguments, timeout: WorkspaceContainerService.dockerTimeout)
     }
 
-    private func run(_ arguments: [String], timeout: TimeInterval) async throws -> RunResult {
-        let result = await runner.run(path: docker.executablePath, args: arguments, timeout: timeout, environment: docker.environment)
+    private func run(_ arguments: [String], timeout: TimeInterval, environment: [String: String]? = nil) async throws -> RunResult {
+        let result = await runner.run(path: docker.executablePath, args: arguments, timeout: timeout, environment: environment ?? docker.environment)
         switch result.outcome {
         case .exited: return result
         case .cancelled: throw Problem.cancelled

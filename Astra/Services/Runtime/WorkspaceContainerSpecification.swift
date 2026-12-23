@@ -117,7 +117,8 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
                 )
             },
             containerEnvironment: DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment),
-            projectEnvironment: environment.containerVariables ?? [:]
+            projectEnvironment: environment.containerVariables ?? [:],
+            unsetProjectEnvironment: environment.unsetContainerVariables ?? []
         )
     }
 

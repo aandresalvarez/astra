@@ -67,6 +67,10 @@ public enum DockerWorkspaceContainerStart {
         for key in project.keys.sorted() {
             args += ["--env", "\(key)=\(project[key] ?? "")"]
         }
+        // A bare name removes an image value when absent from the Docker client's environment.
+        for key in configuration.unsetProjectEnvironment where configuration.containerEnvironment[key] == nil && project[key] == nil {
+            args += ["--env", key]
+        }
         for key in configuration.containerEnvironment.keys.sorted() {
             if key == "PATH", let value = configuration.containerEnvironment[key] {
                 let path = configuration.usesDefaultContainerPATH

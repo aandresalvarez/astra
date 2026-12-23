@@ -336,6 +336,8 @@ private struct Preparation: Sendable {
             DevContainerVariables.expandingContainerValues(in: $0, image: image.environment)
         }
         var environment = docker.environment
+        for key in configuration.unsetProjectEnvironment where configuration.containerEnvironment[key] == nil
+            && configuration.projectEnvironment[key] == nil { environment.removeValue(forKey: key) }
         for (key, value) in configuration.containerEnvironment where key != "PATH" { environment[key] = value }
         let result = try await run(DockerWorkspaceContainerStart.createArguments(
             configuration: configuration, imagePATH: image.environment["PATH"], user: user,

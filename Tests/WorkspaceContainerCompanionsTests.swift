@@ -76,6 +76,44 @@ struct WorkspaceContainerCompanionsTests {
         docker.calls.filter { $0.first == "create" }.map { $0[($0.firstIndex(of: "--name") ?? 0) + 1] }
     }
 
+    @Test("Unset variables remove image values without copying the Docker client's environment")
+    func unsetVariables() async throws {
+        let docker = docker()
+        let folder = try folder()
+        var db = database
+        db.unsetVariables = ["DB_MODE", "POSTGRES_DB", "--invalid"]
+        var environment = environment(folder, services: [db])
+        environment.unsetContainerVariables = ["MODE", "EXPLICIT"]
+        environment.containerVariables = ["EXPLICIT": "project"]
+        let task = UUID()
+        let spec = try specification(environment, folder: folder, task: task)
+        let runtime = DockerRuntimeResolver.resolution(
+            executablePath: "/fake/docker", environment: ["PATH": "/usr/bin:/bin", "MODE": "host", "DB_MODE": "host"]
+        )
+        let result = await WorkspaceContainerService(runner: docker).prepare(spec, docker: runtime) { _ in }
+        guard case .success = result else { Issue.record("Container preparation failed"); return }
+
+        let calls = docker.calls
+        let companion = try #require(calls.firstIndex { $0.first == "create" && !$0.contains("-i") })
+        let workspace = try #require(calls.firstIndex { $0.first == "create" && $0.contains("-i") })
+        #expect(calls[companion].contains(["--env", "DB_MODE"]))
+        #expect(!calls[companion].contains("--invalid"))
+        #expect(calls[companion].contains(["--env", "POSTGRES_DB=app"]))
+        #expect(docker.environments[companion]["DB_MODE"] == nil)
+        #expect(calls[workspace].contains(["--env", "MODE"]))
+        #expect(calls[workspace].contains(["--env", "EXPLICIT=project"]))
+        #expect(docker.environments[workspace]["MODE"] == nil)
+        #expect(docker.environments[workspace]["DB_MODE"] == "host")
+
+        var changed = environment
+        changed.unsetContainerVariables = nil
+        changed.companionServices?[0].unsetVariables = nil
+        let previous = try specification(changed, folder: folder, task: task)
+        #expect(spec.planDigest(imageID: "sha256:one") != previous.planDigest(imageID: "sha256:one"))
+        #expect(spec.companionPlanDigest(db, imageID: "sha256:pg") != previous.companionPlanDigest(database, imageID: "sha256:pg"))
+        #expect(try JSONDecoder().decode(WorkspaceExecutionEnvironment.self, from: JSONEncoder().encode(environment)) == environment)
+    }
+
     // MARK: - Made with the task's container
 
     @Test("The services start in order on a network of the task's own, before the task's container")
@@ -448,6 +486,7 @@ struct WorkspaceContainerCompanionsTests {
             hostPath: credential.hostPath, containerPath: credential.containerPath, access: .readOnly, role: .credential
         ))
         environment.containerVariables = ["TASK_ONLY": "1"]
+        environment.unsetContainerVariables = ["GOOGLE_APPLICATION_CREDENTIALS"]
         environment.namedVolumes = [.init(name: "packages", containerPath: "/workspace/node_modules")]
         let spec = try specification(environment, folder: folder)
         await prepare(spec, on: docker)
@@ -470,6 +509,8 @@ struct WorkspaceContainerCompanionsTests {
         // The credential still reaches the workspace's own container.
         let own = try #require(docker.calls.last { $0.first == "create" })
         #expect(own.contains { $0.contains("gcloud") } && own.contains("TASK_ONLY=1"))
+        let ownIndex = try #require(docker.calls.lastIndex { $0.first == "create" })
+        #expect(docker.environments[ownIndex]["GOOGLE_APPLICATION_CREDENTIALS"] == credential.environment["GOOGLE_APPLICATION_CREDENTIALS"])
     }
 
     @Test("A saved service whose words could change what Docker is asked is never started")
