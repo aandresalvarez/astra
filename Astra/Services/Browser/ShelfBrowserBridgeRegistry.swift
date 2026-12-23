@@ -25,6 +25,7 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         var currentTitle: String?
         var backend: String
         var accessToken: String?
+        var access: BrowserBridgeAccess?
         var isPresented: Bool
         var isEnabled: Bool
         var enabledBrowserAdapters: [String]
@@ -41,7 +42,7 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         endpoint: String?, currentURL: String?, currentTitle: String?,
         backend: String = "embedded WebKit", taskID: UUID?,
         taskOwnerID: PersistentIdentifier? = nil, sessionID: UUID,
-        accessToken: String? = nil, isPresented: Bool, isEnabled: Bool,
+        accessToken: String? = nil, access: BrowserBridgeAccess? = nil, isPresented: Bool, isEnabled: Bool,
         enabledBrowserAdapters: [String] = [], isLaunchSelected: Bool = true
     ) {
         lock.lock()
@@ -50,7 +51,7 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
             isLaunchSelected: isLaunchSelected,
             owner: taskID.map { ShelfBrowserOwner(taskID: $0, modelID: taskOwnerID) },
             endpoint: endpoint, currentURL: currentURL, currentTitle: currentTitle,
-            backend: backend, accessToken: accessToken, isPresented: isPresented,
+            backend: backend, accessToken: accessToken, access: access, isPresented: isPresented,
             isEnabled: isEnabled, enabledBrowserAdapters: normalizedAdapterList(enabledBrowserAdapters))
     }
 
@@ -64,6 +65,14 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         lock.lock()
         sessions.removeValue(forKey: sessionID)
         lock.unlock()
+    }
+
+    /// Stop was pressed on the task's run: what it asks from here on is refused.
+    /// The endpoint stays, and the task's next run is given a new token.
+    func refuseNewRequests(of owner: ShelfBrowserOwner) {
+        lock.lock()
+        defer { lock.unlock() }
+        for state in sessions.values where state.owner == owner { state.access?.refuseCurrentToken() }
     }
 
     private func registration(for owner: ShelfBrowserOwner) -> Registration? {
@@ -80,7 +89,7 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         guard let state = registration(for: ShelfBrowserOwner(taskID: taskID, modelID: ownerID)),
               state.isEnabled, let endpoint = state.endpoint else { return [:] }
         var variables = ["ASTRA_BROWSER_URL": endpoint]
-        if let accessToken = state.accessToken, !accessToken.isEmpty {
+        if let accessToken = state.access?.token ?? state.accessToken, !accessToken.isEmpty {
             variables["ASTRA_BROWSER_TOKEN"] = accessToken
         }
         if BrowserFailureDebugCapture.isEnabledByDefault() {

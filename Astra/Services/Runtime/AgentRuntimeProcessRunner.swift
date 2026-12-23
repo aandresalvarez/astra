@@ -93,6 +93,7 @@ final class AgentRuntimeProcessRunner {
     let dockerRuntimeProvider: DockerRuntimeProvider
     private let hostControlBrokerSessionManager: any HostControlBrokerSessionManaging
     private(set) var requestChannels: RunRequestChannels?
+    var browserBridgeRegistry = ShelfBrowserBridgeRegistry.shared
 
     init(
         sandboxSettingsProvider: @escaping SandboxSettingsProvider = { permissionPolicy in
@@ -801,9 +802,8 @@ final class AgentRuntimeProcessRunner {
             )
         }
         defer {
-            if brokerPrepared {
-                hostControlBrokerSessionManager.stop(taskID: task.id, runID: runID)
-            }
+            requestChannels = nil
+            if brokerPrepared { hostControlBrokerSessionManager.stop(taskID: task.id, runID: runID) }
         }
         let allowance = Self.attemptAllowance(task: task, policy: executionPolicy)
         guard allowance.tokens > 0, allowance.turns > 0, executionPolicy.recoveryAllowance?.secondsRemaining != 0 else {
@@ -868,7 +868,7 @@ final class AgentRuntimeProcessRunner {
             await releaseWriterIfStopped(writerLease)
             return blockedResult
         }
-        requestChannels = .init(relay: plan.workspaceCommandRelay, broker: hostControlBrokerSessionManager, taskID: task.id, runID: runID)
+        requestChannels = .init(relay: plan.workspaceCommandRelay, broker: hostControlBrokerSessionManager, browsers: browserBridgeRegistry, owner: .init(task), runID: runID)
         let result = await endingUnusedWorkspaceContainer(runProcess(
             adapter: adapter,
             plan: plan,

@@ -18,11 +18,13 @@ enum StoppedRunRequests {
 struct RunRequestChannels {
     let relay: WorkspaceCommandRelayBroker?
     let broker: any HostControlBrokerSessionManaging
-    let taskID: UUID
+    let browsers: ShelfBrowserBridgeRegistry
+    let owner: ShelfBrowserOwner
     let runID: UUID?
 
     func refuseNewRequests() {
         relay?.refuseNewCommands()
-        broker.refuseNewRequests(taskID: taskID, runID: runID)
+        broker.refuseNewRequests(taskID: owner.taskID, runID: runID)
+        browsers.refuseNewRequests(of: owner)
     }
 }

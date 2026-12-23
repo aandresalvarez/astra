@@ -43,6 +43,68 @@ struct StoppedRunRequestsTests {
         #expect(other.broker.refused.isEmpty)
     }
 
+    // MARK: - The task's browser
+
+    @Test("Stop closes the task's browser to the stopped run, and not to the follow-up or to another task")
+    func stopRefusesTheBrowser() async throws {
+        let stopped = try Launch(), other = try Launch()
+        defer { stopped.remove(); other.remove() }
+        // Their own registry: other suites reset the app's shared one.
+        let browsers = ShelfBrowserBridgeRegistry()
+        stopped.runner.browserBridgeRegistry = browsers
+        other.runner.browserBridgeRegistry = browsers
+        let browser = ShelfBrowserSession(registry: browsers), otherBrowser = ShelfBrowserSession(registry: browsers)
+        defer { browser.teardown(); otherBrowser.teardown() }
+        var served = 0
+        browser.bridgeCommandHandlerForTesting = { _ in served += 1; return .json(["ok": true]) }
+        otherBrowser.bridgeCommandHandlerForTesting = { _ in .json(["ok": true]) }
+        browser.bindToTask(stopped.task.id, ownerID: stopped.task.persistentModelID)
+        otherBrowser.bindToTask(other.task.id, ownerID: other.task.persistentModelID)
+        let held = try await Self.browserEnvironment(stopped.task, in: browsers)
+        let otherHeld = try await Self.browserEnvironment(other.task, in: browsers)
+        let first = stopped.start(), second = other.start()
+        try #require(await stopped.isReady())
+        try #require(await other.isReady())
+        #expect(try await Self.ask(held).status == 200)
+
+        stopped.runner.cancel()
+
+        let refused = try await Self.ask(held)
+        #expect(refused.status == 409)
+        #expect(refused.body.contains("This run was stopped, so ASTRA did nothing for this request."))
+        #expect(served == 1)
+        #expect(try await Self.ask(otherHeld).status == 200)
+        // The follow-up is given its own token at the same address.
+        let next = try await Self.browserEnvironment(stopped.task, in: browsers)
+        #expect(next["ASTRA_BROWSER_URL"] == held["ASTRA_BROWSER_URL"])
+        #expect(try await Self.ask(next).status == 200)
+        stopped.release(); other.release()
+        _ = await first.value
+        _ = await second.value
+
+        // The runner has no run now, so Stop on it closes nobody's browser.
+        #expect(stopped.runner.requestChannels == nil)
+        stopped.runner.cancel()
+        #expect(try await Self.ask(next).status == 200)
+    }
+
+    private static func browserEnvironment(_ task: AgentTask, in browsers: ShelfBrowserBridgeRegistry) async throws -> [String: String] {
+        for _ in 0..<500 {
+            let found = browsers.environmentVariables(for: task.id, ownerID: ShelfBrowserOwner(task).modelID)
+            if found["ASTRA_BROWSER_URL"] != nil { return found }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw BrowserOwnerTestFailure.timeout
+    }
+
+    private static func ask(_ environment: [String: String]) async throws -> (status: Int, body: String) {
+        let address = try #require(environment["ASTRA_BROWSER_URL"]), token = try #require(environment["ASTRA_BROWSER_TOKEN"])
+        var request = URLRequest(url: try #require(URL(string: address + "/health")))
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        return ((response as? HTTPURLResponse)?.statusCode ?? 0, String(decoding: data, as: UTF8.self))
+    }
+
     @MainActor
     private final class Launch {
         let harness: HeadlessChatHarness
