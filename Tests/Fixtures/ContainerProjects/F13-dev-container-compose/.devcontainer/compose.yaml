@@ -1,0 +1,15 @@
+services:
+  app:
+    image: alpine:3.20
+    command: sleep infinity
+    volumes:
+      - ..:/workspaces/project:cached
+    environment:
+      MODE: development
+    depends_on: [db]
+  db:
+    image: redis:7-alpine
+  cache:
+    image: redis:7-alpine
+  unused:
+    image: alpine:3.20

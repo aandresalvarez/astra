@@ -1,0 +1,12 @@
+// A dev container that works in one service of a Compose file.
+{
+  "name": "Fixture",
+  "dockerComposeFile": "compose.yaml",
+  "service": "app",
+  "runServices": ["app", "cache"],
+  "workspaceFolder": "/workspaces/project",
+  "remoteEnv": {
+    "DATABASE_URL": "redis://db:6379",
+  },
+  "postCreateCommand": "echo created > /tmp/created",
+}

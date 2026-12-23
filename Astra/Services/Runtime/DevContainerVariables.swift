@@ -39,6 +39,9 @@ struct DevContainerVariables {
     var hostEnvironment: [String: String]
     /// Variables the definition itself sets in the container.
     var containerEnvironment: [String: String] = [:]
+    /// What a Compose service sets in the container, when the definition
+    /// works in one. The definition's own variables come first.
+    var serviceEnvironment: [String: String] = [:]
     /// Whether a variable only the image can answer stays as written, for the
     /// container service to fill in (`expandingContainerValues`). Off for what
     /// has to be known before there is an image, such as a path.
@@ -89,7 +92,7 @@ struct DevContainerVariables {
             return .unresolved(.hostVariable(name))
         case "containerEnv":
             guard !name.isEmpty else { return .notASubstitution }
-            if let value = containerEnvironment[name] { return .value(value) }
+            if let value = containerEnvironment[name] ?? serviceEnvironment[name] { return .value(value) }
             if keepsImageVariables { return .notASubstitution }
             if let fallback { return .value(fallback) }
             return .unresolved(.containerVariable(name))

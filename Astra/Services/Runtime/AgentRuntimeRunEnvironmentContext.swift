@@ -71,7 +71,10 @@ struct AgentRuntimeRunEnvironmentContext: Sendable, Equatable {
         let setup = (runSnapshot.setupCommands ?? []).filter { $0.phase == .create }
         if WorkspaceContainerSpecification.leavesOutProjectCommands(runSnapshot, trusted: runsProjectCommands) {
             let commands = setup.prefix(6).map { "`\(WorkspaceContainerSpecification.line($0))`" }.joined(separator: "; ")
-            return ("ASTRA did not run the container setup and start commands saved with this task, because a credential is connected and the project's own files do not give the same commands now. "
+            let reason = runSnapshot.composeService == nil
+                ? "a credential is connected and the project's own files do not give the same commands now"
+                : "a credential is connected and ASTRA does not run a Compose project's commands beside one"
+            return ("ASTRA did not run the container setup and start commands saved with this task, because \(reason). "
                 + (setup.isEmpty ? "" : "Its setup is: \(commands). If a tool or package the work needs is missing, run that first. ")
                 + "If the work needs a service the start commands start, look in the project's container definition and start only that.")
                 .replacingOccurrences(of: "\n", with: " ")

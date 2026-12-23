@@ -596,7 +596,8 @@ struct ExecutionEnvironmentTests {
             image: "astra/test:latest",
             runtimeExecutablePath: "/usr/local/bin/claude",
             providerPlacement: .container,
-            environmentKeyAllowlist: ["FOO", "PATH"]
+            environmentKeyAllowlist: ["FOO", "PATH"],
+            unsetContainerVariables: ["MODE", "FOO"]
         )
         task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(environment)
         let base = makeBasePlan(currentDirectory: root, environment: [
@@ -612,7 +613,7 @@ struct ExecutionEnvironmentTests {
             runID: UUID(),
             dockerRuntime: DockerRuntimeResolver.resolution(
                 executablePath: "/Applications/Docker.app/Contents/Resources/bin/docker",
-                environment: ["PATH": "/usr/bin:/bin"]
+                environment: ["PATH": "/usr/bin:/bin", "MODE": "host"]
             )
         )
         let plan = try result.get()
@@ -629,6 +630,9 @@ struct ExecutionEnvironmentTests {
         #expect(plan.arguments.contains("--workdir"))
         #expect(plan.arguments.contains("/workspace"))
         #expect(plan.environment["FOO"] == "bar")
+        #expect(plan.environment["MODE"] == nil)
+        #expect(plan.arguments.contains(["--env", "MODE"]))
+        #expect(plan.arguments.filter { $0 == "FOO" }.count == 1)
         #expect(plan.environment["SECRET"] == nil)
         #expect(plan.pathMapper?.hostPath(forContainerPath: "/workspace/file.txt") == (root as NSString).appendingPathComponent("file.txt"))
         #expect(plan.commandPlannedFields["os_sandbox_claim"] == "false")

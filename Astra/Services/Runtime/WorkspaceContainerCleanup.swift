@@ -75,7 +75,11 @@ struct WorkspaceContainerCleanup: Sendable {
         guard !names.isEmpty, let docker = await localDocker() else { return }
         for name in names {
             _ = await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.containerLock(name)) {
-                await run(["rm"] + (force ? ["-f"] : []) + ["-v", name], docker: docker)
+                let removed = await run(["rm"] + (force ? ["-f"] : []) + ["-v", name], docker: docker)
+                // With it go the services a Compose project ran beside it, and
+                // the task's network. A container that stays keeps them.
+                guard removed.isSuccess || removed.stderr.lowercased().contains("no such container") else { return }
+                await WorkspaceContainerCompanions.remove(of: name, force: force) { await run($0, docker: docker, timeout: $1) }
             }
         }
     }
@@ -84,6 +88,7 @@ struct WorkspaceContainerCleanup: Sendable {
     func confirmStopped(_ name: String, docker: DockerRuntimeResolution) async -> Bool {
         await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.containerLock(name)) {
             let result = await run(DockerWorkspaceContainerStop.arguments(containerName: name), docker: docker)
+            await WorkspaceContainerCompanions.stop(of: name) { await run($0, docker: docker, timeout: $1) }
             return result.isSuccess || result.stderr.lowercased().contains("no such container")
         } ?? false
     }
@@ -106,6 +111,7 @@ struct WorkspaceContainerCleanup: Sendable {
     func sweep(use: @escaping @MainActor @Sendable (UUID) -> TaskUse) async {
         guard let docker = await localDocker() else { return }
         await sweepContainers(docker: docker, use: use)
+        await sweepNetworks(docker: docker, use: use)
         await sweepVolumes(docker: docker)
     }
 
@@ -118,8 +124,12 @@ struct WorkspaceContainerCleanup: Sendable {
         ], fields: 3, docker: docker)
         for row in rows {
             let (name, isRunning) = (row[0], row[1] == "running")
-            if let id = UUID(uuidString: row[2]), name == DockerWorkspaceMCPProjection.containerName(taskID: id, app: app) {
-                _ = await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.containerLock(name)) {
+            guard let id = UUID(uuidString: row[2]) else { continue }
+            // The task's own container, or a service a Compose project runs
+            // beside it, which is named after it.
+            let own = DockerWorkspaceMCPProjection.containerName(taskID: id, app: app)
+            if name == own || name.hasPrefix(own + ".") {
+                _ = await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.containerLock(own)) {
                     // Asked in this container's turn, so a run that starts now
                     // is either seen here or waits for the answer's effect.
                     switch await use(id) {
@@ -129,6 +139,27 @@ struct WorkspaceContainerCleanup: Sendable {
                     case .idle where isRunning: await run(DockerWorkspaceContainerStop.arguments(containerName: name), docker: docker)
                     case .idle, .running, .unknown: break
                     }
+                }
+            }
+        }
+    }
+
+    /// A task's network goes once its containers stopped, as at a run's end.
+    /// Docker refuses to remove one that a running container is still on.
+    private func sweepNetworks(
+        docker: DockerRuntimeResolution, use: @escaping @MainActor @Sendable (UUID) -> TaskUse
+    ) async {
+        let rows = await list([
+            "network", "ls", "--filter", "label=\(Label.app)=\(app)", "--format", "{{.Name}}\t{{.Label \"\(Label.task)\"}}"
+        ], fields: 2, docker: docker)
+        for row in rows {
+            guard let id = UUID(uuidString: row[1]) else { continue }
+            let own = DockerWorkspaceMCPProjection.containerName(taskID: id, app: app)
+            guard row[0] == WorkspaceContainerSpecification.networkName(for: own) else { continue }
+            _ = await DockerImageBuildLock.shared.withLock(image: WorkspaceContainerService.containerLock(own)) {
+                switch await use(id) {
+                case .missing, .finished, .idle: await run(["network", "rm", row[0]], docker: docker)
+                case .running, .unknown: break
                 }
             }
         }
@@ -158,11 +189,10 @@ struct WorkspaceContainerCleanup: Sendable {
     // MARK: - Docker
 
     @discardableResult
-    private func run(_ arguments: [String], docker: DockerRuntimeResolution) async -> RunResult {
-        await runner.run(
-            path: docker.executablePath, args: arguments,
-            timeout: WorkspaceContainerService.dockerTimeout, environment: docker.environment
-        )
+    private func run(
+        _ arguments: [String], docker: DockerRuntimeResolution, timeout: TimeInterval = WorkspaceContainerService.dockerTimeout
+    ) async -> RunResult {
+        await runner.run(path: docker.executablePath, args: arguments, timeout: timeout, environment: docker.environment)
     }
 
     private func list(_ arguments: [String], fields: Int, docker: DockerRuntimeResolution) async -> [[String]] {
