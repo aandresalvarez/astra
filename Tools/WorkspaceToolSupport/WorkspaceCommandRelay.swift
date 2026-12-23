@@ -61,9 +61,9 @@ public enum WorkspaceCommandRelay {
         }
     }
 
-    /// The answer of a relay that its run closed.
+    /// The answer of a relay whose run was stopped or ended.
     public static let closedAnswer: String = {
-        let reply = Reply(exitCode: 1, stdout: Data(), stderr: Data("This run has ended, so the command was not run.\n".utf8))
+        let reply = Reply(exitCode: 1, stdout: Data(), stderr: Data("This run was stopped or has ended, so the command was not run.\n".utf8))
         return (try? JSONEncoder().encode(reply)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }()
 

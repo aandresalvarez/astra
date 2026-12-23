@@ -92,6 +92,7 @@ final class AgentRuntimeProcessRunner {
     private let gitCredentialContextProvider: GitCredentialContextProvider
     let dockerRuntimeProvider: DockerRuntimeProvider
     private let hostControlBrokerSessionManager: any HostControlBrokerSessionManaging
+    private(set) var requestChannels: RunRequestChannels?
 
     init(
         sandboxSettingsProvider: @escaping SandboxSettingsProvider = { permissionPolicy in
@@ -115,11 +116,10 @@ final class AgentRuntimeProcessRunner {
     }
 
     func cancel() {
+        requestChannels?.refuseNewRequests()
         activeRecovery?.finish()
-        supervisionPreparation?.cancel()
-        workspaceContainerPreparation?.cancel()
-        activeSupervision?.finish()
-        homeAccessCancellation.invalidate()
+        supervisionPreparation?.cancel(); workspaceContainerPreparation?.cancel()
+        activeSupervision?.finish(); homeAccessCancellation.invalidate()
         currentProcess?.terminate()
         currentProcess = nil
     }
@@ -868,6 +868,7 @@ final class AgentRuntimeProcessRunner {
             await releaseWriterIfStopped(writerLease)
             return blockedResult
         }
+        requestChannels = .init(relay: plan.workspaceCommandRelay, broker: hostControlBrokerSessionManager, taskID: task.id, runID: runID)
         let result = await endingUnusedWorkspaceContainer(runProcess(
             adapter: adapter,
             plan: plan,

@@ -676,6 +676,42 @@ struct GitHubReviewPostWhenRequestedTests {
         #expect(fixture.records(GitHubReviewPublicationEventTypes.dispatched).isEmpty)
     }
 
+    @Test("A review asked for by a run the user stopped is not posted, also when Stop comes during the checks")
+    func stoppedRunPostsNothing() async throws {
+        for duringChecks in [false, true] {
+            let fixture = try Fixture()
+            let stop: @Sendable () async -> Void = {
+                await MainActor.run {
+                    _ = TaskRunLifecycleService.cancelTask(fixture.task, modelContext: fixture.context, source: .userAction)
+                }
+            }
+            let cli = FakeCLI(duringGet: duringChecks ? stop : nil)
+            if !duringChecks { await stop() }
+
+            let outcome = await fixture.handler(level: .autonomous, cli: cli).postGitHubReview(fixture.request(for: fixture.file))
+
+            #expect(outcome == .refused(message: "This run was stopped, so ASTRA did not post this review."), "\(duringChecks)")
+            #expect(await cli.postCount() == 0)
+            #expect(!GitHubReviewPublicationService.hasDispatched(task: fixture.task, filePath: fixture.file.path))
+            // The file stays the user's to post from the sheet.
+            #expect(GitHubReviewPublicationService.pendingCandidatePath(
+                task: fixture.task, filePaths: [fixture.file.path]
+            ) == fixture.file.path)
+        }
+    }
+
+    @Test("A review asked for just before the run ended on its own is still posted")
+    func endedRunStillPosts() async throws {
+        let fixture = try Fixture()
+        let cli = FakeCLI(duringGet: { @Sendable in
+            await MainActor.run { fixture.run.status = .completed; fixture.run.completedAt = Date() }
+        })
+        guard case .performed = await fixture.handler(level: .autonomous, cli: cli).postGitHubReview(fixture.request(for: fixture.file)) else {
+            Issue.record("The review was not posted"); return
+        }
+        #expect(await cli.postCount() == 1)
+    }
+
     /// Auto posts while a request is open, so every way the user calls it off
     /// has to close it — the noun forms too, and a stopping verb before the
     /// posting one, which the broad pattern used to read as a request.
