@@ -712,6 +712,30 @@ struct GitHubReviewPostWhenRequestedTests {
         #expect(await cli.postCount() == 1)
     }
 
+    @Test("Stopping a later run does not hold back the review of a run that had already ended")
+    func stoppingALaterRunLeavesAnEndedRunsReview() async throws {
+        let fixture = try Fixture()
+        let later = TaskRun(task: fixture.task)
+        let cli = FakeCLI(duringGet: { @Sendable in
+            await MainActor.run {
+                fixture.run.status = .completed
+                fixture.run.completedAt = Date()
+                later.status = .running
+                fixture.context.insert(later)
+                _ = TaskRunLifecycleService.cancelTask(fixture.task, modelContext: fixture.context, source: .userAction)
+            }
+        })
+        let outcome = await fixture.handler(level: .autonomous, cli: cli).postGitHubReview(fixture.request(for: fixture.file))
+
+        // The premise: Stop reached the task, and not the run that had ended.
+        #expect(fixture.task.status == .cancelled)
+        #expect(fixture.run.status == .completed)
+        guard case .performed = outcome else {
+            Issue.record("The ended run's review was not posted: \(outcome)"); return
+        }
+        #expect(await cli.postCount() == 1)
+    }
+
     /// Auto posts while a request is open, so every way the user calls it off
     /// has to close it — the noun forms too, and a stopping verb before the
     /// posting one, which the broad pattern used to read as a request.

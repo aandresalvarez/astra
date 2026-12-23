@@ -7,9 +7,11 @@ enum StoppedRunRequests {
     /// Whether the run was stopped, read again right before a write goes out.
     /// Narrower than `GitHubChangeService.isOpen`: a run that ended or failed on
     /// its own still gets the write it asked for before that. The run is read
-    /// as well as the task, since a follow-up sets the task running again.
+    /// as well as the task, since a follow-up sets the task running again, and
+    /// the task counts only while the run is open: once the run has ended, a
+    /// Stop on the task was for a later run.
     static func wasStopped(_ run: TaskRun, task: AgentTask) -> Bool {
-        run.status == .cancelled || task.status == .cancelled
+        run.status == .cancelled || (run.completedAt == nil && task.status == .cancelled)
     }
 }
 
