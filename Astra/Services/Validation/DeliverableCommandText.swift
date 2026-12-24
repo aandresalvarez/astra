@@ -258,12 +258,15 @@ enum DeliverableCommandText {
     private static func endsBefore(_ token: Substring, followedBy next: Substring, wordInCommand: Int) -> Bool {
         if token == marker || token == "\u{2063}" || token.hasPrefix("`") || token.hasPrefix("(") { return true }
         let word = token.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        // "after running pwd create report.md", "… write a summary"
+        let namesResult = matches(String(next), #"^(?:an?|the|it)$|^[^-].*\.[A-Za-z]{1,5}\b"#)
         if ["output", "outputs", "save"].contains(word), !token.hasPrefix("-") {
             // `terraform output`, `docker save`
-            return wordInCommand != 1
+            return wordInCommand != 1 || namesResult
         }
-        // "after running cat a.txt create report.md", unlike `npm run build`
-        if wordInCommand > 1, matches(word, "^(?:\(creationVerbs))$"), matches(String(next), #"^(?:an?|the|it)$|^[^-].*\.[A-Za-z]{1,5}\b"#) {
+        // `dbt build models.yml` is all command.
+        if namesResult, matches(word, "^(?:\(creationVerbs))$"),
+           wordInCommand > 1 || !["build", "make"].contains(word) {
             return true
         }
         return proseWords.contains(token.lowercased()) || ["-", "–", "—", "→", "->", "=>", "="].contains(String(token))
@@ -348,12 +351,15 @@ enum DeliverableCommandText {
     private static let creationVerbs = "write|create|creat|cerate|crefate|build|buid|make|generate|save|produce"
     private static let creationPattern = "(?i)\\b(?:\(creationVerbs))\\b"
 
-    /// A script among a command's first words: "analysis.py", "uv run analysis.py".
+    /// A command that names a source file: "analysis.py", "uv run analysis.py".
     private static let scriptCommandPattern =
-        #"^\s*(?:[^\s;|&]+\s+){0,3}?[\w./~-]*\w\.(?:py|js|mjs|cjs|ts|rb|pl|sh|swift|go|java)\b"#
+        #"^[^;|&]*?\w\.(?:py|js|mjs|cjs|jsx|ts|tsx|rb|pl|sh|swift|go|rs|java|kt)\b"#
 
-    private static let namePattern =
-        #"(?i)\b(?:as|named|called|in|into|to|files?|write|create|build|make|generate|save|produce)\s*:?\s*$"#
+    private static let namePattern: String = {
+        let label = #"(?:as|named|called|in|into|to|files?|file\s?names?)"#
+        let creation = #"(?:\#(creationVerbs))(?:\s+(?:an?|the|new))*"#
+        return "(?i)\\b(?:\(label)|\(creation))\\s*:?\\s*$"
+    }()
 
     /// "Run this", "show me its output", "command two", with nothing after it
     /// that asks for a file: "run the tests and create:" introduces files.

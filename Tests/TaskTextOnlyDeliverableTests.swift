@@ -179,6 +179,7 @@ struct TaskTextOnlyDeliverableTests {
         "Create report.md from /srv/a.csv and b.csv",
         "Write a summary using /srv/out/report.md as the filename",
         "After running cat a.txt create report.md",
+        "After running ./setup.sh create report.md",
         "Run python gen.py\nOutput: report.md",
         "Run these commands:\n- cat a.txt\n\nDeliverables:\n- report.md",
         "Outputs:\n- report.md: from `cat a.txt`",
@@ -203,6 +204,9 @@ struct TaskTextOnlyDeliverableTests {
         DescribedFiles("Create and run `go run main.go`", ["main.go"]),
         DescribedFiles("Create and run `java Main.java`", ["main.java"]),
         DescribedFiles("Create and run uv run analysis.py", ["analysis.py"]),
+        DescribedFiles("Create and run python 'analysis.py'", ["analysis.py"]),
+        DescribedFiles("Create and run python -W error -u analysis.py", ["analysis.py"]),
+        DescribedFiles("Create and run rustc main.rs -o main && ./main", ["main.rs"]),
         DescribedFiles("Run `printf x | tee a.txt b.txt` and paste the output", ["a.txt", "b.txt"]),
         DescribedFiles("Write two reports using /srv/a.md and /srv/b.md as output paths", ["a.md", "b.md"]),
         DescribedFiles("Save the following outputs:\n- `head count.csv`", ["count.csv"]),
@@ -213,7 +217,9 @@ struct TaskTextOnlyDeliverableTests {
         DescribedFiles("Run the experiment and give me these outputs:\n- test metrics.csv\n- time series.csv", ["metrics.csv", "series.csv"]),
         DescribedFiles("Run these steps:\n- make results.csv\n- make report.md", ["report.md", "results.csv"]),
         DescribedFiles("Save the output as `head count.csv`", ["count.csv"]),
-        DescribedFiles("Create `test results.csv`", ["results.csv"])
+        DescribedFiles("Create `test results.csv`", ["results.csv"]),
+        DescribedFiles("Create a new `head count.csv`", ["count.csv"]),
+        DescribedFiles("Required output filename: `head count.csv`", ["count.csv"])
     ]
 
     @Test("Words that only look like a command keep their files", arguments: describedFiles)
