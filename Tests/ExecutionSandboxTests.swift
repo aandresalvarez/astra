@@ -714,7 +714,7 @@ struct ExecutionSandboxTests {
             providerHomeDirectory: providerHome,
             canonicalWorkspace: "/tmp/astra-workspace"
         )
-        let writeDenyRoots = ExecutionSandbox.protectedWriteDenyRoots(plan: plan, writableRoots: writableRoots)
+        let writeDenyRoots = ExecutionSandbox.protectedWriteDenyRoots(paths: plan.sandboxProtectedWriteDenyPaths, writableRoots: writableRoots)
         let userCaches = (userHome as NSString).appendingPathComponent("Library/Caches")
         let copilotUserCaches = (userHome as NSString).appendingPathComponent("Library/Caches/copilot")
         let keychains = (userHome as NSString).appendingPathComponent("Library/Keychains")

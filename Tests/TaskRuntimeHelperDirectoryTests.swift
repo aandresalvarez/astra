@@ -37,6 +37,13 @@ struct TaskRuntimeHelperDirectoryTests {
             // A test run never reaches the app's own folder.
             #expect(!root.path.hasPrefix(path))
         }
+        // Every channel's, not only the running one's.
+        for channel in AppChannel.allCases {
+            #expect(TaskRuntimeHelperDirectory.protectedRoots.contains(
+                TaskRuntimeHelperDirectory.root(for: channel, environment: [:]).path
+            ))
+        }
+        #expect(TaskRuntimeHelperDirectory.protectedRoots.contains(root.path))
     }
 
     @Test("Only the listings still name the old folder")
@@ -111,7 +118,10 @@ struct TaskRuntimeHelperDirectoryTests {
         let link = f.root + "/link"
         try TaskRuntimeHelperDirectory.create(f.helpers)
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: root.path)
-        for path in [root.deletingLastPathComponent().path, root.path, f.helpers, f.helpers + "/ssh", link] {
+        let channels = AppChannel.allCases.map { TaskRuntimeHelperDirectory.root(for: $0, environment: [:]) }
+        let paths = [root.deletingLastPathComponent().path, root.path, f.helpers, f.helpers + "/ssh", link]
+            + channels.flatMap { [$0.deletingLastPathComponent().path, $0.path, $0.path + "/some-task"] }
+        for path in paths {
             for access in [ExecutionEnvironmentMountAccess.readWrite, .readOnly] {
                 let mount = ExecutionEnvironmentMount(hostPath: path, containerPath: "/data", access: access, role: role)
                 guard case .failure(let error) = f.plan(mounts: [mount]) else {
@@ -136,7 +146,7 @@ struct TaskRuntimeHelperDirectoryTests {
 
         // Outside what the run may write, then under a folder it may write.
         for temporary in [f.root, root.deletingLastPathComponent().path] {
-            let base = f.launchPlan(environment: ["PATH": f.helpers + ":/usr/bin:/bin", "TMPDIR": temporary]).protectingRuntimeHelpers()
+            let base = f.launchPlan(environment: ["PATH": f.helpers + ":/usr/bin:/bin", "TMPDIR": temporary]).readingRuntimeHelpers()
             func run(_ script: String) throws -> (status: Int32, output: String) {
                 var plan = base
                 plan.arguments = ["-c", script]
@@ -166,8 +176,65 @@ struct TaskRuntimeHelperDirectoryTests {
         }
     }
 
-    @Test("Every launch the runner plans carries that protection")
-    func launchesAreProtected() throws {
+    @Test("No writable folder opens the helpers to a run, also one with none on its PATH")
+    func noGrantOpensThem() throws {
+        guard FileManager.default.isExecutableFile(atPath: ExecutionSandbox.sandboxExecPath) else { return }
+        let f = try Fixture(); defer { f.cleanup() }
+        let helper = f.helpers + "/ssh"
+        try TaskRuntimeHelperDirectory.write("#!/bin/sh\n", to: helper)
+        let work = f.root + "/work"
+        try FileManager.default.createDirectory(atPath: work, withIntermediateDirectories: true)
+        let environment = ["PATH": f.basePath, "TMPDIR": work]
+        let settings = ExecutionSandboxSettings(enforcement: .strict, readScope: .open)
+        let script = "echo ok > '\(work)/written'; echo changed > '\(helper)'; echo x > '\(f.helpers)/git'; mv '\(f.helpers)' '\(f.helpers)-aside'"
+
+        // A folder that holds them, theirs, one task's, and one helper.
+        for granted in [root.deletingLastPathComponent().path, root.path, f.helpers, helper] {
+            var plan = f.launchPlan(environment: environment).readingRuntimeHelpers()
+            plan.arguments = ["-c", script]
+            guard case .applied(let provider, _) = ExecutionSandbox.decide(
+                plan: plan, providerHomeDirectory: "", additionalWritablePaths: [granted], settings: settings
+            ), case .applied(let executable, let arguments, _) = ExecutionSandbox.decideForCommand(
+                executablePath: "/bin/sh", arguments: ["-c", script], currentDirectory: work, environment: environment,
+                additionalWritablePaths: [granted], homeWritableRelativePaths: [], settings: settings
+            ) else {
+                Issue.record("\(granted) was not sandboxed")
+                continue
+            }
+            for (path, arguments) in [(provider.executablePath, provider.arguments), (executable, arguments)] {
+                try? FileManager.default.removeItem(atPath: work + "/written")
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: path)
+                process.arguments = arguments
+                process.environment = environment
+                process.currentDirectoryURL = URL(fileURLWithPath: work)
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                try process.run()
+                process.waitUntilExit()
+                #expect(FileManager.default.fileExists(atPath: work + "/written"), "the run itself works")
+                #expect((try? String(contentsOfFile: helper, encoding: .utf8)) == "#!/bin/sh\n", "\(granted)")
+                #expect((try? FileManager.default.contentsOfDirectory(atPath: f.helpers)) == ["ssh"], "\(granted)")
+            }
+        }
+    }
+
+    @Test("The write is denied for every channel, and other read-only paths keep their rule")
+    func deniedForEveryChannel() {
+        for channel in AppChannel.allCases {
+            let folder = TaskRuntimeHelperDirectory.root(for: channel, environment: [:])
+            for writable in [folder.deletingLastPathComponent().path, folder.path, folder.path + "/some-task"] {
+                #expect(ExecutionSandbox.protectedWriteDenyRoots(writableRoots: [writable]).contains(folder.path))
+            }
+        }
+        #expect(ExecutionSandbox.protectedWriteDenyRoots(writableRoots: ["/work"]).isEmpty)
+        // A workspace inside a read-only input stays writable.
+        #expect(ExecutionSandbox.protectedWriteDenyRoots(paths: ["/work"], writableRoots: ["/work/checkout"]).isEmpty)
+        #expect(ExecutionSandbox.protectedWriteDenyRoots(paths: ["/work/input"], writableRoots: ["/work"]) == ["/work/input"])
+    }
+
+    @Test("A launch may read the helpers on its PATH, and gets no grant without them")
+    func readGrant() throws {
         let f = try Fixture(); defer { f.cleanup() }
         let runner = AgentRuntimeProcessRunner(sandboxSettingsProvider: { _ in
             ExecutionSandboxSettings(enforcement: .off, readScope: .enforce)
@@ -179,17 +246,7 @@ struct TaskRuntimeHelperDirectoryTests {
         }
         #expect(TaskRuntimeHelperDirectory.offered(in: plan.environment) == [f.helpers])
         #expect(plan.sandboxReadablePaths.contains(f.helpers))
-        #expect(plan.sandboxProtectedWriteDenyPaths.contains(root.path))
-    }
-
-    @Test("A run with no helpers on its PATH gets no grant for them")
-    func noGrantWithoutHelpers() throws {
-        let f = try Fixture(); defer { f.cleanup() }
-        let plan = f.launchPlan(environment: ["PATH": "/usr/bin:/bin"]).protectingRuntimeHelpers()
-        #expect(plan.sandboxReadablePaths.isEmpty && plan.sandboxProtectedWriteDenyPaths.isEmpty)
-        let offered = f.launchPlan(environment: ["PATH": f.helpers + ":/usr/bin"]).protectingRuntimeHelpers()
-        #expect(offered.sandboxReadablePaths == [f.helpers])
-        #expect(offered.sandboxProtectedWriteDenyPaths == [root.path])
+        #expect(f.launchPlan(environment: ["PATH": f.basePath]).readingRuntimeHelpers().sandboxReadablePaths.isEmpty)
     }
 
     // MARK: - Removal

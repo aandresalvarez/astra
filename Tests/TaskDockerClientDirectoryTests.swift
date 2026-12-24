@@ -112,7 +112,8 @@ struct TaskDockerClientDirectoryTests {
         let run = try #require(TaskDockerClientDirectory.prepare(for: f.task, runID: UUID()))
         let link = f.root + "/link"
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: root.path)
-        for path in [root.path, f.directory, run, run + "/config.json", link] {
+        let channels = AppChannel.allCases.map { TaskDockerClientDirectory.root(for: $0, environment: [:]).path }
+        for path in [root.path, f.directory, run, run + "/config.json", link] + channels.flatMap({ [$0, $0 + "/some-task/run"] }) {
             for access in [ExecutionEnvironmentMountAccess.readWrite, .readOnly] {
                 let mount = ExecutionEnvironmentMount(hostPath: path, containerPath: "/data", access: access, role: .additionalPath)
                 guard case .failure(let error) = f.plan(mounts: [mount]) else {
@@ -136,7 +137,7 @@ struct TaskDockerClientDirectoryTests {
         defer { TaskRuntimeHelperDirectory.remove([helpers]) }
         try TaskRuntimeHelperDirectory.create(helpers)
         // Of the temporary folder the run gets only its own, as in the app.
-        var plan = f.launchPlan(environment: ["PATH": helpers + ":/usr/bin:/bin", "TMPDIR": f.root]).protectingRuntimeHelpers()
+        var plan = f.launchPlan(environment: ["PATH": helpers + ":/usr/bin:/bin", "TMPDIR": f.root]).readingRuntimeHelpers()
         func status(_ script: String) throws -> Int32 {
             plan.arguments = ["-c", script]
             guard case .applied(let wrapped, _) = ExecutionSandbox.decide(
@@ -157,6 +158,49 @@ struct TaskDockerClientDirectoryTests {
         #expect(try status("cat '\(folder)/config.json' && echo x > '\(folder)/new' && mv '\(folder)/new' '\(folder)/config.json'") == 0)
         #expect(try status("echo x > '\(helpers)/git'") != 0)
         #expect(try status("echo x > '\(root.path)/other-task'") != 0)
+    }
+
+    @Test("A wider writable folder opens only the run's own Docker folder, and none to a relayed run")
+    func widerGrant() throws {
+        guard FileManager.default.isExecutableFile(atPath: ExecutionSandbox.sandboxExecPath) else { return }
+        let f = try Fixture(); defer { f.cleanup() }
+        let own = try #require(TaskDockerClientDirectory.prepare(for: f.task, runID: UUID()))
+        let other = try #require(TaskDockerClientDirectory.prepare(for: f.task, runID: UUID()))
+        let work = f.root + "/work"
+        try FileManager.default.createDirectory(atPath: work, withIntermediateDirectories: true)
+        for wide in [root.deletingLastPathComponent().path, root.path, f.directory] {
+            for granted in [true, false] {
+                let written = [work, own, other].map { $0 + "/written" }
+                for path in written { try? FileManager.default.removeItem(atPath: path) }
+                var plan = f.launchPlan(environment: ["PATH": "/usr/bin:/bin", "TMPDIR": work])
+                plan.arguments = ["-c", written.map { "echo x > '\($0)'" }.joined(separator: "; ") + "; mv '\(f.directory)' '\(f.directory)-aside'"]
+                guard case .applied(let wrapped, _) = ExecutionSandbox.decide(
+                    plan: plan, providerHomeDirectory: "", additionalWritablePaths: [wide] + (granted ? [own] : []),
+                    settings: ExecutionSandboxSettings(enforcement: .strict, readScope: .open)
+                ) else {
+                    Issue.record("\(wide) was not sandboxed")
+                    continue
+                }
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: wrapped.executablePath)
+                process.arguments = wrapped.arguments
+                process.environment = wrapped.environment
+                process.currentDirectoryURL = URL(fileURLWithPath: work)
+                process.standardError = FileHandle.nullDevice
+                try process.run()
+                process.waitUntilExit()
+                #expect(written.map { FileManager.default.fileExists(atPath: $0) } == [true, granted, false], "\(wide)")
+                #expect(FileManager.default.fileExists(atPath: f.directory), "\(wide)")
+            }
+        }
+        // The folders of every channel, also for the commands ASTRA sandboxes.
+        for channel in AppChannel.allCases {
+            let folder = TaskDockerClientDirectory.root(for: channel, environment: [:])
+            for writable in [folder.deletingLastPathComponent().path, folder.path, folder.path + "/some-task/run"] {
+                #expect(ExecutionSandbox.protectedWriteDenyRoots(writableRoots: [writable]).contains(folder.path))
+                #expect(ExecutionSandbox.dockerClientRunFolders(in: [writable]).isEmpty)
+            }
+        }
     }
 
     @Test("It goes away with its task or workspace, and with a task the store no longer has")

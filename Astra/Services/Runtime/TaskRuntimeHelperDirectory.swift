@@ -11,9 +11,9 @@ import ASTRAPersistence
 /// It lies in ASTRA's Application Support folder, not in the task folder where
 /// it was before: a container gets the task folder and the checkout writable,
 /// and a command in it could replace a helper or move a parent folder aside.
-/// Every writer and reader takes the path from here. `DockerExecutionPlanner`
-/// refuses any mount that reaches it, and a sandboxed run may read and execute
-/// what is here but not write it.
+/// Every writer and reader takes the path from here. No run may write any
+/// folder in `protectedRoots`: `DockerExecutionPlanner` refuses a mount that
+/// reaches one, and `ExecutionSandbox` denies the write in every profile.
 enum TaskRuntimeHelperDirectory {
     static let folderName = "RuntimeHelpers"
 
@@ -38,6 +38,18 @@ enum TaskRuntimeHelperDirectory {
             .appendingPathComponent(
                 "\(folderName)-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)", isDirectory: true
             )
+    }
+
+    /// The helpers of every channel: a run of one must not choose what the
+    /// other runs on this Mac.
+    static let protectedRoots = rootsOfEveryChannel(folderName: folderName, currentRoot: currentRoot)
+
+    static func rootsOfEveryChannel(folderName: String, currentRoot: URL) -> [String] {
+        let environments = [ProcessInfo.processInfo.environment, [:]]
+        let roots = AppChannel.allCases.flatMap { channel in
+            environments.map { root(for: channel, environment: $0, folderName: folderName).path }
+        }
+        return Array(Set(roots + [currentRoot.path])).sorted()
     }
 
     /// Nil for a task with no folder of its own, which gets no helpers.
@@ -78,9 +90,11 @@ enum TaskRuntimeHelperDirectory {
     // MARK: - Boundaries
 
     /// Whether a container given `hostPath` would see the helpers of any task:
-    /// the folder is, holds or lies in the one they are kept in.
-    static func isReached(byMountOf hostPath: String, root: URL = currentRoot) -> Bool {
-        ContainerCredentialLaunchGate.holds(hostPath, root.path) || ContainerCredentialLaunchGate.holds(root.path, hostPath)
+    /// the folder is, holds or lies in one they are kept in.
+    static func isReached(byMountOf hostPath: String, roots: [String] = protectedRoots) -> Bool {
+        roots.contains {
+            ContainerCredentialLaunchGate.holds(hostPath, $0) || ContainerCredentialLaunchGate.holds($0, hostPath)
+        }
     }
 
     /// The task's folder when `environment` offers it to a run on `PATH`.
@@ -116,12 +130,9 @@ enum TaskRuntimeHelperDirectory {
 }
 
 extension AgentRuntimeProcessLaunchPlan {
-    /// Lets the sandboxed run read and execute the helpers on its `PATH`, and
-    /// keeps them read-only even where a folder it may write holds them.
-    func protectingRuntimeHelpers() -> AgentRuntimeProcessLaunchPlan {
-        let offered = TaskRuntimeHelperDirectory.offered(in: environment)
-        guard !offered.isEmpty else { return self }
-        return addingSandboxReadablePaths(offered)
-            .addingSandboxProtectedWriteDenyPaths([TaskRuntimeHelperDirectory.currentRoot.path])
+    /// Lets the sandboxed run read and execute the helpers on its `PATH`.
+    /// `ExecutionSandbox` keeps every run from writing them.
+    func readingRuntimeHelpers() -> AgentRuntimeProcessLaunchPlan {
+        addingSandboxReadablePaths(TaskRuntimeHelperDirectory.offered(in: environment))
     }
 }

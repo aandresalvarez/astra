@@ -713,10 +713,11 @@ enum ExecutionSandbox: Sendable {
             explicitReadRoots: explicitReadRoots + developerRoots,
             protectedReadRoots: protectedReadRoots
         )
-        let protectedWriteDenyRoots = protectedWriteDenyRoots(plan: plan, writableRoots: roots)
+        let protectedWriteDenyRoots = protectedWriteDenyRoots(
+            paths: plan.sandboxProtectedWriteDenyPaths, writableRoots: roots
+        )
         let protectedWriteAncestorDenyRoots = protectedWriteAncestorDenyRoots(
-            plan: plan,
-            writableRoots: roots
+            paths: plan.sandboxProtectedWriteDenyPaths, writableRoots: roots
         )
         let hostControlBrokerSockets = hostControlBrokerSockets(plan: plan)
         let profile = makeProfile(
@@ -727,6 +728,7 @@ enum ExecutionSandbox: Sendable {
             explicitProtectedReadAllowRootCount: explicitProtectedReadAllowRoots.count,
             protectedWriteDenyRootCount: protectedWriteDenyRoots.count,
             protectedWriteAncestorDenyRootCount: protectedWriteAncestorDenyRoots.count,
+            reopenedWritableRoots: dockerClientRunFolders(in: roots),
             hostControlBrokerSocketCount: hostControlBrokerSockets.count,
             allowNetwork: settings.allowNetwork,
             readScope: settings.readScope
@@ -839,10 +841,14 @@ enum ExecutionSandbox: Sendable {
             explicitReadRoots: explicitReadRoots + developerRoots,
             protectedReadRoots: protectedReadRoots
         )
+        let writeDenyRoots = protectedWriteDenyRoots(writableRoots: roots)
+        let writeAncestorDenyRoots = protectedWriteAncestorDenyRoots(writableRoots: roots)
         let profile = makeProfile(
             writableRootCount: roots.count,
             protectedReadRootCount: protectedReadRoots.count,
             explicitProtectedReadAllowRootCount: explicitProtectedReadAllowRoots.count,
+            protectedWriteDenyRootCount: writeDenyRoots.count,
+            protectedWriteAncestorDenyRootCount: writeAncestorDenyRoots.count,
             allowNetwork: settings.allowNetwork,
             readScope: .open
         )
@@ -851,6 +857,8 @@ enum ExecutionSandbox: Sendable {
             writableRoots: roots,
             protectedReadRoots: protectedReadRoots,
             explicitProtectedReadAllowRoots: explicitProtectedReadAllowRoots,
+            protectedWriteDenyRoots: writeDenyRoots,
+            protectedWriteAncestorDenyRoots: writeAncestorDenyRoots,
             executablePath: executablePath,
             arguments: arguments
         )
@@ -1160,32 +1168,42 @@ enum ExecutionSandbox: Sendable {
     /// root (e.g. injection-sensitive config under a shared provider home). Only
     /// paths that actually fall under a granted writable root are emitted — a
     /// deny for a path nothing can write would be a no-op.
-    static func protectedWriteDenyRoots(
-        plan: AgentRuntimeProcessLaunchPlan,
-        writableRoots: [String]
-    ) -> [String] {
-        guard !plan.sandboxProtectedWriteDenyPaths.isEmpty else { return [] }
-        var seen: Set<String> = []
-        return plan.sandboxProtectedWriteDenyPaths
-            .compactMap { canonicalize($0) }
+    ///
+    /// The folders ASTRA keeps for tasks outside their own (`TaskHostFolders`)
+    /// are always among them, whatever the caller asked for, and no grant opens
+    /// them: also not one that lies inside, but for `dockerClientRunFolders`. For
+    /// `paths` such a grant wins, as when a workspace is in a read-only input.
+    static func protectedWriteDenyRoots(paths: [String] = [], writableRoots: [String]) -> [String] {
+        let asked = paths.compactMap { canonicalize($0) }
             .filter { path in writableRoots.contains { isSameOrDescendant(path, of: $0) } }
+        let hostFolders = TaskHostFolders.protectedRoots.compactMap { canonicalize($0) }
+            .filter { path in
+                writableRoots.contains { isSameOrDescendant(path, of: $0) || isSameOrDescendant($0, of: path) }
+            }
+        var seen: Set<String> = []
+        return (asked + hostFolders)
             .flatMap(sandboxPathSpellings)
             .filter { seen.insert($0).inserted }
+    }
+
+    /// Which of `writableRoots` are the Docker folder of a run. A run gets one
+    /// only when it starts Docker itself, and it stays writable inside the
+    /// denied folder of all tasks.
+    static func dockerClientRunFolders(in writableRoots: [String]) -> [Int] {
+        let folders = canonicalize(TaskDockerClientDirectory.currentRoot.path).map(sandboxPathSpellings) ?? []
+        return writableRoots.indices.filter { index in
+            folders.contains { TaskDockerClientDirectory.isRunFolder(writableRoots[index], root: $0) }
+        }
     }
 
     /// Literal ancestors whose rename/unlink must be denied so a provider cannot
     /// move a protected input to a new spelling and then mutate it outside the
     /// path-based deny above. These rules intentionally do not deny writes to
     /// descendants; ordinary workspace files beside the input remain writable.
-    static func protectedWriteAncestorDenyRoots(
-        plan: AgentRuntimeProcessLaunchPlan,
-        writableRoots: [String]
-    ) -> [String] {
-        guard !plan.sandboxProtectedWriteDenyPaths.isEmpty else { return [] }
-
+    static func protectedWriteAncestorDenyRoots(paths: [String] = [], writableRoots: [String]) -> [String] {
         var seen: Set<String> = []
         var ancestors: [String] = []
-        for rawPath in plan.sandboxProtectedWriteDenyPaths {
+        for rawPath in paths + TaskHostFolders.protectedRoots {
             guard let protectedPath = canonicalize(rawPath) else { continue }
             var current = (protectedPath as NSString).deletingLastPathComponent
             while current != "/", !current.isEmpty {
@@ -1291,6 +1309,7 @@ enum ExecutionSandbox: Sendable {
         explicitProtectedReadAllowRootCount: Int = 0,
         protectedWriteDenyRootCount: Int = 0,
         protectedWriteAncestorDenyRootCount: Int = 0,
+        reopenedWritableRoots: [Int] = [],
         hostControlBrokerSocketCount: Int = 0,
         allowNetwork: Bool,
         readScope: ExecutionSandboxReadScope = .open
@@ -1343,6 +1362,9 @@ enum ExecutionSandbox: Sendable {
         // above. Last match wins in SBPL, so this deny overrides the broad
         // write-allow for both the root itself and every descendant.
         lines.append(contentsOf: protectedWriteDenyBlock(protectedWriteDenyRootCount: protectedWriteDenyRootCount))
+        for index in reopenedWritableRoots {
+            lines.append("(allow file-write* (subpath (param \"\(rootParameterName(index))\")))")
+        }
         lines.append(contentsOf: protectedWriteAncestorDenyBlock(
             protectedWriteAncestorDenyRootCount: protectedWriteAncestorDenyRootCount
         ))

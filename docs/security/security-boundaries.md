@@ -175,17 +175,21 @@ and `~/Documents/Astra Dev/Workspaces`.
   the `ssh` wrapper, `astra-workspace-job`) lie in the channel's Application
   Support folder, under `RuntimeHelpers/`, one folder per task. The provider
   runs them on the Mac, so nothing a container can write may hold them:
-  container planning refuses any mount that reaches that folder, and a
-  sandboxed run may execute the helpers but not change them.
+  container planning refuses any mount that reaches that folder of any
+  channel, and every sandbox profile of ASTRA denies writes to it, whatever
+  other folder the run may write. The profile is not there when sandboxing is
+  Off, or below Auto for Codex and Cursor, which use their own sandbox: those
+  can write the helpers if the person gives them a folder that holds them.
   `TaskRuntimeHelperDirectory` is the only owner of the path. A
   `.runtime-bin` folder in a task folder is left from an earlier version; it
   is on no `PATH`, and the file listings still hide it.
 - `DOCKER_CONFIG` of a run is `DockerClients/<task>/<run>` in the same
-  Application Support folder, with the same mount refusal and the same removal
+  Application Support folder, with the same mount refusal, the same denied
+  writes and the same removal
   (`TaskDockerClientDirectory`, `TaskHostFolders`). Docker takes `cli-plugins/`
   and the credential helper it starts from that folder. A sandboxed run may
-  write it only when it starts the Docker client itself, not when ASTRA does so
-  for it over the command relay. ASTRA writes `config.json` each time, also over
+  write its own `<run>` folder, and only when it starts the Docker client
+  itself, not when ASTRA does so for it over the command relay. ASTRA writes `config.json` each time, also over
   one that is there, and never through a link. A
   `.runtime/docker-client` folder in a task folder is left from an earlier
   version and nothing reads it.

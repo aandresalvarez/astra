@@ -23,6 +23,15 @@ enum TaskDockerClientDirectory {
 
     static let currentRoot = TaskRuntimeHelperDirectory.processRoot(folderName: folderName)
 
+    /// Those of every channel, as for the helpers.
+    static let protectedRoots = TaskRuntimeHelperDirectory.rootsOfEveryChannel(folderName: folderName, currentRoot: currentRoot)
+
+    /// Whether `path` is the folder of one run, `<task>/<run>`, which is all a
+    /// run that starts Docker itself is given.
+    static func isRunFolder(_ path: String, root: String) -> Bool {
+        path.hasPrefix(root + "/") && path.dropFirst(root.count + 1).split(separator: "/", omittingEmptySubsequences: false).count == 2
+    }
+
     /// Nil for a task with no folder of its own.
     static func path(for task: AgentTask) -> String? {
         TaskRuntimeHelperDirectory.path(
@@ -56,7 +65,11 @@ enum TaskDockerClientDirectory {
 /// the Mac runs something from them. What holds for all of them is here, so a
 /// new kind is refused as a mount and removed with its task from the start.
 enum TaskHostFolders {
-    private static var roots: [URL] { [TaskRuntimeHelperDirectory.currentRoot, TaskDockerClientDirectory.currentRoot] }
+    private static var currentRoots: [URL] { [TaskRuntimeHelperDirectory.currentRoot, TaskDockerClientDirectory.currentRoot] }
+
+    /// Of every channel. No container sees them, and no sandboxed run writes
+    /// them but for the one Docker folder it was given.
+    static let protectedRoots = TaskRuntimeHelperDirectory.protectedRoots + TaskDockerClientDirectory.protectedRoots
 
     @MainActor
     static func paths(of tasks: [AgentTask]) -> [String] {
@@ -65,12 +78,12 @@ enum TaskHostFolders {
 
     /// Whether a container given `hostPath` would see any of them.
     static func isReached(byMountOf hostPath: String) -> Bool {
-        roots.contains { TaskRuntimeHelperDirectory.isReached(byMountOf: hostPath, root: $0) }
+        TaskRuntimeHelperDirectory.isReached(byMountOf: hostPath, roots: protectedRoots)
     }
 
     /// Removes, at launch, what belongs to tasks that no longer exist.
     @MainActor
     static func sweep(use: (UUID) -> WorkspaceContainerCleanup.TaskUse) {
-        for root in roots { TaskRuntimeHelperDirectory.sweep(root: root, use: use) }
+        for root in currentRoots { TaskRuntimeHelperDirectory.sweep(root: root, use: use) }
     }
 }
