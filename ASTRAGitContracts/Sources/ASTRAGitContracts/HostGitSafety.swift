@@ -25,10 +25,11 @@ import Foundation
 ///   The value is the person's own, or a harmless default when they have none.
 /// - `credential.helper` is a list, so the list is emptied and the person's
 ///   own helpers are added back in their order.
-/// - A filter or merge driver is named freely (`filter.<name>.clean`), so the
-///   names the repository defines are read first with `git config --list` and
-///   each one is set again. This is the one part that is not airtight: a name
-///   added between that read and the command is not covered.
+/// - A filter, a merge driver or a hook in the configuration is named freely
+///   (`filter.<name>.clean`, `hook.<name>.command`), so the names the
+///   repository defines are read first with `git config --list` and each one
+///   is set again. This is the one part that is not airtight: a name added
+///   between that read and the command is not covered.
 /// - `submodule.<name>.update` may be `!<command>`. The repository's command
 ///   becomes `checkout`; its other values name no program and stay. A
 ///   submodule's own submodules need nothing here: a new worktree clones
@@ -44,6 +45,13 @@ import Foundation
 ///   the repository's would win. The proxy is switched off through
 ///   `GIT_PROXY_COMMAND`; a repository that names its own upload or receive
 ///   program is refused every transport instead.
+///
+/// - `core.worktree` names no program but moves the folder a checkout writes
+///   to, which could be the person's home. Git is kept out of a repository
+///   when it is not the one Git finds from that folder.
+///
+/// A test lists every setting Git documents and fails when one that sounds
+/// like a program is not accounted for, so a new Git cannot add one unseen.
 ///
 /// The settings are passed in the environment, not as `-c` arguments, so they
 /// also reach the Git commands that `gh` and Git itself start (submodules, a
@@ -85,8 +93,8 @@ public enum HostGitSafety {
         /// Git is not allowed to open the repository.
         case unavailable
         /// The repository names a setting ASTRA cannot pass back to Git
-        /// unchanged, so it cannot be overridden. Git is not allowed to open
-        /// the repository.
+        /// unchanged, so it cannot be overridden, or works on files outside
+        /// its own folder. Git is not allowed to open the repository.
         case unusable
     }
 
@@ -138,8 +146,9 @@ public enum HostGitSafety {
 
         if !remotePrograms(in: entries).isEmpty {
             // Git keeps the first `uploadpack` it reads, so it cannot be set
-            // again. No transport means the program is never started. This
-            // list outranks every `protocol.*.allow`, in a file or inherited.
+            // again, and an empty `vcs` is a fault. No transport means the
+            // program is never started. This list outranks every
+            // `protocol.*.allow`, in a file or inherited.
             environment["GIT_ALLOW_PROTOCOL"] = ""
         }
 
@@ -203,6 +212,17 @@ public enum HostGitSafety {
         // `ext::<command>` runs the command as the transport.
         set("protocol.ext.allow", own("protocol.ext.allow") ?? "never")
         set("diff.submodule", "short")
+        // Git keeps the repository of a submodule that is not checked out.
+        // With these on, a checkout, reset, pull or fetch opens it with its
+        // own configuration, which nobody has read.
+        set("submodule.recurse", "false")
+        set("fetch.recursesubmodules", "false")
+        if entries.contains(where: { $0.isRepository && $0.key == "gc.recentobjectshook" }) {
+            // A list Git runs in full while it packs, so it cannot be set
+            // again. A commit or fetch then starts no packing.
+            set("maintenance.auto", "false")
+            set("gc.auto", "0")
+        }
 
         // An empty value empties the list, URL-specific helpers included.
         set("credential.helper", "")
@@ -220,16 +240,25 @@ public enum HostGitSafety {
         for name in names(in: entries, section: "merge", variables: ["driver"]) {
             set("merge.\(name).driver", own("merge.\(name).driver") ?? plainTextMergeDriver)
         }
+        for name in names(in: entries, section: "hook", variables: ["command"]) {
+            // `core.hooksPath` does not reach a hook the configuration names.
+            if let command = own("hook.\(name).command") {
+                set("hook.\(name).command", command)
+            } else {
+                set("hook.\(name).enabled", "false")
+            }
+        }
         for name in submodulesWithCommand(in: entries) {
             set("submodule.\(name).update", own("submodule.\(name).update") ?? "checkout")
         }
         return settings
     }
 
-    /// The `remote.<name>.uploadpack` and `receivepack` keys a repository
-    /// sets. The person's own value for the same remote does not clear one:
-    /// it may apply to the checkout only (`includeIf`), and not to the
-    /// submodule that names the program.
+    /// The `remote.<name>.uploadpack`, `receivepack` and `vcs` keys a
+    /// repository sets; the last one names a `git-remote-<value>` program. The
+    /// person's own value for the same remote does not clear one: it may apply
+    /// to the checkout only (`includeIf`), and not to the submodule that names
+    /// the program.
     public static func remotePrograms(in entries: [ConfigEntry]) -> [String] {
         entries.filter { $0.isRepository && isRemoteProgram($0.key) }.map(\.key)
     }
@@ -271,7 +300,7 @@ public enum HostGitSafety {
     }
 
     private static func isRemoteProgram(_ key: String) -> Bool {
-        ["uploadpack", "receivepack"].contains { name(in: key, section: "remote", variable: $0) != nil }
+        ["uploadpack", "receivepack", "vcs"].contains { name(in: key, section: "remote", variable: $0) != nil }
     }
 
     /// Git compares names byte by byte. Swift calls two spellings of `é`, or
@@ -294,7 +323,7 @@ public enum HostGitSafety {
         return String(decoding: bytes[prefix.count..<(bytes.count - suffix.count)], as: UTF8.self)
     }
 
-    /// The name of every filter or merge driver the repository gives a
+    /// The name of every filter, merge driver or hook the repository gives a
     /// program, in the order first seen.
     private static func names(in entries: [ConfigEntry], section: String, variables: [String]) -> [String] {
         var seen: Set<[UInt8]> = []
@@ -320,6 +349,7 @@ public enum HostGitSafety {
     private static func canNameBack(_ entries: [ConfigEntry]) -> Bool {
         let names = names(in: entries, section: "filter", variables: ["clean", "smudge", "process"])
             + names(in: entries, section: "merge", variables: ["driver"])
+            + names(in: entries, section: "hook", variables: ["command"])
             + submodulesWithCommand(in: entries)
         return names.allSatisfy { $0.utf8.allSatisfy { $0 < 0x80 } }
     }

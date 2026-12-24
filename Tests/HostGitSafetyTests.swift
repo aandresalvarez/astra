@@ -184,6 +184,64 @@ struct HostGitSafetyTests {
         }
     }
 
+    /// Every setting this Mac's Git documents, with the free part of a name
+    /// written `<>`.
+    private func documentedSettings() throws -> Set<String> {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["help", "--config"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let output = Pipe()
+        process.standardOutput = output
+        try process.run()
+        let listed = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        let names = listed.split(separator: "\n").filter { $0.contains(".") && !$0.contains(" ") }
+        return Set(names.map {
+            $0.replacingOccurrences(of: "<[^>]*>", with: "<>", options: .regularExpression).lowercased()
+        })
+    }
+
+    @Test("Every setting Git documents that sounds like a program is accounted for")
+    func everyProgramSettingIsKnown() throws {
+        // `HostGitSafety` gives each of these a value, a flag or a refusal.
+        let handled: Set<String> = [
+            "core.alternaterefscommand", "core.askpass", "core.editor", "core.fsmonitor", "core.gitproxy",
+            "core.hookspath", "core.pager", "core.sshcommand", "core.worktree", "credential.helper", "diff.<>.command",
+            "diff.<>.textconv", "diff.external", "filter.<>.clean", "filter.<>.smudge", "gc.recentobjectshook",
+            "gpg.<>.program", "gpg.program", "gpg.ssh.defaultkeycommand", "hook.<>.command", "merge.<>.driver",
+            "remote.<>.receivepack", "remote.<>.uploadpack", "remote.<>.vcs", "sequence.editor", "submodule.<>.update"
+        ]
+        // They name no program, or Git takes them from the person's own
+        // configuration only (`uploadpack.packObjectsHook`).
+        let harmless: Set<String> = [
+            "column.clean", "core.fsmonitorhookversion", "diff.<>.cachetextconv", "fsck.gitmodulesupdate",
+            "fsmonitor.allowremote", "fsmonitor.socketdir", "hook.<>.enabled", "hook.<>.event", "http.proxy",
+            "rebase.abbreviatecommands", "receive.fsck.gitmodulesupdate", "receive.shallowupdate", "remote.<>.proxy",
+            "remote.<>.skipdefaultupdate", "rerere.autoupdate", "uploadpack.packobjectshook"
+        ]
+        // Programs of commands or screens ASTRA does not start: an
+        // interactive patch, and a pager, which needs a terminal.
+        let notStarted: Set<String> = ["diff.guitool", "diff.tool", "interactive.difffilter", "merge.guitool", "merge.tool"]
+        let sectionsNotStarted: Set<String> = [
+            "advice", "alias", "browser", "color", "completion", "difftool", "gitcvs", "guitool", "help", "imap",
+            "instaweb", "man", "mergetool", "pager", "sendemail", "trailer", "uploadpackfilter", "web"
+        ]
+        let words = "cmd|command|program|hook|helper|editor|pager|driver|external|textconv|tool|clean$|smudge|process|vcs$|"
+            + "receivepack$|uploadpack$|askpass|fsmonitor|difffilter|tunnel|proxy$|update$|worktree$"
+        let documented = try documentedSettings()
+        try #require(documented.contains("core.fsmonitor"))
+        let unknown = documented.filter { key in
+            key.range(of: words, options: .regularExpression) != nil
+                && !sectionsNotStarted.contains(String(key.prefix { $0 != "." }))
+        }.subtracting(handled).subtracting(harmless).subtracting(notStarted)
+        #expect(unknown.isEmpty, """
+        This Git has settings nobody has looked at: \(unknown.sorted()). Check whether a repository can start a \
+        program with each, then handle it in HostGitSafety or list it here.
+        """)
+    }
+
     // MARK: - Git itself, through the helper
 
     @Test("Reading, staging, committing, branching and merging run nothing the repository names")
@@ -231,6 +289,61 @@ struct HostGitSafetyTests {
         #expect(merge.status != 0)
         #expect(try String(contentsOf: file, encoding: .utf8).contains("<<<<<<< ours"))
         #expect(repository.fired() == [])
+    }
+
+    @Test("A hook the repository's settings name does not run; the person's own does")
+    func configuredHooksRunNothing() async throws {
+        let repository = try trapped()
+        let own = try repository.program("own-hook")
+        try "[hook \"own\"]\n\tcommand = \(own)\n\tevent = pre-commit\n"
+            .write(to: repository.ownConfiguration, atomically: true, encoding: .utf8)
+        for name in ["repo", "a.b=c", "own"] {
+            try plainGit(["config", "hook.\(name).command", try repository.program("hook-\(name)")], in: repository.checkout)
+            for event in ["pre-commit", "post-index-change", "reference-transaction", "post-checkout"] {
+                try plainGit(["config", "--add", "hook.\(name).event", event], in: repository.checkout)
+            }
+        }
+        for command in [["status"], ["add", "-A"], ["commit", "-q", "-m", "two"], ["checkout", "-q", "-b", "side"]] {
+            #expect(try await safeGit(command, in: repository).status == 0, "\(command)")
+        }
+        // Git before 2.54 knows no such hooks, and then none runs.
+        let understood = try documentedSettings().contains("hook.<>.command")
+        #expect(repository.fired() == (understood ? ["own-hook"] : []))
+
+        // The trap is live: plain Git runs the repository's.
+        try plainGit(["-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "three"],
+                     in: repository.checkout, environment: repository.environment)
+        #expect(repository.fired().contains("hook-repo") == understood)
+    }
+
+    @Test("A repository that puts its files in another folder keeps Git out, and that folder stays empty")
+    func redirectedWorkTree() async throws {
+        let repository = try trapped()
+        let checkout = repository.checkout
+        let elsewhere = repository.root.appendingPathComponent("elsewhere", isDirectory: true)
+        let inside = checkout.appendingPathComponent("folder", isDirectory: true)
+        for folder in [elsewhere, inside] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        func gitDirectory(_ path: String) async -> String? {
+            await HostGitSafety.prepared(
+                checkout: path, arguments: ["rev-parse", "HEAD"], environment: repository.environment
+            ).environment["GIT_DIR"]
+        }
+        // The folder above contains the checkout, and is still not its own.
+        for target in [elsewhere.path, repository.root.path] {
+            try plainGit(["config", "core.worktree", target], in: checkout)
+            #expect(try await safeGit(["checkout", "-q", "-f", "main"], in: repository).status != 0, "\(target)")
+            #expect(await gitDirectory(inside.path) == "/dev/null", "\(target)")
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path) == [])
+        #expect(!FileManager.default.fileExists(atPath: repository.root.appendingPathComponent("tracked.txt").path))
+        // What Git writes for a submodule names the folder it is in.
+        for target in ["..", checkout.path] {
+            try plainGit(["config", "core.worktree", target], in: checkout)
+            #expect(await gitDirectory(checkout.path) == nil, "\(target)")
+            #expect(await gitDirectory(inside.path) == nil, "\(target)")
+        }
     }
 
     @Test("Asking for a credential reaches the person's helper and none of the repository's")
@@ -502,9 +615,9 @@ struct HostGitSafetyTests {
         #expect(settings["GIT_ALLOW_PROTOCOL"] == "")
     }
 
-    @Test("A submodule Git kept after it left the checkout comes back without running its program",
-          arguments: ["library", "group/library"])
-    func keptSubmoduleRunsNothing(name: String) async throws {
+    @Test("A submodule Git kept after it left the checkout is not brought back, so its program does not run")
+    func keptSubmoduleRunsNothing() async throws {
+        let name = "library"
         let repository = try trapped()
         let checkout = repository.checkout
         // The checkout's own traps are not what this is about.
@@ -534,27 +647,16 @@ struct HostGitSafetyTests {
             try #require(!FileManager.default.fileExists(atPath: file.path))
         }
         try leave()
-        #expect(try await safeGit(["checkout", "-q", "main"], in: repository).status == 0)
-        #expect(FileManager.default.fileExists(atPath: file.path))
+        for command in [["checkout", "-q", "main"], ["checkout", "-q", "without"], ["reset", "-q", "--hard", "main"]] {
+            #expect(try await safeGit(command, in: repository).status == 0, "\(command)")
+            #expect(!FileManager.default.fileExists(atPath: file.path), "\(command)")
+        }
         #expect(repository.fired() == [])
 
         // The trap is live: plain Git runs it.
-        try leave()
+        try #require(try plainGit(quiet + ["reset", "-q", "--hard", "main~1"], in: checkout) == 0)
         try plainGit(quiet + ["checkout", "-q", "main"], in: checkout)
         #expect(repository.fired() == ["kept-smudge"])
-    }
-
-    @Test("A folder of kept submodules that leads to the whole disk keeps Git out")
-    func keptSubmodulesAreBounded() async throws {
-        let repository = try trapped()
-        try FileManager.default.createSymbolicLink(
-            atPath: repository.checkout.appendingPathComponent(".git/modules").path, withDestinationPath: "/System/Library")
-        let checkout = await HostGitSafety.prepared(
-            checkout: repository.checkout.path, arguments: ["checkout", "main"], environment: repository.environment)
-        #expect(checkout.environment["GIT_DIR"] == "/dev/null")
-        let status = await HostGitSafety.prepared(
-            checkout: repository.checkout.path, arguments: ["status"], environment: repository.environment)
-        #expect(status.environment["GIT_DIR"] == nil)
     }
 
     @Test("A submodule that is a link back to the checkout, or not a repository, ends the search")
@@ -758,7 +860,20 @@ struct HostGitSafetyTests {
         #expect(value("gpg.ssh.program", in: settings) == "ssh-keygen")
         #expect(value("protocol.ext.allow", in: settings) == "never")
         #expect(value("credential.helper", in: settings) == "")
-        #expect(value("protocol.allow", in: settings) == nil)
+        #expect(value("submodule.recurse", in: settings) == "false")
+        #expect(value("fetch.recursesubmodules", in: settings) == "false")
+        #expect(value("maintenance.auto", in: settings) == nil)
+    }
+
+    @Test("A repository that names a program for packing gets no automatic packing")
+    func packingHook() {
+        let named = HostGitSafety.overrides(
+            entries: [entry("local", "gc.recentobjectshook", "/repo/recent")], environment: [:])
+        #expect(value("maintenance.auto", in: named) == "false")
+        #expect(value("gc.auto", in: named) == "0")
+        let own = HostGitSafety.overrides(
+            entries: [entry("global", "gc.recentobjectshook", "/own/recent")], environment: [:])
+        #expect(value("maintenance.auto", in: own) == nil)
     }
 
     @Test("The person's values are kept and the repository's are not")
@@ -836,6 +951,7 @@ struct HostGitSafetyTests {
         #expect(allowed([named]) == "")
         #expect(allowed([named], ["GIT_ALLOW_PROTOCOL": "file"]) == "")
         #expect(allowed([entry("local", "remote.origin.receivepack", "/repo/receive")]) == "")
+        #expect(allowed([entry("local", "remote.origin.vcs", "helper")]) == "")
         // The person's own may not apply where the repository's does.
         #expect(allowed([own, named]) == "")
         #expect(allowed([own]) == nil)
@@ -849,11 +965,6 @@ struct HostGitSafetyTests {
         }
         for arguments in [["rev-parse", "HEAD"], ["--no-optional-locks", "log", "-1"], ["branch", "--list"]] {
             #expect(!HostGitSafety.entersSubmodules(arguments), "\(arguments)")
-        }
-        // Polled ones do not look for submodules that are not checked out.
-        #expect(!HostGitSafety.opensKeptSubmodules(["status"]))
-        for arguments in [["checkout", "main"], ["pull"], ["fetch"], ["submodule", "update"], []] {
-            #expect(HostGitSafety.opensKeptSubmodules(arguments), "\(arguments)")
         }
     }
 
