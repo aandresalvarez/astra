@@ -180,7 +180,15 @@ and `~/Documents/Astra Dev/Workspaces`.
   other folder the run may write. The profile is not there when sandboxing is
   Off, or below Auto for Codex and Cursor, which use their own sandbox: those
   can write the helpers if the person gives them a folder that holds them.
-  `TaskRuntimeHelperDirectory` is the only owner of the path. A
+  `TaskRuntimeHelperDirectory` is the only owner of the path. Both checks cover
+  the folder itself, any folder above or inside it, every channel, and every
+  link on the way to it, also one that another link leads to. The mount check
+  brings paths to one spelling first (links, letter case,
+  `/System/Volumes/Data`), also when the last part does not exist yet, and
+  refuses a path whose first folder is not at the top of this Mac, such as
+  Docker's `/host_mnt/…` or `/.nofollow/…`. It looks at the folders as they
+  are when the container is planned: a link the person makes or changes in
+  Application Support after that is not seen until the next run. A
   `.runtime-bin` folder in a task folder is left from an earlier version; it
   is on no `PATH`, and the file listings still hide it.
 - Runtime adapters are a trust boundary for provider output. Provider-reported

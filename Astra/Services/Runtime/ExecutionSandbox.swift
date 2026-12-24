@@ -1174,7 +1174,8 @@ enum ExecutionSandbox: Sendable {
     static func protectedWriteDenyRoots(paths: [String] = [], writableRoots: [String]) -> [String] {
         let asked = paths.compactMap { canonicalize($0) }
             .filter { path in writableRoots.contains { isSameOrDescendant(path, of: $0) } }
-        let helpers = TaskRuntimeHelperDirectory.protectedRoots.compactMap { canonicalize($0) }
+        let helpers = TaskRuntimeHelperDirectory.protectedRoots
+            .compactMap { canonicalize(TaskRuntimeHelperDirectory.folderDeniedToRuns(for: $0)) }
             .filter { path in
                 writableRoots.contains { isSameOrDescendant(path, of: $0) || isSameOrDescendant($0, of: path) }
             }
@@ -1193,31 +1194,26 @@ enum ExecutionSandbox: Sendable {
         var ancestors: [String] = []
         for rawPath in paths + TaskRuntimeHelperDirectory.protectedRoots {
             guard let protectedPath = canonicalize(rawPath) else { continue }
-            var current = (protectedPath as NSString).deletingLastPathComponent
-            while current != "/", !current.isEmpty {
-                guard writableRoots.contains(where: { isSameOrDescendant(current, of: $0) }) else {
-                    break
-                }
-                for spelling in sandboxPathSpellings(current) where seen.insert(spelling).inserted {
-                    ancestors.append(spelling)
-                }
-                let parent = (current as NSString).deletingLastPathComponent
-                guard parent != current else { break }
-                current = parent
+            // A link on the way could be moved aside and replaced by a folder
+            // of the run's making, which the unchanged path would then name.
+            // So each link and the folders it lies in are kept as well,
+            // spelled as the kernel reports them.
+            let links = WorkspacePathPresentation.links(onTheWayTo: rawPath).compactMap { link in
+                canonicalize((link as NSString).deletingLastPathComponent)
+                    .map { ($0 as NSString).appendingPathComponent((link as NSString).lastPathComponent) }
             }
-            // The walk above follows the resolved path. When the path as asked
-            // goes through a link, the link and the folders it lies in are not
-            // on that walk, and a run could move one aside and make its own,
-            // which the unchanged path would then name. So each entry of the
-            // path as asked is denied too where its folder is writable,
-            // spelled through that folder's canonical path, as the kernel
-            // reports it.
-            for entry in FilePathForm.ancestors(of: WorkspacePathPresentation.standardizedPath(rawPath)) {
-                guard let folder = canonicalize((entry as NSString).deletingLastPathComponent),
-                      writableRoots.contains(where: { isSameOrDescendant(folder, of: $0) }) else { continue }
-                let own = (folder as NSString).appendingPathComponent((entry as NSString).lastPathComponent)
-                for spelling in sandboxPathSpellings(own) where seen.insert(spelling).inserted {
-                    ancestors.append(spelling)
+            for start in [(protectedPath as NSString).deletingLastPathComponent] + links {
+                var current = start
+                while current != "/", !current.isEmpty {
+                    guard writableRoots.contains(where: { isSameOrDescendant(current, of: $0) }) else {
+                        break
+                    }
+                    for spelling in sandboxPathSpellings(current) where seen.insert(spelling).inserted {
+                        ancestors.append(spelling)
+                    }
+                    let parent = (current as NSString).deletingLastPathComponent
+                    guard parent != current else { break }
+                    current = parent
                 }
             }
         }

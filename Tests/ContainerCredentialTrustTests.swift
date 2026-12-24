@@ -435,6 +435,16 @@ struct ContainerCredentialTrustTests {
         }
         // The copy a task works in lies beside them and is no way in.
         #expect(found(copies.path) == nil && found(f.root) == nil)
+        // The answers moved elsewhere, by way of a second link: who can write
+        // the folder that holds it decides where they are read from.
+        let moved = f.base + "/Moved/answers", hops = f.base + "/Hops"
+        for folder in [f.base + "/Moved", hops] {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        }
+        try FileManager.default.moveItem(atPath: answers.path, toPath: moved)
+        try FileManager.default.createSymbolicLink(atPath: hops + "/hop", withDestinationPath: moved)
+        try FileManager.default.createSymbolicLink(atPath: answers.path, withDestinationPath: hops + "/hop")
+        #expect(found(hops) == hops && found(moved) == moved && found(copies.path) == nil)
         withExtendedLifetime(container) {}
     }
 

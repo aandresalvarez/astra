@@ -81,12 +81,18 @@ enum TaskRuntimeHelperDirectory {
 
     // MARK: - Boundaries
 
-    /// Whether a container given `hostPath` would see the helpers of any task:
-    /// the folder is, holds or lies in one they are kept in.
-    static func isReached(byMountOf hostPath: String) -> Bool {
-        protectedRoots.contains {
-            ContainerCredentialLaunchGate.holds(hostPath, $0) || ContainerCredentialLaunchGate.holds($0, hostPath)
-        }
+    /// Whether a container given `hostPath` would see the helpers of any task,
+    /// or could decide where the Mac finds them.
+    static func isReached(byMountOf hostPath: String, roots: [String] = protectedRoots) -> Bool {
+        roots.contains { ContainerCredentialLaunchGate.reaches(hostPath, $0) }
+    }
+
+    /// What no run may write to keep the helpers in `root` safe: the root, or
+    /// the whole folder of a channel that is not there yet, which a run could
+    /// otherwise make a link to a folder of its own.
+    static func folderDeniedToRuns(for root: String) -> String {
+        let channel = (root as NSString).deletingLastPathComponent
+        return FileManager.default.fileExists(atPath: channel) ? root : channel
     }
 
     /// The task's folder when `environment` offers it to a run on `PATH`.

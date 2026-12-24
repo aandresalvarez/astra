@@ -338,7 +338,7 @@ enum ContainerCredentialLaunchGate {
         }
         return environment.mounts.first { mount in
             let path = canonicalPath(mount)
-            return mount.access == .readWrite && kept.contains { holds(path, $0) || holds($0, path) }
+            return mount.access == .readWrite && kept.contains { reaches(path, $0) }
         }?.hostPath
     }
 
@@ -346,9 +346,25 @@ enum ContainerCredentialLaunchGate {
         "ASTRA did not start this project's container. It could write to \(folder), where ASTRA keeps its own data and your answers about credentials. Remove that folder from the workspace or from its container settings, or run the task on this Mac."
     }
 
+    /// Whether a container given `folder` could change what `kept` leads to:
+    /// the folder is, holds or lies in it, or holds a link on the way to it.
+    /// So does one that this Mac cannot place.
+    nonisolated static func reaches(_ folder: String, _ kept: String) -> Bool {
+        !isPlaced(folder) || holds(folder, kept) || holds(kept, folder)
+            || WorkspacePathPresentation.links(onTheWayTo: kept).contains { holds(folder, ($0 as NSString).deletingLastPathComponent) }
+    }
+
+    /// Docker has names of its own for the Mac's folders, as `/host_mnt/Users`,
+    /// and macOS has forms such as `/.nofollow/Users` that nothing resolves.
+    /// Neither starts with a folder that lies at the top of this Mac.
+    private nonisolated static func isPlaced(_ folder: String) -> Bool {
+        guard let top = comparable(folder).split(separator: "/").first else { return true }
+        return !top.hasPrefix(".") && FileManager.default.fileExists(atPath: "/" + top)
+    }
+
     /// Whether `folder` is `path` or holds it, also when it is a folder of
     /// the Mac's data volume above everything the person has.
-    nonisolated static func holds(_ folder: String, _ path: String) -> Bool {
+    private nonisolated static func holds(_ folder: String, _ path: String) -> Bool {
         let folder = comparable(folder), path = comparable(path)
         return isInside(path, folder) || isInside(dataVolume + path, folder)
     }
