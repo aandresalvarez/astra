@@ -45,8 +45,11 @@ struct DockerImageBuildRequest: Equatable, Sendable {
                 folder: workspaceFolder, fingerprint: definitionFingerprint, target: target, context: sourcePath, arguments: buildArguments
             ) && (definitionFiles + [dockerfilePath, sourcePath]).allSatisfy { ContainerDefinitionResolver.isInside($0, workspaceFolder) }
         }
-        return ContainerDefinitionResolver.definitions(folder: workspaceFolder, title: "", featureTool: features != nil)
-            .contains { DockerImageBuildRequest(environment: $0.environment) == self }
+        return ContainerDefinitionResolver.definitions(folder: workspaceFolder, title: "", featureTool: features != nil).contains { definition in
+            if DockerImageBuildRequest(environment: definition.environment) == self { return true }
+            // The same build, at a stage the person chose.
+            return definition.environment.choosing(stage: target).flatMap(DockerImageBuildRequest.init(environment:)) == self
+        }
     }
 
     var featureBuild: DevContainerFeatureBuild? {

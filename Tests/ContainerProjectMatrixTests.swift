@@ -49,19 +49,21 @@ struct ContainerProjectMatrixTests {
         _ candidates: [DockerWorkspaceCandidate], builder: DockerImageBuildService
     ) async throws -> WorkspaceExecutionEnvironment {
         let found = try #require(candidates.first)
-        if let request = DockerImageBuildRequest(environment: found.environment) {
-            _ = try await builder.buildImage(request).get()
-        } else {
-            _ = try await DockerImagePreparationService().prepareImage(try #require(found.environment.image)).get()
-        }
-        let images = try await DockerImageInventoryService().listLoadedImages().get()
-        let prepared = await WorkspaceDockerViewModel.preparedDefinitions(
-            candidates, images: images, readiness: DockerImageReadinessService(),
-            workspacePathResolver: DockerImageWorkspacePathService()
+        guard found.environment.image != nil else { throw Failure(description: found.issue ?? "not runnable") }
+        if let build = DockerImageBuildRequest(environment: found.environment) { _ = try await builder.buildImage(build).get() }
+        let workspace = Workspace(name: "Matrix", primaryPath: try #require(found.environment.sourcePath))
+        let request = try #require(
+            try WorkspaceContainerPreparer.request(for: found.environment, workspace: workspace, task: nil)?.get()
         )
-        let ready = try #require(prepared.first)
-        guard ready.isRunnable else { throw Failure(description: ready.issue ?? "not runnable") }
-        return ready.environment
+        var environment = found.environment
+        switch await ContainerImagePathSettlement().settle(request.specification, report: { _ in }) {
+        case .found(let imageID, let path):
+            environment.imageDigest = imageID
+            if environment.kind == .dockerfile { environment.containerWorkingDirectory = path }
+        case .failed(let problem): throw problem
+        case .noDocker: throw Failure(description: "Docker on this Mac did not answer")
+        }
+        return environment
     }
 
     /// Runs one command the way a run does: the app prepares the container, the

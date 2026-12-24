@@ -370,7 +370,8 @@ Not covered by PR 2, and stated so the next increments pick it up:
 - An image a person names still mounts the checkout at `/workspace`.
 - A setting that mounts a subfolder of the workspace somewhere else is reported, not applied.
 - The fingerprint covers the definition file and the Dockerfile. A change only in a file the build
-  copies, such as a lock file, is not noticed; `Build another image` rebuilds the same tag.
+  copies, such as a lock file, is not noticed; `Rebuild`, beside the
+  image in the expanded row (PR 5), builds the same tag again.
 
 ### PR 3. ASTRA owns the environment's lifetime
 
@@ -720,13 +721,13 @@ mount planner, which keeps saved mounts on purpose for worktrees and nested repo
 #### Taking the answer back
 
 - No new always-visible control. In the one row of PR 5, the expanded detail lists the connected
-  credential with **Disconnect**. Disconnect forgets the answer for the project, and the next run
-  that would connect the credential asks again. Until PR 5, the box's existing `GCP credentials`
-  row does the same when it disconnects.
-- Every trusted project has a connected credential, so Disconnect is always there to press. This
-  asks nothing more of PR 5 than calling the service from Disconnect.
-- Only the answer to the question grants. **Connect** in the detail row, and the box connecting on
-  its own, write the environment and nothing else, so the next launch still asks once.
+  credential with **Disconnect**. Disconnect forgets the answer for the project, and the container
+  it was pressed for does without the credential: that task's, or the one new tasks of the
+  workspace get. Those runs do not ask. Any other run that would connect the credential asks again.
+- The detail has three states: `Connected` once the project has its yes, `Asks first` while a run
+  would ask, and `Not connected` after a no. Nothing is connected by choosing a container.
+- Only the answer to the question grants. **Connect** in the detail row takes back a no and writes
+  the environment and nothing else, so the next launch still asks once.
 - Containers already running keep what they were made with until their run ends. The next run's
   container is made without the credential.
 
@@ -739,10 +740,8 @@ An independent review of the first part found these, besides what was fixed.
 - Saved mounts of other folders (anything but the Google credentials folder) are mounted without
   a question. They are listed in the question when there is one. Closed by the approved
   change to imported folders, which is not built yet.
-- After a normal Connect, the old Environment box has no direct way to forget: the credential is
-  written to the task, and the box's row for that task only says it is connected. It works from
-  the workspace-level row, in two clicks. PR 5's Disconnect in the expanded detail is the real
-  way back and must call the service.
+- Closed by PR 5: after a yes the workspace's own row now shows `Connected` with Disconnect, also
+  when the credential is written only to a task.
 
 #### Validation
 
@@ -858,6 +857,35 @@ problem. A rendered image of the box in each state, attached to the PR. By hand 
 F8: Host, Container, Building, Ready with no other input; quitting Docker shows `Start Docker`, and
 the button recovers once Docker is back. The PR description counts rows, actions and decisions
 before and after.
+
+How it was built, where the text above left room:
+
+- The state a row shows comes from Docker each time it is asked. What runs ahead of a task is the
+  image only, built or downloaded: it runs no project code in the project's folder, so it needs no
+  place in the task queue. The project's setup runs in each task's own container, and the task
+  says so (PR 3b decides whether it runs beside a credential). The box claims nothing about setup.
+- The images of a Compose project's other services are not fetched ahead: the first task that
+  needs them downloads them and shows it.
+- A container that is chosen for a task that already ran is prepared then. Looking at such a task
+  prepares nothing.
+- A plain Dockerfile's folder is known only when its image exists. A task sent before that used to
+  need the box to build first; now its launch asks the image before it makes the mounts.
+- An image is ready when Docker has the one that was checked. A tag given to another image is
+  checked again, and a plain Dockerfile's folder is asked again, also by the next launch.
+- `Rebuild` is in the expanded row only, for a container that is ready and that the project's
+  files define. It is for changes ASTRA cannot see, such as a lock file the build copies.
+- A change in the project's container files is followed by one service, which saves it, audits it
+  and writes it to a draft's history.
+- The box remembers one container while Host is selected. A definition's earlier version is listed
+  only on a task that is pinned to it.
+- `Retry` is also the fix when Docker is not installed or is on another computer: ASTRA cannot do
+  either for the person, so the row says what is wrong and looks again.
+- Compose files and definitions ASTRA cannot run give the row with Host alone, and the reason
+  inside it. One it can run is `Container` like any other, with its services in the expanded row.
+
+The box in each state, as the app draws it (names are made up):
+[light](images/2026-12-18-environment-box-light.png), [dark](images/2026-12-18-environment-box-dark.png). They were
+drawn before `Rebuild` was added at the end of the image's line, where it looks like `Disconnect`.
 
 ### PR 6. Compose
 

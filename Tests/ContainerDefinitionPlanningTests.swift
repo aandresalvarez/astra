@@ -395,7 +395,7 @@ struct DockerImageWorkspacePathTests {
                 DockerRuntimeResolution(executablePath: "/usr/bin/docker", environment: ["DOCKER_HOST": "unix:///var/run/docker.sock"])
             }
         )
-        return (await service.workspace(inImage: "astra-app:def-0123456789abcdef"), await docker.listings)
+        return (await service.workspace(inImage: imageID), await docker.listings)
     }
 
     @Test("An empty working directory takes the checkout; one with files keeps them")

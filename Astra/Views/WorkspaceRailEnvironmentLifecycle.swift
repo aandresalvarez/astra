@@ -51,6 +51,8 @@ struct WorkspaceRailEnvironmentLifecycle: ViewModifier {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active, hasGitRepositories { git.resumeRefresh() }
                 else { git.pauseRefresh() }
+                // Docker or its image may have come or gone outside ASTRA.
+                if phase == .active, hasDockerEnvironments { Task { await docker.refresh() } }
             }
     }
 

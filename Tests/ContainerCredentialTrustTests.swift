@@ -438,6 +438,7 @@ struct ContainerCredentialTrustTests {
         withExtendedLifetime(container) {}
     }
 
+    /// How the Environment box moves a task is in `WorkspaceDockerProblemTests`.
     @Test("Not now stays with a task that is moved to another container, also once the project has a yes")
     func moveToAnotherContainer() async throws {
         let f = try Fixture(); defer { f.cleanup() }
@@ -448,46 +449,19 @@ struct ContainerCredentialTrustTests {
         let note = ContainerCredentialTrustEvent(kind: .notNow, subject: .resolve(environment: f.environment(), checkout: f.root)).text
         #expect(note?.hasPrefix("This task's container runs without your Google credential.") == true)
         task.status = .failed
-        // The workspace has moved on to another container, with the credential connected, and the project got its yes.
+        try f.context.trustingContainerCredential(in: f.root)
+        // Moved to another container, with the credential connected.
         var newer = f.environment()
         newer.id = "image:newer"
         newer.setCredentialProjections([.gcpADC(hostPath: f.gcloud)])
-        let workspace = try #require(task.workspace)
-        workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(newer)
-        try f.context.trustingContainerCredential(in: f.root)
-
-        let panel = WorkspaceDockerViewModel(imageInventory: NamedImage(), imagePreparer: NamedImage())
-        panel.setWorkspaceForTesting(workspace, selectedTask: task)
-        func expectDeclined(_ id: String) {
-            let environment = ExecutionEnvironmentStore.decode(task.executionEnvironmentSnapshotJSON)
-            #expect(environment.id == id && environment.declines(credential, for: task.id))
-            #expect(environment.effectiveCredentialProjections.isEmpty)
-        }
-        #expect(panel.canSwitchPinnedTaskToWorkspaceEnvironment)
-        panel.switchPinnedTaskToWorkspaceEnvironment()
-        expectDeclined("image:newer")
-        #expect(!panel.canSwitchPinnedTaskToWorkspaceEnvironment)
+        var moved = newer
+        moved.keepDeclines(of: ExecutionEnvironmentStore.decode(task.executionEnvironmentSnapshotJSON), for: task.id)
+        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(moved)
         #expect(f.preflight(task, f.run(task)).didPass)
-        expectDeclined("image:newer")
-
-        // By way of this Mac and back.
-        task.status = .failed
-        panel.selectHost()
-        expectDeclined("host")
-        panel.switchPinnedTaskToWorkspaceEnvironment()
-        expectDeclined("image:newer")
-        // Moved back to Drafts on the board, where this Mac is saved as no environment at all.
-        task.status = .draft
-        panel.selectHost()
-        expectDeclined("host")
-        panel.selectCandidate(DockerWorkspaceCandidate(environment: newer, isRunnable: true))
-        expectDeclined("image:newer")
-        // An image the person names becomes the workspace's too, which has no task's answer.
-        #expect(await panel.useImage(named: "python:3.12") == nil)
-        expectDeclined("image:python:3.12")
-        #expect(!ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON).declines(credential, for: task.id))
-        // Another task of the project has its own answer.
         let environment = ExecutionEnvironmentStore.decode(task.executionEnvironmentSnapshotJSON)
+        #expect(environment.id == "image:newer" && environment.declines(credential, for: task.id))
+        #expect(environment.effectiveCredentialProjections.isEmpty)
+        // Another task of the project has its own answer.
         #expect(!environment.declines(credential, for: UUID()))
         #expect(environment.declinedCredentialFolders?.isEmpty == false)
         var others = newer
@@ -836,6 +810,18 @@ struct ContainerCredentialTrustTests {
         volumes.namedVolumes = (volumes.namedVolumes ?? []) + [.init(name: "other", containerPath: "/usr/local/bin")]
         #expect(!runs(volumes))
 
+        // Another stage of the same file is the project's too, but not under another stage's image.
+        let staged = try ContainerProjectFixture(files: [
+            "Dockerfile": "FROM python:3.12 AS dev\nFROM dev AS final\n",
+            ".devcontainer/devcontainer.json": #"{"build": {"dockerfile": "../Dockerfile"}, "postCreateCommand": "pip install x"}"#
+        ])
+        defer { staged.remove() }
+        let whole = try #require(ContainerDefinitionResolver.definitions(folder: staged.path, title: "App").first { $0.isUsable }).environment
+        var stage = try #require(whole.choosing(stage: "dev"))
+        #expect(ContainerCredentialSubject.commandsAreTheProjects(stage, checkout: staged.path))
+        stage.image = "astra-other:latest"
+        #expect(!ContainerCredentialSubject.commandsAreTheProjects(stage, checkout: staged.path))
+
         // The same holds when the credential comes through a mount and not as a connected one.
         var mounted = environment
         mounted.setCredentialProjections([])
@@ -1031,14 +1017,6 @@ struct ContainerCredentialTrustTests {
     }
 
     // MARK: - Fixture
-
-    private struct NamedImage: DockerImagePreparing, DockerImageInventoryListing {
-        func listLoadedImages() async -> Result<[DockerImageReference], DockerImageInventoryError> { .success([]) }
-
-        func prepareImage(_ image: String) async -> Result<DockerImagePreparationSummary, DockerImagePreparationError> {
-            .success(DockerImagePreparationSummary(image: image, imageID: "sha256:named", downloaded: false))
-        }
-    }
 
     /// A project that needs Google Cloud, a Mac that has the credential, and a
     /// store with no answers.

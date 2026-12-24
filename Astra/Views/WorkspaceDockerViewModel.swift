@@ -1,41 +1,33 @@
+import Combine
 import Foundation
-import SwiftUI
 import ASTRACore
 import ASTRAModels
+import ASTRAPersistence
 
-struct DockerEnvironmentOption: Identifiable, Equatable, Sendable {
-    var id: String
-    var title: String
-    var subtitle: String
-    var iconSystemName: String
-    var help: String
-    var isSelected: Bool
-    var isEnabled: Bool
-    var environment: WorkspaceExecutionEnvironment
-}
-
-struct DockerRuntimeContractRow: Identifiable, Equatable, Sendable {
-    var id: String
-    var title: String
-    var subtitle: String
-    var iconSystemName: String
-    var help: String
-}
-
+/// The container row of the Environment box: where new work in a workspace, a
+/// draft, or a task's next retry runs.
+///
+/// The workspace and the task hold the choice, the project's files say what a
+/// container is, and `WorkspaceContainerPreparer` says how far it is. This puts
+/// the three together and keeps nothing else.
 @MainActor
 final class WorkspaceDockerViewModel: ObservableObject {
-    @Published var candidates: [DockerWorkspaceCandidate] = []
-    @Published var selectedEnvironment: WorkspaceExecutionEnvironment = .host
-    @Published var isRefreshing = false
-    @Published var isBuildingImage = false
-    @Published private(set) var isPreparingImage = false
+    /// A Dockerfile's last stage when it has no name.
+    static let finalStage = "Final stage"
+
+    /// What the project's files define now, usable or not.
+    @Published private(set) var candidates: [DockerWorkspaceCandidate] = []
+    @Published private(set) var selectedEnvironment: WorkspaceExecutionEnvironment = .host
+    @Published private(set) var isRefreshing = false
     /// What the image composer shows, by workspace. It lives here because the
     /// composer goes away when its box is collapsed and the download does not.
     @Published private(set) var imageRequests: [UUID: ImageRequest] = [:]
     @Published private(set) var imageComposerWorkspaceID: UUID?
-    @Published private(set) var imageInventoryError: DockerImageInventoryError?
-    @Published var errorMessage: String?
-    @Published var statusMessage: String?
+    /// The rows, or nil when nothing defines a container. Worked out when
+    /// something changes and not while drawing, because it asks about files.
+    @Published private(set) var presentation: WorkspaceContainerPresentation?
+    /// What the row calls the place in use, for the box's summary.
+    @Published private(set) var selectedTitle = "Host"
 
     enum ImageRequest: Equatable {
         case preparing(String)
@@ -49,816 +41,524 @@ final class WorkspaceDockerViewModel: ObservableObject {
         var isPreparing: Bool { if case .preparing = self { true } else { false } }
     }
 
+    private enum SignIn: Equatable {
+        case idle
+        case waiting(command: String?)
+        case ended(String)
+    }
+
+    /// What the container in use gets of this Mac's Google Cloud sign-in.
+    private enum GoogleCloudUse {
+        case connected
+        /// A run that needs it asks the person first, once per project.
+        case asksFirst
+        case notConnected
+    }
+
+    private var stages: [String: [String]] = [:]
+    private var credentials: ExecutionEnvironmentCredentialReadinessReport?
+    private var hasGoogleCloudFile = false
+    private var googleCloudUse: GoogleCloudUse?
+    /// The project's own commands do not run beside the credential.
+    private var leavesOutCommands = false
+    private var signIn = SignIn.idle
+    /// Why this container is not allowed to run, whatever Docker says.
+    private var refusal: String?
     private var imageRequestTasks: [UUID: Task<Void, Never>] = [:]
+    private var isPreparingImage = false
+    private var refreshToken: UUID?
     private var workspace: Workspace?
     private var selectedTask: AgentTask?
-    private let imageInventory: any DockerImageInventoryListing
-    private let imageReadiness: any DockerImageReadinessChecking
-    private let imageBuilder: any DockerImageBuilding
+    private var request: WorkspaceContainerPreparer.Request?
+    private var watching: Set<AnyCancellable> = []
+    private let preparer: WorkspaceContainerPreparer
     private let imagePreparer: any DockerImagePreparing
-    private let workspacePathResolver: any DockerImageWorkspacePathResolving
-    /// The definitions the project's files hold now, among `candidates`.
-    private var definedIDs: Set<String> = []
-    /// Definitions whose build or download did not give a usable image, the one
-    /// tried longest ago first.
-    private var failedSetupIDs: [String] = []
-    private let fileManager: FileManager
-    private let homeDirectoryPath: String
+    private let googleCloud: GoogleCloudSignIn
     private let composeReader: any ComposeProjectReading
 
     init(
-        imageBuilder: any DockerImageBuilding = DockerImageBuildService(),
-        fileManager: FileManager = .default,
-        homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
+        preparer: WorkspaceContainerPreparer? = nil,
+        imagePreparer: any DockerImagePreparing = DockerImagePreparationService(),
+        googleCloud: GoogleCloudSignIn = GoogleCloudSignIn(),
+        composeReader: any ComposeProjectReading = ComposeProjectReader()
     ) {
-        self.imageInventory = DockerImageInventoryService()
-        self.imageReadiness = DockerImageReadinessService()
-        self.imageBuilder = imageBuilder
-        self.imagePreparer = DockerImagePreparationService()
-        self.workspacePathResolver = DockerImageWorkspacePathService()
-        self.composeReader = ComposeProjectReader()
-        self.fileManager = fileManager
-        self.homeDirectoryPath = WorkspacePathPresentation.standardizedPath(homeDirectoryPath)
+        // `.shared` belongs to the main actor, and a default argument does not.
+        let preparer = preparer ?? .shared
+        self.preparer = preparer
+        self.imagePreparer = imagePreparer
+        self.googleCloud = googleCloud
+        self.composeReader = composeReader
+        preparer.$states.map { _ in }.merge(with: preparer.$dockerStart.map { _ in })
+            // After the change, which is announced just before it is made.
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.preparationChanged() }
+            .store(in: &watching)
     }
 
-    /// Dependency-injection initializer. Tests that supply a synthetic image
-    /// inventory may omit a readiness checker because those fixtures already
-    /// define their listed images as authoritative; production always uses the
-    /// launch-equivalent `DockerImageReadinessService` above.
-    init(
-        imageInventory: any DockerImageInventoryListing,
-        imageReadiness: any DockerImageReadinessChecking = ListedImageReadinessChecker(),
-        imageBuilder: any DockerImageBuilding = DockerImageBuildService(),
-        imagePreparer: any DockerImagePreparing = DockerImagePreparationService(),
-        workspacePathResolver: any DockerImageWorkspacePathResolving = FixedWorkspacePathResolver(),
-        composeReader: any ComposeProjectReading = MissingComposeReader(),
-        fileManager: FileManager = .default,
-        homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
-    ) {
-        self.imageInventory = imageInventory
-        self.imageReadiness = imageReadiness
-        self.imageBuilder = imageBuilder
-        self.imagePreparer = imagePreparer
-        self.workspacePathResolver = workspacePathResolver
-        self.composeReader = composeReader
-        self.fileManager = fileManager
-        self.homeDirectoryPath = WorkspacePathPresentation.standardizedPath(homeDirectoryPath)
-    }
+    // MARK: - Context
 
     func setup(for workspace: Workspace, selectedTask: AgentTask? = nil, refreshInventory: Bool = true) {
-        self.workspace = workspace
-        self.selectedTask = selectedTask
-        syncSelectedEnvironment()
+        show(workspace, selectedTask: selectedTask)
         if refreshInventory { Task { await refresh() } }
     }
 
-    #if DEBUG
-    func setWorkspaceForTesting(_ workspace: Workspace, selectedTask: AgentTask? = nil) {
+    /// Shows a workspace without reading its files or asking Docker.
+    func show(_ workspace: Workspace, selectedTask: AgentTask? = nil) {
+        if self.workspace !== workspace {
+            candidates = []
+            stages = [:]
+            signIn = .idle
+        }
         self.workspace = workspace
         self.selectedTask = selectedTask
         syncSelectedEnvironment()
     }
-    #endif
 
+    /// Reads the project's container files and asks Docker how far the
+    /// container in use is. With Host selected Docker is left alone.
     func refresh() async {
         guard let workspace else { return }
+        let token = UUID()
+        refreshToken = token
         isRefreshing = true
-        statusMessage = nil
-        defer { isRefreshing = false }
-
-        let discovered = await Self.discover(
-            primaryPath: workspace.primaryPath, additionalPaths: workspace.additionalPaths, compose: composeReader
-        )
-        let loadedImages = await imageInventory.listLoadedImages()
-        guard self.workspace === workspace else { return }
-        var next = discovered
-        switch loadedImages {
-        case .success(let images):
-            imageInventoryError = nil
-            next = await Self.preparedDefinitions(
-                discovered, images: images, readiness: imageReadiness, workspacePathResolver: workspacePathResolver
+        defer { if refreshToken == token { isRefreshing = false } }
+        let (primaryPath, additionalPaths, compose) = (workspace.primaryPath, workspace.additionalPaths, composeReader)
+        let found = await Task.detached(priority: .userInitiated) {
+            let found = await DockerWorkspaceDiscoveryService.candidates(
+                primaryPath: primaryPath, additionalPaths: additionalPaths, compose: compose
             )
-            let discoveredImages = imageCandidates(for: workspace, images: images)
-                + namedImageCandidates()
-            for candidate in await Self.validateImageCandidates(discoveredImages, readiness: imageReadiness) {
-                // A saved definition keeps its saved path, whatever the image says.
-                next.append(candidate.environment.isProjectDefinition
-                    ? await Self.checkingShell(candidate, workspacePathResolver, takesImageFolder: false)
-                    : candidate)
-            }
-        case .failure(let error):
-            imageInventoryError = error
-        }
+            return (found, Dictionary(found.map { ($0.environment.id, $0.environment.buildStages) }) { first, _ in first })
+        }.value
+        // A newer look at the files knows better than this one.
+        guard self.workspace === workspace, refreshToken == token else { return }
+        (candidates, stages) = found
+        WorkspaceEnvironmentUpdateService.follow(definitions, workspace: workspace, draft: isPinned ? nil : selectedTask)
+        syncSelectedEnvironment()
+        prepare()
+    }
 
-        definedIDs = Self.definitionIDs(discovered)
-        candidates = Self.deduplicated(next)
+    /// Changing where it runs is always possible: for a task that already ran
+    /// it is about its next retry.
+    private var isPinned: Bool { selectedTask.map { $0.status != .draft || !$0.runs.isEmpty } ?? false }
+
+    private func syncSelectedEnvironment() {
+        let environment: WorkspaceExecutionEnvironment
+        if let selectedTask { environment = DockerExecutionPlanner.resolveEnvironment(for: selectedTask) }
+        else { environment = ExecutionEnvironmentStore.decode(workspace?.activeExecutionEnvironmentJSON) }
+        if environment != selectedEnvironment { selectedEnvironment = environment }
+        request = nil
+        refusal = nil
+        credentials = nil
+        googleCloudUse = nil
+        leavesOutCommands = false
+        hasGoogleCloudFile = FileManager.default.fileExists(
+            atPath: (googleCloudFolder as NSString).appendingPathComponent(ExecutionEnvironmentCredentialProjection.gcpADCFileName)
+        )
+        defer { present() }
+        guard let workspace, environment.isContainerized else { return }
+        switch WorkspaceContainerPreparer.request(for: environment, workspace: workspace, task: selectedTask) {
+        case .success(let found)?: request = found
+        case .failure(let error)?: refusal = error.localizedDescription
+        case nil: break
+        }
+        readCredentials(of: environment, workspace: workspace)
+    }
+
+    // MARK: - Preparation
+
+    private var preparation: WorkspaceContainerPreparer.State? { request.flatMap { preparer.states[$0.key] } }
+
+    /// `asked`: the person picked this container just now, or asked to try
+    /// again, which prepares it also for a task that already ran. Otherwise
+    /// such a task prepares its container when it runs again.
+    private func prepare(retrying: Bool = false, asked: Bool = false) {
+        guard let request else { return }
+        if isPinned, !asked { preparer.look(request, retrying: retrying) } else { preparer.ensure(request, retrying: retrying) }
+        settleImagePath()
+    }
+
+    /// Files the Dockerfile copies are not part of the definition, so only
+    /// the person knows that the image is out of date.
+    private var canRebuild: Bool {
+        guard let request, preparation == .ready, DockerImageBuildRequest(environment: request.environment) != nil else { return false }
+        return current(request.environment)?.definitionID == request.environment.definitionID
+    }
+
+    func perform(_ verb: WorkspaceContainerPresentation.Detail.Verb) {
+        switch verb {
+        case .connectGoogleCloud: setGoogleCloud(connected: true)
+        case .disconnectGoogleCloud: setGoogleCloud(connected: false)
+        case .rebuildImage:
+            guard canRebuild, let request else { return }
+            preparer.rebuild(request)
+        }
+    }
+
+    private func preparationChanged() {
+        settleImagePath()
+        present()
+    }
+
+    private func settleImagePath() {
+        guard let workspace, let request, preparer.states[request.key] == .ready, let answer = preparer.answers[request.key],
+              WorkspaceEnvironmentUpdateService.settle(
+                  answer, for: request.environment.id, workspace: workspace, draft: isPinned ? nil : selectedTask
+              ) else { return }
         syncSelectedEnvironment()
     }
 
-    var shouldShowSection: Bool {
-        selectedEnvironment.isContainerized || !candidates.isEmpty
+    // MARK: - Definitions
+
+    /// The definitions of the project that can run.
+    private var definitions: [WorkspaceExecutionEnvironment] {
+        candidates.map(\.environment).filter { $0.isProjectDefinition && $0.image != nil }
     }
 
-    var runnableCandidates: [DockerWorkspaceCandidate] {
-        candidates.filter(\.isRunnable)
+    private func current(_ environment: WorkspaceExecutionEnvironment) -> WorkspaceExecutionEnvironment? {
+        environment.current(in: definitions)
     }
 
-    /// The project definition the setup row acts on: the first one without an
-    /// image on this Mac, else the first one that can be built again. One that
-    /// failed, or whose image cannot be used, goes behind the others, so each
-    /// gets its turn and none hides the rest.
-    ///
-    /// Never a saved copy whose files changed: building it would put the new
-    /// files under the old definition's tag, which pinned tasks still use.
-    var setupCandidate: DockerWorkspaceCandidate? {
-        let definitions = candidates.filter { definedIDs.contains($0.id) && $0.environment.image != nil }
-        return definitions.first { !$0.isRunnable && !$0.didFailImageCheck && !failedSetupIDs.contains($0.id) }
-            ?? definitions.filter { !$0.isRunnable }.min { lastFailure($0) < lastFailure($1) }
-            ?? definitions.first { DockerImageBuildRequest(environment: $0.environment) != nil }
-    }
-
-    private func lastFailure(_ candidate: DockerWorkspaceCandidate) -> Int {
-        failedSetupIDs.firstIndex(of: candidate.id) ?? -1
-    }
-
-    private func noteFailedSetup(_ id: String?) {
-        guard let id else { return }
-        failedSetupIDs.removeAll { $0 == id }
-        failedSetupIDs.append(id)
-    }
-
-    var environmentOptions: [DockerEnvironmentOption] {
-        var options = [
-            environmentOption(for: .host, isEnabled: canSelectEnvironmentOption)
-        ]
-        options.append(contentsOf: runnableCandidates.map {
-            environmentOption(for: $0.environment, isEnabled: canSelectEnvironmentOption)
-        })
-
-        if selectedEnvironment.isContainerized,
-           !options.contains(where: { $0.environment.id == selectedEnvironment.id }) {
-            options.insert(environmentOption(
-                for: selectedEnvironment,
-                isEnabled: false,
-                subtitleOverride: "\(selectedSubtitle) unavailable in Docker inventory"
-            ), at: min(1, options.count))
+    /// The containers a person can choose, in the project's order.
+    private var containers: [(environment: WorkspaceExecutionEnvironment, title: String)] {
+        // The workspace's own, or the one it used before it went back to Host.
+        let remembered = ExecutionEnvironmentStore.container(in: workspace?.activeExecutionEnvironmentJSON)
+        let found = definitions.map { definition -> WorkspaceExecutionEnvironment in
+            let known = [selectedEnvironment, remembered].compactMap { $0 }
+                .filter { $0.definitionSource == definition.definitionSource }
+            let earlier = known.first { $0.definitionID == definition.definitionID } ?? known.first
+            return earlier.map(definition.keepingChoices) ?? definition
         }
-        return options
-    }
-
-    var canChangeActiveEnvironment: Bool {
-        guard let task = selectedTask else { return true }
-        return task.status == .draft
-    }
-
-    var canUseEnvironmentPicker: Bool {
-        canChangeActiveEnvironment || canRepinPinnedTaskEnvironment
-    }
-
-    var canRepinPinnedTaskEnvironment: Bool {
-        guard let task = selectedTask,
-              task.status != .draft || !task.runs.isEmpty else {
-            return false
+        // Not what the files define: a named image, or a version the files no
+        // longer have. An earlier version only while it is the one in use.
+        var others: [(environment: WorkspaceExecutionEnvironment, isEarlier: Bool)] = []
+        for (candidate, inUse) in [(selectedEnvironment, true), (remembered, false)] {
+            guard let candidate, candidate.isContainerized,
+                  !(found + others.map(\.environment)).contains(where: { $0.id == candidate.id }) else { continue }
+            let isEarlier = current(candidate) != nil
+            if isEarlier, !inUse { continue }
+            others.append((candidate, isEarlier))
         }
-        return pinnedTaskEnvironmentTargets.contains {
-            $0.signatureFingerprint != selectedEnvironment.signatureFingerprint
-        }
-    }
-
-    private var canSelectEnvironmentOption: Bool {
-        canChangeActiveEnvironment || canRepinPinnedTaskEnvironment
-    }
-
-    var canRepairCredentialProjection: Bool {
-        guard let task = selectedTask,
-              !canChangeActiveEnvironment,
-              !task.runs.isEmpty else {
-            return false
-        }
-        return task.runs.allSatisfy(Self.isCredentialProjectionSetupFailure)
-    }
-
-    var canUpdatePinnedTaskCredentialProjection: Bool {
-        guard selectedTask != nil,
-              !canChangeActiveEnvironment,
-              selectedEnvironment.isContainerized,
-              gcpADCCredentialFileExists,
-              let report = credentialReadinessReport,
-              report.shouldBlockLaunch,
-              report.requiredProjectionIDs.contains(ExecutionEnvironmentCredentialProjection.gcpADCID) else {
-            return false
-        }
-        switch report.state {
-        case .hostCredentialAvailableButNotProjected,
-             .pinnedTaskSnapshotMissingProjection,
-             .projectedButHostCredentialMissing:
-            return true
-        case .notRequired,
-             .requiredButHostCredentialMissing,
-             .ready,
-             .failed:
-            return false
-        }
-    }
-
-    var canSwitchPinnedTaskToWorkspaceEnvironment: Bool {
-        guard let task = selectedTask,
-              !canChangeActiveEnvironment,
-              task.status != .draft,
-              let workspaceEnvironment = workspaceDefaultEnvironment,
-              workspaceEnvironment.isContainerized else {
-            return false
-        }
-        return selectedEnvironment.signatureFingerprint != keepingTaskDeclines(in: workspaceEnvironment).signatureFingerprint
-    }
-
-    /// An environment to put in place of the selected task's own, with the
-    /// credentials the person declined for that task still declined.
-    private func keepingTaskDeclines(in environment: WorkspaceExecutionEnvironment) -> WorkspaceExecutionEnvironment {
-        guard let selectedTask else { return environment }
-        return Self.keepingDeclines(of: selectedTask, in: environment)
-    }
-
-    private static func keepingDeclines(of task: AgentTask, in environment: WorkspaceExecutionEnvironment) -> WorkspaceExecutionEnvironment {
-        var kept = environment
-        kept.keepDeclines(of: ExecutionEnvironmentStore.decode(task.executionEnvironmentSnapshotJSON), for: task.id)
-        return kept
-    }
-
-    var pinnedTaskEnvironmentActionTitle: String {
-        guard let environment = workspaceDefaultEnvironment else {
-            return "Use workspace container"
-        }
-        return "Retry in \(environment.displayName)"
-    }
-
-    var pinnedTaskEnvironmentActionSubtitle: String {
-        guard let environment = workspaceDefaultEnvironment else {
-            return "Switch the next retry to the workspace default container."
-        }
-        if let image = environment.image {
-            return "Next retry will run project commands in \(image)."
-        }
-        return "Next retry will use the workspace default container."
-    }
-
-    var pinnedTaskEnvironmentActionHelp: String {
-        guard let environment = workspaceDefaultEnvironment else {
-            return pinnedTaskEnvironmentActionSubtitle
-        }
-        let effect = selectedEnvironmentEffect(for: environment)
-        return "This changes only this task's next run snapshot. Earlier run manifests stay unchanged. \(effect)"
-    }
-
-    var activeScopeLabel: String {
-        guard let task = selectedTask else { return "Workspace default" }
-        return task.status == .draft ? "Draft task" : "Pinned task"
-    }
-
-    var selectedTitle: String {
-        selectedEnvironment.isHost ? "Host" : selectedEnvironment.displayName
-    }
-
-    var selectedSubtitle: String {
-        if selectedEnvironment.isHost {
-            return "Runs directly on macOS"
-        }
-        if let image = selectedEnvironment.image {
-            if selectedEnvironment.workspaceCommandsRunInsideContainer {
-                return "Commands run in image \(image)"
+        let definitionsAreOne = found.count <= 1
+        let isOnly = found.count + others.count <= 1
+        return found.map { (environment: $0, title: definitionsAreOne ? "Container" : $0.displayName) }
+            + others.map { other in
+                let title = other.isEarlier
+                    ? (definitionsAreOne ? "Container" : other.environment.displayName) + " (earlier version)"
+                    : (isOnly ? "Container" : other.environment.displayName)
+                return (environment: other.environment, title: title)
             }
-            return "Provider runs in image \(image)"
-        }
-        return selectedEnvironment.kind.rawValue
     }
 
-    var environmentPickerTitle: String {
-        guard let task = selectedTask else { return "Run new tasks in" }
-        return task.status == .draft ? "Run this draft in" : "Pinned to"
+    // MARK: - Choices
+
+    func select(_ optionID: String) {
+        if optionID == WorkspaceContainerPresentation.Option.hostID {
+            guard !selectedEnvironment.isHost else { return }
+            let unwanted = request
+            save(.host)
+            stopUnwanted(unwanted)
+        } else if let container = containers.first(where: { $0.environment.id == optionID })?.environment {
+            guard container.id != selectedEnvironment.id else { return }
+            let unwanted = request
+            save(container)
+            stopUnwanted(unwanted)
+            prepare(retrying: true, asked: true)
+        }
     }
 
-    var environmentPickerSubtitle: String {
-        if selectedEnvironment.isHost {
-            return "Host - providers run directly on macOS"
-        }
-        if let image = selectedEnvironment.image {
-            if selectedEnvironment.workspaceCommandsRunInsideContainer {
-                return "\(selectedEnvironment.displayName) - commands in \(image)"
-            }
-            return "\(selectedEnvironment.displayName) - provider in \(image)"
-        }
-        return "\(selectedEnvironment.displayName) - \(selectedEnvironment.kind.rawValue)"
+    /// The stage of the Dockerfile to build, instead of the definition's own.
+    func selectBuildStage(_ stage: String) {
+        guard selectedEnvironment.isContainerized, let definition = current(selectedEnvironment) else { return }
+        // The last stage without a name is what the definition builds itself.
+        let chosen = stage == Self.finalStage
+            ? (definition.buildTarget == nil ? definition : nil)
+            : definition.choosing(stage: stage)
+        guard let chosen, chosen.id != selectedEnvironment.id else { return }
+        let unwanted = request
+        save(chosen.keepingCredentials(of: selectedEnvironment))
+        stopUnwanted(unwanted)
+        prepare(retrying: true, asked: true)
     }
 
-    var environmentPickerHelp: String {
-        if canRepinPinnedTaskEnvironment {
-            let effect = selectedEnvironmentEffect(for: selectedEnvironment)
-            return "Pinned task. Changing this updates only this task's next retry snapshot. Earlier run manifests keep their recorded environment. \(effect)"
-        }
-        if !canChangeActiveEnvironment {
-            return "Pinned task. This task keeps \(selectedTitle) because it already has execution history, and no alternate loaded Docker image is available yet. Build or load an image, then select it here for the next retry."
-        }
-
-        let scope = selectedTask == nil
-            ? "Changing this sets the workspace default for new tasks. Existing tasks and runs keep their pinned environment."
-            : "Changing this sets only this draft task. The workspace default is unchanged."
-        let effect = selectedEnvironmentEffect(for: selectedEnvironment)
-        return "\(scope) \(effect)"
-    }
-
-    var runtimeContractRows: [DockerRuntimeContractRow] {
-        if selectedEnvironment.isHost {
-            return [
-                DockerRuntimeContractRow(
-                    id: "provider",
-                    title: "Provider: Host",
-                    subtitle: "AI provider CLI runs on macOS.",
-                    iconSystemName: "cpu",
-                    help: "ASTRA launches the selected AI provider directly on this Mac."
-                ),
-                DockerRuntimeContractRow(
-                    id: "workspace-commands",
-                    title: "Workspace commands: Host",
-                    subtitle: "Project shell commands run on macOS.",
-                    iconSystemName: "terminal",
-                    help: "Provider shell tools execute against the host workspace and ASTRA's macOS sandbox grants."
+    /// A task moved to another place is the same task, so what the person
+    /// declined for it stays declined, unless this is that choice changing.
+    private func save(_ environment: WorkspaceExecutionEnvironment, keepingDeclines: Bool = true) {
+        var environment = environment
+        if let selectedTask {
+            if keepingDeclines { environment.keepDeclines(of: DockerExecutionPlanner.resolveEnvironment(for: selectedTask), for: selectedTask.id) }
+            selectedTask.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
+            selectedTask.updatedAt = Date()
+        } else if let workspace {
+            workspace.activeExecutionEnvironmentJSON = environment.isHost
+                ? ExecutionEnvironmentStore.encodeHost(
+                    remembering: ExecutionEnvironmentStore.container(in: workspace.activeExecutionEnvironmentJSON)
                 )
-            ]
+                : ExecutionEnvironmentStore.encode(environment)
+            workspace.updatedAt = Date()
         }
-
-        let image = selectedEnvironment.image ?? selectedEnvironment.displayName
-        // The credential is not listed here: its one row is the button that
-        // connects and disconnects it.
-        return [
-            DockerRuntimeContractRow(
-                id: "provider",
-                title: "Provider: Host",
-                subtitle: "AI provider stays on macOS.",
-                iconSystemName: "cpu",
-                help: "ASTRA keeps provider CLIs on the host so provider authentication, browser bridges, and control-plane capabilities are managed by ASTRA instead of being baked into the image."
-            ),
-            DockerRuntimeContractRow(
-                id: "workspace-commands",
-                title: "Workspace commands: Docker image",
-                subtitle: "Project shell runs in \(image).",
-                iconSystemName: "shippingbox.fill",
-                help: "workspace_shell and workspace_job_start execute inside the selected Docker image, with the workspace mounted at \(selectedEnvironment.containerWorkingDirectory)."
-            ),
-            DockerRuntimeContractRow(
-                id: "host-capabilities",
-                title: "Host capabilities: ASTRA managed",
-                subtitle: "GitHub, Jira, GCloud, SSH, browser, and Keychain stay outside workspace_shell.",
-                iconSystemName: "link.circle",
-                help: "Control-plane work must use enabled ASTRA capabilities. The Docker workspace shell is only for project commands inside the image."
-            )
-        ]
+        audit(isPinned ? "pinned_task_environment_updated" : "changed", environment)
+        syncSelectedEnvironment()
     }
 
-    var dockerIssueTitle: String? {
-        if unavailableImageCandidate != nil {
-            return "Docker image is not runnable"
-        }
-        switch imageInventoryError {
-        case .cliMissing:
-            return "Docker CLI was not found"
-        case .unavailable:
-            return "Docker is not connected"
-        case .unsafeRemoteContext:
-            return "Docker context needs approval"
-        case nil:
-            return nil
-        }
+    /// Work for a container nobody has chosen any more. The workspace can still
+    /// want what a draft gave up.
+    private func stopUnwanted(_ earlier: WorkspaceContainerPreparer.Request?) {
+        guard let earlier, earlier.key != request?.key,
+              ExecutionEnvironmentStore.decode(workspace?.activeExecutionEnvironmentJSON).id != earlier.environment.id else { return }
+        preparer.stop(earlier.key)
     }
 
-    var dockerIssueSubtitle: String? {
-        if let candidate = unavailableImageCandidate {
-            return candidate.issue ?? "Docker cannot resolve the selected image reference."
-        }
-        switch imageInventoryError {
-        case .cliMissing:
-            return "Install or reopen Docker Desktop, then refresh."
-        case .unavailable:
-            return "Start Docker Desktop, then refresh."
-        case .unsafeRemoteContext:
-            return "Switch to a local Docker context and unset DOCKER_HOST, then refresh."
-        case nil:
-            return nil
-        }
-    }
-
-    var imageInventoryIssue: String? {
-        unavailableImageCandidate?.issue ?? imageInventoryError?.localizedDescription
-    }
-
-    private var unavailableImageCandidate: DockerWorkspaceCandidate? {
-        let unavailable = candidates.filter {
-            !$0.isRunnable && ($0.environment.kind == .dockerImage || $0.didFailImageCheck)
-        }
-        if let selected = unavailable.first(where: { isSelected($0) }) { return selected }
-        return runnableCandidates.isEmpty ? unavailable.first : nil
-    }
-
-    var buildCommand: String? {
-        // The dev container build tool builds an image with features in it.
-        guard let request = buildRequest, request.features == nil else { return nil }
-        // The image name is already safe and stays readable.
-        return (["docker"] + request.dockerArguments.map {
-            $0 == request.image || $0.hasPrefix("-") || $0 == "build" ? $0 : shellQuote($0)
-        }).joined(separator: " ")
-    }
-
-    var buildRequest: DockerImageBuildRequest? {
-        setupCandidate.flatMap { DockerImageBuildRequest(environment: $0.environment) }
-    }
-
-    var setupImage: String? { setupCandidate?.environment.image }
-    var setupVerb: String { buildRequest == nil ? "Download" : "Build" }
-    var isPreparingSetupImage: Bool { isBuildingImage || isPreparingImage }
-
-    var setupActionTitle: String {
-        if isBuildingImage { return "Building workspace image" }
-        if buildRequest == nil { return isPreparingImage ? "Downloading workspace image" : "Download workspace image" }
-        return runnableCandidates.isEmpty ? "Build workspace image" : "Build another image"
-    }
-
-    var setupActionSubtitle: String {
-        guard let request = buildRequest else {
-            if let setupImage {
-                let source = setupCandidate?.environment.kind == .dockerCompose ? "Compose file" : "dev container"
-                return "Download \(setupImage), the image this project's \(source) names."
-            }
-            return "Load or build a Docker image that matches this workspace."
-        }
-        if isBuildingImage {
-            return "Docker is building \(request.image)."
-        }
-        switch setupCandidate?.environment.kind {
-        case .devcontainer: return "Build \(request.image) from this project's dev container."
-        case .dockerCompose: return "Build \(request.image) from this project's Compose file."
-        default: return "Build \(request.image) from this workspace Dockerfile."
-        }
-    }
-
-    var setupActionHelp: String {
-        let action = buildCommand ?? setupActionSubtitle
-        guard let candidate = setupCandidate, candidate.didFailImageCheck, let issue = candidate.issue else { return action }
-        return "\(issue)\n\(action)"
-    }
-
-    var shouldShowCredentialProjectionRow: Bool {
-        selectedEnvironment.isContainerized
-    }
-
-    var credentialProjectionTitle: String {
-        if let report = credentialReadinessReport {
-            switch report.state {
-            case .ready:
-                return "GCP credentials ready"
-            case .requiredButHostCredentialMissing:
-                return "GCP credentials missing"
-            case .hostCredentialAvailableButNotProjected:
-                if canUpdatePinnedTaskCredentialProjection {
-                    return "Connect task GCP credentials"
-                }
-                return "Connect GCP credentials"
-            case .pinnedTaskSnapshotMissingProjection:
-                return (canRepairCredentialProjection || canUpdatePinnedTaskCredentialProjection)
-                    ? "Update task credentials"
-                    : "Task missing GCP credentials"
-            case .projectedButHostCredentialMissing:
-                return "GCP credentials need refresh"
-            case .failed:
-                return "GCP credentials need review"
-            case .notRequired:
-                break
-            }
-        }
-        if hasGCPADCProjection {
-            return "GCP credentials connected"
-        }
-        if gcpADCCredentialFileExists {
-            return "Connect GCP credentials"
-        }
-        return "GCP credentials not found"
-    }
-
-    var credentialProjectionSubtitle: String {
-        if let report = credentialReadinessReport, report.state != .notRequired {
-            switch report.state {
-            case .ready:
-                return "Application Default Credentials are projected read-only for Docker commands."
-            case .hostCredentialAvailableButNotProjected:
-                if canRepairCredentialProjection || canUpdatePinnedTaskCredentialProjection {
-                    return "BigQuery/dbt detected. Connect ADC to this task's next retry, then retry."
-                }
-                return "BigQuery/dbt detected. Connect local ADC before running container tasks."
-            case .pinnedTaskSnapshotMissingProjection:
-                if canRepairCredentialProjection || canUpdatePinnedTaskCredentialProjection {
-                    return "Workspace credentials changed. Update this task's next retry, then retry."
-                }
-                return "Workspace credentials changed; fork or start a new task to use them."
-            case .requiredButHostCredentialMissing:
-                return "BigQuery/dbt detected, but no local ADC file was found on this Mac."
-            case .projectedButHostCredentialMissing:
-                return "The configured ADC projection points to a missing file."
-            case .failed:
-                return report.detail
-            case .notRequired:
-                break
-            }
-        }
-        if hasGCPADCProjection {
-            return "Application Default Credentials are mounted read-only for container commands."
-        }
-        if gcpADCCredentialFileExists {
-            return "Use local Application Default Credentials in container commands."
-        }
-        return "No Application Default Credentials file was found on this Mac."
-    }
-
-    var credentialProjectionActionSystemName: String {
-        if credentialReadinessReport?.state == .pinnedTaskSnapshotMissingProjection {
-            return "exclamationmark.triangle.fill"
-        }
-        if !canChangeActiveEnvironment && hasGCPADCProjection {
-            return "checkmark.circle.fill"
-        }
-        return hasGCPADCProjection ? "minus.circle.fill" : "link.circle.fill"
-    }
-
-    var credentialProjectionIsEnabled: Bool {
-        if canChangeActiveEnvironment {
-            return hasGCPADCProjection || gcpADCCredentialFileExists
-        }
-        if hasGCPADCProjection,
-           credentialReadinessReport?.state != .projectedButHostCredentialMissing {
-            return false
-        }
-        return (canRepairCredentialProjection || canUpdatePinnedTaskCredentialProjection)
-            && gcpADCCredentialFileExists
-    }
-
-    var credentialProjectionHelp: String {
-        if let report = credentialReadinessReport, report.shouldBlockLaunch {
-            if canRepairCredentialProjection {
-                return "\(report.detail) Connect local GCP Application Default Credentials to this setup-only failed task, then retry it."
-            }
-            if canUpdatePinnedTaskCredentialProjection {
-                return "\(report.detail) Connect local GCP Application Default Credentials to this pinned task's next retry snapshot. Earlier run manifests stay unchanged."
-            }
-            let remediation = report.remediation.map { " \($0)" } ?? ""
-            return "\(report.detail)\(remediation)"
-        }
-        if !canChangeActiveEnvironment {
-            if canRepairCredentialProjection {
-                if hasGCPADCProjection {
-                    return "This task snapshot has local GCP Application Default Credentials projected. Retry the task so ASTRA can run Docker workspace commands with those credentials."
-                }
-                return "This task only failed during Docker credential setup. ASTRA can connect local GCP Application Default Credentials to this task snapshot so retry uses the repaired environment."
-            }
-            return "Pinned task. This task keeps its current Docker credential projection because it already has execution history."
-        }
-        if hasGCPADCProjection {
-            return "Disconnect local GCP Application Default Credentials from this Docker environment. New workspace command containers will stop mounting \(gcpADCHostPath)."
-        }
-        if gcpADCCredentialFileExists {
-            return "Connect local GCP Application Default Credentials. ASTRA will mount \(gcpADCHostPath) read-only at \(ExecutionEnvironmentCredentialProjection.gcpADCContainerPath), set CLOUDSDK_CONFIG and GOOGLE_APPLICATION_CREDENTIALS, keep the AI provider on macOS, and let only Docker workspace commands use those credentials."
-        }
-        return "No Application Default Credentials file was found at \(gcpADCCredentialFilePath)."
-    }
-
-    var detectedSummary: String? {
-        let names = candidates.filter { candidate in
-            !candidate.isRunnable && candidate.environment.image == nil
-        }.map { candidate in
-            switch candidate.environment.kind {
-            case .dockerfile: "Dockerfile"
-            case .dockerCompose: "Compose"
-            case .devcontainer: "Dev Container"
-            case .dockerImage: "Image"
-            case .dockerContainer: "Container"
-            case .host: "Host"
-            }
-        }
-        guard !names.isEmpty else { return nil }
-        return "Detected \(names.joined(separator: ", "))"
-    }
-
-    /// Why what was detected cannot be used.
-    var detectedHelp: String {
-        let issues = candidates
-            .filter { !$0.isRunnable && $0.environment.isProjectDefinition && $0.environment.image == nil }
-            .compactMap(\.issue)
-        return issues.isEmpty
-            ? "Only loaded Docker images can run workspace commands right now."
-            : issues.joined(separator: "\n")
-    }
-
-    func isSelected(_ candidate: DockerWorkspaceCandidate) -> Bool {
-        selectedEnvironment.id == candidate.environment.id
-    }
-
-    func selectHost() {
-        persist(keepingTaskDeclines(in: .host))
-    }
-
-    func selectCandidate(_ candidate: DockerWorkspaceCandidate) {
-        guard candidate.isRunnable else {
-            errorMessage = candidate.issue ?? "This container source is discovered but not runnable yet."
-            return
-        }
-        persist(keepingTaskDeclines(in: candidate.environment))
-    }
-
-    func selectEnvironmentOption(_ optionID: String) {
-        guard let option = environmentOptions.first(where: { $0.id == optionID }) else { return }
-        guard option.isEnabled else {
-            errorMessage = "No alternate loaded Docker environment is available for this pinned task yet."
-            return
-        }
-        persist(keepingTaskDeclines(in: option.environment))
-    }
-
-    func switchPinnedTaskToWorkspaceEnvironment() {
-        guard canSwitchPinnedTaskToWorkspaceEnvironment,
-              let selectedTask,
-              let workspaceEnvironment = workspaceDefaultEnvironment.map(keepingTaskDeclines(in:)) else {
-            errorMessage = "No newer workspace Docker environment is available for this pinned task."
-            return
-        }
-        let json = ExecutionEnvironmentStore.encodeSnapshot(workspaceEnvironment)
-        selectedTask.executionEnvironmentSnapshotJSON = json
-        selectedTask.updatedAt = Date()
-        selectedEnvironment = workspaceEnvironment
-        errorMessage = nil
-        statusMessage = "Next retry will use \(workspaceEnvironment.displayName)"
+    private func audit(_ result: String, _ environment: WorkspaceExecutionEnvironment) {
         AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
-            "result": "pinned_task_environment_updated",
-            "environment": workspaceEnvironment.kind.rawValue,
-            "environment_id": workspaceEnvironment.id,
-            "scope": activeScopeLabel,
-            "task_id": selectedTask.id.uuidString
+            "result": result, "environment": environment.kind.rawValue, "environment_id": environment.id,
+            "scope": selectedTask == nil ? "workspace" : (isPinned ? "pinned_task" : "draft"),
+            "task_id": selectedTask?.id.uuidString ?? ""
         ])
     }
 
-    func toggleGCPADCProjection() {
-        guard selectedEnvironment.isContainerized else { return }
-        let canPatchPinnedTask = canRepairCredentialProjection || canUpdatePinnedTaskCredentialProjection
-        guard canChangeActiveEnvironment || canPatchPinnedTask else {
-            errorMessage = "This task already has execution history, and no required Docker credential update is available for its next retry."
-            return
-        }
+    // MARK: - Problems
 
-        var environment = selectedEnvironment
-        var projections = environment.effectiveCredentialProjections
-        if hasGCPADCProjection,
-           credentialReadinessReport?.state != .projectedButHostCredentialMissing {
-            guard canChangeActiveEnvironment else {
-                errorMessage = nil
-                statusMessage = "GCP credentials are connected. Retry this task."
-                return
-            }
-            projections.removeAll { $0.id == ExecutionEnvironmentCredentialProjection.gcpADCID }
-            environment.setCredentialProjections(projections)
-            persist(environment)
-            forgetCredentialAnswer(for: environment)
-            statusMessage = "GCP credentials disconnected"
+    /// The row may show something else by the time the fix ends. Only the
+    /// container that had the problem is asked for again.
+    func fix(_ fix: WorkspaceContainerPresentation.Fix) async {
+        let asked = request?.key
+        switch fix {
+        case .startDocker:
+            await preparer.startDocker()
+        case .signInToGoogleCloud:
+            await signInToGoogleCloud()
             return
-        }
-
-        guard gcpADCCredentialFileExists else {
-            errorMessage = "GCP Application Default Credentials were not found on this Mac."
-            return
-        }
-        projections.removeAll { $0.id == ExecutionEnvironmentCredentialProjection.gcpADCID }
-        projections.append(ExecutionEnvironmentCredentialProjection.gcpADC(hostPath: gcpADCHostPath))
-        // Connecting here takes back an earlier "not now"; the next launch
-        // still asks before a project that has no yes gets the credential.
-        environment.allowAgain(ExecutionEnvironmentCredentialProjection.gcpADCID)
-        environment.setCredentialProjections(projections)
-        if canPatchPinnedTask, !canChangeActiveEnvironment {
-            updatePinnedTaskCredentialProjection(environment, alsoUpdateWorkspaceDefault: canRepairCredentialProjection)
-            statusMessage = "GCP credentials connected. Retry this task."
-        } else {
-            persist(environment)
-            statusMessage = "GCP credentials connected"
-        }
-    }
-
-    func buildWorkspaceImage() async {
-        guard let workspace, !isPreparingSetupImage, setupCandidate != nil else { return }
-        isBuildingImage = true
-        // Only the task the person was looking at when they asked is moved to
-        // the new image; another can be on screen by the time it is ready.
-        let askedTask = selectedTask
-        // The files may have changed since the rows were drawn, and the tag
-        // says which definition the image holds.
-        await reloadDefinitions(of: workspace)
-        guard self.workspace === workspace, let request = buildRequest else {
-            isBuildingImage = false
-            if self.workspace === workspace { await downloadSetupImage(for: askedTask) }
-            return
-        }
-        let builtID = setupCandidate?.id
-        errorMessage = nil
-        statusMessage = "Building \(request.image)"
-        AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
-            "result": "build_started",
-            "image": request.image,
-            "dockerfile": request.dockerfilePath
-        ], level: .info)
-        defer { isBuildingImage = false }
-
-        switch await imageBuilder.buildImage(request) {
-        case .success(let summary):
-            AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
-                "result": "build_succeeded",
-                "image": summary.image
-            ], level: .info)
+        case .retry:
             await refresh()
-            if !candidates.contains(where: { $0.id == builtID && $0.isRunnable }) { noteFailedSetup(builtID) }
-            guard self.workspace === workspace, selectedTask === askedTask else { return }
-            if let candidate = candidates.first(where: { $0.isRunnable && $0.environment.image == summary.image }),
-               canChangeActiveEnvironment {
-                selectCandidate(candidate)
-                statusMessage = "Image built and selected"
-            } else if canChangeActiveEnvironment {
-                statusMessage = "Image built. Refresh containers to select it."
-            } else {
-                statusMessage = "Image built. Select it under Pinned to for the next retry."
-            }
-        case .failure(let error):
-            noteFailedSetup(builtID)
-            let detail = error.localizedDescription
-            errorMessage = detail
-            statusMessage = nil
-            switch error {
-            case .cliMissing:
-                imageInventoryError = .cliMissing
-            case .unavailable(let rawDetail):
-                imageInventoryError = .unavailable(rawDetail)
-            case .unsafeRemoteContext(let detail):
-                imageInventoryError = .unsafeRemoteContext(detail)
-            case .failed, .timedOut, .cancelled, .launchFailed:
-                break
-            }
-            AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
-                "result": "build_failed",
-                "image": request.image,
-                "detail": detail
-            ], level: .error)
         }
+        guard asked == request?.key else { return }
+        // The person asked for it, so a task that already ran gets its
+        // container ready too, and not only looked at.
+        prepare(retrying: true, asked: true)
     }
 
-    private func downloadSetupImage(for askedTask: AgentTask?) async {
-        guard let workspace, let candidateID = setupCandidate?.id, let image = setupImage else { return }
-        isPreparingImage = true
-        defer { isPreparingImage = false }
-        errorMessage = nil
-        let outcome = await imagePreparer.prepareImage(image)
-        AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
-            "result": (try? outcome.get()) == nil ? "definition_image_prepare_failed" : "definition_image_prepared",
-            "image": image
-        ], level: .info)
-        if case .failure(let error) = outcome {
-            noteFailedSetup(candidateID)
-            errorMessage = error.localizedDescription
-            return
-        }
-        await refresh()
-        guard self.workspace === workspace, selectedTask === askedTask else { return }
-        guard canChangeActiveEnvironment else {
-            statusMessage = "Image ready. Select it under Pinned to for the next retry."
-            return
-        }
-        if let candidate = candidates.first(where: {
-            $0.isRunnable && $0.environment.isProjectDefinition && $0.environment.image == image
+    private func signInToGoogleCloud() async {
+        if case .waiting = signIn { return }
+        signIn = .waiting(command: nil)
+        present()
+        switch await googleCloud.run(needsCommand: { [weak self] in
+            self?.signIn = .waiting(command: $0)
+            self?.present()
         }) {
-            selectCandidate(candidate)
-            statusMessage = "Image ready and selected"
+        case .signedIn: signIn = .idle
+        case .notInstalled: signIn = .ended("The gcloud command was not found on this Mac. Install the Google Cloud CLI, then try again.")
+        case .needsCommand(let command): signIn = .ended("Run this in Terminal, then try again:\n\(command)")
+        case .timedOut: signIn = .ended("The sign-in in Terminal did not finish. Try again.")
+        }
+        syncSelectedEnvironment()
+    }
+
+    // MARK: - Credentials
+
+    private static let googleCloudID = ExecutionEnvironmentCredentialProjection.gcpADCID
+
+    /// Asked of the same checkout, with the same answers, as the next launch.
+    private func readCredentials(of environment: WorkspaceExecutionEnvironment, workspace: Workspace) {
+        let task: AgentTask
+        if let selectedTask { task = selectedTask } else {
+            task = AgentTask(title: "Credential readiness", goal: "Evaluate Docker credentials", workspace: workspace)
+            task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(environment)
+        }
+        let report = ExecutionEnvironmentCredentialReadinessService.evaluate(
+            task: task, codeDirectory: environment.sourcePath ?? workspace.activeWorkingPath ?? workspace.primaryPath,
+            homeDirectoryPath: googleCloud.homeDirectory
+        )
+        credentials = report
+        let isConnected = environment.effectiveCredentialProjections.contains { $0.id == Self.googleCloudID }
+        guard isConnected || (hasGoogleCloudFile && report.shouldBlockLaunch) else {
+            googleCloudUse = hasGoogleCloudFile ? .notConnected : nil
+            return
+        }
+        let checkout = TaskWorkspaceAccess(task: task).codeWorkingDirectory
+        guard let modelContext = workspace.modelContext, ContainerCredentialTrustService.isTrusted(
+            .resolve(environment: environment, checkout: checkout), modelContext: modelContext
+        ) else {
+            googleCloudUse = .asksFirst
+            return
+        }
+        googleCloudUse = .connected
+        leavesOutCommands = environment.setupCommands?.isEmpty == false
+            && !ContainerCredentialSubject.commandsAreTheProjects(environment, checkout: checkout)
+    }
+
+    private var googleCloudFolder: String {
+        ExecutionEnvironmentCredentialProjection.defaultGCPADCHostPath(homeDirectory: googleCloud.homeDirectory)
+    }
+
+    /// Connecting takes back an earlier no. The next run still asks before a
+    /// project without a yes gets the credential. Disconnecting takes the yes
+    /// back too, and the container then does without: this task's, or that of
+    /// every new task.
+    func setGoogleCloud(connected: Bool) {
+        guard selectedEnvironment.isContainerized, !connected || hasGoogleCloudFile else { return }
+        var environment = selectedEnvironment
+        if connected {
+            environment.allowAgain(Self.googleCloudID)
+            environment.setCredentialProjections(
+                environment.effectiveCredentialProjections.filter { $0.id != Self.googleCloudID } + [.gcpADC(hostPath: googleCloudFolder)]
+            )
+        } else {
+            environment.decline(Self.googleCloudID, onlyIn: selectedTask?.id)
+        }
+        save(environment, keepingDeclines: false)
+        guard !connected, let workspace, let modelContext = workspace.modelContext else { return }
+        ContainerCredentialTrustService.forget(
+            folders: [environment.sourcePath, workspace.activeWorkingPath, workspace.primaryPath].compactMap { $0 } + workspace.additionalPaths,
+            task: selectedTask, modelContext: modelContext
+        )
+    }
+
+    // MARK: - Rows
+
+    private func titleOfSelection(in containers: [(environment: WorkspaceExecutionEnvironment, title: String)]) -> String {
+        guard selectedEnvironment.isContainerized else { return "Host" }
+        return containers.first { $0.environment.id == selectedEnvironment.id }?.title ?? "Container"
+    }
+
+    private func present() {
+        let containers = containers
+        let title = titleOfSelection(in: containers)
+        if title != selectedTitle { selectedTitle = title }
+        let next = rows(containers)
+        if next != presentation { presentation = next }
+    }
+
+    private func rows(_ containers: [(environment: WorkspaceExecutionEnvironment, title: String)]) -> WorkspaceContainerPresentation? {
+        guard !containers.isEmpty || !candidates.isEmpty else { return nil }
+        let isContainer = selectedEnvironment.isContainerized
+        let state = isContainer ? preparation : nil
+        let title = selectedTask == nil ? "Run new tasks in" : (isPinned ? "Pinned to" : "Run this draft in")
+        let options = [WorkspaceContainerPresentation.Option(
+            id: WorkspaceContainerPresentation.Option.hostID, title: "Host", isSelected: !isContainer
+        )] + containers.map {
+            .init(id: $0.environment.id, title: $0.title, isSelected: isContainer && $0.environment.id == selectedEnvironment.id)
+        }
+        let problem = isContainer ? problem(state) : nil
+        return WorkspaceContainerPresentation(
+            title: title,
+            value: value(state, problem: problem),
+            isContainer: isContainer,
+            isWorking: state?.isWorking == true,
+            help: help(state),
+            options: containers.isEmpty ? [] : options,
+            details: details(of: isContainer ? selectedEnvironment : containers.first?.environment),
+            problem: problem
+        )
+    }
+
+    /// What the row says on its right, short enough for the rail: while the
+    /// container is being made only how far it is, since the icon already says
+    /// that it is a container.
+    private func value(_ state: WorkspaceContainerPreparer.State?, problem: WorkspaceContainerPresentation.Problem?) -> String {
+        guard problem == nil, let suffix = WorkspaceContainerPresentation.suffix(state) else { return selectedTitle }
+        return state?.isWorking == true ? suffix : "\(selectedTitle) · \(suffix)"
+    }
+
+    private func help(_ state: WorkspaceContainerPreparer.State?) -> String {
+        let place = selectedEnvironment.isHost
+            ? "Project commands run on this Mac." : "Project commands run in the project's container. The AI provider stays on this Mac."
+        guard selectedTask != nil else { return place + " Tasks that already exist keep the place they have." }
+        return isPinned ? place + " A change applies to this task's next retry." : place + " A change applies to this draft only."
+    }
+
+    private func problem(_ state: WorkspaceContainerPreparer.State?) -> WorkspaceContainerPresentation.Problem? {
+        if let refusal { return .init(title: "This container cannot run", fix: .retry, detail: refusal) }
+        if let problem = WorkspaceContainerPresentation.problem(
+            state, dockerStart: preparer.dockerStart, builds: DockerImageBuildRequest(environment: selectedEnvironment) != nil
+        ) { return problem }
+        guard let credentials, credentials.shouldBlockLaunch, !hasGoogleCloudFile else { return nil }
+        let reason = "This project uses BigQuery or dbt, and this Mac has no Google Cloud sign-in to share with its container."
+        switch signIn {
+        case .idle: return .init(title: "Google Cloud", fix: .signInToGoogleCloud, detail: reason)
+        case .waiting(let command):
+            return .init(title: "Waiting for the sign-in…", fix: .signInToGoogleCloud, isFixing: true,
+                         detail: command.map { "Run this in Terminal:\n\($0)" } ?? "Finish the sign-in that opened in Terminal.")
+        case .ended(let detail): return .init(title: "Google Cloud", fix: .signInToGoogleCloud, detail: detail)
         }
     }
 
-    private func reloadDefinitions(of workspace: Workspace) async {
-        let discovered = await Self.discover(
-            primaryPath: workspace.primaryPath, additionalPaths: workspace.additionalPaths, compose: composeReader
-        )
-        guard self.workspace === workspace else { return }
-        // A definition that did not change keeps what is known about its image.
-        let known = Dictionary(
-            candidates.filter { definedIDs.contains($0.id) }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
-        )
-        let images = candidates.filter { candidate in
-            !discovered.contains { $0.id == candidate.id }
-                && (candidate.environment.kind == .dockerImage || candidate.environment.id == selectedEnvironment.id)
+    private func details(of environment: WorkspaceExecutionEnvironment?) -> [WorkspaceContainerPresentation.Detail] {
+        typealias Detail = WorkspaceContainerPresentation.Detail
+        var details: [Detail] = []
+        if let environment {
+            if let file = environment.definitionFile {
+                details.append(Detail(key: "Source", value: file, help: environment.definitionSource))
+            }
+            let isInUse = environment.id == selectedEnvironment.id
+            if let image = environment.image {
+                details.append(Detail(key: "Image", value: image, help: image, verb: isInUse && canRebuild ? .rebuildImage : nil))
+            }
+            // An unnamed last stage is a choice only while the definition
+            // itself names no target: building it means building without one.
+            let definition = current(environment)
+            let stages = (stages[definition?.id ?? ""] ?? [])
+                .filter { !$0.isEmpty || definition?.buildTarget == nil }
+                .map { $0.isEmpty ? Self.finalStage : $0 }
+            if stages.count > 1, environment.dockerfilePath != nil {
+                details.append(Detail(
+                    key: "Build stage", value: environment.buildTarget ?? stages[stages.count - 1],
+                    choices: environment.id == selectedEnvironment.id ? stages : []
+                ))
+            }
+            let checkout = request?.specification.checkoutPath ?? environment.sourcePath ?? workspace?.primaryPath ?? ""
+            let path = request?.environment.id == environment.id ? request?.specification.configuration.workdir : nil
+            details.append(Detail(
+                key: "Project folder", value: environment.awaitsImagePath ? "Known after the build" : path ?? environment.containerWorkingDirectory,
+                help: "\(checkout) on this Mac"
+            ))
+            if let volumes = environment.namedVolumes, !volumes.isEmpty {
+                details.append(Detail(
+                    key: "Volumes", value: volumes.map(\.name).joined(separator: ", "),
+                    help: volumes.map { "\($0.name): \($0.containerPath)" }.joined(separator: "\n")
+                ))
+            }
+            if let services = environment.companionServices, !services.isEmpty {
+                details.append(Detail(
+                    key: "Services", value: services.map(\.name).joined(separator: ", "),
+                    help: "They start beside each task's container and stop with it."
+                ))
+            }
+            if isInUse, let googleCloudDetail { details.append(googleCloudDetail) }
+            for item in environment.leftOutItems ?? [] { details.append(Detail(key: "Left out", value: item.item, note: item.reason)) }
+            if isInUse, leavesOutCommands {
+                details.append(Detail(
+                    key: "Left out", value: "Setup and start commands",
+                    note: "They do not run in this container while Google Cloud is connected. Each task says so, and its agent can run them."
+                ))
+            }
         }
-        definedIDs = Self.definitionIDs(discovered)
-        candidates = discovered.map { known[$0.id] ?? $0 } + images
+        for candidate in candidates where candidate.environment.image == nil {
+            let file = candidate.environment.definitionFile
+                ?? candidate.environment.composeFilePath.map { ($0 as NSString).lastPathComponent } ?? candidate.environment.displayName
+            details.append(Detail(key: "Not used", value: file, note: candidate.issue))
+        }
+        return details
     }
 
-    private static func definitionIDs(_ discovered: [DockerWorkspaceCandidate]) -> Set<String> {
-        Set(discovered.filter(\.environment.isProjectDefinition).map(\.id))
+    private var googleCloudDetail: WorkspaceContainerPresentation.Detail? {
+        switch googleCloudUse {
+        case .connected?:
+            return .init(key: "Google Cloud", value: "Connected",
+                         help: "The container reads this Mac's Google Cloud sign-in. It cannot change it.", verb: .disconnectGoogleCloud)
+        case .asksFirst?:
+            let isConnected = selectedEnvironment.effectiveCredentialProjections.contains { $0.id == Self.googleCloudID }
+            return .init(key: "Google Cloud", value: "Asks first",
+                         help: "Before a container of this project gets this Mac's Google Cloud sign-in, the task asks you, once per project.",
+                         verb: isConnected ? .disconnectGoogleCloud : nil)
+        case .notConnected?:
+            return .init(key: "Google Cloud", value: "Not connected",
+                         help: "The container works without this Mac's Google Cloud sign-in.", verb: .connectGoogleCloud)
+        case nil:
+            return nil
+        }
     }
+
+    // MARK: - An image a person names
 
     func openImageComposer(for workspace: Workspace) { imageComposerWorkspaceID = workspace.id }
 
@@ -943,470 +643,16 @@ final class WorkspaceDockerViewModel: ObservableObject {
                 "environment_id": environment.id,
                 "downloaded": summary.downloaded ? "true" : "false"
             ])
-            errorMessage = nil
             if let askedTask, !askedTask.isDeleted, (askedTask.modelContext != nil) == askedTaskWasStored,
                askedTask.status == .draft {
-                // The workspace's default carries no task's "not now"; the task keeps its own.
-                let taskJSON = ExecutionEnvironmentStore.encode(Self.keepingDeclines(of: askedTask, in: environment))
-                if askedTask.executionEnvironmentSnapshotJSON != taskJSON {
-                    askedTask.executionEnvironmentSnapshotJSON = taskJSON
-                    askedTask.updatedAt = Date()
-                }
+                var kept = environment
+                kept.keepDeclines(of: DockerExecutionPlanner.resolveEnvironment(for: askedTask), for: askedTask.id)
+                askedTask.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(kept)
+                askedTask.updatedAt = Date()
             }
             syncSelectedEnvironment()
             await refresh()
-            if selectedTask != nil, !canChangeActiveEnvironment {
-                statusMessage = "New tasks will run in \(summary.image)"
-            }
             return nil
         }
-    }
-
-    func subtitle(for candidate: DockerWorkspaceCandidate) -> String {
-        switch candidate.environment.kind {
-        case .dockerImage:
-            return candidate.environment.image.map {
-                candidate.environment.workspaceCommandsRunInsideContainer
-                    ? "Run project commands in \($0)"
-                    : "Run provider inside \($0)"
-            } ?? "Loaded Docker image"
-        case .dockerfile:
-            return candidate.issue ?? "Dockerfile discovered"
-        case .dockerCompose:
-            return candidate.issue ?? "Compose file discovered"
-        case .devcontainer:
-            return candidate.issue ?? "Dev container discovered"
-        case .dockerContainer:
-            return candidate.environment.containerName.map { "Container \($0)" } ?? "Docker container"
-        case .host:
-            return "Runs directly on macOS"
-        }
-    }
-
-    private func persist(_ environment: WorkspaceExecutionEnvironment) {
-        let isPinnedTaskRetarget = selectedTask != nil && !canChangeActiveEnvironment
-        guard canChangeActiveEnvironment || canRepinPinnedTaskEnvironment else {
-            errorMessage = "This pinned task has no alternate loaded Docker environment yet. Build or load an image first."
-            AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
-                "result": "blocked",
-                "environment": environment.kind.rawValue,
-                "scope": activeScopeLabel
-            ], level: .warning)
-            return
-        }
-
-        // A draft on this Mac is saved as nothing, which would lose a "not now".
-        let keepsDecline = selectedTask.map {
-            environment.declines(ExecutionEnvironmentCredentialProjection.gcpADCID, for: $0.id)
-        } ?? false
-        let json = isPinnedTaskRetarget || keepsDecline
-            ? ExecutionEnvironmentStore.encodeSnapshot(environment)
-            : ExecutionEnvironmentStore.encode(environment)
-        if let selectedTask {
-            guard selectedTask.executionEnvironmentSnapshotJSON != json else {
-                selectedEnvironment = environment
-                return
-            }
-            selectedTask.executionEnvironmentSnapshotJSON = json
-            selectedTask.updatedAt = Date()
-        } else if let workspace {
-            guard workspace.activeExecutionEnvironmentJSON != json else {
-                selectedEnvironment = environment
-                return
-            }
-            workspace.activeExecutionEnvironmentJSON = json
-            workspace.updatedAt = Date()
-        }
-        selectedEnvironment = environment
-        errorMessage = nil
-        if isPinnedTaskRetarget {
-            statusMessage = "Next retry will use \(environment.isHost ? "Host" : environment.displayName)"
-        }
-        AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
-            "result": isPinnedTaskRetarget ? "pinned_task_environment_updated" : "changed",
-            "environment": environment.kind.rawValue,
-            "environment_id": environment.id,
-            "scope": activeScopeLabel
-        ])
-    }
-
-    private func updatePinnedTaskCredentialProjection(
-        _ environment: WorkspaceExecutionEnvironment,
-        alsoUpdateWorkspaceDefault: Bool
-    ) {
-        guard selectedTask != nil,
-              !canChangeActiveEnvironment,
-              let selectedTask else {
-            persist(environment)
-            return
-        }
-
-        let json = ExecutionEnvironmentStore.encodeSnapshot(environment)
-        selectedTask.executionEnvironmentSnapshotJSON = json
-        selectedTask.updatedAt = Date()
-
-        if alsoUpdateWorkspaceDefault, let workspace {
-            let workspaceEnvironment = ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON)
-            if workspaceEnvironment.id == environment.id {
-                workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(environment)
-                workspace.updatedAt = Date()
-            }
-        }
-
-        selectedEnvironment = environment
-        errorMessage = nil
-        AppLogger.audit(.executionEnvironmentChanged, category: "ExecutionEnvironment", fields: [
-            "result": alsoUpdateWorkspaceDefault
-                ? "credential_projection_repaired"
-                : "pinned_task_credential_projection_updated",
-            "environment": environment.kind.rawValue,
-            "environment_id": environment.id,
-            "scope": activeScopeLabel,
-            "task_id": selectedTask.id.uuidString
-        ])
-    }
-
-    private func syncSelectedEnvironment() {
-        if let selectedTask,
-           let snapshot = selectedTask.executionEnvironmentSnapshotJSON,
-           !snapshot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            selectedEnvironment = ExecutionEnvironmentStore.decode(snapshot)
-            return
-        }
-        if let selectedTask, selectedTask.status != .draft || !selectedTask.runs.isEmpty {
-            selectedEnvironment = .host
-            return
-        }
-        if let workspace {
-            selectedEnvironment = ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON)
-        } else {
-            selectedEnvironment = .host
-        }
-    }
-
-    private func imageCandidates(
-        for workspace: Workspace,
-        images: [DockerImageReference]
-    ) -> [DockerWorkspaceCandidate] {
-        WorkspacePathPresentation.descriptors(
-            primaryPath: workspace.primaryPath,
-            additionalPaths: workspace.additionalPaths
-        )
-        .flatMap { descriptor -> [DockerWorkspaceCandidate] in
-            let expectedRepository = DockerWorkspaceDiscoveryService.generatedImageName(for: descriptor.path)
-            return images
-                .filter {
-                    $0.repository == expectedRepository && !ContainerDefinitionFingerprint.isDefinitionTag($0.tag)
-                }
-                .map { image in
-                    DockerWorkspaceCandidate(
-                        environment: WorkspaceExecutionEnvironment(
-                            id: "image:\(image.name)",
-                            kind: .dockerImage,
-                            displayName: "\(descriptor.title) Image",
-                            sourcePath: descriptor.path,
-                            image: image.name,
-                            imageDigest: image.imageID
-                        ),
-                        isRunnable: true,
-                        issue: nil
-                    )
-                }
-        }
-    }
-
-    /// An image a person named is offered again for as long as the workspace or
-    /// the selected task points at it. The folder-name match above only finds
-    /// images ASTRA built itself, and the image list leaves out untagged ones,
-    /// so the exact-reference check after this decides whether it can be used.
-    private func namedImageCandidates() -> [DockerWorkspaceCandidate] {
-        [workspaceDefaultEnvironment, selectedEnvironment]
-            .compactMap { $0 }
-            .filter { ($0.kind == .dockerImage || $0.isProjectDefinition) && $0.image?.isEmpty == false }
-            .map { DockerWorkspaceCandidate(environment: $0, isRunnable: true, issue: nil) }
-    }
-
-    /// Reads the project's files, so never on the main actor.
-    private static func discover(
-        primaryPath: String, additionalPaths: [String], compose: any ComposeProjectReading
-    ) async -> [DockerWorkspaceCandidate] {
-        await Task.detached(priority: .userInitiated) {
-            await DockerWorkspaceDiscoveryService.candidates(
-                primaryPath: primaryPath, additionalPaths: additionalPaths, compose: compose
-            )
-        }.value
-    }
-
-    /// A project definition is runnable once its image is on this Mac and has a
-    /// shell. A plain Dockerfile's image then also says where the checkout goes.
-    static func preparedDefinitions(
-        _ candidates: [DockerWorkspaceCandidate],
-        images: [DockerImageReference],
-        readiness: any DockerImageReadinessChecking,
-        workspacePathResolver: any DockerImageWorkspacePathResolving
-    ) async -> [DockerWorkspaceCandidate] {
-        let loaded = Set(images.map { DockerImageReference.canonicalName(for: $0.name) })
-        func isLoaded(_ candidate: DockerWorkspaceCandidate) -> Bool {
-            guard candidate.environment.isProjectDefinition, let image = candidate.environment.image else { return false }
-            // A digest or an ID has no name to list, so Docker is asked about it.
-            return image.contains("@") || image.range(of: "^(sha256:)?[0-9a-f]{12,64}$", options: .regularExpression) != nil
-                || loaded.contains(DockerImageReference.canonicalName(for: image))
-        }
-        let validated = await validateImageCandidates(candidates.filter(isLoaded), readiness: readiness)
-        var checked: [String: DockerWorkspaceCandidate] = [:]
-        for candidate in validated where candidate.isRunnable || candidate.didFailImageCheck {
-            checked[candidate.id] = await checkingShell(
-                candidate, workspacePathResolver, takesImageFolder: candidate.environment.kind == .dockerfile
-            )
-        }
-        return candidates.map { checked[$0.id] ?? $0 }
-    }
-
-    private static func checkingShell(
-        _ candidate: DockerWorkspaceCandidate, _ resolver: any DockerImageWorkspacePathResolving, takesImageFolder: Bool
-    ) async -> DockerWorkspaceCandidate {
-        guard candidate.isRunnable, let image = candidate.environment.image else { return candidate }
-        var candidate = candidate
-        switch await resolver.workspace(inImage: image) {
-        case .folder(let path):
-            if takesImageFolder { candidate.environment.containerWorkingDirectory = path }
-        case .noShell:
-            candidate.failImageCheck(DockerImagePreparationError.noShell(image).localizedDescription)
-        case nil:
-            candidate.failImageCheck("Docker could not start \(image) to check it. Refresh to try again.")
-        }
-        return candidate
-    }
-
-    nonisolated static let maxConcurrentReadinessChecks = 4
-
-    static func validateImageCandidates(
-        _ candidates: [DockerWorkspaceCandidate],
-        readiness: any DockerImageReadinessChecking
-    ) async -> [DockerWorkspaceCandidate] {
-        await Task.detached(priority: .utility) {
-            await withTaskGroup(of: (Int, DockerWorkspaceCandidate).self, returning: [DockerWorkspaceCandidate].self) { group in
-                var nextIndex = 0
-                var results: [(Int, DockerWorkspaceCandidate)] = []
-
-                func addNextCandidate() {
-                    guard nextIndex < candidates.count else { return }
-                    let index = nextIndex
-                    nextIndex += 1
-                    let candidate = candidates[index]
-                    group.addTask {
-                        guard let image = candidate.environment.image else {
-                            return (index, candidate)
-                        }
-                        let report = await readiness.checkImageReadiness(image)
-                        var validated = candidate
-                        validated.isRunnable = report.isRunnable
-                        validated.didFailImageCheck = !report.isRunnable && report.state != .missing
-                        validated.issue = report.isRunnable ? nil : report.detail
-                        // The candidate's digest came from the `docker image ls`
-                        // inventory pass; a mutable tag can be re-pointed between
-                        // that listing and this exact-reference check. Persist the
-                        // ID readiness actually verified so durable run metadata
-                        // identifies the image Docker will really launch.
-                        if let verifiedImageID = report.imageID {
-                            validated.environment.imageDigest = verifiedImageID
-                        }
-                        return (index, validated)
-                    }
-                }
-
-                for _ in 0..<min(maxConcurrentReadinessChecks, candidates.count) {
-                    addNextCandidate()
-                }
-                for await result in group {
-                    results.append(result)
-                    addNextCandidate()
-                }
-                return results
-                    .sorted { $0.0 < $1.0 }
-                    .map(\.1)
-            }
-        }.value
-    }
-
-    private static func deduplicated(_ candidates: [DockerWorkspaceCandidate]) -> [DockerWorkspaceCandidate] {
-        var seen: Set<String> = []
-        return candidates.filter { candidate in
-            guard !seen.contains(candidate.id) else { return false }
-            seen.insert(candidate.id)
-            return true
-        }
-    }
-
-    private static func isCredentialProjectionSetupFailure(_ run: TaskRun) -> Bool {
-        run.typedStopReason == .credentialProjectionRequired
-            && run.inputTokens == 0
-            && run.outputTokens == 0
-            && run.tokensUsed == 0
-            && run.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && run.fileChanges.isEmpty
-    }
-
-    private func shellQuote(_ value: String) -> String {
-        "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
-    }
-
-    /// A saved definition whose files have changed since, shown beside the
-    /// current one of the same name.
-    private func isEarlierVersion(_ environment: WorkspaceExecutionEnvironment) -> Bool {
-        environment.isProjectDefinition && !definedIDs.contains(environment.id) && candidates.contains {
-            definedIDs.contains($0.id) && $0.environment.displayName == environment.displayName
-        }
-    }
-
-    private func environmentOption(
-        for environment: WorkspaceExecutionEnvironment,
-        isEnabled: Bool,
-        subtitleOverride: String? = nil
-    ) -> DockerEnvironmentOption {
-        DockerEnvironmentOption(
-            id: environment.id,
-            title: environment.isHost ? "Host" : environment.displayName + (isEarlierVersion(environment) ? " (earlier version)" : ""),
-            subtitle: subtitleOverride ?? environmentOptionSubtitle(for: environment),
-            iconSystemName: environment.isHost ? "desktopcomputer" : "shippingbox.fill",
-            help: environmentOptionHelp(for: environment),
-            isSelected: selectedEnvironment.id == environment.id,
-            isEnabled: isEnabled,
-            environment: environment
-        )
-    }
-
-    private func environmentOptionSubtitle(for environment: WorkspaceExecutionEnvironment) -> String {
-        if environment.isHost {
-            return "Run providers directly on macOS"
-        }
-        if let image = environment.image {
-            if environment.workspaceCommandsRunInsideContainer {
-                return "Run project commands inside image \(image)"
-            }
-            return "Run provider inside image \(image)"
-        }
-        return "Run providers through \(environment.kind.rawValue)"
-    }
-
-    private func environmentOptionHelp(for environment: WorkspaceExecutionEnvironment) -> String {
-        let scope: String
-        if selectedTask == nil {
-            scope = "Select this to set the workspace default for new tasks."
-        } else if canChangeActiveEnvironment {
-            scope = "Select this to set the execution environment for this draft task."
-        } else {
-            scope = "Select this to change only this pinned task's next retry. Previous run manifests stay unchanged."
-        }
-        return "\(scope) \(selectedEnvironmentEffect(for: environment))"
-    }
-
-    private func selectedEnvironmentEffect(for environment: WorkspaceExecutionEnvironment) -> String {
-        if environment.isHost {
-            return "ASTRA will launch provider CLIs directly on macOS."
-        }
-        if let image = environment.image {
-            if environment.workspaceCommandsRunInsideContainer {
-                let leftOut = (environment.leftOutItems ?? []).map { "\n\($0.item): \($0.reason)" }
-                return "ASTRA will keep the AI provider on macOS and route project shell commands through Docker image \(image)."
-                    + (leftOut.isEmpty ? "" : "\nNot applied from the project's definition:" + leftOut.joined())
-            }
-            return "ASTRA will launch provider CLIs with docker run using \(image), mount the workspace into the container, and record that environment on the task."
-        }
-        return "ASTRA will use the selected container environment when launching provider CLIs."
-    }
-
-    /// Disconnecting takes back the person's yes for this project, so the next
-    /// run that would connect the credential asks again.
-    private func forgetCredentialAnswer(for environment: WorkspaceExecutionEnvironment) {
-        guard let workspace, let modelContext = workspace.modelContext else { return }
-        ContainerCredentialTrustService.forget(
-            folders: [environment.sourcePath, workspace.activeWorkingPath, workspace.primaryPath].compactMap { $0 } + workspace.additionalPaths,
-            task: selectedTask, modelContext: modelContext
-        )
-    }
-
-    private var hasGCPADCProjection: Bool {
-        selectedEnvironment.effectiveCredentialProjections.contains {
-            $0.id == ExecutionEnvironmentCredentialProjection.gcpADCID
-        }
-    }
-
-    private var workspaceDefaultEnvironment: WorkspaceExecutionEnvironment? {
-        guard let workspace else { return nil }
-        return ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON)
-    }
-
-    private var pinnedTaskEnvironmentTargets: [WorkspaceExecutionEnvironment] {
-        var targets: [WorkspaceExecutionEnvironment] = [.host]
-        targets.append(contentsOf: runnableCandidates.map(\.environment))
-        if let workspaceDefaultEnvironment,
-           workspaceDefaultEnvironment.isContainerized,
-           !targets.contains(where: { $0.id == workspaceDefaultEnvironment.id }) {
-            targets.append(workspaceDefaultEnvironment)
-        }
-        return targets
-    }
-
-    private var credentialReadinessReport: ExecutionEnvironmentCredentialReadinessReport? {
-        guard selectedEnvironment.isContainerized,
-              let workspace else {
-            return nil
-        }
-        let task: AgentTask
-        if let selectedTask {
-            task = selectedTask
-        } else {
-            task = AgentTask(title: "Credential readiness", goal: "Evaluate Docker credentials", workspace: workspace)
-            task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(selectedEnvironment)
-        }
-        let codeDirectory = selectedEnvironment.sourcePath
-            ?? workspace.activeWorkingPath
-            ?? workspace.primaryPath
-        return ExecutionEnvironmentCredentialReadinessService.evaluate(
-            task: task,
-            codeDirectory: codeDirectory,
-            homeDirectoryPath: homeDirectoryPath,
-            fileManager: fileManager
-        )
-    }
-
-    private var gcpADCHostPath: String {
-        ExecutionEnvironmentCredentialProjection.defaultGCPADCHostPath(homeDirectory: homeDirectoryPath)
-    }
-
-    private var gcpADCCredentialFilePath: String {
-        (gcpADCHostPath as NSString)
-            .appendingPathComponent(ExecutionEnvironmentCredentialProjection.gcpADCFileName)
-    }
-
-    private var gcpADCCredentialFileExists: Bool {
-        var isDirectory = ObjCBool(false)
-        return fileManager.fileExists(atPath: gcpADCCredentialFilePath, isDirectory: &isDirectory)
-            && !isDirectory.boolValue
-    }
-}
-
-/// Synthetic inventories have no image to ask.
-struct FixedWorkspacePathResolver: DockerImageWorkspacePathResolving {
-    var path = ContainerWorkspacePath.fallback
-    func workspace(inImage image: String) async -> DockerImageWorkspace? { .folder(path) }
-}
-
-private struct ListedImageReadinessChecker: DockerImageReadinessChecking {
-    func checkImageReadiness(_ image: String) async -> DockerImageReadiness {
-        DockerImageReadiness(
-            image: image,
-            state: .ready,
-            imageID: nil,
-            detail: "Synthetic inventory marks this image as ready."
-        )
-    }
-}
-
-/// Synthetic inventories have no Docker to read a Compose file with.
-struct MissingComposeReader: ComposeProjectReading {
-    func project(files: [String], folder: String) async -> Result<ComposeProject, ComposeReadFailure> {
-        .failure(.pluginMissing)
     }
 }

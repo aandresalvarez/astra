@@ -294,6 +294,33 @@ enum DockerExecutionPlanner {
         return .host
     }
 
+    /// Why ASTRA will not run anything in this container with these folders.
+    static func refusal(
+        of environment: WorkspaceExecutionEnvironment, mounts: [ExecutionEnvironmentMount]
+    ) -> DockerExecutionPlanningError? {
+        guard environment.kind == .dockerImage || environment.isProjectDefinition else {
+            return .unsupportedEnvironment(environment.kind.rawValue)
+        }
+        // The path comes from a project file, and the saved copy may have come
+        // from an imported workspace, so it is checked again here.
+        if environment.isProjectDefinition,
+           ContainerWorkspacePath.normalized(environment.containerWorkingDirectory) == nil {
+            return .unusableWorkspacePath(environment.containerWorkingDirectory)
+        }
+        guard !environment.privileged else { return .privilegedDenied }
+        guard environment.networkMode != "host" else { return .hostNetworkDenied }
+        guard let image = environment.image, !image.isEmpty else { return .missingImage(environment.id) }
+        guard isSafeDockerImageReference(image) else { return .invalidImageReference(image) }
+        for mount in mounts {
+            let canonical = ExecutionSandbox.canonicalize(mount.hostPath) ?? mount.hostPath
+            if isDockerSocketMount(rawPath: mount.hostPath, canonicalPath: canonical) { return .dockerSocketDenied }
+            if ExecutionSandbox.isForbiddenWritableRoot(canonical) || ExecutionSandbox.isOverlyBroadRoot(canonical) {
+                return .forbiddenMount(mount.hostPath)
+            }
+        }
+        return nil
+    }
+
     static func plan(
         base: AgentRuntimeProcessLaunchPlan,
         environment: WorkspaceExecutionEnvironment,
@@ -317,23 +344,6 @@ enum DockerExecutionPlanner {
         case .invalid:
             return .failure(.invalidWorktreeBinding)
         }
-        guard environment.kind == .dockerImage || environment.isProjectDefinition else {
-            return .failure(.unsupportedEnvironment(environment.kind.rawValue))
-        }
-        // The path comes from a project file, and the saved copy may have come
-        // from an imported workspace, so it is checked again here.
-        if environment.isProjectDefinition,
-           ContainerWorkspacePath.normalized(environment.containerWorkingDirectory) == nil {
-            return .failure(.unusableWorkspacePath(environment.containerWorkingDirectory))
-        }
-        guard !environment.privileged else { return .failure(.privilegedDenied) }
-        guard environment.networkMode != "host" else { return .failure(.hostNetworkDenied) }
-        guard let image = environment.image, !image.isEmpty else {
-            return .failure(.missingImage(environment.id))
-        }
-        guard isSafeDockerImageReference(image) else {
-            return .failure(.invalidImageReference(image))
-        }
         let mounts = mountPlan(
             base: base,
             environment: environment,
@@ -341,15 +351,8 @@ enum DockerExecutionPlanner {
             workspaceAccess: workspaceAccess,
             additionalReadOnlyInputPaths: additionalReadOnlyInputPaths
         )
-        for mount in mounts {
-            let canonical = ExecutionSandbox.canonicalize(mount.hostPath) ?? mount.hostPath
-            if isDockerSocketMount(rawPath: mount.hostPath, canonicalPath: canonical) {
-                return .failure(.dockerSocketDenied)
-            }
-            if ExecutionSandbox.isForbiddenWritableRoot(canonical) || ExecutionSandbox.isOverlyBroadRoot(canonical) {
-                return .failure(.forbiddenMount(mount.hostPath))
-            }
-        }
+        if let refusal = refusal(of: environment, mounts: mounts) { return .failure(refusal) }
+        guard let image = environment.image else { return .failure(.missingImage(environment.id)) }
 
         let mapper = ExecutionEnvironmentPathMapper(mounts: mounts)
         let containerCurrentDirectory = mapper.containerPath(forHostPath: base.currentDirectory)

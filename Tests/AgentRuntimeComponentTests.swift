@@ -973,7 +973,7 @@ struct AgentRuntimeLaunchPreflightTests {
             $0.type == "error" &&
                 $0.payload.contains("Docker image preflight stopped this task") &&
                 $0.payload.contains("astra/missing:latest") &&
-                $0.payload.contains("Build the workspace image")
+                $0.payload.contains("Environment box")
         })
         let launchBlockEvent = try #require(task.events.first {
             $0.type == TaskEventTypes.System.runtimeLaunchBlocked.rawValue

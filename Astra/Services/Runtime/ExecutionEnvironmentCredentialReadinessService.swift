@@ -136,7 +136,7 @@ enum ExecutionEnvironmentCredentialReadinessService {
                 projectedEnvironmentKeys: [],
                 isTaskSnapshotStale: true,
                 detail: "This task is pinned to an older Docker environment snapshot without GCP Application Default Credentials, even though the workspace default now has GCP credentials connected.",
-                remediation: "Use the Container panel action “Update task credentials”, then retry this task. ASTRA will update only the task's next retry snapshot."
+                remediation: "Retry this task. ASTRA connects the credentials to its container first."
             )
         }
 
@@ -148,8 +148,8 @@ enum ExecutionEnvironmentCredentialReadinessService {
                 ? "This Docker workspace appears to use BigQuery/dbt, and local GCP Application Default Credentials exist, but they are not connected to the selected Docker environment."
                 : "This Docker workspace appears to use BigQuery/dbt, but no local GCP Application Default Credentials file was found at \(adcFile)."
             let remediation = hostADCExists
-                ? "Use the Container panel action “Connect GCP credentials”, then retry this task. ASTRA will update only the selected task or workspace snapshot."
-                : "Run `gcloud auth application-default login` on this Mac, then connect GCP credentials in the Container panel."
+                ? "Retry this task. ASTRA connects the credentials to its container first."
+                : "Run `gcloud auth application-default login` on this Mac, or use Sign in to Google Cloud in the Environment box, then retry."
             return gcpReport(
                 state: state,
                 evidence: requirement.evidence,
@@ -173,7 +173,7 @@ enum ExecutionEnvironmentCredentialReadinessService {
                 projectedEnvironmentKeys: projectedKeys,
                 isTaskSnapshotStale: false,
                 detail: "The selected Docker environment has a GCP credential projection, but the projected Application Default Credentials file is missing at \(projectedADCFile).",
-                remediation: "Reconnect GCP credentials in the Container panel after refreshing local Application Default Credentials."
+                remediation: "Run `gcloud auth application-default login` on this Mac, or use Sign in to Google Cloud in the Environment box, then retry."
             )
         }
 

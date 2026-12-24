@@ -1175,7 +1175,7 @@ extension GitRepositoryPanelIntegrationTests {
         fake.repositories = [GitRepositoryInfo(name: "A", path: firstRoot), GitRepositoryInfo(name: "B", path: secondRoot)]
         fake.currentBranch = "first"
         let git = WorkspaceGitViewModel(git: fake)
-        let docker = WorkspaceDockerViewModel(imageInventory: RailEmptyImageInventory())
+        let docker = WorkspaceDockerViewModel(preparer: ContainerBoxHarness.preparer(StatefulFakeDocker()))
         func content(_ task: AgentTask?) -> some View {
             // The controls are absent, as when the section starts collapsed.
             Color.clear.frame(width: 300, height: 100)
@@ -1275,8 +1275,4 @@ private enum RailHostedFixtureLifetime {
     static func keepAlive(_ objects: AnyObject...) {
         retained.append(contentsOf: objects)
     }
-}
-
-private struct RailEmptyImageInventory: DockerImageInventoryListing {
-    func listLoadedImages() async -> Result<[DockerImageReference], DockerImageInventoryError> { .success([]) }
 }
