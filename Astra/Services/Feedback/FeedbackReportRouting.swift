@@ -775,6 +775,7 @@ enum FeedbackTaskRuntimeEvidenceMapper {
             TaskRunStopReason.dockerMountFailed.rawValue,
             TaskRunStopReason.dockerLaunchFailed.rawValue,
             TaskRunStopReason.isolationFailed.rawValue,
+            ValidationService.notCheckedStopReason.rawValue,
         ].contains(reason) {
             return Classification(
                 category: "runtime_environment_unavailable",

@@ -205,6 +205,14 @@ struct TaskDecisionDockPresentation: Equatable {
     }
 
     static func build(_ context: Context) -> TaskDecisionDockPresentation? {
+        var context = context
+        if context.mission?.couldNotBeChecked == true {
+            // The recorded verdict is "not accepted", which would read as a failed check.
+            context.verification = TaskVerificationPresentation(
+                title: TaskPresentationState.notCheckedRunLabel, summary: TaskPresentationState.notCheckedRunLabel,
+                detail: nil, systemImage: "questionmark.circle", tone: .attention
+            )
+        }
         guard var presentation = dock(context) else { return nil }
         if presentation.primaryAction?.kind != .reviewProviderReservations,
            let review = providerReservationReviewAction(context, title: "Review earlier run") {
@@ -602,15 +610,19 @@ struct TaskDecisionDockPresentation: Equatable {
         let dismissalReason = context.pendingReviewState.dismissalReason
         let isBlocked = dismissalReason == .policyBlocked
         let isMissingArtifact = dismissalReason == .noUsableResult || dismissalReason == .missingRequiredArtifact
+        let couldNotBeChecked = context.mission?.couldNotBeChecked == true
         let title = isMissingArtifact
             ? "No usable result"
-            : (isBlocked ? (context.launchBlock?.title ?? "Policy blocked") : "Needs your review")
+            : (isBlocked ? (context.launchBlock?.title ?? "Policy blocked")
+                : (couldNotBeChecked ? TaskPresentationState.notCheckedRunLabel : "Needs your review"))
         let summary: String
         if isBlocked {
             summary = context.launchBlock?.remediation.map { "The run stopped before completion. \($0) Dismissing will not mark it completed." }
                 ?? "The run stopped before completion. Retry with broader policy permissions; dismissing will not mark it completed."
         } else if isMissingArtifact {
             summary = "The task did not create the expected artifact. Retry or dismiss without marking it completed."
+        } else if couldNotBeChecked {
+            summary = "A required check did not run. Review the result yourself, then approve it or retry the task."
         } else {
             summary = "Review the latest output, then approve it or retry the task."
         }

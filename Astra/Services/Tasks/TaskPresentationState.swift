@@ -44,6 +44,7 @@ enum TaskPresentationState {
     static let reopenTaskActionTitle = "Reopen task"
     static let pausedForPermissionRunLabel = "Paused for permission"
     static let pausedForAnswerRunLabel = "Paused for your answer"
+    static let notCheckedRunLabel = "Could not be checked"
 
     /// What to call a run recorded as failed. A run that stopped to ask for
     /// permission is recorded that way too (`permission_approval_required`), but
@@ -53,6 +54,7 @@ enum TaskPresentationState {
     static func failedRunLabel(stopReason: String) -> String {
         if stopReason == TaskRunStopReason.runtimeConnectionLost.rawValue { return "Connection lost" }
         if stopReason == ContainerCredentialTrustEvent.stopReason { return pausedForAnswerRunLabel }
+        if stopReason == ValidationService.notCheckedStopReason.rawValue { return notCheckedRunLabel }
         return stopReason == TaskRunStopReason.permissionApprovalRequired.rawValue ? pausedForPermissionRunLabel : "Failed"
     }
 

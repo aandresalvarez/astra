@@ -283,6 +283,8 @@ struct TaskValidationContractEvaluation: Sendable, Equatable {
     var canComplete: Bool
     var summary: String
     var failedRequiredAssertionIDs: [String]
+    /// Nothing failed: what is missing is only what could not be run.
+    var couldNotBeChecked = false
 
     static let notRequired = TaskValidationContractEvaluation(
         didRun: false,
@@ -336,6 +338,10 @@ enum ValidationService {
     }
 
     static let containerUnavailableReason = "container_unavailable"
+
+    /// Stops a run whose required checks could not be run. It is not accepted,
+    /// but nothing says that its work is wrong either.
+    static let notCheckedStopReason: TaskRunStopReason = "validation_not_run"
 
     static let unverifiableWorktreeMessage =
         "This task's worktree is missing, replaced, or no longer verifiable, so the validation command didn't run."
@@ -584,7 +590,7 @@ enum ValidationService {
                 category: "Validation",
                 taskID: task.id,
                 fields: fields,
-                level: payload.status == "failed" && assertion.required ? .warning : .info
+                level: payload.status != "passed" && assertion.required ? .warning : .info
             )
         }
 
@@ -592,10 +598,20 @@ enum ValidationService {
         let failedRequired = requiredResults.filter { $0.status != "passed" }
         let requiredPassed = requiredResults.count - failedRequired.count
         let canComplete = failedRequired.isEmpty
-        let notRun = failedRequired.first { $0.reason == containerUnavailableReason }.map { " \($0.summary)" } ?? ""
-        let summary = canComplete
-            ? "Validation contract passed: \(requiredPassed)/\(requiredResults.count) required assertions passed."
-            : "Validation contract failed: \(failedRequired.count) required assertion\(failedRequired.count == 1 ? "" : "s") did not pass.\(notRun)"
+        // A check that did not run says nothing about the work, so it is not
+        // counted as a failure and asks for no correction.
+        let notRun = failedRequired.filter { $0.reason == containerUnavailableReason }
+        let failed = failedRequired.filter { $0.reason != containerUnavailableReason }
+        let couldNotBeChecked = failed.isEmpty && !notRun.isEmpty
+        let whyNotRun = notRun.first?.summary ?? ""
+        let summary = if canComplete {
+            "Validation contract passed: \(requiredPassed)/\(requiredResults.count) required assertions passed."
+        } else if couldNotBeChecked {
+            "The result could not be checked, so it needs your review. \(whyNotRun)"
+        } else {
+            "Validation contract failed: \(failed.count) required assertion\(failed.count == 1 ? "" : "s") did not pass."
+                + (notRun.isEmpty ? "" : " \(notRun.count) more could not be checked. \(whyNotRun)")
+        }
 
         let contractPayload = TaskValidationContractEventPayload(
             version: 1,
@@ -617,7 +633,7 @@ enum ValidationService {
         ))
         if !canComplete {
             recordCorrectiveSteps(
-                failedAssertions: failedRequired,
+                failedAssertions: failed,
                 planID: plan.planID,
                 task: task,
                 run: run,
@@ -633,7 +649,8 @@ enum ValidationService {
                 "run_id": run?.id.uuidString ?? "none",
                 "required_passed": String(requiredPassed),
                 "required_total": String(requiredResults.count),
-                "failed_required": failedRequired.map(\.assertionID).joined(separator: ",")
+                "failed_required": failed.map(\.assertionID).joined(separator: ","),
+                "not_run_required": notRun.map(\.assertionID).joined(separator: ",")
             ],
             level: canComplete ? .info : .warning
         )
@@ -644,7 +661,8 @@ enum ValidationService {
             outcome: contractPayload.outcome,
             canComplete: canComplete,
             summary: summary,
-            failedRequiredAssertionIDs: failedRequired.map(\.assertionID)
+            failedRequiredAssertionIDs: failedRequired.map(\.assertionID),
+            couldNotBeChecked: couldNotBeChecked
         )
     }
 
@@ -675,9 +693,6 @@ enum ValidationService {
         case .command:
             if failure.reason == "command_not_allowed" {
                 return "Replace this command assertion with structured artifact, text_contains, browser_behavior, or verifier assertions; do not use shell composition."
-            }
-            if failure.reason == containerUnavailableReason {
-                return "The work was not checked. Make sure Docker is running and send a message to this task, which prepares its container, then rerun validation."
             }
             let command = failure.command?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return command.isEmpty
@@ -858,7 +873,7 @@ enum ValidationService {
             return assertionPayload(
                 assertion: assertion,
                 planID: planID,
-                status: "failed",
+                status: "skipped",
                 summary: reason,
                 command: command,
                 reason: containerUnavailableReason

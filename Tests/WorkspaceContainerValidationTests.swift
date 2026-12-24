@@ -3,6 +3,7 @@ import SwiftData
 import Testing
 import ASTRACore
 import ASTRAModels
+import ASTRAPersistence
 @testable import ASTRA
 
 /// A check of a container task runs in that task's container or not at all.
@@ -84,13 +85,17 @@ struct WorkspaceContainerValidationTests {
         }
         func runTests() async -> ValidationResult { await runTests(in: scope) }
 
-        func runContract() async -> TaskValidationContractEvaluation {
-            let plan = TaskPlanPayload(
+        static func plan(also others: [TaskValidationAssertion] = []) -> TaskPlanPayload {
+            TaskPlanPayload(
                 title: "Proof", goal: "Prove it", steps: [TaskPlanPayloadStep(id: "verify", title: "Verify")],
                 validationContract: TaskValidationContract(assertions: [
-                    TaskValidationAssertion(id: "tests", description: "Tests pass", method: .command, command: Self.command)
-                ])
+                    TaskValidationAssertion(id: "tests", description: "Tests pass", method: .command, command: command)
+                ] + others)
             )
+        }
+
+        func runContract(also others: [TaskValidationAssertion] = []) async -> TaskValidationContractEvaluation {
+            let plan = Self.plan(also: others)
             return await RuntimeSettlementExecutionScope.$current.withValue(scope) {
                 await ValidationService.runContract(
                     task: task, plan: plan, run: run, modelContext: harness.context,
@@ -147,7 +152,10 @@ struct WorkspaceContainerValidationTests {
         guard case .failed(let details) = await f.runTests() else { Issue.record("The check did not fail"); return }
         #expect(details.contains("two tests failed"))
         let contract = await f.runContract()
-        #expect(contract.outcome == .failed && !contract.canComplete)
+        #expect(contract.outcome == .failed && !contract.canComplete && !contract.couldNotBeChecked)
+        #expect(contract.summary.hasPrefix("Validation contract failed: 1 required assertion did not pass."))
+        #expect(TaskCompletionPolicy.decide(validationContract: contract).typedStopReason == .validationContractFailed)
+        #expect(corrections(f) == ["tests"])
         let payload = try assertionPayload(f)
         #expect(payload.reason == "command_failed" && payload.exitCode == 3)
         #expect(await f.host.commands.isEmpty && f.isAtRest())
@@ -186,12 +194,65 @@ struct WorkspaceContainerValidationTests {
         }
         #expect(notRunMessage(await f.runTests()) != nil)
         let contract = await f.runContract()
-        #expect(contract.outcome == .failed && !contract.canComplete)
-        let payload = try assertionPayload(f)
+        #expect(contract.outcome == .failed && !contract.canComplete && contract.couldNotBeChecked)
+        let payload = try assertionPayload(f, TaskValidationEventTypes.assertionSkipped)
         #expect(payload.reason == ValidationService.containerUnavailableReason && payload.exitCode == nil)
         #expect(payload.summary.contains("did not run"))
         #expect(await f.host.commands.isEmpty)
         #expect(f.docker.commands().isEmpty && f.madeNothing() && f.isAtRest())
+    }
+
+    @Test("A plan whose check did not run asks for a review: no failed check, and no correction of the work")
+    func notCheckedIsNotAFailure() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.docker.containers = [:]
+        let contract = await f.runContract()
+        #expect(contract.summary.hasPrefix("The result could not be checked, so it needs your review. The check did not run"))
+        #expect(!contract.summary.contains("failed") && !contract.summary.contains("did not pass"))
+        #expect(corrections(f).isEmpty)
+        #expect(!f.task.events.contains { $0.type == TaskValidationEventTypes.assertionFailed })
+
+        let mission = try mission(f)
+        #expect(mission.couldNotBeChecked && mission.correction == nil)
+        #expect(mission.statusTitle == "Could not be checked" && mission.tone == .attention)
+    }
+
+    @Test("Beside a check that failed, one that did not run is told apart and only the failure asks for a correction")
+    func failedAndNotChecked() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.docker.containers = [:]
+        let contract = await f.runContract(also: [
+            TaskValidationAssertion(id: "report", description: "A report", method: .artifact, path: "missing-report.txt")
+        ])
+        #expect(!contract.canComplete && !contract.couldNotBeChecked)
+        #expect(contract.summary.hasPrefix(
+            "Validation contract failed: 1 required assertion did not pass. 1 more could not be checked. The check did not run"
+        ))
+        #expect(TaskCompletionPolicy.decide(validationContract: contract).typedStopReason == .validationContractFailed)
+        #expect(corrections(f) == ["report"])
+        #expect(try !mission(f).couldNotBeChecked)
+    }
+
+    @Test("A finished plan whose check did not run is not accepted, waits for a review and is not labelled Failed")
+    func planSettlement() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.run.executionEnvironmentSnapshotJSON = #"{"kind":"of a newer ASTRA"}"#
+        f.run.status = .completed
+        f.task.status = .completed
+        let accepted = await RuntimeSettlementExecutionScope.$current.withValue(f.scope) {
+            await ApprovedPlanRuntimeSettlement.validateApprovedPlanContractForFinalCompletion(
+                task: f.task, plan: Fixture.plan(), workspacePath: f.harness.workspaceURL.path, modelContext: f.harness.context,
+                verifierRuntime: AgentUtilityRuntimeConfiguration(runtime: .claudeCode, model: "test")
+            )
+        }
+        #expect(!accepted)
+        // Recorded as not accepted, so that nothing chained to it starts.
+        #expect(f.run.status == .failed && f.run.typedStopReason == ValidationService.notCheckedStopReason)
+        #expect(TaskPresentationState.failedRunLabel(stopReason: f.run.stopReason) == "Could not be checked")
+        #expect(f.task.status == .pendingUser)
+        #expect(f.task.events.contains {
+            $0.type == TaskEventTypes.System.info.rawValue && $0.payload.hasPrefix("The result could not be checked")
+        })
     }
 
     /// A container that ends while its command runs.
@@ -353,8 +414,20 @@ struct WorkspaceContainerValidationTests {
         #expect(f.docker.calls.isEmpty)
     }
 
-    private func assertionPayload(_ f: Fixture) throws -> TaskValidationAssertionEventPayload {
-        let event = try #require(f.task.events.first { $0.type == TaskValidationEventTypes.assertionFailed })
+    private func assertionPayload(
+        _ f: Fixture, _ type: String = TaskValidationEventTypes.assertionFailed
+    ) throws -> TaskValidationAssertionEventPayload {
+        let event = try #require(f.task.events.first { $0.type == type })
         return try JSONDecoder().decode(TaskValidationAssertionEventPayload.self, from: Data(event.payload.utf8))
+    }
+
+    private func corrections(_ f: Fixture) -> [String] {
+        TaskCorrectiveWorkQueries.openCorrectiveSteps(for: f.task).map(\.payload.failedAssertionID)
+    }
+
+    private func mission(_ f: Fixture) throws -> MissionControlPresentation {
+        TaskContextStateManager.refresh(task: f.task)
+        let state = TaskContextStateManager.load(taskFolder: TaskWorkspaceAccess(task: f.task).taskFolder)
+        return try #require(MissionControlPresentation.build(task: f.task, planState: .empty, state: state))
     }
 }

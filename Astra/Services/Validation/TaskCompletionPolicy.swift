@@ -81,7 +81,7 @@ enum TaskCompletionPolicy {
         guard evaluation.outcome.canComplete, evaluation.canComplete else {
             return .block(
                 gate: .validationContract,
-                stopReason: .validationContractFailed,
+                stopReason: evaluation.couldNotBeChecked ? ValidationService.notCheckedStopReason : .validationContractFailed,
                 userVisibleMessage: evaluation.summary,
                 auditFields: fields
             )

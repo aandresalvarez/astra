@@ -572,6 +572,31 @@ struct TaskDecisionDockPresentationTests {
         })
     }
 
+    @Test("A result that could not be checked asks for a review and nowhere reads as a failed check", arguments: [true, false])
+    func couldNotBeCheckedAsksForReview(notChecked: Bool) throws {
+        var mission = missionNeedingCorrection()
+        mission.correction = nil
+        mission.nextAction = nil
+        mission.validationSummary = "failed: 0/1 required, 1 assertions"
+        mission.couldNotBeChecked = notChecked
+        if notChecked {
+            mission.statusTitle = "Could not be checked"
+            mission.statusSummary = "A required check did not run"
+        }
+        let dock = try #require(TaskDecisionDockPresentation.build(context(
+            status: .pendingUser, mission: mission,
+            verification: TaskVerificationPresentation(title: "Verification failed", summary: "Verification failed",
+                detail: "failed via validation_contract", systemImage: "exclamationmark.triangle.fill", tone: .failed)
+        )))
+        #expect(dock.title == (notChecked ? "Could not be checked" : "Needs your review"))
+        #expect(dock.tone == .attention)
+        #expect(dock.primaryAction?.kind == .approveResult && dock.secondaryActions.contains { $0.kind == .retry })
+        #expect(dock.primaryAction?.kind != .approveCorrection)
+        let shown = [dock.title, dock.summary] + dock.details.map(\.summary)
+        #expect(shown.contains { $0.localizedCaseInsensitiveContains("failed") } != notChecked)
+        #expect(!dock.details.contains { $0.tone == .failed } == notChecked)
+    }
+
     @Test("policy-blocked pending review shows the real diagnostic remediation, not generic broader-permissions copy")
     func policyBlockedPendingReviewShowsRealRemediation() throws {
         let presentation = TaskDecisionDockPresentation.build(context(
