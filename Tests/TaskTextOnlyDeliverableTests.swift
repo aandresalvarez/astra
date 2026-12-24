@@ -149,6 +149,7 @@ struct TaskTextOnlyDeliverableTests {
         "Run this and paste the output:\n```bash\npython build.py --config settings.json --verbose\ncat a.txt\n```",
         "Run the commands below and paste the output.\n\npython build.py",
         "Run the script build.py and paste the output",
+        "Run python -u build.py data.csv and paste the output",
         "What does cat /lock.txt output?",
         "Run “cat /a.txt” and paste the output",
         "Ejecuta `cat /lock.txt` y pega el output",
@@ -175,6 +176,8 @@ struct TaskTextOnlyDeliverableTests {
         "Create the file with `touch report.md`",
         "Create report.md, then run cat report.md and show me the output.",
         "Create report.md from /srv/a.csv and /srv/b.csv",
+        "Create report.md from /srv/a.csv and b.csv",
+        "Write a summary using /srv/out/report.md as the filename",
         "After running cat a.txt create report.md",
         "Run python gen.py\nOutput: report.md",
         "Run these commands:\n- cat a.txt\n\nDeliverables:\n- report.md",
@@ -199,6 +202,10 @@ struct TaskTextOnlyDeliverableTests {
         DescribedFiles("Write a program that I can run with `python hello.py`", ["hello.py"]),
         DescribedFiles("Create and run `go run main.go`", ["main.go"]),
         DescribedFiles("Create and run `java Main.java`", ["main.java"]),
+        DescribedFiles("Create and run uv run analysis.py", ["analysis.py"]),
+        DescribedFiles("Run `printf x | tee a.txt b.txt` and paste the output", ["a.txt", "b.txt"]),
+        DescribedFiles("Write two reports using /srv/a.md and /srv/b.md as output paths", ["a.md", "b.md"]),
+        DescribedFiles("Save the following outputs:\n- `head count.csv`", ["count.csv"]),
         DescribedFiles("Create a test suite so `pytest test_app.py` passes", ["test_app.py"]),
         DescribedFiles("Output: python script analysis.py", ["analysis.py"]),
         DescribedFiles("I need a command line tool, output: main.go", ["main.go"]),
@@ -213,6 +220,15 @@ struct TaskTextOnlyDeliverableTests {
     func describedFilesStayOwed(request: DescribedFiles) {
         let task = AgentTask(title: "Task", goal: request.goal)
         #expect(TaskDeliverableExpectation.requiredOutputFilenames(task) == request.filenames)
+    }
+
+    @Test("A command in one acceptance criterion does not swallow the next")
+    func commandsStopAtTheirAcceptanceCriterion() {
+        let task = AgentTask(title: "Task", goal: "Prepare the analysis")
+        task.acceptanceCriteria = ["Run ./check.sh", "Create report.md"]
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(task) == ["report.md"])
+        task.acceptanceCriteria = ["Run ./check.sh", "Create a website"]
+        #expect(TaskDeliverableExpectation.requiresStandaloneArtifact(task))
     }
 
     @Test("A page asked for after a command is still owed", arguments: [

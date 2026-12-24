@@ -18,8 +18,8 @@ enum TaskDeliverableExpectation {
         return StandaloneArtifactRequestPolicy.requiresArtifact(in: [
             persistentDeliverableText(from: task.title),
             persistentDeliverableText(from: task.goal),
-            persistentDeliverableText(from: task.inputs.joined(separator: " ")),
-            persistentDeliverableText(from: task.acceptanceCriteria.joined(separator: " "))
+            persistentDeliverableText(from: task.inputs.joined(separator: DeliverableCommandText.instructionBoundary)),
+            persistentDeliverableText(from: task.acceptanceCriteria.joined(separator: DeliverableCommandText.instructionBoundary))
         ])
     }
 
@@ -235,8 +235,8 @@ enum TaskDeliverableExpectation {
         let fields = [
             deliverableRelevantText(from: task.title),
             deliverableRelevantText(from: task.goal),
-            deliverableRelevantText(from: task.inputs.joined(separator: " ")),
-            deliverableRelevantText(from: task.acceptanceCriteria.joined(separator: " "))
+            deliverableRelevantText(from: task.inputs.joined(separator: DeliverableCommandText.instructionBoundary)),
+            deliverableRelevantText(from: task.acceptanceCriteria.joined(separator: DeliverableCommandText.instructionBoundary))
         ]
         // Field by field: a title cut inside a code fence must not open one in the goal.
         let prose = fields.map(DeliverableCommandText.removingCommands).joined(separator: "\n")

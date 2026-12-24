@@ -15,6 +15,10 @@ enum DeliverableCommandText {
     /// Stands where a command was: not a letter, a number, or a file name.
     static let marker = "\u{FFFC}"
 
+    /// Joins separate instructions on one line without letting a command that
+    /// ends one of them run into the next.
+    static let instructionBoundary = " \u{2063} "
+
     /// One output line per input line.
     static func removingCommands(from text: String) -> String {
         guard matches(text, hintPattern) else { return text }
@@ -64,9 +68,10 @@ enum DeliverableCommandText {
     }
 
     /// Takes out the absolute paths a line says to read ("read /srv/a.csv",
-    /// "from /srv/a.csv and /srv/b.csv"): they already exist elsewhere.
+    /// "from /srv/a.csv and /srv/b.csv"): they already exist elsewhere. The
+    /// verb stays, so what follows ("… and b.csv") still reads as an input.
     static func removingReadPaths(from line: String) -> String {
-        line.replacingOccurrences(of: readPathPattern, with: marker, options: .regularExpression)
+        line.replacingOccurrences(of: readPathPattern, with: "$1 \(marker)", options: .regularExpression)
     }
 
     // MARK: - Finding commands
@@ -82,7 +87,7 @@ enum DeliverableCommandText {
     }
 
     private static func replacingCommands(in line: String, startsWithCommand: Bool) -> String {
-        let text = replacingQuotedCommands(in: line)
+        let text = replacingQuotedCommands(in: line, startsWithCommand: startsWithCommand)
         var result = ""
         var cursor = text.startIndex
 
@@ -116,7 +121,7 @@ enum DeliverableCommandText {
         return result + text[cursor...]
     }
 
-    private static func replacingQuotedCommands(in line: String) -> String {
+    private static func replacingQuotedCommands(in line: String, startsWithCommand: Bool) -> String {
         let parts = line.components(separatedBy: "`")
         guard parts.count > 1 else { return line }
         var result = ""
@@ -125,7 +130,10 @@ enum DeliverableCommandText {
                 result += part
                 continue
             }
-            result += isQuotedCommand(part, after: String(result.suffix(300))) ? replacement(for: part) : "`\(part)`"
+            // "Outputs:" and then "- `head count.csv`" lists a file.
+            let listsFile = !startsWithCommand && matches(result, #"^\s*(?:[-*+]|\d+[.)])\s+$"#)
+            let isCommand = !listsFile && isQuotedCommand(part, after: String(result.suffix(300)))
+            result += isCommand ? replacement(for: part) : "`\(part)`"
         }
         return result
     }
@@ -248,14 +256,14 @@ enum DeliverableCommandText {
 
     /// Whether prose goes on at `token`: "… and save it as report.md".
     private static func endsBefore(_ token: Substring, followedBy next: Substring, wordInCommand: Int) -> Bool {
-        if token == marker || token.hasPrefix("`") || token.hasPrefix("(") { return true }
+        if token == marker || token == "\u{2063}" || token.hasPrefix("`") || token.hasPrefix("(") { return true }
         let word = token.lowercased().trimmingCharacters(in: .punctuationCharacters)
         if ["output", "outputs", "save"].contains(word), !token.hasPrefix("-") {
             // `terraform output`, `docker save`
             return wordInCommand != 1
         }
         // "after running cat a.txt create report.md", unlike `npm run build`
-        if wordInCommand > 1, matches(word, creationPattern), matches(String(next), #"^(?:an?|the|it)$|^[^-].*\.[A-Za-z]{1,5}\b"#) {
+        if wordInCommand > 1, matches(word, "^(?:\(creationVerbs))$"), matches(String(next), #"^(?:an?|the|it)$|^[^-].*\.[A-Za-z]{1,5}\b"#) {
             return true
         }
         return proseWords.contains(token.lowercased()) || ["-", "–", "—", "→", "->", "=>", "="].contains(String(token))
@@ -337,11 +345,12 @@ enum DeliverableCommandText {
     private static let introductionEndPattern =
         "(?i)\\b(?:\(runVerbs)|outputs?\\s+of|commands?|scripts?|comandos?)\\s*:?\\s*$"
 
-    private static let creationPattern =
-        #"(?i)\b(?:write|create|creat|cerate|crefate|build|buid|make|generate|save|produce)\b"#
+    private static let creationVerbs = "write|create|creat|cerate|crefate|build|buid|make|generate|save|produce"
+    private static let creationPattern = "(?i)\\b(?:\(creationVerbs))\\b"
 
+    /// A script among a command's first words: "analysis.py", "uv run analysis.py".
     private static let scriptCommandPattern =
-        #"^\s*(?:(?:python3?|node|ruby|perl|bash|sh|zsh|swift|pytest|go\s+run|java)\s[^;|&]*?)?[\w./~-]*\w\.(?:py|js|mjs|cjs|ts|rb|pl|sh|swift|go|java)\b"#
+        #"^\s*(?:[^\s;|&]+\s+){0,3}?[\w./~-]*\w\.(?:py|js|mjs|cjs|ts|rb|pl|sh|swift|go|java)\b"#
 
     private static let namePattern =
         #"(?i)\b(?:as|named|called|in|into|to|files?|write|create|build|make|generate|save|produce)\s*:?\s*$"#
@@ -349,7 +358,7 @@ enum DeliverableCommandText {
     /// "Run this", "show me its output", "command two", with nothing after it
     /// that asks for a file: "run the tests and create:" introduces files.
     private static let commandIntroductionPattern: String = {
-        let asksForFile = #"write|create|creat|build|make|generate|save|produce|deliverables?"#
+        let asksForFile = "\(creationVerbs)|deliverables?"
         return "(?i)\\b(?:\(runVerbs)|commands?|comandos?|show\\s+me|outputs?\\s+of)\\b(?:(?!\\b(?:\(asksForFile))\\b)[^.;])*$"
     }()
 
@@ -357,13 +366,12 @@ enum DeliverableCommandText {
     private static let scriptPattern = #"(?i)\.(?:py|sh|bash|zsh|rb|js|mjs|cjs|ts|pl|swift|go)$"#
 
     private static let readPathPattern: String = {
-        let path = #"(?>[`"']?~?/[^\s`"',;]*[^\s`"',;.:!?)][`"']?)"#
-        let notDestination = #"(?!\s+as\s+(?:(?:the|an?|your|its)\s+)?(?:output|target|destination))"#
+        let path = #"[`"']?~?/[^\s`"',;]*[^\s`"',;.:!?)][`"']?"#
         // "Create the file my app reads /srv/jobs.json", "write the contents of ~/todo.md"
         let notRequested = #"(?i)(?<!\b(?:can|service|app|job|loads|open|opened|served|readable)\s)(?<!\b(?:write|create|generate|produce|make)\s(?:the\s)?(?:new\s)?)"#
-        let verb = #"\b(?:read(?:s|ing)?|load(?:ing)?|pars(?:e|es|ing)|from|using|contents?\s+of)\s+"#
+        let verb = #"\b(read(?:s|ing)?|load(?:ing)?|pars(?:e|es|ing)|from|contents?\s+of)\s+"#
         let article = #"(?:(?:the|both)\s+)?(?:files?\s+)?"#
-        return "\(notRequested)\(verb)\(article)\(path)(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)\(path))*\(notDestination)"
+        return "\(notRequested)\(verb)\(article)\(path)(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)\(path))*"
     }()
 
     /// Redirections, `tee`, `-o`/`--output`, and commands that write their arguments.
@@ -371,7 +379,7 @@ enum DeliverableCommandText {
         let path = #"(?:"[^"]*"|'[^']*'|[^\s;|&<>"']+)"#
         let option = #"(?<!\S)(?:-o|-O|--out(?:put)?(?:[-_](?:file|path))?|--outfile)(?:\s+|=)"#
         let program = #"(?:^|(?<=[;&|\s]))(?:touch|cp|mv|rsync|make)\s[^;|&]+"#
-        return ">>?\\s*\(path)|\\btee\\s+(?:-a\\s+)?\(path)|\(option)\(path)|\(program)"
+        return ">>?\\s*\(path)|\\btee\\s+(?:-a\\s+)?\(path)(?:\\s+\(path))*|\(option)\(path)|\(program)"
     }()
 
     private static let closingQuotes: [Character: Character] = ["\"": "\"", "'": "'", "“": "”", "‘": "’"]
