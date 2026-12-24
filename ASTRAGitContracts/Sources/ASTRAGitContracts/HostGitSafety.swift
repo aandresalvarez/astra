@@ -136,6 +136,13 @@ public enum HostGitSafety {
             environment["GIT_PROXY_COMMAND"] = ""
         }
 
+        if !remotePrograms(in: entries).isEmpty {
+            // Git keeps the first `uploadpack` it reads, so it cannot be set
+            // again. No transport means the program is never started. This
+            // list outranks every `protocol.*.allow`, in a file or inherited.
+            environment["GIT_ALLOW_PROTOCOL"] = ""
+        }
+
         let settings = overrides(entries: entries, environment: environment)
         environment["GIT_CONFIG_COUNT"] = String(settings.count)
         for (index, setting) in settings.enumerated() {
@@ -216,25 +223,15 @@ public enum HostGitSafety {
         for name in submodulesWithCommand(in: entries) {
             set("submodule.\(name).update", own("submodule.\(name).update") ?? "checkout")
         }
-
-        if !remotePrograms(in: entries).isEmpty {
-            // Git keeps the first `uploadpack` it reads, so this cannot be
-            // set again. No transport means the program is never started.
-            set("protocol.allow", "never")
-            for transport in ["file", "git", "ssh", "http", "https", "ftp", "ftps", "ext"] {
-                set("protocol.\(transport).allow", "never")
-            }
-        }
         return settings
     }
 
-    /// The `remote.<name>.uploadpack` and `receivepack` keys only the
-    /// repository sets. Git keeps the person's own value when both exist.
+    /// The `remote.<name>.uploadpack` and `receivepack` keys a repository
+    /// sets. The person's own value for the same remote does not clear one:
+    /// it may apply to the checkout only (`includeIf`), and not to the
+    /// submodule that names the program.
     public static func remotePrograms(in entries: [ConfigEntry]) -> [String] {
-        let own = entries.filter { $0.isProtected && isRemoteProgram($0.key) }.map(\.key)
-        return entries.filter { entry in
-            entry.isRepository && isRemoteProgram(entry.key) && !own.contains { sameKey($0, entry.key) }
-        }.map(\.key)
+        entries.filter { $0.isRepository && isRemoteProgram($0.key) }.map(\.key)
     }
 
     /// The built-in file monitor (`true`) is part of Git, so the repository

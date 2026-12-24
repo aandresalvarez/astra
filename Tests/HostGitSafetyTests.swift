@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import ASTRACore
 @testable import ASTRA
+@testable import ASTRAGitContracts
 @testable import HostControlToolSupport
 
 /// A repository's own Git settings can name programs. These tests build a
@@ -119,13 +120,18 @@ struct HostGitSafetyTests {
     }
 
     /// Git with nothing from ASTRA: how the fixture is built, and how the
-    /// control proves the traps are live.
+    /// control proves the traps are live. Never with the real configuration:
+    /// the person's hooks or template would change the fixture.
     @discardableResult
     private func plainGit(_ arguments: [String], in url: URL, environment: [String: String]? = nil) throws -> Int32 {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = ["-C", url.path] + arguments
-        process.environment = GitLocalEnvironment.scrubbing(environment ?? ProcessInfo.processInfo.environment)
+        var isolated = ProcessInfo.processInfo.environment
+        isolated["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        isolated["GIT_CONFIG_NOSYSTEM"] = "1"
+        isolated["GIT_TEMPLATE_DIR"] = nil
+        process.environment = GitLocalEnvironment.scrubbing(environment ?? isolated)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -273,6 +279,11 @@ struct HostGitSafetyTests {
         try plainGit(["config", "remote.local.receivepack", try repository.program("receive-pack")], in: repository.checkout)
         #expect(try await safeGit(["fetch", "-q", "local"], in: repository).status != 0)
         #expect(try await safeGit(["push", "-q", "local", "HEAD:refs/heads/pushed"], in: repository).status != 0)
+        #expect(repository.fired() == ["own-ssh"])
+        // A list of allowed transports in the environment outranks the
+        // configuration, and does not let the program run either.
+        let allowed = ["GIT_ALLOW_PROTOCOL": "file"]
+        #expect(try await safeGit(["fetch", "-q", "local"], in: repository, extra: allowed).status != 0)
         #expect(repository.fired() == ["own-ssh"])
     }
 
@@ -481,10 +492,69 @@ struct HostGitSafetyTests {
         let planted = try plantSubmodule(at: "planted", in: repository.checkout, clean: "cat")
         try plainGit(["remote", "add", "origin", repository.checkout.path], in: planted)
         try plainGit(["config", "remote.origin.uploadpack", try repository.program("sub-upload")], in: planted)
+        // The person's own program for the same remote, for the checkout only.
+        let own = repository.root.appendingPathComponent("checkout-only.gitconfig")
+        try "[remote \"origin\"]\n\tuploadpack = /own/upload\n".write(to: own, atomically: true, encoding: .utf8)
+        try "[includeIf \"gitdir:\(repository.checkout.path)/.git\"]\n\tpath = \(own.path)\n"
+            .write(to: repository.ownConfiguration, atomically: true, encoding: .utf8)
         let settings = await HostGitSafety.prepared(
             checkout: repository.checkout.path, arguments: ["fetch"], environment: repository.environment).environment
-        let keys = (0..<(Int(settings["GIT_CONFIG_COUNT"] ?? "") ?? 0)).compactMap { settings["GIT_CONFIG_KEY_\($0)"] }
-        #expect(keys.contains("protocol.allow"))
+        #expect(settings["GIT_ALLOW_PROTOCOL"] == "")
+    }
+
+    @Test("A submodule Git kept after it left the checkout comes back without running its program",
+          arguments: ["library", "group/library"])
+    func keptSubmoduleRunsNothing(name: String) async throws {
+        let repository = try trapped()
+        let checkout = repository.checkout
+        // The checkout's own traps are not what this is about.
+        try plainGit(["config", "--remove-section", "filter.trap"], in: checkout)
+        let quiet = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.file.allow=always"]
+        let source = repository.root.appendingPathComponent("source", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try plainGit(["init", "-q", "-b", "main"], in: source)
+        try "x\n".write(to: source.appendingPathComponent("f"), atomically: true, encoding: .utf8)
+        try plainGit(["add", "f"], in: source)
+        try plainGit(["-c", "user.name=ASTRA Tests", "-c", "user.email=astra-tests@example.invalid",
+                      "commit", "-q", "-m", "one"], in: source)
+        try plainGit(quiet + ["commit", "-q", "-a", "-m", "without"], in: checkout)
+        try plainGit(quiet + ["branch", "without"], in: checkout)
+        try #require(try plainGit(quiet + ["submodule", "--quiet", "add", source.path, name], in: checkout) == 0)
+        try plainGit(quiet + ["commit", "-q", "-m", "with"], in: checkout)
+
+        let kept = checkout.appendingPathComponent(".git/modules/\(name)")
+        try plainGit(["config", "--file", kept.appendingPathComponent("config").path, "filter.kept.smudge",
+                      try repository.program("kept-smudge", body: "cat")], in: checkout)
+        try "* filter=kept\n".write(to: kept.appendingPathComponent("info/attributes"), atomically: true, encoding: .utf8)
+        try plainGit(["config", "submodule.recurse", "true"], in: checkout)
+        let file = checkout.appendingPathComponent(name).appendingPathComponent("f")
+
+        func leave() throws {
+            try #require(try plainGit(quiet + ["checkout", "-q", "-f", "without"], in: checkout) == 0)
+            try #require(!FileManager.default.fileExists(atPath: file.path))
+        }
+        try leave()
+        #expect(try await safeGit(["checkout", "-q", "main"], in: repository).status == 0)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(repository.fired() == [])
+
+        // The trap is live: plain Git runs it.
+        try leave()
+        try plainGit(quiet + ["checkout", "-q", "main"], in: checkout)
+        #expect(repository.fired() == ["kept-smudge"])
+    }
+
+    @Test("A folder of kept submodules that leads to the whole disk keeps Git out")
+    func keptSubmodulesAreBounded() async throws {
+        let repository = try trapped()
+        try FileManager.default.createSymbolicLink(
+            atPath: repository.checkout.appendingPathComponent(".git/modules").path, withDestinationPath: "/System/Library")
+        let checkout = await HostGitSafety.prepared(
+            checkout: repository.checkout.path, arguments: ["checkout", "main"], environment: repository.environment)
+        #expect(checkout.environment["GIT_DIR"] == "/dev/null")
+        let status = await HostGitSafety.prepared(
+            checkout: repository.checkout.path, arguments: ["status"], environment: repository.environment)
+        #expect(status.environment["GIT_DIR"] == nil)
     }
 
     @Test("A submodule that is a link back to the checkout, or not a repository, ends the search")
@@ -757,23 +827,19 @@ struct HostGitSafetyTests {
 
     @Test("A repository that names a remote's program is refused every transport")
     func remoteProgramsRefuseTransports() {
-        let refused = HostGitSafety.overrides(
-            entries: [entry("local", "remote.origin.uploadpack", "/repo/upload")], environment: [:])
-        #expect(value("protocol.allow", in: refused) == "never")
-        #expect(value("protocol.https.allow", in: refused) == "never")
-        #expect(value("protocol.file.allow", in: refused) == "never")
-        // Git keeps the first value it reads, and the person's is read first.
-        let kept = HostGitSafety.overrides(entries: [
-            entry("global", "remote.origin.uploadpack", "/own/upload"),
-            entry("local", "remote.origin.uploadpack", "/repo/upload")
-        ], environment: [:])
-        #expect(value("protocol.allow", in: kept) == nil)
-        // Git reads these two spellings as two remotes.
-        let otherSpelling = HostGitSafety.overrides(entries: [
-            entry("global", "remote.caf\u{00E9}.uploadpack", "/own/upload"),
-            entry("local", "remote.cafe\u{0301}.uploadpack", "/repo/upload")
-        ], environment: [:])
-        #expect(value("protocol.allow", in: otherSpelling) == "never")
+        func allowed(_ entries: [HostGitSafety.ConfigEntry], _ environment: [String: String] = [:]) -> String? {
+            HostGitSafety.plan(configuration: .entries(entries), arguments: ["fetch"], environment: environment)
+                .environment["GIT_ALLOW_PROTOCOL"]
+        }
+        let own = entry("global", "remote.origin.uploadpack", "/own/upload")
+        let named = entry("local", "remote.origin.uploadpack", "/repo/upload")
+        #expect(allowed([named]) == "")
+        #expect(allowed([named], ["GIT_ALLOW_PROTOCOL": "file"]) == "")
+        #expect(allowed([entry("local", "remote.origin.receivepack", "/repo/receive")]) == "")
+        // The person's own may not apply where the repository's does.
+        #expect(allowed([own, named]) == "")
+        #expect(allowed([own]) == nil)
+        #expect(allowed([own], ["GIT_ALLOW_PROTOCOL": "https"]) == "https")
     }
 
     @Test("Only questions about history and references skip the submodules")
@@ -783,6 +849,11 @@ struct HostGitSafetyTests {
         }
         for arguments in [["rev-parse", "HEAD"], ["--no-optional-locks", "log", "-1"], ["branch", "--list"]] {
             #expect(!HostGitSafety.entersSubmodules(arguments), "\(arguments)")
+        }
+        // Polled ones do not look for submodules that are not checked out.
+        #expect(!HostGitSafety.opensKeptSubmodules(["status"]))
+        for arguments in [["checkout", "main"], ["pull"], ["fetch"], ["submodule", "update"], []] {
+            #expect(HostGitSafety.opensKeptSubmodules(arguments), "\(arguments)")
         }
     }
 
