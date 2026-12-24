@@ -223,6 +223,47 @@ struct TaskDeliverableVerificationServiceTests {
         #expect(decision.stopReason == "no_usable_result")
     }
 
+    @Test("A file a command only reads is not a requested deliverable", arguments: [
+        "Run this command exactly once and show me its output: cat /version /lock.txt; pwd; uname -s",
+        "Run this command exactly once and show me its output: `cat /version /lock.txt`",
+        "Run head -n 5 /srv/data.csv and paste the output here.",
+        "What is the output of grep TODO /srv/notes.txt?",
+        "Run python /srv/generate.py and paste the output.",
+        "Run `dbt build --select x.sql --vars vars.yml` and paste the output.",
+        "Execute:\n```bash\npython build.py\ncat /lock.txt\n```\nPaste the output.",
+        "Read /srv/lock.txt and output its first line."
+    ])
+    func fileACommandReadsIsNotRequired(goal: String) async throws {
+        let fixture = try makeFixture(goal: goal)
+        defer { try? FileManager.default.removeItem(atPath: fixture.root) }
+
+        let result = await TaskDeliverableVerificationService.evaluate(task: fixture.task, run: fixture.run)
+
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(fixture.task).isEmpty)
+        #expect(result.profile == .notRequired)
+        #expect(result.canComplete, "\(result.summary)")
+        #expect(!TaskCompletionPolicy.decide(deliverableVerification: result).shouldBlockCompletion)
+    }
+
+    @Test("A file the request asks for is still required beside a command", arguments: [
+        "Run cat /srv/lock.txt and save it as report.md",
+        "Output: report.md",
+        "Run python /srv/script.py, then write the output to report.md.",
+        "Run `cat /srv/lock.txt` and paste the output.\nDeliverables:\n- report.md",
+        "Run python /srv/script.py --output report.md",
+        "Read /srv/lock.txt and create report.md"
+    ])
+    func requestedFileStaysRequiredBesideACommand(goal: String) async throws {
+        let fixture = try makeFixture(goal: goal)
+        defer { try? FileManager.default.removeItem(atPath: fixture.root) }
+
+        let result = await TaskDeliverableVerificationService.evaluate(task: fixture.task, run: fixture.run)
+
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(fixture.task) == ["report.md"])
+        #expect(!result.canComplete)
+        #expect(result.summary.contains("Missing explicitly requested deliverable file: report.md."))
+    }
+
     @Test("invalid JSON hard blocks completion")
     func invalidJSONHardBlocksCompletion() async throws {
         let fixture = try makeFixture(goal: "create a json file named config.json")
