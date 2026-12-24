@@ -1,6 +1,7 @@
 import Foundation
 
-/// Reading the configuration a Git command would use, submodules included.
+/// Reading the configuration a Git command would use, with that of every
+/// other repository or worktree the command starts Git in.
 ///
 /// `git status`, `diff`, `add -A`, a checkout and a fetch start Git again
 /// inside every populated submodule, where that submodule's own configuration
@@ -36,26 +37,37 @@ extension HostGitSafety {
         }
         let own = parse(listing: listed)
         guard case var .entries(entries) = own else { return own }
-        if entries.contains(where: { $0.isRepository && $0.key == "core.worktree" }) {
-            // Git started in that folder must find this same repository. In
-            // any other folder it finds none, or another one.
-            let question = ["rev-parse", "--show-toplevel", "--absolute-git-dir"]
-            guard case let .printed(here) = ask(["-C", checkout] + question, baseEnvironment(base)) else {
-                return .unavailable
-            }
-            let workTree = String(decoding: here.prefix { $0 != 0x0A }, as: UTF8.self)
-            switch ask(["-C", workTree] + question, baseEnvironment(base)) {
-            case .unfinished: return .unavailable
-            case let .printed(there) where there == here: break
-            case .failed, .printed: return .unusable
-            }
-        }
+        if let refusal = refusedWorkTree(["-C", checkout], entries: entries, environment: base, ask: ask) { return refusal }
         guard entersSubmodules(arguments) else { return own }
 
         var folders = [checkout]
         // By real path: a submodule reached through a link to a folder above
         // it would otherwise lead back to itself for ever.
         var seen: Set<String> = [realPath(checkout)]
+        /// Adds what the repository at `path` names. Returns a reason to stop.
+        func add(_ path: String) -> Configuration? {
+            // Git enters only a folder that has its own `.git`.
+            guard FileManager.default.fileExists(atPath: path + "/.git"),
+                  seen.insert(realPath(path)).inserted else { return nil }
+            let repository = ["-C", path, "--git-dir=.git"]
+            switch ask(repository + listing, baseEnvironment(base)) {
+            case .unfinished:
+                return .unavailable
+            case .failed:
+                // Git reports the same fault when it enters.
+                return nil
+            case let .printed(listed):
+                guard case let .entries(nested) = parse(listing: listed) else { return .unusable }
+                if let refusal = refusedWorkTree(repository, entries: nested, environment: base, ask: ask) { return refusal }
+                // The file monitor is one setting for every repository, so
+                // the checkout's own choice stands.
+                entries += nested.filter { $0.isRepository && $0.key != "core.fsmonitor" }
+                folders.append(path)
+                return nil
+            }
+        }
+        if let removed = removedWorktree(arguments, in: checkout), let refusal = add(removed) { return refusal }
+
         while let folder = folders.popLast() {
             let question = plan(
                 configuration: .entries(entries),
@@ -71,27 +83,39 @@ extension HostGitSafety {
                 continue
             case let .printed(index):
                 for submodule in submodulePaths(inIndex: index) {
-                    let path = folder + "/" + submodule
-                    // Git enters only a folder that has its own `.git`.
-                    guard FileManager.default.fileExists(atPath: path + "/.git"),
-                          seen.insert(realPath(path)).inserted else { continue }
-                    switch ask(["-C", path, "--git-dir=.git"] + listing, baseEnvironment(base)) {
-                    case .unfinished:
-                        return .unavailable
-                    case .failed:
-                        // Git reports the same fault when it enters.
-                        continue
-                    case let .printed(listed):
-                        guard case let .entries(nested) = parse(listing: listed) else { return .unusable }
-                        // The file monitor is one setting for every
-                        // repository, so the checkout's own choice stands.
-                        entries += nested.filter { $0.isRepository && $0.key != "core.fsmonitor" }
-                    }
-                    folders.append(path)
+                    if let refusal = add(folder + "/" + submodule) { return refusal }
                 }
             }
         }
         return .entries(entries)
+    }
+
+    /// Why a repository that sets `core.worktree` cannot be used, or nil. Git
+    /// started in the folder it names must find that same repository. In any
+    /// other folder it finds none, or another one.
+    private static func refusedWorkTree(
+        _ repository: [String],
+        entries: [ConfigEntry],
+        environment base: [String: String],
+        ask: (_ arguments: [String], _ environment: [String: String]) -> Answer
+    ) -> Configuration? {
+        guard entries.contains(where: { $0.isRepository && $0.key == "core.worktree" }) else { return nil }
+        let question = ["rev-parse", "--show-toplevel", "--absolute-git-dir"]
+        guard case let .printed(here) = ask(repository + question, baseEnvironment(base)) else { return .unavailable }
+        let workTree = String(decoding: here.prefix { $0 != 0x0A }, as: UTF8.self)
+        switch ask(["-C", workTree] + repository.dropFirst(2) + question, baseEnvironment(base)) {
+        case .unfinished: return .unavailable
+        case let .printed(there) where there == here: return nil
+        case .failed, .printed: return .unusable
+        }
+    }
+
+    /// `git worktree remove <folder>` first runs `git status` in that folder,
+    /// which can have settings of its own (`config.worktree`).
+    static func removedWorktree(_ arguments: [String], in checkout: String) -> String? {
+        guard let command = commandIndex(in: arguments), arguments[command...].starts(with: ["worktree", "remove"]),
+              let folder = arguments[(command + 2)...].last(where: { !$0.hasPrefix("-") }) else { return nil }
+        return folder.hasPrefix("/") ? folder : checkout + "/" + folder
     }
 
     /// Commands that never start Git inside a submodule, checked on Git

@@ -615,6 +615,91 @@ struct HostGitSafetyTests {
         #expect(settings["GIT_ALLOW_PROTOCOL"] == "")
     }
 
+    @Test("Removing a worktree runs no program that only the worktree's own settings name")
+    func removedWorktreeRunsNothing() async throws {
+        let repository = try trapped()
+        let linked = repository.root.appendingPathComponent("linked", isDirectory: true)
+        let quiet = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "filter.trap.required=false",
+                     "-c", "filter.trap.clean=", "-c", "filter.trap.smudge="]
+        try #require(try plainGit(quiet + ["worktree", "add", "-q", "-b", "linked", linked.path], in: repository.checkout) == 0)
+        try plainGit(["config", "extensions.worktreeConfig", "true"], in: repository.checkout)
+        try plainGit(["config", "--worktree", "filter.only.clean", try repository.program("linked-clean", body: "cat")],
+                     in: linked)
+        try "* filter=only\n".write(to: linked.appendingPathComponent(".gitattributes"), atomically: true, encoding: .utf8)
+        try touch(linked.appendingPathComponent("plain.md"), "two\n")
+
+        for target in [linked.path, "../linked"] {
+            #expect(try await safeGit(["worktree", "remove", target], in: repository).status != 0, "it has changes")
+        }
+        await #expect(throws: (any Error).self) {
+            try await GitService.shared.removeWorktree(repoPath: repository.checkout.path, worktreePath: linked.path)
+        }
+        #expect(repository.fired() == [])
+        #expect(HostGitSafety.removedWorktree(["worktree", "remove", "--force", "/a b"], in: "/c") == "/a b")
+        #expect(HostGitSafety.removedWorktree(["worktree", "list"], in: "/c") == nil)
+
+        // The trap is live: plain Git runs it.
+        try plainGit(quiet + ["worktree", "remove", linked.path], in: repository.checkout)
+        #expect(repository.fired() == ["linked-clean"])
+    }
+
+    @Test("A submodule that puts its files in another folder keeps Git out")
+    func redirectedSubmodule() async throws {
+        let repository = try trapped()
+        let planted = try plantSubmodule(at: "planted", in: repository.checkout, clean: "cat")
+        func directory() async -> String? {
+            await HostGitSafety.prepared(
+                checkout: repository.checkout.path, arguments: ["status"], environment: repository.environment
+            ).environment["GIT_DIR"]
+        }
+        // What Git writes for a submodule: its own folder, from its `.git`.
+        try plainGit(["config", "core.worktree", ".."], in: planted)
+        #expect(await directory() == nil)
+        let elsewhere = repository.root.appendingPathComponent("elsewhere", isDirectory: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try plainGit(["config", "core.worktree", elsewhere.path], in: planted)
+        #expect(await directory() == "/dev/null")
+    }
+
+    @Test("A submodule told to be fetched along is left alone, so its upload program does not run")
+    func fetchLeavesSubmodulesAlone() async throws {
+        let base = try trapped()
+        let root = base.root
+        let person = ["-c", "user.name=ASTRA Tests", "-c", "user.email=astra-tests@example.invalid",
+                      "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always"]
+        func git(_ arguments: [String], _ folder: String) throws {
+            try #require(try plainGit(person + arguments, in: root.appendingPathComponent(folder)) == 0, "\(arguments)")
+        }
+        for name in ["library", "source"] {
+            try git(["init", "-q", "-b", "main", name], ".")
+            try git(["commit", "-q", "--allow-empty", "-m", "one"], name)
+        }
+        try git(["submodule", "--quiet", "add", root.appendingPathComponent("library").path, "library"], "source")
+        try git(["config", "-f", ".gitmodules", "submodule.library.fetchRecurseSubmodules", "true"], "source")
+        try git(["commit", "-q", "-a", "-m", "two"], "source")
+        try git(["clone", "-q", "--recurse-submodules", root.appendingPathComponent("source").path, "copy"], ".")
+        try git(["config", "remote.origin.uploadpack", try base.program("kept-upload", body: "git-upload-pack \"$@\"")],
+                "copy/library")
+        // Only the repository Git keeps is left, which nobody reads.
+        try git(["submodule", "--quiet", "deinit", "-f", "library"], "copy")
+        try git(["config", "submodule.library.active", "true"], "copy")
+        try git(["config", "submodule.library.fetchRecurseSubmodules", "true"], "copy")
+        try git(["commit", "-q", "--allow-empty", "-m", "two"], "library")
+        try git(["pull", "-q", "origin", "main"], "source/library")
+        try git(["commit", "-q", "-a", "-m", "three"], "source")
+
+        let copy = Trapped(
+            root: root, checkout: root.appendingPathComponent("copy"), marks: base.marks, programs: base.programs)
+        #expect(try await safeGit(["fetch", "-q", "--dry-run"], in: copy).status == 0)
+        #expect(try await safeGit(["fetch", "-q", "--no-tags", "origin", "main"], in: copy).status == 0)
+        #expect(copy.fired() == [])
+
+        // The trap is live: plain Git runs it.
+        try git(["update-ref", "-d", "refs/remotes/origin/main"], "copy")
+        try git(["fetch", "-q"], "copy")
+        #expect(copy.fired() == ["kept-upload"])
+    }
+
     @Test("A submodule Git kept after it left the checkout is not brought back, so its program does not run")
     func keptSubmoduleRunsNothing() async throws {
         let name = "library"
