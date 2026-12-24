@@ -158,6 +158,7 @@ enum RuntimeTurnOutcomeService {
                         // run actually used, so tests execute where it ran.
                         let testResult = await ValidationService.runTests(
                             task: validationProjection!.task,
+                            run: run,
                             commandRunner: ShellValidationCommandRunner(
                                 sandboxEnforcementSnapshot: checkpoint.sandboxEnforcement
                             )

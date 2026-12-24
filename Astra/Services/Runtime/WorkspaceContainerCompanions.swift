@@ -131,6 +131,9 @@ struct WorkspaceContainerCompanions: Sendable {
     let runner: any BinaryRunner
     let docker: DockerRuntimeResolution
     var healthWait = WorkspaceContainerService.HealthWait()
+    /// A check runs its command at once, where an agent takes minutes before
+    /// its first one. So it gives every service time to become healthy.
+    var waitsForAll = false
     let report: @Sendable (WorkspaceContainerService.Step) async -> Void
 
     /// Puts a container that was there before on the network this
@@ -177,7 +180,9 @@ struct WorkspaceContainerCompanions: Sendable {
                         made.containers.append(name)
                         try await create(arguments, name: name, service: service)
                     }
-                    if let detail = try await unhealthy(name, waits: service.waitsUntilHealthy == true) {
+                    let mustBeHealthy = service.waitsUntilHealthy == true
+                    if waitsForAll, !mustBeHealthy { _ = try await unhealthy(name, waits: true) }
+                    if let detail = try await unhealthy(name, waits: mustBeHealthy) {
                         await report(.serviceFailed(service: service.name, detail: detail))
                     }
                 } catch let problem as Problem where problem != .cancelled {

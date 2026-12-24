@@ -709,6 +709,19 @@ final class RuntimeExecutionOwner {
         ContainerCredentialLaunchGate.writableAnswersFolder(in: environment, modelContext: context)
     }
 
+    /// Why nothing may run in this container now, for either reason above.
+    func containerRefusal(for environment: WorkspaceExecutionEnvironment) -> String? {
+        writableAnswersFolder(in: environment).map(ContainerCredentialLaunchGate.answersFolderRefusal)
+            ?? containerCredentialRefusal(for: environment)
+    }
+
+    /// The run records the environment its container was really made from, so
+    /// that a later check finds that container and no other.
+    func recordContainerEnvironment(_ environment: WorkspaceExecutionEnvironment) {
+        guard let run, run.isLive else { return }
+        run.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
+    }
+
     private var containerCheckout: String { launchCheckout ?? TaskWorkspaceAccess(task: task).codeWorkingDirectory }
 
     /// Decides, once for this launch, whether the project's own setup and

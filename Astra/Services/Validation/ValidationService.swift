@@ -18,6 +18,9 @@ struct ValidationCommandResult: Equatable, Sendable {
     var timedOut: Bool = false
     var cancelled: Bool = false
     var elapsedTime: TimeInterval = 0
+    /// Why the command never ran, when its container could not run it. It says
+    /// nothing about the work, so it is not a failed check.
+    var couldNotRun: String? = nil
 }
 
 protocol ValidationCommandRunning: Sendable {
@@ -332,6 +335,8 @@ enum ValidationService {
         return env
     }
 
+    static let containerUnavailableReason = "container_unavailable"
+
     static let unverifiableWorktreeMessage =
         "This task's worktree is missing, replaced, or no longer verifiable, so the validation command didn't run."
 
@@ -343,10 +348,41 @@ enum ValidationService {
         return true
     }
 
+    /// The only place a validation command starts. A task whose commands run
+    /// in a container has its checks run there and never on this Mac, whichever
+    /// `commandRunner` the caller brought.
+    private static func runCommand(
+        _ command: String,
+        workingDirectory: String,
+        task: AgentTask,
+        run: TaskRun?,
+        commandRunner: ValidationCommandRunning,
+        containerRunner: WorkspaceContainerValidationRunner
+    ) async -> ValidationCommandResult {
+        switch await WorkspaceContainerValidationRunner.place(task: task, run: run) {
+        case .container(let environment):
+            return await containerRunner.run(
+                command: command, workingDirectory: workingDirectory, environment: environment, taskID: task.id
+            )
+        case .unreadable:
+            return WorkspaceContainerValidationRunner.notRun("ASTRA could not read where this run worked.")
+        case .thisMac:
+            return await commandRunner.run(
+                command: command,
+                workingDirectory: workingDirectory,
+                environment: validationCommandEnvironment(),
+                additionalWritablePaths: AgentRuntimeProcessRunner.confinedCommandWritablePaths(for: task)
+            )
+        }
+    }
+
     /// Run tests in the task's workspace using the configured test command.
+    /// `run` is the run being checked, which records where its commands ran.
     static func runTests(
         task: AgentTask,
-        commandRunner: ValidationCommandRunning = ShellValidationCommandRunner()
+        run: TaskRun? = nil,
+        commandRunner: ValidationCommandRunning = ShellValidationCommandRunner(),
+        containerRunner: WorkspaceContainerValidationRunner = .init()
     ) async -> ValidationResult {
         let command = task.testCommand.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !command.isEmpty else {
@@ -373,12 +409,16 @@ enum ValidationService {
             return .error(unverifiableWorktreeMessage)
         }
 
-        let result = await commandRunner.run(
-            command: command,
-            workingDirectory: workingDirectory,
-            environment: validationCommandEnvironment(),
-            additionalWritablePaths: AgentRuntimeProcessRunner.confinedCommandWritablePaths(for: task)
+        let result = await runCommand(
+            command, workingDirectory: workingDirectory, task: task, run: run,
+            commandRunner: commandRunner, containerRunner: containerRunner
         )
+        if let reason = result.couldNotRun {
+            AppLogger.audit(.validationFailed, category: "Validation", taskID: task.id, fields: [
+                "reason": containerUnavailableReason
+            ], level: .error)
+            return .error(reason)
+        }
         let output = [result.stdout, result.stderr].filter { !$0.isEmpty }.joined(separator: "\n")
 
         if result.exitCode == 0 {
@@ -470,7 +510,8 @@ enum ValidationService {
         modelContext: ModelContext,
         workspacePath: String? = nil,
         verifierRuntime: AgentUtilityRuntimeConfiguration? = nil,
-        commandRunner: ValidationCommandRunning = ShellValidationCommandRunner()
+        commandRunner: ValidationCommandRunning = ShellValidationCommandRunner(),
+        containerRunner: WorkspaceContainerValidationRunner = .init()
     ) async -> TaskValidationContractEvaluation {
         guard let contract = plan.validationContract, !contract.assertions.isEmpty else {
             return .notRequired
@@ -510,7 +551,8 @@ enum ValidationService {
                 modelContext: modelContext,
                 workspacePath: workspacePath ?? TaskWorkspaceAccess(task: task).codeWorkingDirectory,
                 verifierRuntime: verifierRuntime,
-                commandRunner: commandRunner
+                commandRunner: commandRunner,
+                containerRunner: containerRunner
             )
             guard !Task.isCancelled, RuntimeSettlementExecutionScope.current?.isCancelled != true else {
                 return .init(didRun: true, outcome: .failed, canComplete: false,
@@ -550,9 +592,10 @@ enum ValidationService {
         let failedRequired = requiredResults.filter { $0.status != "passed" }
         let requiredPassed = requiredResults.count - failedRequired.count
         let canComplete = failedRequired.isEmpty
+        let notRun = failedRequired.first { $0.reason == containerUnavailableReason }.map { " \($0.summary)" } ?? ""
         let summary = canComplete
             ? "Validation contract passed: \(requiredPassed)/\(requiredResults.count) required assertions passed."
-            : "Validation contract failed: \(failedRequired.count) required assertion\(failedRequired.count == 1 ? "" : "s") did not pass."
+            : "Validation contract failed: \(failedRequired.count) required assertion\(failedRequired.count == 1 ? "" : "s") did not pass.\(notRun)"
 
         let contractPayload = TaskValidationContractEventPayload(
             version: 1,
@@ -633,6 +676,9 @@ enum ValidationService {
             if failure.reason == "command_not_allowed" {
                 return "Replace this command assertion with structured artifact, text_contains, browser_behavior, or verifier assertions; do not use shell composition."
             }
+            if failure.reason == containerUnavailableReason {
+                return "The work was not checked. Make sure Docker is running and send a message to this task, which prepares its container, then rerun validation."
+            }
             let command = failure.command?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return command.isEmpty
                 ? "Add or fix the missing validation command, then rerun validation."
@@ -708,7 +754,8 @@ enum ValidationService {
         modelContext: ModelContext,
         workspacePath: String,
         verifierRuntime: AgentUtilityRuntimeConfiguration?,
-        commandRunner: ValidationCommandRunning
+        commandRunner: ValidationCommandRunning,
+        containerRunner: WorkspaceContainerValidationRunner
     ) async -> ValidationAssertionExecutionResult {
         let payload: TaskValidationAssertionEventPayload
         switch assertion.method {
@@ -717,8 +764,10 @@ enum ValidationService {
                 assertion: assertion,
                 planID: plan.planID,
                 task: task,
+                run: run,
                 workspacePath: workspacePath,
-                commandRunner: commandRunner
+                commandRunner: commandRunner,
+                containerRunner: containerRunner
             )
         case .artifact:
             payload = evaluateArtifact(
@@ -765,8 +814,10 @@ enum ValidationService {
         assertion: TaskValidationAssertion,
         planID: UUID,
         task: AgentTask,
+        run: TaskRun?,
         workspacePath: String,
-        commandRunner: ValidationCommandRunning
+        commandRunner: ValidationCommandRunning,
+        containerRunner: WorkspaceContainerValidationRunner
     ) async -> TaskValidationAssertionEventPayload {
         guard let command = assertion.command?.trimmingCharacters(in: .whitespacesAndNewlines), !command.isEmpty else {
             return assertionPayload(
@@ -799,12 +850,20 @@ enum ValidationService {
             )
         }
 
-        let result = await commandRunner.run(
-            command: command,
-            workingDirectory: workspacePath,
-            environment: validationCommandEnvironment(),
-            additionalWritablePaths: AgentRuntimeProcessRunner.confinedCommandWritablePaths(for: task)
+        let result = await runCommand(
+            command, workingDirectory: workspacePath, task: task, run: run,
+            commandRunner: commandRunner, containerRunner: containerRunner
         )
+        if let reason = result.couldNotRun {
+            return assertionPayload(
+                assertion: assertion,
+                planID: planID,
+                status: "failed",
+                summary: reason,
+                command: command,
+                reason: containerUnavailableReason
+            )
+        }
         let output = [result.stdout, result.stderr]
             .filter { !$0.isEmpty }
             .joined(separator: "\n")

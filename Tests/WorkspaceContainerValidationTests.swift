@@ -1,0 +1,360 @@
+import Foundation
+import SwiftData
+import Testing
+import ASTRACore
+import ASTRAModels
+@testable import ASTRA
+
+/// A check of a container task runs in that task's container or not at all.
+@Suite("Workspace container validation", .serialized)
+@MainActor
+struct WorkspaceContainerValidationTests {
+    /// Stands for this Mac. A container task must never reach it.
+    private actor HostRunner: ValidationCommandRunning {
+        private(set) var commands: [String] = []
+        func run(
+            command: String, workingDirectory: String, environment: [String: String], additionalWritablePaths: [String]
+        ) async -> ValidationCommandResult {
+            commands.append(command)
+            return ValidationCommandResult(exitCode: 0, stdout: "ran on the Mac", stderr: "")
+        }
+    }
+
+    /// A task whose run is over: its container was made, used and stopped.
+    @MainActor
+    private final class Fixture {
+        nonisolated static let command = "swift test --filter Focused"
+        let harness: HeadlessChatHarness
+        let task: AgentTask
+        let run: TaskRun
+        let owner: RuntimeExecutionOwner
+        let docker = StatefulFakeDocker()
+        let host = HostRunner()
+        let scope = RuntimeSettlementExecutionScope(mayLaunch: true)
+        let name: String
+
+        init(environment changed: (inout WorkspaceExecutionEnvironment) -> Void = { _ in }) async throws {
+            harness = try HeadlessChatHarness(persistentStore: true)
+            task = harness.makeTask(runtime: .claudeCode, goal: "Run", model: "test")
+            task.testCommand = Self.command
+            try harness.context.save()
+            owner = try #require(RuntimeExecutionOwner.acquire(task: task, context: harness.context, maxRunSeconds: 60))
+            run = TaskRun(task: task)
+            harness.context.insert(run)
+            try owner.bind(run: run)
+            let folder = harness.workspaceURL.path
+            var environment = WorkspaceExecutionEnvironment(id: "test", kind: .dockerImage, displayName: "Test", image: "project:1")
+            environment.mounts = [.init(hostPath: folder, containerPath: "/workspace", access: .readWrite, role: .workspace)]
+            environment.setupCommands = [.init(phase: .create, group: "test", arguments: ["/bin/sh", "-c", "install"])]
+            changed(&environment)
+            for service in environment.companionServices ?? [] { docker.images[service.image] = .init(id: "sha256:\(service.name)") }
+            docker.images["project:1"] = .init(id: "sha256:one")
+            let runtime = docker.runtime
+            let runner = AgentRuntimeProcessRunner(dockerRuntimeProvider: { runtime })
+            runner.workspaceContainerService = WorkspaceContainerService(runner: docker)
+            runner.configureExecutionOwner(owner)
+            let refused = await runner.prepareWorkspaceContainer(for: AgentRuntimeProcessLaunchPlan(
+                runtime: .claudeCode, executablePath: "/usr/bin/false", arguments: [], currentDirectory: folder, environment: [:],
+                browserShimDirectory: nil, providerVersion: nil, parsesJSONLines: false, executionEnvironment: environment
+            ), context: AgentRuntimeProcessLaunchContext(
+                prompt: "Run", task: task, workspacePath: folder, executablePath: "/usr/bin/false", providerHomeDirectory: "",
+                permissionPolicy: .restricted, executionPolicy: .default, permissionManifest: nil, timeoutSeconds: 5
+            ))
+            #expect(refused == nil)
+            name = try #require(owner.record.preparationContainers?.first?.name)
+            await AgentRuntimeProcessRunner.stopWorkspaceContainer(
+                name, localEndpoint: owner.record.preparationContainers?.first?.endpoint, runtime: runtime, runner: docker, owner: owner
+            )
+            #expect(docker.containers[name]?.isRunning == false && owner.record.preparationContainers == nil)
+            docker.forgetCalls()
+            scope.executionOwner = owner
+        }
+
+        var containerRunner: WorkspaceContainerValidationRunner {
+            let runtime = docker.runtime
+            return WorkspaceContainerValidationRunner(
+                service: WorkspaceContainerService(runner: docker), dockerRuntime: { runtime }
+            )
+        }
+
+        func runTests(in scope: RuntimeSettlementExecutionScope?) async -> ValidationResult {
+            await RuntimeSettlementExecutionScope.$current.withValue(scope) {
+                await ValidationService.runTests(task: task, run: run, commandRunner: host, containerRunner: containerRunner)
+            }
+        }
+        func runTests() async -> ValidationResult { await runTests(in: scope) }
+
+        func runContract() async -> TaskValidationContractEvaluation {
+            let plan = TaskPlanPayload(
+                title: "Proof", goal: "Prove it", steps: [TaskPlanPayloadStep(id: "verify", title: "Verify")],
+                validationContract: TaskValidationContract(assertions: [
+                    TaskValidationAssertion(id: "tests", description: "Tests pass", method: .command, command: Self.command)
+                ])
+            )
+            return await RuntimeSettlementExecutionScope.$current.withValue(scope) {
+                await ValidationService.runContract(
+                    task: task, plan: plan, run: run, modelContext: harness.context,
+                    workspacePath: harness.workspaceURL.path, commandRunner: host, containerRunner: containerRunner
+                )
+            }
+        }
+
+        /// Nothing was made, downloaded or started again, and no hold is left.
+        func madeNothing() -> Bool {
+            docker.count("create") == 0 && docker.count("pull") == 0 && docker.count("build") == 0 && docker.count("rm") == 0
+        }
+        func isAtRest() -> Bool {
+            docker.containers.values.allSatisfy { !$0.isRunning } && owner.record.preparationContainers == nil
+                && scope.toolsStopped && scope.localWorkStopped
+        }
+        func end() { owner.finish(); harness.cleanup() }
+    }
+
+    private func notRunMessage(_ result: ValidationResult) -> String? {
+        guard case .error(let message) = result, message.contains("did not run") else { return nil }
+        return message
+    }
+
+    // MARK: - In the container
+
+    @Test("A container task's test command runs in the container its run used, and never on the Mac")
+    func testsRunInTheContainer() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.docker.onExec = { _ in StatefulFakeDocker.ok("focused pass") }
+        guard case .passed(let details) = await f.runTests() else { Issue.record("The check did not pass"); return }
+        #expect(details.contains("focused pass"))
+        #expect(f.docker.calls.contains(["exec", "--workdir", "/workspace", f.name, "sh", "-c", Fixture.command]))
+        #expect(await f.host.commands.isEmpty)
+        #expect(f.madeNothing() && f.isAtRest())
+        // The project's setup ran when the container was made, not again.
+        #expect(f.docker.commands() == [Fixture.command])
+        // Nothing of this Mac's environment is handed on.
+        #expect(!f.docker.calls.contains { $0.first == "exec" && ($0.contains("--env") || $0.contains("-e")) })
+    }
+
+    @Test("A plan's command check runs in the container too")
+    func contractRunsInTheContainer() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        #expect(await f.runContract().canComplete)
+        #expect(f.docker.commands() == [Fixture.command])
+        #expect(await f.host.commands.isEmpty && f.madeNothing() && f.isAtRest())
+    }
+
+    @Test("A command that fails in the container is a failed check, with its output")
+    func failureInTheContainer() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.docker.onExec = { _ in StatefulFakeDocker.failed("two tests failed", code: 3) }
+        guard case .failed(let details) = await f.runTests() else { Issue.record("The check did not fail"); return }
+        #expect(details.contains("two tests failed"))
+        let contract = await f.runContract()
+        #expect(contract.outcome == .failed && !contract.canComplete)
+        let payload = try assertionPayload(f)
+        #expect(payload.reason == "command_failed" && payload.exitCode == 3)
+        #expect(await f.host.commands.isEmpty && f.isAtRest())
+    }
+
+    @Test("What the run recorded decides, also when the task has gone back to the Mac since")
+    func recordedEnvironmentDecides() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(.host)
+        guard case .passed = await f.runTests() else { Issue.record("The check did not pass"); return }
+        #expect(await f.host.commands.isEmpty)
+        #expect(f.docker.commands() == [Fixture.command])
+    }
+
+    @Test("A record that cannot be read is not taken for the Mac")
+    func unreadableRecord() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.run.executionEnvironmentSnapshotJSON = #"{"kind":"of a newer ASTRA"}"#
+        #expect(notRunMessage(await f.runTests()) != nil)
+        #expect(await f.host.commands.isEmpty && f.docker.calls.isEmpty)
+    }
+
+    // MARK: - No container
+
+    enum Obstacle: CaseIterable, Sendable { case containerGone, otherContainer, imageGone, dockerDown, doesNotStart }
+
+    @Test("Without the run's container the check says that it did not run, and nothing is made for it", arguments: Obstacle.allCases)
+    func containerUnavailable(_ obstacle: Obstacle) async throws {
+        let f = try await Fixture(); defer { f.end() }
+        switch obstacle {
+        case .containerGone: f.docker.containers = [:]
+        case .otherContainer: f.docker.containers[f.name]?.labels["com.coral.astra.plan"] = "another"
+        case .imageGone: f.docker.images = [:]
+        case .dockerDown: f.docker.isDown = true
+        case .doesNotStart: f.docker.onStart = { _ in StatefulFakeDocker.failed("port is in use") }
+        }
+        #expect(notRunMessage(await f.runTests()) != nil)
+        let contract = await f.runContract()
+        #expect(contract.outcome == .failed && !contract.canComplete)
+        let payload = try assertionPayload(f)
+        #expect(payload.reason == ValidationService.containerUnavailableReason && payload.exitCode == nil)
+        #expect(payload.summary.contains("did not run"))
+        #expect(await f.host.commands.isEmpty)
+        #expect(f.docker.commands().isEmpty && f.madeNothing() && f.isAtRest())
+    }
+
+    /// A container that ends while its command runs.
+    private struct EndingContainer: BinaryRunner {
+        let docker: StatefulFakeDocker
+        let name: String
+        func run(path: String, args: [String], timeout: TimeInterval, environment: [String: String]?, stdin: Data?) async -> RunResult {
+            await run(path: path, args: args, timeout: timeout, environment: environment)
+        }
+        func run(path: String, args: [String], timeout: TimeInterval, environment: [String: String]?) async -> RunResult {
+            let result = await docker.run(path: path, args: args, timeout: timeout, environment: environment)
+            guard args.last == Fixture.command else { return result }
+            docker.containers[name]?.isRunning = false
+            return StatefulFakeDocker.failed("", code: 137)
+        }
+    }
+
+    @Test("A service that does not start again is told as such, and the command does not run")
+    func serviceDoesNotStart() async throws {
+        let f = try await Fixture { $0.companionServices = [.init(name: "db", image: "postgres:16")] }; defer { f.end() }
+        let database = f.name + ".db"
+        #expect(f.docker.containers[database]?.isRunning == false)
+        f.docker.onStart = { $0 == database ? StatefulFakeDocker.failed("port is in use") : StatefulFakeDocker.ok() }
+        #expect(notRunMessage(await f.runTests())?.contains("db: ") == true)
+        #expect(f.docker.commands().isEmpty && f.isAtRest())
+        #expect(await f.host.commands.isEmpty)
+    }
+
+    @Test("The command waits for a service that is still coming up, and does without one that never calls itself healthy")
+    func waitsForServices() async throws {
+        let f = try await Fixture { $0.companionServices = [.init(name: "db", image: "postgres:16")] }; defer { f.end() }
+        var runner = f.containerRunner
+        runner.service.healthWait = .init(checks: 3, interval: .zero, limit: .seconds(60))
+        f.docker.health = { _ in "starting" }
+        let result = await RuntimeSettlementExecutionScope.$current.withValue(f.scope) {
+            await ValidationService.runTests(task: f.task, run: f.run, commandRunner: f.host, containerRunner: runner)
+        }
+        guard case .passed = result else { Issue.record("The check did not pass"); return }
+        let asked = f.docker.calls.filter { $0.contains { $0.contains(".State.Health") } }.count
+        #expect(asked == 4)
+        #expect(f.docker.commands() == [Fixture.command] && f.isAtRest())
+    }
+
+    @Test("A start command that failed is named beside a failed check")
+    func startCommandFails() async throws {
+        let f = try await Fixture {
+            $0.setupCommands?.append(.init(phase: .start, group: "test", arguments: ["/bin/sh", "-c", "serve"]))
+        }; defer { f.end() }
+        f.docker.onExec = { _ in StatefulFakeDocker.failed("refused") }
+        guard case .failed(let details) = await f.runTests() else { Issue.record("The check did not fail"); return }
+        #expect(details.contains("start command failed: serve"))
+        #expect(f.isAtRest())
+    }
+
+    @Test("A folder the run worked in and that is gone is not checked as an empty one")
+    func folderIsGone() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        let scope = f.scope
+        let environment = ExecutionEnvironmentStore.decode(f.run.executionEnvironmentSnapshotJSON)
+        let elsewhere = f.harness.workspaceURL.deletingLastPathComponent().path
+        let other = await RuntimeSettlementExecutionScope.$current.withValue(scope) {
+            await f.containerRunner.run(
+                command: Fixture.command, workingDirectory: elsewhere, environment: environment, taskID: f.task.id
+            )
+        }
+        #expect(other.couldNotRun?.contains("folder this run worked in") == true)
+        try FileManager.default.removeItem(at: f.harness.workspaceURL)
+        #expect(notRunMessage(await f.runTests()) != nil)
+        #expect(f.docker.calls.isEmpty)
+        #expect(await f.host.commands.isEmpty)
+    }
+
+    @Test("A container that ends during the command is not a failed check")
+    func containerEndsDuringTheCommand() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        var runner = f.containerRunner
+        runner.service = WorkspaceContainerService(runner: EndingContainer(docker: f.docker, name: f.name))
+        let result = await RuntimeSettlementExecutionScope.$current.withValue(f.scope) {
+            await ValidationService.runTests(task: f.task, run: f.run, commandRunner: f.host, containerRunner: runner)
+        }
+        #expect(notRunMessage(result)?.contains("stopped before the command finished") == true)
+        #expect(await f.host.commands.isEmpty && f.isAtRest())
+    }
+
+    @Test("A stop that Docker does not confirm keeps the checkout reserved, by the container and not by the check")
+    func unconfirmedStop() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.docker.onExec = { [unowned docker = f.docker] _ in docker.isDown = true; return StatefulFakeDocker.ok() }
+        _ = await f.runTests()
+        #expect(f.owner.record.preparationContainers?.map(\.name) == [f.name])
+        #expect(f.scope.toolsStopped && f.scope.localWorkStopped)
+        #expect(await f.host.commands.isEmpty)
+        f.docker.isDown = false
+    }
+
+    @Test("Without the run's settlement, or after it was cancelled, nothing starts")
+    func needsTheSettlement() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        #expect(notRunMessage(await f.runTests(in: nil)) != nil)
+        #expect(notRunMessage(await f.runTests(in: RuntimeSettlementExecutionScope(mayLaunch: true))) != nil)
+        let blocked = RuntimeSettlementExecutionScope(mayLaunch: false)
+        blocked.executionOwner = f.owner
+        #expect(notRunMessage(await f.runTests(in: blocked)) != nil)
+        f.scope.cancel()
+        #expect(notRunMessage(await f.runTests()) != nil)
+        #expect(await f.host.commands.isEmpty)
+        #expect(f.docker.calls.isEmpty)
+    }
+
+    @Test("Cancelling the settlement ends the check and stops the container")
+    func cancellation() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.docker.workTime = .seconds(600)
+        let check = Task { await f.runTests() }
+        while f.docker.commands().isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(f.docker.containers[f.name]?.isRunning == true)
+        // Named before the command ran, so that a crash here would not lose it.
+        #expect(f.owner.record.preparationContainers?.map(\.name) == [f.name])
+        f.scope.cancel()
+        #expect(notRunMessage(await check.value) != nil)
+        #expect(await f.host.commands.isEmpty && f.isAtRest())
+    }
+
+    @Test("A task whose agent runs inside the container leaves none to check in")
+    func providerInsideTheContainer() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        var environment = ExecutionEnvironmentStore.decode(f.run.executionEnvironmentSnapshotJSON)
+        environment.providerPlacement = .container
+        f.run.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
+        #expect(!environment.workspaceCommandsRunInsideContainer)
+        #expect(notRunMessage(await f.runTests()) != nil)
+        #expect(await f.host.commands.isEmpty && f.docker.calls.isEmpty)
+    }
+
+    @Test("A container task without a recorded run does not go to the Mac")
+    func noRecordedRun() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(WorkspaceExecutionEnvironment(
+            id: "test", kind: .dockerImage, displayName: "Test", image: "project:1"
+        ))
+        let result = await RuntimeSettlementExecutionScope.$current.withValue(f.scope) {
+            await ValidationService.runTests(task: f.task, commandRunner: f.host, containerRunner: f.containerRunner)
+        }
+        #expect(notRunMessage(result) != nil)
+        #expect(await f.host.commands.isEmpty && f.docker.commands().isEmpty && f.madeNothing())
+    }
+
+    // MARK: - On the Mac
+
+    @Test("A Host run's checks run on the Mac as before and ask Docker nothing, also when the task moved to a container since")
+    func hostIsUnchanged() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.task.executionEnvironmentSnapshotJSON = f.run.executionEnvironmentSnapshotJSON
+        f.run.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(.host)
+        guard case .passed(let details) = await f.runTests(in: nil) else { Issue.record("The check did not pass"); return }
+        #expect(details.contains("ran on the Mac"))
+        #expect(await f.runContract().canComplete)
+        #expect(await f.host.commands == [Fixture.command, Fixture.command])
+        #expect(f.docker.calls.isEmpty)
+    }
+
+    private func assertionPayload(_ f: Fixture) throws -> TaskValidationAssertionEventPayload {
+        let event = try #require(f.task.events.first { $0.type == TaskValidationEventTypes.assertionFailed })
+        return try JSONDecoder().decode(TaskValidationAssertionEventPayload.self, from: Data(event.payload.utf8))
+    }
+}
