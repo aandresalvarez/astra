@@ -360,6 +360,24 @@ struct WorkspaceDockerViewModelTests {
         #expect(!option.isEnabled)
     }
 
+    @MainActor
+    @Test("The credential has one row, the button that connects and disconnects it")
+    func credentialHasOneRow() throws {
+        let root = try makeTempDir("docker-viewmodel-credential-row")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let environment = WorkspaceExecutionEnvironment(
+            id: "image:credential-row", kind: .dockerImage, displayName: "Test Image", sourcePath: root, image: "astra/test:latest"
+        )
+        let workspace = Workspace(name: "Docker", primaryPath: root)
+        workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(environment)
+        let viewModel = WorkspaceDockerViewModel(imageInventory: RecoveryImageInventory(result: .success([])))
+        viewModel.setWorkspaceForTesting(workspace)
+
+        #expect(viewModel.shouldShowCredentialProjectionRow)
+        #expect(viewModel.runtimeContractRows.map(\.id) == ["provider", "workspace-commands", "host-capabilities"])
+        #expect(!viewModel.runtimeContractRows.map(\.title).contains(viewModel.credentialProjectionTitle))
+    }
+
     private func makeTempDir(_ name: String) throws -> String {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
