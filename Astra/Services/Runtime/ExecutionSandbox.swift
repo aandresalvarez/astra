@@ -1205,31 +1205,20 @@ enum ExecutionSandbox: Sendable {
                 guard parent != current else { break }
                 current = parent
             }
-            // If the grant's own requested path is itself a symlink (its
-            // standardized spelling differs from its canonicalized target),
-            // canonicalizing it above loses that entry: the deny/subpath rules
-            // this function's sibling `protectedWriteDenyRoots` emits only cover
-            // the resolved target, so the symlink's own directory entry — when
-            // it sits under a writable root — is otherwise free to be unlinked
-            // or renamed without ever touching the target's protected content.
-            // Deny unlink of that exact entry (not its ancestors, which the
-            // walk above already covers via the canonical target's chain).
-            //
-            // The "under a writable root" check must use the CANONICAL form of
-            // the symlink's own parent directory — `writableRoots` is populated
-            // in canonical (e.g. `/private/tmp/...`) spelling throughout this
-            // file, so comparing it against the uncanonicalized standardized
-            // path (`/tmp/...`) would silently never match. The deny rule itself
-            // must still target the symlink's own (unresolved) path spellings,
-            // or the rule would just re-deny the already-covered target.
-            let standardizedRaw = WorkspacePathPresentation.standardizedPath(rawPath)
-            guard standardizedRaw != protectedPath,
-                  let canonicalParent = canonicalize((standardizedRaw as NSString).deletingLastPathComponent),
-                  writableRoots.contains(where: { isSameOrDescendant(canonicalParent, of: $0) }) else {
-                continue
-            }
-            for spelling in sandboxPathSpellings(standardizedRaw) where seen.insert(spelling).inserted {
-                ancestors.append(spelling)
+            // The walk above follows the resolved path. When the path as asked
+            // goes through a link, the link and the folders it lies in are not
+            // on that walk, and a run could move one aside and make its own,
+            // which the unchanged path would then name. So each entry of the
+            // path as asked is denied too where its folder is writable,
+            // spelled through that folder's canonical path, as the kernel
+            // reports it.
+            for entry in FilePathForm.ancestors(of: WorkspacePathPresentation.standardizedPath(rawPath)) {
+                guard let folder = canonicalize((entry as NSString).deletingLastPathComponent),
+                      writableRoots.contains(where: { isSameOrDescendant(folder, of: $0) }) else { continue }
+                let own = (folder as NSString).appendingPathComponent((entry as NSString).lastPathComponent)
+                for spelling in sandboxPathSpellings(own) where seen.insert(spelling).inserted {
+                    ancestors.append(spelling)
+                }
             }
         }
         return ancestors

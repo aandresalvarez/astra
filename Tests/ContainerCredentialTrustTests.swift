@@ -429,7 +429,7 @@ struct ContainerCredentialTrustTests {
         let link = (f.base as NSString).appendingPathComponent("link")
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: data.path)
         let database = data.appendingPathComponent("app.store").path
-        for path in [f.base, f.base + "/DATA", "/System/Volumes/Data", data.path, answers.path, answers.path + "/inside", link, database, database + "-wal", "/"] {
+        for path in [f.base, f.base + "/DATA", "/System/Volumes/Data", data.path, answers.path, answers.path + "/inside", answers.path.uppercased() + "/not-yet", "/System/Volumes/Data" + (ExecutionSandbox.canonicalize(answers.path) ?? "") + "/not-yet", link, database, database + "-wal", "/"] {
             #expect(found(path) == path, "\(path)")
             #expect(found(path, .readOnly) == nil)
         }
