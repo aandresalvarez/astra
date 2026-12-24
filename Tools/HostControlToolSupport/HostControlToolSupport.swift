@@ -1,3 +1,4 @@
+import ASTRAGitContracts
 import Darwin
 import Foundation
 import MCPServerKit
@@ -439,7 +440,8 @@ public final class HostControlProcessRunner: HostControlProcessRunning {
     ) -> HostControlCommandResult {
         let invocation = commandInvocation(executablePath: executablePath, arguments: arguments)
 
-        var processEnvironment = ProcessInfo.processInfo.environment
+        // An inherited `GIT_DIR` would outrank `currentDirectory`.
+        var processEnvironment = GitLocalEnvironment.scrubbing(ProcessInfo.processInfo.environment)
         for (key, value) in environment {
             processEnvironment[key] = value
         }
@@ -766,6 +768,7 @@ public final class HostControlMCPServer {
     private let mailReader: (any BrokeredMailReading)?
     private let credentialOpener: BrokeredCredentialOpener?
     private let processLimits: HostControlProcessLimits
+    private let refusesNewCalls = LockedFlag()
     private lazy var server = MCPServer(
         name: "astra-host-control",
         tools: { [weak self] in
@@ -814,12 +817,18 @@ public final class HostControlMCPServer {
         server.handleLine(line)
     }
 
+    /// Refuses every tool call from now on. One already being answered goes on.
+    public func refuseNewCalls() { _ = refusesNewCalls.setIfUnset() }
+
     public func cancelActiveOperations() {
         cancellationRegistry.cancelAll()
         mailReader?.cancelPendingReads()
     }
 
     private func handleToolCall(_ call: MCPToolCall) -> MCPServerReply {
+        guard !refusesNewCalls.isSet else {
+            return .error(code: -32000, message: "This run was stopped, so ASTRA did nothing for this request.")
+        }
         let normalizedToolName = normalizedToolName(call.name)
         guard toolIsAllowed(normalizedToolName) else {
             return .error(code: -32602, message: HostControlSSHRoute.toolNotEnabledMessage(
@@ -957,7 +966,11 @@ public final class HostControlMCPServer {
             executablePath: executable,
             arguments: executionArguments,
             timeoutSeconds: timeout,
-            environment: configuration.environment,
+            // `gh` starts Git in the workspace folder, and so do some gcloud commands.
+            environment: HostControlGitSafety.environment(
+                directory: configuration.currentDirectory,
+                base: ProcessInfo.processInfo.environment.merging(configuration.environment) { $1 }
+            ),
             currentDirectory: configuration.currentDirectory
         )
         let redacted = redactedResult(result)

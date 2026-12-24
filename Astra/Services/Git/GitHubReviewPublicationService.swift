@@ -670,6 +670,8 @@ enum GitHubReviewPublicationError: LocalizedError {
     /// Auto posts a review only because the user asked for one to be posted,
     /// and only while that request is open.
     case notRequested
+    /// Auto: the user stopped the run before its review went out.
+    case runStopped
 
     var errorDescription: String? {
         switch self {
@@ -683,6 +685,8 @@ enum GitHubReviewPublicationError: LocalizedError {
             "ASTRA sent the review request but could not confirm the result. Check the pull request on GitHub before trying again."
         case .receiptPersistenceFailed(let reviewURL):
             "GitHub confirmed the review at \(reviewURL), but ASTRA could not save its receipt. Check GitHub before continuing; ASTRA will not resend this file."
+        case .runStopped:
+            "This run was stopped, so ASTRA did not post this review."
         case .notRequested:
             "No request to post a review is open on this task: the user has not asked ASTRA to post, publish "
                 + "or submit one, withdrew it, or it was already posted. Without that request ASTRA does not post "
@@ -1089,6 +1093,8 @@ final class GitHubReviewPublicationService {
                && GitHubReviewPublicationRequirement.postingRequest(task: task)?.identity == postingRequest) {
             throw GitHubReviewPublicationError.notRequested
         }
+        // Also after those checks, which wait on GitHub: Stop can come meanwhile.
+        if authorization == .autoPolicy, let boundRun { try Self.refuseIfStopped(boundRun, task: task) }
         let inputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("astra-github-review-\(UUID().uuidString).json")
         try current.validatedData.write(to: inputURL, options: [.atomic])
@@ -1279,6 +1285,7 @@ final class GitHubReviewPublicationService {
         contentDigest: String,
         run: TaskRun
     ) async throws -> GitHubReviewPublicationRecord {
+        try Self.refuseIfStopped(run, task: task)
         let taskFolder = TaskWorkspaceAccess(task: task).taskFolder
         guard GitHubReviewHostControlOperations.isReviewFileName(fileName), !fileName.contains("/"),
               !taskFolder.isEmpty else {
@@ -1318,6 +1325,10 @@ final class GitHubReviewPublicationService {
         return try await publish(
             task: task, proposal: proposal, authorization: .autoPolicy, postingRequest: request.identity, run: run
         )
+    }
+
+    private static func refuseIfStopped(_ run: TaskRun, task: AgentTask) throws {
+        guard !StoppedRunRequests.wasStopped(run, task: task) else { throw GitHubReviewPublicationError.runStopped }
     }
 
     private func readPayload(task: AgentTask, filePath: String) throws -> (Data, GitHubReviewPayload) {

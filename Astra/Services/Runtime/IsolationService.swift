@@ -170,33 +170,48 @@ enum IsolationService {
     /// Synchronous git runner for callers that can't be async (cleanup, deleteBranch, listBranches).
     /// Git commands are fast (milliseconds) so blocking is acceptable here.
     private static func runGitSync(args: [String], in directory: String) -> (exitCode: Int, stdout: String, stderr: String) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = args
-        process.currentDirectoryURL = URL(fileURLWithPath: directory)
+        // One launcher for the configuration listing and the command.
+        let launch: ([String], [String: String]) -> (exitCode: Int, stdout: Data, stderr: String) = { arguments, environment in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = arguments
+            process.environment = environment
+            process.currentDirectoryURL = URL(fileURLWithPath: directory)
 
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
+            let stdoutPipe = Pipe()
+            let stderrPipe = Pipe()
+            process.standardOutput = stdoutPipe
+            process.standardError = stderrPipe
 
-        do {
-            try process.run()
+            do {
+                try process.run()
+            } catch {
+                return (-1, Data(), error.localizedDescription)
+            }
+            // Drain before waiting: output larger than the pipe would
+            // otherwise stop Git for good.
+            let stdout = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
-        } catch {
-            return (-1, "", error.localizedDescription)
+            let stderr = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            return (Int(process.terminationStatus), stdout, stderr)
         }
-
-        let stdout = String(data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        let stderr = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return (Int(process.terminationStatus), stdout.trimmingCharacters(in: .whitespacesAndNewlines), stderr.trimmingCharacters(in: .whitespacesAndNewlines))
+        let safe = HostGitSafety.invocation(checkout: directory, arguments: args) { arguments, environment in
+            let listed = launch(arguments, environment)
+            guard listed.exitCode >= 0 else { return .unfinished }
+            return listed.exitCode == 0 ? .printed(listed.stdout) : .failed
+        }
+        let result = launch(safe.arguments, safe.environment)
+        let stdout = String(data: result.stdout, encoding: .utf8) ?? ""
+        return (result.exitCode, stdout.trimmingCharacters(in: .whitespacesAndNewlines), result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// Async git runner using AsyncProcessRunner — used from async contexts.
     private static func runGit(args: [String], in directory: String) async -> (exitCode: Int, stdout: String, stderr: String) {
+        let safe = await HostGitSafety.prepared(checkout: directory, arguments: args, program: .apple)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = args
+        process.arguments = safe.arguments
+        process.environment = safe.environment
         process.currentDirectoryURL = URL(fileURLWithPath: directory)
 
         let stdoutPipe = Pipe()

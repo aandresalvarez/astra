@@ -24,7 +24,8 @@ extension WorkspaceExecutionEnvironment {
     /// The file that defines the container, as the project names it.
     var definitionFile: String? {
         guard let source = definitionSource, let colon = source.firstIndex(of: ":") else { return nil }
-        let path = String(source[source.index(after: colon)...])
+        // A Compose definition's ID also names the service.
+        let path = (kind == .dockerCompose ? composeFilePath : nil) ?? String(source[source.index(after: colon)...])
         guard let folder = sourcePath, path.hasPrefix(folder + "/") else { return path }
         return String(path.dropFirst(folder.count + 1))
     }
@@ -41,7 +42,8 @@ extension WorkspaceExecutionEnvironment {
         chosen.buildTargetIsChosen = true
         chosen.imageDigest = nil
         chosen.image = ContainerDefinitionFingerprint.image(
-            folder: folder, fingerprint: fingerprint, target: stage, context: context, arguments: buildArguments ?? [:]
+            folder: folder, fingerprint: fingerprint, target: stage, context: context, arguments: buildArguments ?? [:],
+            features: featureBuild?.identity
         )
         return chosen
     }
@@ -60,8 +62,7 @@ extension WorkspaceExecutionEnvironment {
 
     func keepingCredentials(of earlier: WorkspaceExecutionEnvironment) -> WorkspaceExecutionEnvironment {
         var next = self
-        next.setCredentialProjections(earlier.effectiveCredentialProjections)
-        next.declinedCredentialIDs = earlier.declinedCredentialIDs
+        next.takeCredentialChoices(of: earlier)
         return next
     }
 

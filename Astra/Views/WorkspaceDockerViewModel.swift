@@ -47,9 +47,20 @@ final class WorkspaceDockerViewModel: ObservableObject {
         case ended(String)
     }
 
+    /// What the container in use gets of this Mac's Google Cloud sign-in.
+    private enum GoogleCloudUse {
+        case connected
+        /// A run that needs it asks the person first, once per project.
+        case asksFirst
+        case notConnected
+    }
+
     private var stages: [String: [String]] = [:]
     private var credentials: ExecutionEnvironmentCredentialReadinessReport?
     private var hasGoogleCloudFile = false
+    private var googleCloudUse: GoogleCloudUse?
+    /// The project's own commands do not run beside the credential.
+    private var leavesOutCommands = false
     private var signIn = SignIn.idle
     /// Why this container is not allowed to run, whatever Docker says.
     private var refusal: String?
@@ -62,17 +73,20 @@ final class WorkspaceDockerViewModel: ObservableObject {
     private let preparer: WorkspaceContainerPreparer
     private let imagePreparer: any DockerImagePreparing
     private let googleCloud: GoogleCloudSignIn
+    private let composeReader: any ComposeProjectReading
 
     init(
         preparer: WorkspaceContainerPreparer? = nil,
         imagePreparer: any DockerImagePreparing = DockerImagePreparationService(),
-        googleCloud: GoogleCloudSignIn = GoogleCloudSignIn()
+        googleCloud: GoogleCloudSignIn = GoogleCloudSignIn(),
+        composeReader: any ComposeProjectReading = ComposeProjectReader()
     ) {
         // `.shared` belongs to the main actor, and a default argument does not.
         let preparer = preparer ?? .shared
         self.preparer = preparer
         self.imagePreparer = imagePreparer
         self.googleCloud = googleCloud
+        self.composeReader = composeReader
         preparer.$states.map { _ in }.merge(with: preparer.$dockerStart.map { _ in })
             // After the change, which is announced just before it is made.
             .receive(on: DispatchQueue.main)
@@ -105,16 +119,17 @@ final class WorkspaceDockerViewModel: ObservableObject {
         guard let workspace else { return }
         isRefreshing = true
         defer { isRefreshing = false }
-        let (primaryPath, additionalPaths) = (workspace.primaryPath, workspace.additionalPaths)
+        let (primaryPath, additionalPaths, compose) = (workspace.primaryPath, workspace.additionalPaths, composeReader)
         let found = await Task.detached(priority: .userInitiated) {
-            let found = DockerWorkspaceDiscoveryService.candidates(primaryPath: primaryPath, additionalPaths: additionalPaths)
+            let found = await DockerWorkspaceDiscoveryService.candidates(
+                primaryPath: primaryPath, additionalPaths: additionalPaths, compose: compose
+            )
             return (found, Dictionary(found.map { ($0.environment.id, $0.environment.buildStages) }) { first, _ in first })
         }.value
         guard self.workspace === workspace else { return }
         (candidates, stages) = found
         followDefinitions()
         syncSelectedEnvironment()
-        connectRequiredCredentials()
         prepare()
     }
 
@@ -130,6 +145,8 @@ final class WorkspaceDockerViewModel: ObservableObject {
         request = nil
         refusal = nil
         credentials = nil
+        googleCloudUse = nil
+        leavesOutCommands = false
         hasGoogleCloudFile = FileManager.default.fileExists(
             atPath: (googleCloudFolder as NSString).appendingPathComponent(ExecutionEnvironmentCredentialProjection.gcpADCFileName)
         )
@@ -140,7 +157,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         case .failure(let error)?: refusal = error.localizedDescription
         case nil: break
         }
-        credentials = credentialReport(environment)
+        readCredentials(of: environment, workspace: workspace)
     }
 
     // MARK: - Preparation
@@ -260,7 +277,6 @@ final class WorkspaceDockerViewModel: ObservableObject {
             let unwanted = request
             save(container)
             stopUnwanted(unwanted)
-            connectRequiredCredentials()
             prepare(retrying: true, asked: true)
         }
     }
@@ -279,8 +295,12 @@ final class WorkspaceDockerViewModel: ObservableObject {
         prepare(retrying: true, asked: true)
     }
 
-    private func save(_ environment: WorkspaceExecutionEnvironment) {
+    /// A task moved to another place is the same task, so what the person
+    /// declined for it stays declined, unless this is that choice changing.
+    private func save(_ environment: WorkspaceExecutionEnvironment, keepingDeclines: Bool = true) {
+        var environment = environment
         if let selectedTask {
+            if keepingDeclines { environment.keepDeclines(of: DockerExecutionPlanner.resolveEnvironment(for: selectedTask), for: selectedTask.id) }
             selectedTask.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
             selectedTask.updatedAt = Date()
         } else if let workspace {
@@ -346,46 +366,66 @@ final class WorkspaceDockerViewModel: ObservableObject {
         case .timedOut: signIn = .ended("The sign-in in Terminal did not finish. Try again.")
         }
         syncSelectedEnvironment()
-        connectRequiredCredentials()
     }
 
     // MARK: - Credentials
 
     private static let googleCloudID = ExecutionEnvironmentCredentialProjection.gcpADCID
 
-    private func credentialReport(_ environment: WorkspaceExecutionEnvironment) -> ExecutionEnvironmentCredentialReadinessReport? {
-        guard let workspace else { return nil }
+    /// Asked of the same checkout, with the same answers, as the next launch.
+    private func readCredentials(of environment: WorkspaceExecutionEnvironment, workspace: Workspace) {
         let task: AgentTask
         if let selectedTask { task = selectedTask } else {
             task = AgentTask(title: "Credential readiness", goal: "Evaluate Docker credentials", workspace: workspace)
             task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(environment)
         }
-        return ExecutionEnvironmentCredentialReadinessService.evaluate(
+        let report = ExecutionEnvironmentCredentialReadinessService.evaluate(
             task: task, codeDirectory: environment.sourcePath ?? workspace.activeWorkingPath ?? workspace.primaryPath,
             homeDirectoryPath: googleCloud.homeDirectory
         )
+        credentials = report
+        let isConnected = environment.effectiveCredentialProjections.contains { $0.id == Self.googleCloudID }
+        guard isConnected || (hasGoogleCloudFile && report.shouldBlockLaunch) else {
+            googleCloudUse = hasGoogleCloudFile ? .notConnected : nil
+            return
+        }
+        let checkout = TaskWorkspaceAccess(task: task).codeWorkingDirectory
+        guard let modelContext = workspace.modelContext, ContainerCredentialTrustService.isTrusted(
+            .resolve(environment: environment, checkout: checkout), modelContext: modelContext
+        ) else {
+            googleCloudUse = .asksFirst
+            return
+        }
+        googleCloudUse = .connected
+        leavesOutCommands = environment.setupCommands?.isEmpty == false
+            && !ContainerCredentialSubject.commandsAreTheProjects(environment, checkout: checkout)
     }
 
     private var googleCloudFolder: String {
         ExecutionEnvironmentCredentialProjection.defaultGCPADCHostPath(homeDirectory: googleCloud.homeDirectory)
     }
 
-    /// A project that uses BigQuery gets the credentials this Mac has, without
-    /// being asked. A task that already ran gets them when it runs again.
-    private func connectRequiredCredentials() {
-        guard !isPinned, let credentials, credentials.shouldBlockLaunch, hasGoogleCloudFile else { return }
-        setGoogleCloud(connected: true)
-    }
-
+    /// Connecting takes back an earlier no. The next run still asks before a
+    /// project without a yes gets the credential. Disconnecting takes the yes
+    /// back too, and the container then does without: this task's, or that of
+    /// every new task.
     func setGoogleCloud(connected: Bool) {
         guard selectedEnvironment.isContainerized, !connected || hasGoogleCloudFile else { return }
         var environment = selectedEnvironment
-        var projections = environment.effectiveCredentialProjections.filter { $0.id != Self.googleCloudID }
-        if connected { projections.append(.gcpADC(hostPath: googleCloudFolder)) }
-        environment.setCredentialProjections(projections)
-        let declined = (environment.declinedCredentialIDs ?? []).filter { $0 != Self.googleCloudID } + (connected ? [] : [Self.googleCloudID])
-        environment.declinedCredentialIDs = declined.isEmpty ? nil : declined
-        save(environment)
+        if connected {
+            environment.allowAgain(Self.googleCloudID)
+            environment.setCredentialProjections(
+                environment.effectiveCredentialProjections.filter { $0.id != Self.googleCloudID } + [.gcpADC(hostPath: googleCloudFolder)]
+            )
+        } else {
+            environment.decline(Self.googleCloudID, onlyIn: selectedTask?.id)
+        }
+        save(environment, keepingDeclines: false)
+        guard !connected, let workspace, let modelContext = workspace.modelContext else { return }
+        ContainerCredentialTrustService.forget(
+            folders: [environment.sourcePath, workspace.activeWorkingPath, workspace.primaryPath].compactMap { $0 } + workspace.additionalPaths,
+            task: selectedTask, modelContext: modelContext
+        )
     }
 
     // MARK: - Rows
@@ -444,7 +484,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
     private func problem(_ state: WorkspaceContainerPreparer.State?) -> WorkspaceContainerPresentation.Problem? {
         if let refusal { return .init(title: "This container cannot run", fix: .retry, detail: refusal) }
         if let problem = WorkspaceContainerPresentation.problem(
-            state, dockerStart: preparer.dockerStart, builds: selectedEnvironment.dockerfilePath != nil
+            state, dockerStart: preparer.dockerStart, builds: DockerImageBuildRequest(environment: selectedEnvironment) != nil
         ) { return problem }
         guard let credentials, credentials.shouldBlockLaunch, !hasGoogleCloudFile else { return nil }
         let reason = "This project uses BigQuery or dbt, and this Mac has no Google Cloud sign-in to share with its container."
@@ -489,12 +529,19 @@ final class WorkspaceDockerViewModel: ObservableObject {
                     help: volumes.map { "\($0.name): \($0.containerPath)" }.joined(separator: "\n")
                 ))
             }
-            details += googleCloudDetail(environment)
+            if let services = environment.companionServices, !services.isEmpty {
+                details.append(Detail(
+                    key: "Services", value: services.map(\.name).joined(separator: ", "),
+                    help: "They start beside each task's container and stop with it."
+                ))
+            }
+            let isInUse = environment.id == selectedEnvironment.id
+            if isInUse, let googleCloudDetail { details.append(googleCloudDetail) }
             for item in environment.leftOutItems ?? [] { details.append(Detail(key: "Left out", value: item.item, note: item.reason)) }
-            if WorkspaceContainerSpecification.leavesOutProjectCommands(environment) {
+            if isInUse, leavesOutCommands {
                 details.append(Detail(
                     key: "Left out", value: "Setup and start commands",
-                    note: "They do not run while Google Cloud is connected to the container. Each task says so, and its agent can run them."
+                    note: "They do not run in this container while Google Cloud is connected. Each task says so, and its agent can run them."
                 ))
             }
         }
@@ -506,15 +553,22 @@ final class WorkspaceDockerViewModel: ObservableObject {
         return details
     }
 
-    private func googleCloudDetail(_ environment: WorkspaceExecutionEnvironment) -> [WorkspaceContainerPresentation.Detail] {
-        let isConnected = environment.effectiveCredentialProjections.contains { $0.id == Self.googleCloudID }
-        guard isConnected || hasGoogleCloudFile else { return [] }
-        let isInUse = environment.id == selectedEnvironment.id
-        return [.init(
-            key: "Google Cloud", value: isConnected ? "Connected" : "Not connected",
-            help: "The container reads this Mac's Google Cloud sign-in. It cannot change it.",
-            verb: isInUse ? (isConnected ? .disconnectGoogleCloud : .connectGoogleCloud) : nil
-        )]
+    private var googleCloudDetail: WorkspaceContainerPresentation.Detail? {
+        switch googleCloudUse {
+        case .connected?:
+            return .init(key: "Google Cloud", value: "Connected",
+                         help: "The container reads this Mac's Google Cloud sign-in. It cannot change it.", verb: .disconnectGoogleCloud)
+        case .asksFirst?:
+            let isConnected = selectedEnvironment.effectiveCredentialProjections.contains { $0.id == Self.googleCloudID }
+            return .init(key: "Google Cloud", value: "Asks first",
+                         help: "Before a container of this project gets this Mac's Google Cloud sign-in, the task asks you, once per project.",
+                         verb: isConnected ? .disconnectGoogleCloud : nil)
+        case .notConnected?:
+            return .init(key: "Google Cloud", value: "Not connected",
+                         help: "The container works without this Mac's Google Cloud sign-in.", verb: .connectGoogleCloud)
+        case nil:
+            return nil
+        }
     }
 
     // MARK: - An image a person names
@@ -604,7 +658,9 @@ final class WorkspaceDockerViewModel: ObservableObject {
             ])
             if let askedTask, !askedTask.isDeleted, (askedTask.modelContext != nil) == askedTaskWasStored,
                askedTask.status == .draft {
-                askedTask.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
+                var kept = environment
+                kept.keepDeclines(of: DockerExecutionPlanner.resolveEnvironment(for: askedTask), for: askedTask.id)
+                askedTask.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(kept)
                 askedTask.updatedAt = Date()
             }
             syncSelectedEnvironment()

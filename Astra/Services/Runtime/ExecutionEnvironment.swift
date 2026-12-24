@@ -2,6 +2,7 @@ import Foundation
 import ASTRACore
 import ASTRAModels
 import ASTRAPersistence
+import WorkspaceToolSupport
 
 // Value types shared with Astra/Models/AgentTask.swift and
 // Astra/Models/TaskRun.swift (WorkspaceExecutionEnvironment,
@@ -67,6 +68,31 @@ enum DockerWorkspaceDiscoveryService {
                     isRunnable: false,
                     issue: "Compose discovery is inert until ASTRA validates service volumes, network, and hooks."
                 ))
+            }
+        }
+        return results
+    }
+
+    /// The same with the project's Compose files read, which takes Docker's
+    /// Compose plugin. A folder's definitions come in the order of their
+    /// sources, so a Compose file is listed where it can be used.
+    static func candidates(
+        primaryPath: String,
+        additionalPaths: [String],
+        fileManager: FileManager = .default,
+        compose: any ComposeProjectReading
+    ) async -> [DockerWorkspaceCandidate] {
+        var results: [DockerWorkspaceCandidate] = []
+        for descriptor in WorkspacePathPresentation.descriptors(primaryPath: primaryPath, additionalPaths: additionalPaths) {
+            guard directoryExists(descriptor.path, fileManager: fileManager) else { continue }
+            results += await ContainerDefinitionResolver.definitions(
+                folder: descriptor.path, title: descriptor.title, fileManager: fileManager, compose: compose
+            ).map {
+                DockerWorkspaceCandidate(
+                    environment: $0.environment,
+                    isRunnable: false,
+                    issue: $0.issue ?? "Its image is not on this Mac yet."
+                )
             }
         }
         return results
@@ -378,6 +404,8 @@ enum DockerExecutionPlanner {
                 dockerArgs += ["--env", key]
             }
         }
+        let unset = DockerWorkspaceContainerStart.removableVariables(environment.unsetContainerVariables ?? []).filter { allowedEnv[$0] == nil }
+        for key in unset { dockerArgs += ["--env", key] }
         dockerArgs.append("--")
         dockerArgs.append(image)
         let providerCommandIndex = dockerArgs.count
@@ -410,6 +438,7 @@ enum DockerExecutionPlanner {
         commandFields["os_sandbox_claim"] = "false"
 
         var processEnvironment = dockerRuntime.environment
+        for key in unset { processEnvironment.removeValue(forKey: key) }
         for (key, value) in allowedEnv where key != "PATH" {
             processEnvironment[key] = value
         }
@@ -460,7 +489,9 @@ enum DockerExecutionPlanner {
         commandFields["workspace_executor"] = "docker"
         commandFields["workspace_executor_mode"] = "host_provider_container_workspace"
         commandFields["workspace_command_placement"] = environment.workspaceCommandPlacement
-        commandFields["shell_route"] = environment.workspaceShellRoute
+        commandFields["shell_route"] = environment.shellRouteRecord(
+            for: AgentRuntimeCapabilityProfileService.profile(for: base.runtime, executablePath: base.executablePath)
+        )
         commandFields["container_image"] = image
         commandFields["container_image_digest"] = environment.imageDigest ?? ""
         commandFields["container_name"] = containerName
@@ -472,7 +503,7 @@ enum DockerExecutionPlanner {
         commandFields["container_env_key_count"] = String(containerEnv.count)
         commandFields["container_credential_projection_count"] = String(environment.effectiveCredentialProjections.count)
         commandFields["container_credential_projection_summary"] = credentialProjectionSummary(environment)
-        commandFields["container_executable_source"] = "astra_workspace_mcp"
+        commandFields["container_executable_source"] = commandFields["shell_route"]
         commandFields["os_sandbox_claim"] = "true"
 
         return AgentRuntimeProcessLaunchPlan(
@@ -485,7 +516,9 @@ enum DockerExecutionPlanner {
             providerVersion: base.providerVersion,
             parsesJSONLines: base.parsesJSONLines,
             directoriesToCreate: base.directoriesToCreate,
-            sandboxReadablePaths: base.sandboxReadablePaths,
+            // A relay run calls ASTRA's helper from its own shell, inside its sandbox.
+            sandboxReadablePaths: base.sandboxReadablePaths + (commandFields["shell_route"] == DockerWorkspaceShellRoute.commandLineRecord
+                ? [RuntimePathResolver.astraToolsPath] : []),
             sandboxHomeStateAccess: base.sandboxHomeStateAccess,
             sandboxProtectedWriteDenyPaths: base.sandboxProtectedWriteDenyPaths,
             providerDetectedFields: base.providerDetectedFields,
@@ -555,7 +588,8 @@ enum DockerExecutionPlanner {
         environment: WorkspaceExecutionEnvironment,
         task: AgentTask,
         workspaceAccess: TaskExecutionResourceAccess = .exclusive,
-        additionalReadOnlyInputPaths: [String] = []
+        additionalReadOnlyInputPaths: [String] = [],
+        homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) -> [ExecutionEnvironmentMount] {
         var mounts = environment.mounts
         let taskAccess = TaskWorkspaceAccess(task: task)
@@ -866,7 +900,9 @@ enum DockerExecutionPlanner {
         for projection in environment.effectiveCredentialProjections {
             appendMount(projection.mount, avoidContainerCollision: true)
         }
-        return mounts
+        return ContainerCredentialLaunchGate.keepingDeclinedOut(
+            mounts, environment: environment, taskID: task.id, currentDirectory: currentDirectory, homeDirectoryPath: homeDirectoryPath
+        )
     }
 
     static func snapshotForRun(
@@ -901,11 +937,15 @@ enum DockerExecutionPlanner {
         return result
     }
 
+    /// With `taskID`, leaves out a credential the person declined for that
+    /// task, whatever the environment still carries. The container shell reads
+    /// these variables to tell whether `gcloud` and `bq` are connected.
     static func credentialProjectionEnvironment(
-        environment: WorkspaceExecutionEnvironment
+        environment: WorkspaceExecutionEnvironment, taskID: UUID? = nil
     ) -> [String: String] {
         var result: [String: String] = [:]
         for projection in environment.effectiveCredentialProjections {
+            if let taskID, environment.declines(projection.id, for: taskID) { continue }
             for (key, value) in projection.environment {
                 result[key] = value
             }
@@ -1122,7 +1162,7 @@ enum DockerWorkspaceMCPProjection {
     static func supportsHostProviderWorkspaceExecutor(runtime: AgentRuntimeID, executablePath: String = "") -> Bool {
         AgentRuntimeCapabilityProfileService
             .profile(for: runtime, executablePath: executablePath)
-            .canDeliverDockerWorkspaceShellMCP
+            .canDeliverDockerWorkspaceShell
     }
 
     static func runtimeSupportToolDescriptor(for runtime: AgentRuntimeID) -> ProviderRuntimeSupportToolDescriptor? {
@@ -1130,8 +1170,7 @@ enum DockerWorkspaceMCPProjection {
     }
 
     static func runtimeSupportToolDescriptors(for runtime: AgentRuntimeID) -> [ProviderRuntimeSupportToolDescriptor] {
-        guard supportsHostProviderWorkspaceExecutor(runtime: runtime) else { return [] }
-        return runtimeSupportToolDescriptors()
+        runtimeSupportToolDescriptors(runtimeProfile: AgentRuntimeCapabilityProfileService.profile(for: runtime, executablePath: ""))
     }
 
     static func runtimeSupportToolDescriptors(
@@ -1238,7 +1277,7 @@ enum DockerWorkspaceMCPProjection {
         )
         let mapper = ExecutionEnvironmentPathMapper(mounts: mounts)
         let workdir = mapper.containerPath(forHostPath: currentDirectory) ?? environment.containerWorkingDirectory
-        let containerEnv = DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment)
+        let containerEnv = DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment, taskID: task.id)
         let jobRootHost = jobRootHostPath(task: task)
         let jobRootContainer = mapper.containerPath(forHostPath: jobRootHost)
             ?? (workdir as NSString).appendingPathComponent(".astra/tasks/\(String(task.id.uuidString.prefix(8)))/jobs")
@@ -1375,7 +1414,7 @@ enum DockerWorkspaceMCPProjection {
         var role: String
     }
 
-    private static func astraWorkspaceToolPath() -> String {
+    static func astraWorkspaceToolPath() -> String {
         (RuntimePathResolver.astraToolsPath as NSString).appendingPathComponent("astra-workspace")
     }
 

@@ -160,26 +160,87 @@ struct WorkspaceDockerProblemTests {
         ])
     }
 
-    @Test("Credentials a project needs are connected without asking, and stay disconnected once refused")
-    func credentialsConnect() async throws {
+    private func googleCloud(_ box: ContainerBoxHarness) -> String? {
+        box.row?.details.filter { $0.key == "Google Cloud" }.map { "\($0.value) [\($0.verb?.title ?? "")]" }.joined(separator: ", ")
+    }
+
+    @Test("The box says a project will be asked about once, shows the yes, and Disconnect takes it back for new tasks")
+    func credentialsAskOnce() async throws {
         let project = try bigQueryProject(); defer { project.remove() }
         let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
         try box.writeGoogleCloudFile()
+        let credential = ExecutionEnvironmentCredentialProjection.gcpADCID
         await box.open()
+        #expect(googleCloud(box) == "", "this Mac needs no word about it")
         try box.choose("Container")
-        #expect(box.saved.effectiveCredentialProjections.map(\.id) == [ExecutionEnvironmentCredentialProjection.gcpADCID])
-        #expect(box.row?.details.first { $0.key == "Google Cloud" }?.verb == .disconnectGoogleCloud)
+        // Choosing a container connects nothing: the task asks.
+        #expect(box.saved.effectiveCredentialProjections.isEmpty)
+        #expect(googleCloud(box) == "Asks first []")
+        #expect(box.problem == nil)
+
+        let store = ContainerCredentialTrustStore(for: box.store.context)
+        try box.store.context.trustingContainerCredential(in: project.path)
+        #expect(!store.records().isEmpty)
+        await box.open()
+        #expect(googleCloud(box) == "Asks first []", "a yes for an image is not one for the project's named one")
+        try store.save(.init(subject: .resolve(environment: box.saved, checkout: project.path), answeredAt: Date(), taskID: nil))
+        await box.open()
+        #expect(googleCloud(box) == "Connected [Disconnect]")
 
         box.model.setGoogleCloud(connected: false)
+        #expect(store.records().isEmpty)
         await box.open()
-        #expect(box.saved.effectiveCredentialProjections.isEmpty)
-        #expect(box.row?.details.first { $0.key == "Google Cloud" }?.verb == .connectGoogleCloud)
+        #expect(googleCloud(box) == "Not connected [Connect]")
         #expect(box.problem == nil)
-        // A launch does not connect them again either.
+        // A launch of a new task neither connects it nor asks.
         let task = box.task()
+        #expect(DockerExecutionPlanner.resolveEnvironment(for: task).declines(credential, for: task.id))
         #expect(ExecutionEnvironmentCredentialReadinessService.evaluate(
             task: task, codeDirectory: project.path, homeDirectoryPath: box.home.path
         ).state == .notRequired)
+
+        // Connect takes the no back. It is not the yes: the next run asks.
+        box.model.setGoogleCloud(connected: true)
+        #expect(box.saved.effectiveCredentialProjections.map(\.id) == [credential])
+        #expect(googleCloud(box) == "Asks first [Disconnect]")
+        #expect(store.records().isEmpty)
+    }
+
+    @Test("Not now stays with a draft and with a task that ran, whichever place they are moved to")
+    func notNowFollowsTheTask() async throws {
+        let project = try bigQueryProject(); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        try box.writeGoogleCloudFile()
+        let credential = ExecutionEnvironmentCredentialProjection.gcpADCID
+        await box.open()
+        try box.choose("Container")
+        // The workspace has it connected; the task's person said not now.
+        box.model.setGoogleCloud(connected: true)
+        for status in [TaskStatus.draft, .completed] {
+            let task = box.task(status)
+            #expect(ContainerCredentialTrustService.answer(.notNow, task: task, modelContext: box.store.context))
+            func declined() -> Bool {
+                let environment = DockerExecutionPlanner.resolveEnvironment(for: task)
+                return environment.declines(credential, for: task.id) && environment.effectiveCredentialProjections.isEmpty
+            }
+            await box.open(task)
+            #expect(googleCloud(box) == "Not connected [Connect]")
+            try box.choose("Host")
+            #expect(DockerExecutionPlanner.resolveEnvironment(for: task).isHost && declined())
+            try box.choose("Container")
+            #expect(DockerExecutionPlanner.resolveEnvironment(for: task).isContainerized && declined())
+            #expect(googleCloud(box) == "Not connected [Connect]")
+        }
+        #expect(box.saved.effectiveCredentialProjections.map(\.id) == [credential])
+
+        // An image the person names becomes the workspace's too, which has no task's answer.
+        let draft = box.task()
+        #expect(ContainerCredentialTrustService.answer(.notNow, task: draft, modelContext: box.store.context))
+        await box.open(draft)
+        #expect(await box.model.useImage(named: "node:22") == nil)
+        let named = DockerExecutionPlanner.resolveEnvironment(for: draft)
+        #expect(named.image == "node:22" && named.declines(credential, for: draft.id))
+        #expect(box.saved.image == "node:22" && !box.saved.declines(credential, for: draft.id))
     }
 
     private struct SigningIn: TerminalCommandLaunching {
@@ -209,6 +270,7 @@ struct WorkspaceDockerProblemTests {
 
         await box.model.fix(.signInToGoogleCloud)
         #expect(box.problem == nil)
-        #expect(box.saved.effectiveCredentialProjections.count == 1)
+        #expect(googleCloud(box) == "Asks first []")
+        #expect(box.saved.effectiveCredentialProjections.isEmpty)
     }
 }

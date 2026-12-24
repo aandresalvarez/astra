@@ -20,6 +20,11 @@ final class ContainerBoxHarness {
         func openTerminalApp() {}
     }
 
+    /// A Mac without Docker's Compose plugin.
+    struct NoCompose: ComposeProjectReading {
+        func project(files: [String], folder: String) async -> Result<ComposeProject, ComposeReadFailure> { .failure(.pluginMissing) }
+    }
+
     let store: HeadlessChatHarness
     /// Every store stays until the process ends. The view model's refresh is
     /// not awaited by `show`, so it can resume after its test; a freed store
@@ -34,7 +39,8 @@ final class ContainerBoxHarness {
     init(
         _ folder: String, additionalPaths: [String] = [],
         starter: DockerStarter = DockerStarter(runtime: { nil }, isInstalled: { _ in false }, open: { _ in false }),
-        path: DockerImageWorkspace? = .folder("/app"), launcher: any TerminalCommandLaunching = NoTerminal()
+        path: DockerImageWorkspace? = .folder("/app"), launcher: any TerminalCommandLaunching = NoTerminal(),
+        compose: any ComposeProjectReading = NoCompose()
     ) throws {
         store = try HeadlessChatHarness(persistentStore: true)
         Self.kept.append(store)
@@ -52,7 +58,8 @@ final class ContainerBoxHarness {
             googleCloud: GoogleCloudSignIn(
                 homeDirectory: home.path, launcher: launcher, detectExecutable: { _ in "/usr/bin/gcloud" }, checks: 200,
                 interval: .milliseconds(5)
-            )
+            ),
+            composeReader: compose
         )
     }
 

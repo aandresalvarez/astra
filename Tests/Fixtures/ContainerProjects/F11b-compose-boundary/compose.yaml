@@ -1,0 +1,28 @@
+# What ASTRA does not give a container, asked for by the app and by a service beside it.
+services:
+  app:
+    image: alpine:3.20
+    volumes:
+      - .:/srv/app
+      - /var/run/docker.sock:/var/run/docker.sock
+    privileged: true
+    network_mode: host
+  tools:
+    image: alpine:3.20
+    volumes:
+      - .:/srv/tools
+      - /etc:/host-etc:ro
+    ports: ["9000:9000"]
+    env_file: [../outside.env]
+    depends_on: [agent, cache]
+  agent:
+    image: alpine:3.20
+    privileged: true
+    cap_add: [NET_ADMIN]
+    security_opt: [seccomp=unconfined]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+  cache:
+    image: redis:7-alpine
+    volumes:
+      - ./cache.conf:/etc/cache.conf:ro

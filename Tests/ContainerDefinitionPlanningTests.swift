@@ -224,7 +224,19 @@ struct ContainerDefinitionPlanningTests {
         #expect(try refused {
             $0.mounts = [.init(hostPath: "/etc", containerPath: "/host-etc", access: .readWrite, role: .additionalPath)]
         } == .forbiddenMount("/etc"))
-        #expect(try refused { $0.kind = .dockerCompose } == .unsupportedEnvironment("docker_compose"))
+        #expect(try refused { $0.kind = .dockerContainer } == .unsupportedEnvironment("docker_container"))
+        // A Compose service is planned under the same refusals.
+        #expect(try refused { $0.kind = .dockerCompose; $0.privileged = true } == .privilegedDenied)
+        #expect(try refused { $0.kind = .dockerCompose; $0.networkMode = "host" } == .hostNetworkDenied)
+        #expect(try refused {
+            $0.kind = .dockerCompose
+            $0.mounts = [.init(hostPath: "/var/run/docker.sock", containerPath: "/s", access: .readWrite, role: .additionalPath)]
+        } == .dockerSocketDenied)
+        #expect(try refused {
+            $0.kind = .dockerCompose
+            $0.mounts = [.init(hostPath: "/etc", containerPath: "/host-etc", access: .readWrite, role: .additionalPath)]
+        } == .forbiddenMount("/etc"))
+        #expect(try refused { $0.kind = .dockerCompose; $0.containerWorkingDirectory = "/etc" } == .unusableWorkspacePath("/etc"))
     }
 
     // MARK: - Variables and prompt
@@ -267,15 +279,17 @@ struct ContainerDefinitionPlanningTests {
         // The container's own packages are in a volume, not the Mac's folder.
         #expect(!text.contains("host-created virtual environments"))
         #expect(text.contains("not the Mac's: /srv/fixture/.venv, /var/cache/fixture"))
-        #expect(text.contains("ASTRA runs the project's container setup commands"))
+        func told(_ environment: WorkspaceExecutionEnvironment) -> String {
+            AgentRuntimeRunEnvironmentContext(taskSnapshot: environment, runSnapshot: environment).appendingContainerGuidance(to: "Run")
+        }
+        #expect(told(environment).contains("ASTRA runs the project's container setup commands"))
         #expect(text.contains("not applied by ASTRA: Privileged mode."))
         #expect(!text.contains("/workspace/"))
 
-        // Beside a credential nothing of the project's ran, and the agent is given the setup to run.
+        // Beside a credential nobody said yes to, nothing of the project's ran, and the agent is given the setup to run.
         environment.setCredentialProjections([.gcpADC()])
-        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(environment)
-        let beside = try #require(AgentPromptExecutionEnvironmentSection.section(for: task, codeDir: project.path)).text
-        #expect(beside.contains("ASTRA did not run the project's container setup and start commands"))
+        let beside = told(environment)
+        #expect(beside.contains("ASTRA did not run the container setup and start commands saved with this task"))
         #expect(beside.contains("Its setup is: `echo created > .venv/created"))
         #expect(!beside.contains("ASTRA runs the project's container setup commands"))
     }

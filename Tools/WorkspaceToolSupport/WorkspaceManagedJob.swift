@@ -258,6 +258,10 @@ public final class WorkspaceManagedJobStore {
         } ?? ""
     }
 
+    /// The job's own small JSON files. The container can write them, and the
+    /// relay reads them inside ASTRA, so a file past this is not read on.
+    static let maximumRecordBytes = 1024 * 1024
+
     private func trustedFileData(at url: URL, inside directory: URL) -> Data? {
         withTrustedFileDescriptor(at: url, inside: directory) { fd in
             var data = Data()
@@ -266,6 +270,7 @@ public final class WorkspaceManagedJobStore {
                 let bytesRead = read(fd, &buffer, buffer.count)
                 if bytesRead > 0 {
                     data.append(buffer, count: bytesRead)
+                    guard data.count <= Self.maximumRecordBytes else { return nil }
                 } else if bytesRead == 0 {
                     break
                 } else if errno == EINTR {
@@ -800,7 +805,7 @@ public final class DockerWorkspaceJobManager: WorkspaceJobManaging {
     ) -> WorkspaceManagedJobRecord {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return failedSynthetic(command: command, message: "workspace_job_start requires a non-empty command")
+            return failedSynthetic(command: command, message: "\(configuration.toolNames.jobStart) requires a non-empty command")
         }
         let pathResolution = configuration.containerCommand(for: trimmed)
         if let errorMessage = pathResolution.errorMessage {

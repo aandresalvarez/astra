@@ -27,16 +27,28 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
     /// Where setup commands run: the folder the definition describes.
     var setupDirectory: String
     var app: String
+    /// The person said yes to this project beside the credential, and its
+    /// commands are still the ones the project's own files give. Worked out
+    /// from ASTRA's own record at launch, never read from the environment,
+    /// which a workspace file can write.
+    var runsProjectCommandsBesideCredential: Bool
 
     var containerName: String { configuration.containerName }
     var createCommands: [ExecutionEnvironmentSetupCommand] {
         (environment.setupCommands ?? []).filter { $0.phase == .create }
     }
-    /// The project wrote its setup and start commands and nobody is asked
-    /// before they run, so they do not run beside a credential. The owner
-    /// decided this on 2026-12-21, until ASTRA asks once for each project.
-    static func leavesOutProjectCommands(_ environment: WorkspaceExecutionEnvironment) -> Bool {
-        !environment.effectiveCredentialProjections.isEmpty && environment.setupCommands?.isEmpty == false
+    /// The project wrote its setup and start commands, so they do not run
+    /// beside a credential unless the person said yes for the project
+    /// (`trusted`, see `ContainerCredentialLaunchGate.runsProjectCommands`).
+    static func leavesOutProjectCommands(
+        _ environment: WorkspaceExecutionEnvironment, trusted: Bool = false,
+        homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
+    ) -> Bool {
+        !trusted && environment.setupCommands?.isEmpty == false
+            && ContainerCredentialLaunchGate.reachesGoogleCredential(environment, homeDirectoryPath: homeDirectoryPath)
+    }
+    var leavesOutProjectCommands: Bool {
+        Self.leavesOutProjectCommands(environment, trusted: runsProjectCommandsBesideCredential)
     }
     /// A command as the definition wrote it.
     static func line(_ command: ExecutionEnvironmentSetupCommand) -> String {
@@ -53,6 +65,7 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         currentDirectory: String,
         taskID: UUID,
         app: String = WorkspaceContainerSpecification.currentApp,
+        runsProjectCommandsBesideCredential: Bool = false,
         fileManager: FileManager = .default
     ) {
         guard let name = DockerWorkspaceMCPProjection.containerName(for: environment, taskID: taskID, app: app),
@@ -61,6 +74,7 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         let workdir = ExecutionEnvironmentPathMapper(mounts: mounts).containerPath(forHostPath: currentDirectory)
             ?? environment.containerWorkingDirectory
         self.app = app
+        self.runsProjectCommandsBesideCredential = runsProjectCommandsBesideCredential
         let checkout = Self.path(currentDirectory)
         checkoutPath = checkout
         isCheckoutReadOnly = !mounts.contains { $0.containerPath == workdir && $0.access == .readWrite }
@@ -93,7 +107,8 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
             image: image,
             containerName: name,
             workdir: workdir,
-            network: environment.networkMode,
+            // A project with services beside this one gets a network of the task's own.
+            network: Self.companions(of: environment).isEmpty ? environment.networkMode : Self.networkName(for: name),
             taskID: taskID.uuidString,
             runID: "",
             mounts: mounts.map {
@@ -101,8 +116,9 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
                     hostPath: $0.hostPath, containerPath: $0.containerPath, access: $0.access.rawValue, role: $0.role.rawValue
                 )
             },
-            containerEnvironment: DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment),
-            projectEnvironment: environment.containerVariables ?? [:]
+            containerEnvironment: DockerExecutionPlanner.credentialProjectionEnvironment(environment: environment, taskID: taskID),
+            projectEnvironment: environment.containerVariables ?? [:],
+            unsetProjectEnvironment: environment.unsetContainerVariables ?? []
         )
     }
 
@@ -146,9 +162,17 @@ struct WorkspaceContainerSpecification: Equatable, Sendable {
         var configuration = configuration
         configuration.image = imageID
         let environment = configuration.containerEnvironment.map { "\($0.key)=\($0.value)" }.sorted()
-        return Self.digest(DockerWorkspaceContainerStart.createArguments(
-            configuration: configuration, imagePATH: nil, user: self.environment.user, volumes: volumes
-        ) + environment + createCommands.flatMap(\.arguments))
+        // A container made beside a credential before the person said yes was
+        // marked ready without its setup. With the yes it is another plan, so
+        // that one is replaced and the new one is set up. Plans without a
+        // credential, and ones whose commands stay out, read as before.
+        let setUpBesideCredential = Self.leavesOutProjectCommands(self.environment) && !leavesOutProjectCommands
+        var parts = DockerWorkspaceContainerStart.createArguments(
+            configuration: configuration, imagePATH: nil, user: self.environment.user, volumes: volumes,
+            networkAliases: networkAliases
+        ) + environment + createCommands.flatMap(\.arguments)
+        if setUpBesideCredential { parts.append("commands-beside-credential") }
+        return Self.digest(parts)
     }
 
     var labels: [String: String] {

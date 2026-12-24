@@ -272,7 +272,7 @@ final class WorkspaceContainerPreparer: ObservableObject {
 
     private func show(_ step: WorkspaceContainerService.Step, for key: Key) {
         switch step {
-        case .building: states[key] = .building
+        case .building, .buildingFeatures: states[key] = .building
         case .downloading: states[key] = .downloading
         default: break
         }

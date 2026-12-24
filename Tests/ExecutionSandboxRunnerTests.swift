@@ -1172,10 +1172,10 @@ struct ExecutionSandboxRunnerTests {
         }
     }
 
-    @Test("sandboxedPlan blocks runtimes without Docker workspace command support")
+    @Test("sandboxedPlan blocks a runtime with no way into a container (a Copilot too old for an extra MCP file)")
     func sandboxedPlanBlocksRuntimeWithoutDockerWorkspaceSupport() {
         withStandardEnforcement(.off) { sandboxSettingsProvider in
-            let task = AgentTask(title: "Docker", goal: "Run commands", runtime: .cursorCLI)
+            let task = AgentTask(title: "Docker", goal: "Run commands", runtime: .copilotCLI)
             task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(WorkspaceExecutionEnvironment(
                 id: "image:workspace",
                 kind: .dockerImage,
@@ -1186,7 +1186,7 @@ struct ExecutionSandboxRunnerTests {
                 prompt: "p",
                 task: task,
                 workspacePath: "/tmp/whatever",
-                executablePath: "/bin/cursor-agent",
+                executablePath: "/bin/copilot-not-present",
                 providerHomeDirectory: "",
                 permissionPolicy: .restricted,
                 executionPolicy: .default,
@@ -1196,7 +1196,7 @@ struct ExecutionSandboxRunnerTests {
 
             let runner = AgentRuntimeProcessRunner(sandboxSettingsProvider: sandboxSettingsProvider)
             let outcome = runner.sandboxedPlan(
-                adapter: FakeLaunchAdapter(runtime: .cursorCLI, currentDirectory: "/tmp/whatever"),
+                adapter: FakeLaunchAdapter(runtime: .copilotCLI, currentDirectory: "/tmp/whatever", executablePath: "/bin/copilot-not-present"),
                 context: context
             )
 

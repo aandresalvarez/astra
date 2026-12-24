@@ -243,7 +243,7 @@ enum TaskDeliverableExpectation {
         var filenames: Set<String> = []
         var acceptsDeliverableListItems = false
         for rawLine in text.components(separatedBy: .newlines) {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = removingRequestToSeeOutput(from: rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !line.isEmpty else {
                 acceptsDeliverableListItems = false
                 continue
@@ -440,6 +440,19 @@ enum TaskDeliverableExpectation {
 
     private static func lineLooksLikeSectionHeader(_ line: String) -> Bool {
         line.hasSuffix(":") && line.count <= 120
+    }
+
+    /// "Show me the output" asks to see what a command prints, in the answer.
+    /// It must not read as "output:", which names files to deliver, or every
+    /// file name in the command becomes one the run owes. It counts only where
+    /// the sentence ends there or goes on with "of", so "show me the outputs:",
+    /// "the output file" and "output.csv" are read as before.
+    private static func removingRequestToSeeOutput(from line: String) -> String {
+        line.replacingOccurrences(
+            of: #"(?i)\bshow\s+me\s+(?:the\s+|its\s+)?(?:(?:exact|full|complete|raw|command|terminal)\s+)*output(?=\s+of\b|\s*,|\s*$|[.;!?](?:\s|$))"#,
+            with: "show me",
+            options: .regularExpression
+        )
     }
 
     private static func lineStatesNamedOutput(_ line: String) -> Bool {

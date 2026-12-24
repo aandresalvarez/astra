@@ -12,16 +12,52 @@ struct DockerImageBuildRequest: Equatable, Sendable {
     /// The folder whose definition asks for this build. `nil` when the paths
     /// are the caller's own and not a project file's.
     var workspaceFolder: String? = nil
+    /// The files the definition was read from, when reading it again takes
+    /// Docker's Compose plugin, and what they held.
+    var definitionFiles: [String]? = nil
+    var definitionFingerprint: String? = nil
+    /// Set when the dev container build tool makes the image, with the
+    /// definition's features in it. `dockerfilePath` is then empty when the
+    /// features go on a ready-made image.
+    var features: ExecutionEnvironmentFeatureBuild? = nil
 
     /// Whether the project still asks for this build. An edited file would go
     /// under the tag of the definition it replaced, which pinned tasks use, and
     /// a moved link could take the build outside the workspace folder.
+    ///
+    /// Whether the build tool is installed is not the project's to say, so the
+    /// files are read the way this request read them.
     var matchesItsDefinition: Bool {
         guard let workspaceFolder else { return true }
-        return ContainerDefinitionResolver.definitions(folder: workspaceFolder, title: "").contains { definition in
+        if let definitionFiles {
+            // The same bytes in the same files are the same definition, and
+            // the tag is the one that definition gives. A saved copy may have
+            // come with an imported workspace: without the tag check it could
+            // name any image, and the build would put the project's own under it.
+            // Such a definition has no features built in, so one that lists
+            // them was not read from the project.
+            let contents = definitionFiles.compactMap { ContainerDefinitionResolver.read($0, fileManager: .default) }
+            guard features == nil, let definitionFingerprint, definitionFiles.contains(dockerfilePath), contents.count == definitionFiles.count,
+                  ContainerDefinitionFingerprint.content(contents) == definitionFingerprint,
+                  target.map(ContainerDefinitionResolver.isStageName) ?? true,
+                  buildArguments.keys.allSatisfy(DevContainerFile.isVariableName) else { return false }
+            return image == ContainerDefinitionFingerprint.image(
+                folder: workspaceFolder, fingerprint: definitionFingerprint, target: target, context: sourcePath, arguments: buildArguments
+            ) && (definitionFiles + [dockerfilePath, sourcePath]).allSatisfy { ContainerDefinitionResolver.isInside($0, workspaceFolder) }
+        }
+        return ContainerDefinitionResolver.definitions(folder: workspaceFolder, title: "", featureTool: features != nil).contains { definition in
             if DockerImageBuildRequest(environment: definition.environment) == self { return true }
             // The same build, at a stage the person chose.
             return definition.environment.choosing(stage: target).flatMap(DockerImageBuildRequest.init(environment:)) == self
+        }
+    }
+
+    var featureBuild: DevContainerFeatureBuild? {
+        features.map {
+            DevContainerFeatureBuild(
+                image: image, features: $0, dockerfilePath: dockerfilePath.isEmpty ? nil : dockerfilePath,
+                contextPath: dockerfilePath.isEmpty ? nil : sourcePath, target: target, arguments: buildArguments
+            )
         }
     }
 
@@ -39,9 +75,12 @@ extension DockerImageBuildRequest {
     /// The build a project's definition asks for, or `nil` when the
     /// environment runs an image as it is.
     init?(environment: WorkspaceExecutionEnvironment) {
-        guard environment.isProjectDefinition,
-              let image = environment.image,
-              let dockerfilePath = environment.dockerfilePath,
+        guard environment.isProjectDefinition, let image = environment.image else { return nil }
+        if let features = environment.featureBuild, features.baseImage != nil, let folder = environment.sourcePath {
+            self.init(image: image, dockerfilePath: "", sourcePath: folder, workspaceFolder: folder, features: features)
+            return
+        }
+        guard let dockerfilePath = environment.dockerfilePath,
               let contextPath = environment.buildContextPath ?? environment.sourcePath else { return nil }
         self.init(
             image: image,
@@ -49,7 +88,10 @@ extension DockerImageBuildRequest {
             sourcePath: contextPath,
             target: environment.buildTarget,
             buildArguments: environment.buildArguments ?? [:],
-            workspaceFolder: environment.sourcePath
+            workspaceFolder: environment.sourcePath,
+            definitionFiles: environment.definitionFiles,
+            definitionFingerprint: environment.definitionFiles == nil ? nil : environment.configFingerprint,
+            features: environment.featureBuild
         )
     }
 }
@@ -151,6 +193,8 @@ struct DockerImageBuildService: DockerImageBuilding {
     private let environmentProvider: @Sendable () -> [String: String]
     private let timeout: TimeInterval
     private let resolveDockerRuntime: @Sendable ([String: String]) -> DockerRuntimeResolution?
+    /// The dev container build tool, looked for outside the given workspace folder.
+    private let featureTool: @Sendable (String?) -> String?
 
     init(
         runner: any BinaryRunner = ProcessBinaryRunner(),
@@ -161,8 +205,10 @@ struct DockerImageBuildService: DockerImageBuilding {
         timeout: TimeInterval = 30 * 60,
         resolveDockerRuntime: @escaping @Sendable ([String: String]) -> DockerRuntimeResolution? = {
             DockerRuntimeResolver.resolve(environment: $0)
-        }
+        },
+        featureTool: @escaping @Sendable (String?) -> String? = { DevContainerBuildTool.locate(outside: $0) }
     ) {
+        self.featureTool = featureTool
         self.runner = runner
         if let environment {
             self.environmentProvider = { environment }
@@ -200,6 +246,15 @@ struct DockerImageBuildService: DockerImageBuilding {
         // of this image can be long.
         guard request.matchesItsDefinition else {
             return .failure(.failed("The project's container files changed before the build started. Build again."))
+        }
+        if let build = request.featureBuild {
+            guard let tool = featureTool(request.workspaceFolder) else {
+                return .failure(.failed(
+                    "This image has dev container features in it, and the dev container build tool is no longer installed on this Mac. "
+                        + "Install it with `\(DevContainerBuildTool.installCommand)`, then build again."
+                ))
+            }
+            return await build.run(tool: tool, docker: dockerRuntime, runner: runner, timeout: timeout)
         }
         let result = await runner.run(
             path: dockerRuntime.executablePath,

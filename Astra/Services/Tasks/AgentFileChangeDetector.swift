@@ -15,10 +15,12 @@ enum AgentFileChangeDetector {
     /// checkout it takes seconds, which the main actor used to spend frozen
     /// right after a send.
     static func gitStatusSnapshot(workspacePath: String) async -> Set<String> {
-        await BlockingWork.run {
+        let safe = await HostGitSafety.prepared(checkout: workspacePath, arguments: ["status", "--porcelain"])
+        return await BlockingWork.run {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = ["git", "-C", workspacePath, "status", "--porcelain"]
+            process.arguments = ["git", "-C", workspacePath] + safe.arguments
+            process.environment = safe.environment
             let pipe = Pipe()
             process.standardOutput = pipe
             process.standardError = FileHandle.nullDevice

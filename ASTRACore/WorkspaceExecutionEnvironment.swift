@@ -84,6 +84,10 @@ public struct ExecutionEnvironmentCredentialProjection: Codable, Equatable, Hash
     public static let gcpADCID = "gcp_adc"
     public static let gcpADCContainerPath = "/root/.config/gcloud"
     public static let gcpADCFileName = "application_default_credentials.json"
+    /// Has `gcloud` and `bq` sign in with the file the libraries read. Without
+    /// it they open gcloud's own account store for writing, which the
+    /// read-only mount refuses, and every command that signs in fails.
+    public static let gcpADCCommandLineKey = "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE"
 
     public var id: String
     public var kind: ExecutionEnvironmentCredentialProjectionKind
@@ -122,7 +126,8 @@ public struct ExecutionEnvironmentCredentialProjection: Codable, Equatable, Hash
         hostPath: String = defaultGCPADCHostPath(),
         containerPath: String = gcpADCContainerPath
     ) -> ExecutionEnvironmentCredentialProjection {
-        ExecutionEnvironmentCredentialProjection(
+        let file = (containerPath as NSString).appendingPathComponent(gcpADCFileName)
+        return ExecutionEnvironmentCredentialProjection(
             id: gcpADCID,
             kind: .gcpADC,
             displayName: "GCP Application Default Credentials",
@@ -131,8 +136,8 @@ public struct ExecutionEnvironmentCredentialProjection: Codable, Equatable, Hash
             access: .readOnly,
             environment: [
                 "CLOUDSDK_CONFIG": containerPath,
-                "GOOGLE_APPLICATION_CREDENTIALS": (containerPath as NSString)
-                    .appendingPathComponent(gcpADCFileName)
+                "GOOGLE_APPLICATION_CREDENTIALS": file,
+                gcpADCCommandLineKey: file
             ]
         )
     }
@@ -251,17 +256,82 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     public var buildArguments: [String: String]?
     public var namedVolumes: [ExecutionEnvironmentNamedVolume]?
     public var containerVariables: [String: String]?
+    /// Names a Compose file passes through and nothing gives a value to. The
+    /// container is made without them, also when its image sets one.
+    public var unsetContainerVariables: [String]?
     public var setupCommands: [ExecutionEnvironmentSetupCommand]?
     public var leftOutItems: [ExecutionEnvironmentLeftOutItem]?
     // What a person chose in the Environment box. Optional for the same reason.
     /// The build stage is the person's choice and not the definition's.
     public var buildTargetIsChosen: Bool?
-    /// Credentials the person disconnected, by projection ID. A launch does not
-    /// connect them again.
-    public var declinedCredentialIDs: [String]?
     /// Only in a workspace that is set to Host: the container it used before,
     /// encoded, so that choosing Container brings back the same one.
     public var previousContainerJSON: String?
+    /// The services a Compose file starts beside this one, in the order they
+    /// start.
+    public var companionServices: [ExecutionEnvironmentCompanionService]?
+    /// The files `configFingerprint` was made from, in that order, when the
+    /// definition cannot be read again without Docker's Compose plugin.
+    public var definitionFiles: [String]?
+    public var featureBuild: ExecutionEnvironmentFeatureBuild?
+    // The credentials the person said no to, by projection ID, and the task it
+    // was said in. A chained, corrective or forked task starts from a copy of
+    // its source's environment, so nothing may read the first without the
+    // second. Private for that reason: `declines(_:for:)` is the one place
+    // that decides whether a task said no.
+    private var declinedCredentialIDs: [String]?
+    private var credentialsDeclinedInTask: UUID?
+    /// The Mac folders those credentials were to come from. The connection
+    /// that named one is gone after a no, and a mount can still show it.
+    public private(set) var declinedCredentialFolders: [String]?
+
+    /// Whether the person said no to this credential for `taskID`. True for
+    /// every task when the no was not about one task.
+    public func declines(_ credentialID: String, for taskID: UUID) -> Bool {
+        guard declinedCredentialIDs?.contains(credentialID) == true else { return false }
+        return credentialsDeclinedInTask == nil || credentialsDeclinedInTask == taskID
+    }
+
+    /// Disconnects the credential and keeps the person's no: for one task,
+    /// or, with nil, wherever this environment goes. A no for everything is not narrowed by a later one.
+    public mutating func decline(_ credentialID: String, onlyIn taskID: UUID?) {
+        let folders = effectiveCredentialProjections.filter { $0.id == credentialID }.map(\.hostPath)
+        if !folders.isEmpty { declinedCredentialFolders = Set((declinedCredentialFolders ?? []) + folders).sorted() }
+        setCredentialProjections(effectiveCredentialProjections.filter { $0.id != credentialID })
+        if let taskID, declines(credentialID, for: taskID) { return }
+        // The IDs share one task. Those of another task's copy are not kept.
+        let kept = credentialsDeclinedInTask == taskID ? declinedCredentialIDs ?? [] : []
+        declinedCredentialIDs = Set(kept + [credentialID]).sorted()
+        credentialsDeclinedInTask = taskID
+    }
+
+    /// Carries over what the person declined for `taskID` in the environment
+    /// this one replaces. A task moved to another container is the same task.
+    public mutating func keepDeclines(of replaced: WorkspaceExecutionEnvironment, for taskID: UUID) {
+        for credentialID in replaced.declinedCredentialIDs ?? [] where replaced.declines(credentialID, for: taskID) {
+            decline(credentialID, onlyIn: replaced.credentialsDeclinedInTask)
+            let folders = Set((declinedCredentialFolders ?? []) + (replaced.declinedCredentialFolders ?? []))
+            declinedCredentialFolders = folders.isEmpty ? nil : folders.sorted()
+        }
+    }
+
+    /// Takes the connected credentials of an earlier version of this
+    /// environment, with every no and the task it was said in.
+    public mutating func takeCredentialChoices(of earlier: WorkspaceExecutionEnvironment) {
+        setCredentialProjections(earlier.effectiveCredentialProjections)
+        declinedCredentialIDs = earlier.declinedCredentialIDs
+        credentialsDeclinedInTask = earlier.credentialsDeclinedInTask
+        declinedCredentialFolders = earlier.declinedCredentialFolders
+    }
+
+    /// Takes back every no to this credential.
+    public mutating func allowAgain(_ credentialID: String) {
+        declinedCredentialIDs?.removeAll { $0 == credentialID }
+        guard declinedCredentialIDs?.isEmpty != false else { return }
+        declinedCredentialIDs = nil
+        credentialsDeclinedInTask = nil
+        declinedCredentialFolders = nil
+    }
 
     public init(
         version: Int = WorkspaceExecutionEnvironment.currentSchemaVersion,
@@ -291,8 +361,12 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         buildArguments: [String: String] = [:],
         namedVolumes: [ExecutionEnvironmentNamedVolume] = [],
         containerVariables: [String: String] = [:],
+        unsetContainerVariables: [String] = [],
         setupCommands: [ExecutionEnvironmentSetupCommand] = [],
-        leftOutItems: [ExecutionEnvironmentLeftOutItem] = []
+        leftOutItems: [ExecutionEnvironmentLeftOutItem] = [],
+        companionServices: [ExecutionEnvironmentCompanionService] = [],
+        definitionFiles: [String] = [],
+        featureBuild: ExecutionEnvironmentFeatureBuild? = nil
     ) {
         self.version = version
         self.id = id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "host" : id
@@ -322,8 +396,13 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
         self.namedVolumes = namedVolumes.isEmpty ? nil : namedVolumes
         let variables = containerVariables.filter { Self.cleanEnvironmentKey($0.key) == $0.key }
         self.containerVariables = variables.isEmpty ? nil : variables
+        let unset = Set(unsetContainerVariables.filter { !$0.isEmpty && Self.cleanEnvironmentKey($0) == $0 }).sorted()
+        self.unsetContainerVariables = unset.isEmpty ? nil : unset
         self.setupCommands = setupCommands.isEmpty ? nil : setupCommands
         self.leftOutItems = leftOutItems.isEmpty ? nil : leftOutItems
+        self.companionServices = companionServices.isEmpty ? nil : companionServices
+        self.definitionFiles = definitionFiles.isEmpty ? nil : definitionFiles
+        self.featureBuild = featureBuild
     }
 
     public static var host: WorkspaceExecutionEnvironment {

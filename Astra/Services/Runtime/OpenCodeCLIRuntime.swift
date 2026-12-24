@@ -250,9 +250,12 @@ enum OpenCodeCLIRuntime {
             return true
         }
 
+        // It asks one question about the folder and reads no file in it.
+        let safe = HostGitSafety.fixed(arguments: ["rev-parse", "--is-inside-work-tree"])
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = ["-C", path, "rev-parse", "--is-inside-work-tree"]
+        process.arguments = ["-C", path] + safe.arguments
+        process.environment = safe.environment
         process.standardOutput = Pipe()
         process.standardError = Pipe()
 

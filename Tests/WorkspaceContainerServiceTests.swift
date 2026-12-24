@@ -359,6 +359,40 @@ struct WorkspaceContainerServiceTests {
         #expect(docker.commands() == ["install", "serve", "other"])
     }
 
+    @Test("Once the person said yes for the project, the container made ready without its setup is replaced and set up once")
+    func commandsBesideACredentialAfterYes() async throws {
+        let docker = StatefulFakeDocker()
+        docker.images["project:1"] = .init(id: "sha256:one")
+        let folder = try folder()
+        var environment = environment(folder, setup: ["install"], start: ["serve"])
+        environment.setCredentialProjections([.gcpADC()])
+        let before = try specification(environment, folder: folder)
+        #expect(await prepare(before, on: docker) == nil)
+        #expect(docker.commands().isEmpty && docker.count("create") == 1)
+
+        var after = before
+        after.runsProjectCommandsBesideCredential = true
+        #expect(!after.leavesOutProjectCommands && before.leavesOutProjectCommands)
+        #expect(after.planDigest(imageID: "sha256:one") != before.planDigest(imageID: "sha256:one"))
+        let steps = Steps()
+        #expect(await prepare(after, on: docker, steps: steps) == nil)
+        #expect(docker.count("create") == 2)
+        #expect(docker.commands() == ["install", "serve"])
+        #expect(!steps.all.contains(.startSkipped(commands: ["install", "serve"])))
+
+        // The next message starts that container again: set up once.
+        docker.containers[after.containerName]?.isRunning = false
+        #expect(await prepare(after, on: docker) == nil)
+        #expect(docker.count("create") == 2)
+        #expect(docker.commands() == ["install", "serve", "serve"])
+
+        // A plan with no credential reads the same with and without the yes.
+        var plain = try specification(self.environment(folder, setup: ["install"]), folder: folder)
+        let digest = plain.planDigest(imageID: "sha256:one")
+        plain.runsProjectCommandsBesideCredential = true
+        #expect(plain.planDigest(imageID: "sha256:one") == digest)
+    }
+
     @Test("A container that was made but not finished is not used again")
     func halfMadeContainer() async throws {
         let docker = StatefulFakeDocker()

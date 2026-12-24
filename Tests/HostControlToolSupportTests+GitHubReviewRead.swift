@@ -15,7 +15,9 @@ extension HostControlToolSupportTests {
             owner: "example", name: "project", number: 7, pageSize: 20, includeConversation: false
         ))
         #expect(request.executable == "/host/bin/gh")
-        #expect(request.environment == ["GH_CONFIG_DIR": "/host/gh-config"])
+        #expect(request.environment["GH_CONFIG_DIR"] == "/host/gh-config")
+        // `gh` starts Git in the checkout, so it carries ASTRA's Git settings.
+        #expect(request.environment["GIT_CONFIG_KEY_0"] == "core.fsmonitor")
         #expect(request.directory == "/host/checkout")
         #expect(request.timeout == 120)
         let result = try #require(response["result"] as? [String: Any])

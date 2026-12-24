@@ -1850,6 +1850,7 @@ final class TaskQueue {
     ) -> [TaskResourceLockClaim]? {
         if let modelContext { refreshResourceOwnership(in: modelContext) }
         guard canAcquireResourceLocks(claims, task: task, context: modelContext) else { return nil }
+        retireSettledLocalLeases(of: task, in: modelContext)
         localResourceLocks.append(contentsOf: claims)
         guard let task else { return claims }
         waitingResourceLocks.removeValue(forKey: task.id)

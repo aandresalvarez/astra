@@ -104,7 +104,7 @@ else
   run_validation_plan "$(script/focused_validation_plan.sh)"
 fi
 
-# CI's full-suite job runs every root-package test, so its focused job sets
+# CI's test shards run every root-package test, so its focused step sets
 # ASTRA_PREPUSH_SKIP_ROOT_TESTS=1 to skip the root lanes below instead of
 # compiling the app a second time. The switch only works inside GitHub
 # Actions, so the local hook always runs its root lanes, and the release gate

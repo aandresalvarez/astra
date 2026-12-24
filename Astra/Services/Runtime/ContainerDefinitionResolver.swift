@@ -36,10 +36,14 @@ enum ContainerDefinitionFingerprint {
     /// pinned to the old one keeps it. The folder is in it too: two projects
     /// in folders of the same name may carry the same Dockerfile.
     static func image(
-        folder: String, fingerprint: String, target: String?, context: String, arguments: [String: String]
+        folder: String, fingerprint: String, target: String?, context: String, arguments: [String: String],
+        features: String? = nil
     ) -> String {
+        // With features in it, the image is another one than without, and
+        // another one for another image under them or another user to set up.
         let parts = [fingerprint, folder, target ?? "", context]
             + arguments.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] }
+            + (features.map { ["features", $0] } ?? [])
         return DockerWorkspaceDiscoveryService.generatedImageName(for: folder) + ":" + tagPrefix + digest(parts).prefix(16)
     }
 
@@ -54,9 +58,10 @@ enum ContainerDefinitionFingerprint {
 
 /// Finds the container a project defines for itself and reads it.
 ///
-/// The order is fixed: a dev container definition, then a `Dockerfile` or
-/// `Containerfile` at the folder's root. Compose files are not read here yet;
-/// `DockerWorkspaceDiscoveryService` still reports them as detected.
+/// The order is fixed: a dev container definition, then a Compose file at the
+/// folder's root, then a `Dockerfile` or `Containerfile` there. Compose needs
+/// Docker's own reader, so it is in `definitions(…compose:)`, in
+/// `ComposeDefinitionResolver.swift`; what is here reads files only.
 ///
 /// The result says what a project asked for and did not get
 /// (`leftOutItems`). Nothing a file says can widen ASTRA's boundary: the
@@ -67,18 +72,23 @@ enum ContainerDefinitionResolver {
 
     /// Every definition of one workspace folder, the one to use first. A
     /// Dockerfile is listed only when no dev container definition is usable.
+    ///
+    /// `featureTool` says whether the dev container build tool is installed,
+    /// which decides whether a definition's features are built into its image
+    /// or left out. Nil looks for the tool.
     static func definitions(
         folder: String,
         title: String,
         fileManager: FileManager = .default,
-        hostEnvironment: [String: String] = ProcessInfo.processInfo.environment
+        hostEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+        featureTool: Bool? = nil
     ) -> [ResolvedContainerDefinition] {
         let folder = WorkspacePathPresentation.standardizedPath(folder)
         let files = devContainerFiles(in: folder, fileManager: fileManager)
         let devContainers = files.map {
             devContainer(
                 at: $0, folder: folder, title: title, isOnlyOne: files.count == 1,
-                fileManager: fileManager, hostEnvironment: hostEnvironment
+                fileManager: fileManager, hostEnvironment: hostEnvironment, featureTool: featureTool
             )
         }
         if devContainers.contains(where: \.isUsable) {
@@ -101,7 +111,7 @@ enum ContainerDefinitionResolver {
 
     // MARK: - Dockerfile
 
-    private static func plainDockerfile(
+    static func plainDockerfile(
         folder: String, title: String, fileManager: FileManager
     ) -> ResolvedContainerDefinition? {
         guard let written = dockerfileNames
@@ -136,13 +146,14 @@ enum ContainerDefinitionResolver {
 
     // MARK: - Dev container
 
-    private static func devContainer(
+    static func devContainer(
         at path: String,
         folder: String,
         title: String,
         isOnlyOne: Bool,
         fileManager: FileManager,
-        hostEnvironment: [String: String]
+        hostEnvironment: [String: String],
+        featureTool: Bool?
     ) -> ResolvedContainerDefinition {
         func unusable(_ issue: String, fingerprint: String? = nil, leftOut: [ExecutionEnvironmentLeftOutItem] = [])
             -> ResolvedContainerDefinition {
@@ -169,7 +180,8 @@ enum ContainerDefinitionResolver {
                 "The dev container file is not valid JSON.", fingerprint: ContainerDefinitionFingerprint.content([data])
             )
         }
-        var fingerprint = ContainerDefinitionFingerprint.content([data])
+        var files = [data]
+        var fingerprint = ContainerDefinitionFingerprint.content(files)
         func stop(_ issue: String) -> ResolvedContainerDefinition {
             unusable(issue, fingerprint: fingerprint, leftOut: file.leftOut)
         }
@@ -210,7 +222,8 @@ enum ContainerDefinitionResolver {
             if let target = request.target, !isStageName(target) {
                 return stop("\"\(target)\" is not a build stage name.")
             }
-            fingerprint = ContainerDefinitionFingerprint.content([data, contents])
+            files.append(contents)
+            fingerprint = ContainerDefinitionFingerprint.content(files)
             image = ContainerDefinitionFingerprint.image(
                 folder: folder, fingerprint: fingerprint, target: request.target, context: contextPath,
                 arguments: request.arguments
@@ -218,6 +231,44 @@ enum ContainerDefinitionResolver {
             dockerfile = dockerfilePath
             context = contextPath
             build = request
+        }
+
+        var leftOut = file.leftOut
+        var featureBuild: ExecutionEnvironmentFeatureBuild?
+        if let features = file.features {
+            let lock = featureLockfile(beside: path, folder: folder, fileManager: fileManager)
+            let plan = DevContainerFeatureBuild(
+                image: image,
+                features: ExecutionEnvironmentFeatureBuild(
+                    baseImage: dockerfile == nil ? image : nil, features: features.json,
+                    installOrder: features.installOrder, lockfilePath: lock?.path,
+                    remoteUser: features.remoteUser, containerUser: features.containerUser
+                ),
+                dockerfilePath: dockerfile, contextPath: context, target: build?.target, arguments: build?.arguments ?? [:]
+            )
+            if !(featureTool ?? (DevContainerBuildTool.locate(outside: folder) != nil)) {
+                leftOut.append(.init(
+                    item: "Features \(features.summary)",
+                    reason: "The dev container build tool is not installed on this Mac, so the tools these features add are missing. "
+                        + "Install it with `\(DevContainerBuildTool.installCommand)`. ASTRA then offers this container with its features."
+                ))
+            } else if plan.definition == nil {
+                leftOut.append(.init(
+                    item: "Features \(features.summary)",
+                    reason: "The definition still holds `${…}` text after ASTRA filled in what it fills in. The build tool would fill in the rest "
+                        + "from this Mac, so ASTRA does not hand it the definition, and the tools these features add are missing."
+                ))
+            } else {
+                // The image is ASTRA's own build from here on, also when the
+                // definition names a ready-made image for the features to go on.
+                if let lock { files.append(lock.contents) }
+                fingerprint = ContainerDefinitionFingerprint.content(files)
+                image = ContainerDefinitionFingerprint.image(
+                    folder: folder, fingerprint: fingerprint, target: build?.target, context: context ?? "",
+                    arguments: build?.arguments ?? [:], features: plan.features.identity
+                )
+                featureBuild = plan.features
+            }
         }
 
         var environment = WorkspaceExecutionEnvironment(
@@ -237,7 +288,8 @@ enum ContainerDefinitionResolver {
             namedVolumes: file.volumes,
             containerVariables: file.variables,
             setupCommands: file.setupCommands,
-            leftOutItems: file.leftOut
+            leftOutItems: leftOut,
+            featureBuild: featureBuild
         )
         environment.id = identifier("devcontainer", path: path, fingerprint: resolvedFingerprint(environment))
         return ResolvedContainerDefinition(environment: environment, issue: nil)
@@ -246,7 +298,7 @@ enum ContainerDefinitionResolver {
     /// The files plus what their substitutions became. The same file gives
     /// other build arguments or variables when a value it copies from this Mac
     /// changes, and that is another environment too. How it is described is not.
-    private static func resolvedFingerprint(_ environment: WorkspaceExecutionEnvironment) -> String? {
+    static func resolvedFingerprint(_ environment: WorkspaceExecutionEnvironment) -> String? {
         var identity = environment
         identity.displayName = ""
         identity.leftOutItems = nil
@@ -257,31 +309,44 @@ enum ContainerDefinitionResolver {
 
     // MARK: - Files
 
+    /// The lock file the dev container tools keep beside a definition. It pins
+    /// each feature to the version that was installed, so it is part of what
+    /// the image is made from. One that leads out of the folder is not read.
+    private static func featureLockfile(
+        beside definition: String, folder: String, fileManager: FileManager
+    ) -> (path: String, contents: Data)? {
+        let name = (definition as NSString).lastPathComponent.hasPrefix(".") ? ".devcontainer-lock.json" : "devcontainer-lock.json"
+        let written = ((definition as NSString).deletingLastPathComponent as NSString).appendingPathComponent(name)
+        guard isFile(written, fileManager: fileManager), isInside(written, folder),
+              let contents = read(followingLinks(written), fileManager: fileManager) else { return nil }
+        return (followingLinks(written), contents)
+    }
+
     /// A changed definition is a different environment, so a workspace or a
     /// task that saved the earlier one keeps it until someone moves it.
-    private static func identifier(_ kind: String, path: String, fingerprint: String?) -> String {
+    static func identifier(_ kind: String, path: String, fingerprint: String?) -> String {
         guard let digest = fingerprint?.split(separator: ":").last else { return "\(kind):\(path)" }
         return "\(kind):\(path)#\(digest.prefix(12))"
     }
 
-    private static func folderName(of path: String) -> String {
+    static func folderName(of path: String) -> String {
         let folder = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
         return folder == ".devcontainer" || (path as NSString).lastPathComponent == ".devcontainer.json"
             ? "Dev Container" : folder
     }
 
-    private static func resolve(_ path: String, from base: String) -> String {
+    static func resolve(_ path: String, from base: String) -> String {
         WorkspacePathPresentation.standardizedPath(
             path.hasPrefix("/") ? path : (base as NSString).appendingPathComponent(path)
         )
     }
 
-    private static func followingLinks(_ path: String) -> String {
+    static func followingLinks(_ path: String) -> String {
         URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     }
 
     /// Judged after following symlinks, as Docker will.
-    private static func isInside(_ path: String, _ folder: String) -> Bool {
+    static func isInside(_ path: String, _ folder: String) -> Bool {
         let path = followingLinks(path)
         let folder = followingLinks(folder)
         return path == folder || path.hasPrefix(folder + "/")
@@ -291,7 +356,7 @@ enum ContainerDefinitionResolver {
         name.range(of: #"^[A-Za-z0-9][A-Za-z0-9_.-]*$"#, options: .regularExpression) != nil
     }
 
-    private static func isFile(_ path: String, fileManager: FileManager) -> Bool {
+    static func isFile(_ path: String, fileManager: FileManager) -> Bool {
         var isDirectory = ObjCBool(false)
         return fileManager.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
     }

@@ -178,6 +178,22 @@ struct AgentExecutionScopedProcessTests {
         #expect(childExited)
     }
 
+    @Test("The stop proof of a provider that left a child behind says the group is empty once that child is killed")
+    func stopProofWaitsForTheKilledGroup() async throws {
+        // The child ignores SIGTERM, so only the final SIGKILL ends it, and
+        // launchd reaps it a moment after that. The proof is read right then.
+        let process = AgentExecutionScopedProcess(
+            executablePath: "/bin/sh",
+            arguments: ["-c", "(trap '' TERM; echo ready; while :; do /bin/sleep 1; done) & read -r _ </dev/null; /bin/sleep 0.3; exit 0"],
+            currentDirectory: temporaryDirectory().path,
+            environment: ["PATH": "/bin:/usr/bin"]
+        )
+        #expect(await runAndWait(process) == 0)
+        let proof = try #require(process.stopProof(executionID: UUID(), toolsStopped: true, remoteWorkExcluded: true))
+        #expect(proof.reaped)
+        #expect(proof.processGroupEmpty)
+    }
+
     private func runAndWait(_ process: AgentExecutionScopedProcess) async -> Int32 {
         await withCheckedContinuation { continuation in
             process.terminationHandler = { proc in

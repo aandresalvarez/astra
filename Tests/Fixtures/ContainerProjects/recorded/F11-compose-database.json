@@ -1,0 +1,138 @@
+{
+  "name": "f11-compose-database",
+  "networks": {
+    "default": {
+      "name": "f11-compose-database_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "app": {
+      "command": [
+        "sh",
+        "-c",
+        "echo serving \u0026\u0026 sleep infinity"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "DATABASE_HOST": "db",
+        "DATABASE_PORT": "6379"
+      },
+      "env_file": [
+        {
+          "path": "/fixture/app.env"
+        }
+      ],
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/fixture",
+          "target": "/srv/app",
+          "bind": {}
+        },
+        {
+          "type": "volume",
+          "source": "packages",
+          "target": "/srv/app/node_modules",
+          "volume": {}
+        }
+      ],
+      "working_dir": "/srv/app",
+      "build": {
+        "context": "/fixture",
+        "dockerfile": "Dockerfile",
+        "args": {
+          "GREETING": "hello"
+        },
+        "target": "development"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "8080",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "db": {
+      "restart": "unless-stopped",
+      "command": [
+        "redis-server",
+        "--save",
+        "",
+        "--appendonly",
+        "no"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "DATABASE_NAME": "fixture"
+      },
+      "image": "redis:7-alpine",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "data",
+          "target": "/data",
+          "volume": {}
+        },
+        {
+          "type": "bind",
+          "source": "/fixture/db/init.conf",
+          "target": "/usr/local/etc/redis/init.conf",
+          "read_only": true,
+          "bind": {}
+        }
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "redis-cli",
+          "ping"
+        ],
+        "timeout": "3s",
+        "interval": "1s",
+        "retries": 20
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 6379,
+          "published": "6379",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "mail": {
+      "command": [
+        "sleep",
+        "infinity"
+      ],
+      "entrypoint": null,
+      "image": "alpine:3.20",
+      "networks": {
+        "default": null
+      }
+    }
+  },
+  "volumes": {
+    "data": {
+      "name": "f11-compose-database_data"
+    },
+    "packages": {
+      "name": "f11-compose-database_packages"
+    }
+  }
+}

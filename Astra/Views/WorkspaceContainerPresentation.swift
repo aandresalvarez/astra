@@ -98,7 +98,7 @@ struct WorkspaceContainerPresentation: Equatable {
             case .imageUnavailable: builds ? "The image did not build" : "The image did not download"
             case .noShell: "The image has no shell"
             case .setupFailed: "The project's setup failed"
-            case .docker, .cancelled: "The container did not start"
+            case .docker, .cancelled, .credentialRefused: "The container did not start"
             }
             return Problem(title: title, fix: .retry, detail: problem.localizedDescription)
         case .building, .downloading, .ready, nil:

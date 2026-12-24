@@ -157,6 +157,31 @@ struct WorkspaceDockerViewModelTests {
         #expect(detail.note?.isEmpty == false)
     }
 
+    @Test("A Compose project's service is the container, with its services, and another stage of it can be built")
+    func composeProject() async throws {
+        let project = try ContainerProjectFixture("F11-compose-database"); defer { project.remove() }
+        try project.write("FROM alpine:3.20 AS development\nFROM alpine:3.20 AS deployment\n", to: "Dockerfile")
+        let compose = try RecordedCompose("F11-compose-database", for: project)
+        let box = try ContainerBoxHarness(project.path, compose: compose.reader); defer { box.cleanup() }
+        await box.open()
+        #expect(box.line == "Run new tasks in · Host" && box.options == ["Host", "Container"])
+        try box.choose("Container")
+        try await box.until("ready") { box.line == "Run new tasks in · Container · Ready" }
+        #expect(box.saved.kind == .dockerCompose)
+        #expect(box.row?.details.first { $0.key == "Services" }?.value == "db")
+        #expect(box.row?.details.first?.key == "Source")
+        #expect(box.row?.details.first?.value.contains("@") == false)
+        #expect(box.docker.calls.last { $0.first == "build" }?.contains("development") == true)
+
+        let stages = try #require(box.row?.details.first { $0.key == "Build stage" })
+        #expect(stages.value == "development" && stages.choices == ["development", "deployment"])
+        let other = "deployment"
+        box.model.selectBuildStage(other)
+        try await box.until("the other stage") { box.docker.calls.last { $0.first == "build" }?.contains(other) == true }
+        try await box.until("ready again") { box.line?.hasSuffix("Ready") == true }
+        #expect(box.saved.buildTarget == other && box.saved.companionServices?.map(\.name) == ["db"])
+    }
+
     // MARK: - Drafts and tasks that ran
 
     @Test("A draft's choice stays with the draft, also when it chooses the Mac")

@@ -102,7 +102,9 @@ struct WorkspaceContainerPreparationHoldTests {
         #expect(await !WorkspaceContainerPreparationRecovery.confirm(in: h.context, cleanup: cleanup))
         try FileManager.default.removeItem(at: unreadable)
         #expect(await WorkspaceContainerPreparationRecovery.confirm(in: h.context, cleanup: cleanup))
-        #expect(docker.environments.map { $0["DOCKER_HOST"] } == ["unix:///first.sock"])
+        // The stop, and the network a Compose project's services would have had.
+        #expect(docker.calls.map(\.first) == ["stop", "network"])
+        #expect(docker.environments.map { $0["DOCKER_HOST"] } == ["unix:///first.sock", "unix:///first.sock"])
     }
 
     @Test("A hold taken while Docker was being asked keeps the recovery going")
@@ -267,6 +269,7 @@ struct WorkspaceContainerPreparationHoldTests {
 
         var connected = environment
         connected.setCredentialProjections([.gcpADC()])
+        try h.context.trustingContainerCredential(in: TaskWorkspaceAccess(task: task).codeWorkingDirectory, image: "project:1")
         for _ in 0..<2 { #expect(await prepare(runner, task: task, folder: folder, connected) == nil) }
         #expect(owner.savedPayloads(WorkspaceContainerPreparationEvent.eventType).filter { $0.contains("start_skipped") }.count == 1)
     }
