@@ -5,6 +5,17 @@ import ASTRAModels
 import ASTRAPersistence
 @testable import ASTRA
 
+/// A request and the files it owes; typed, so the table compiles quickly.
+struct DescribedFiles: Sendable {
+    let goal: String
+    let filenames: Set<String>
+
+    init(_ goal: String, _ filenames: Set<String>) {
+        self.goal = goal
+        self.filenames = filenames
+    }
+}
+
 @Suite("Text-only deliverable intent")
 @MainActor
 struct TaskTextOnlyDeliverableTests {
@@ -116,6 +127,98 @@ struct TaskTextOnlyDeliverableTests {
     ])
     func filesTheRequestAsksForStayOwed(goal: String) {
         #expect(TaskDeliverableExpectation.requiredOutputFilenames(AgentTask(title: "Task", goal: goal)) == ["report.md"])
+    }
+
+    @Test("What a command reads is not a deliverable, however the command is introduced", arguments: [
+        "Run python build.py and tell me what happened",
+        "Run script.py and give me the output",
+        "Run ./gen.sh data.csv and give me the output",
+        "Run dbt run --select x.sql --vars vars.yml and report the output",
+        "Run node build.js and paste the output",
+        "Run cat /a.txt, then grep foo /b.csv, and give me the output",
+        "Run `awk '{print $1}' data.csv | sort | uniq -c` and paste the output",
+        "Run grep \"save and output\" notes.txt and paste the output",
+        "Run 'cat /lock.txt' and paste the output",
+        "Run `cat lock.txt",
+        "Execute docker exec app cat settings.yml. Tell me the output.",
+        "Command output of: mytool --in data.csv",
+        "Show me its output: DBT_X=1 dbt show --profiles profiles.yml",
+        "Run these commands and list the outputs:\n- cat /a.txt\n- head -3 /b.csv\n- python make.py",
+        "Run this:\n\n```\ndbt build --select models.yml\n```",
+        "Output the contents of /etc/app/config.json here",
+        "Run this and paste the output:\n```bash\npython build.py --config settings.json --verbose\ncat a.txt\n```",
+        "Run the commands below and paste the output.\n\npython build.py",
+        "Run the script build.py and paste the output",
+        "What does cat /lock.txt output?",
+        "Run “cat /a.txt” and paste the output",
+        "Ejecuta `cat /lock.txt` y pega el output",
+        "Ejecuta este comando y muestrame el output: cat /version /lock.txt; pwd"
+    ])
+    func commandInputsAreNotDeliverables(goal: String) {
+        let task = AgentTask(title: String(goal.prefix(60)), goal: goal)
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(task).isEmpty)
+        #expect(!TaskDeliverableExpectation.requiresDeliverableArtifact(task))
+    }
+
+    @Test("A file asked for beside a command stays owed, and only that file", arguments: [
+        "save it as report.md",
+        "Run python gen.py to create report.md",
+        "Run python gen.py so that it will generate report.md",
+        "Run python gen.py; then save the output in report.md",
+        "Run python gen.py (it must create report.md)",
+        "Run python gen.py save as report.md",
+        "Run cat a.txt; make sure to create report.md",
+        "Run cat a.txt|sort and create report.md",
+        "Run `python gen.py > report.md` and paste the output",
+        "Run python gen.py data.csv -o report.md and paste the output",
+        "Save the output of python gen.py as report.md",
+        "Create the file with `touch report.md`",
+        "Create report.md, then run cat report.md and show me the output.",
+        "Create report.md from /srv/a.csv and /srv/b.csv",
+        "After running cat a.txt create report.md",
+        "Run python gen.py\nOutput: report.md",
+        "Run these commands:\n- cat a.txt\n\nDeliverables:\n- report.md",
+        "Outputs:\n- report.md: from `cat a.txt`",
+        "```bash\ncat a.txt\n\nCreate report.md",
+        "Save the output of git log --oneline, report.md",
+        "Write a file with the output of ls -la called report.md",
+        "Write the contents of ~/notes/report.md",
+        "Create the file my cron job reads /srv/report.md",
+        "Write the summary using /srv/out/report.md as the output path"
+    ])
+    func filesAskedForBesideACommandStayOwed(goal: String) {
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(AgentTask(title: "Task", goal: goal)) == ["report.md"])
+    }
+
+    nonisolated static let describedFiles: [DescribedFiles] = [
+        DescribedFiles("Create and run analysis.py", ["analysis.py"]),
+        DescribedFiles("Create and run `python analysis.py`", ["analysis.py"]),
+        DescribedFiles("Write a program that I can run with `python hello.py`", ["hello.py"]),
+        DescribedFiles("Create a test suite so `pytest test_app.py` passes", ["test_app.py"]),
+        DescribedFiles("Output: python script analysis.py", ["analysis.py"]),
+        DescribedFiles("I need a command line tool, output: main.go", ["main.go"]),
+        DescribedFiles("Run the generator and output these files:\n- client.py\n- server.py", ["client.py", "server.py"]),
+        DescribedFiles("Run the experiment and give me these outputs:\n- test metrics.csv\n- time series.csv", ["metrics.csv", "series.csv"]),
+        DescribedFiles("Run these steps:\n- make results.csv\n- make report.md", ["report.md", "results.csv"]),
+        DescribedFiles("Save the output as `head count.csv`", ["count.csv"]),
+        DescribedFiles("Create `test results.csv`", ["results.csv"])
+    ]
+
+    @Test("Words that only look like a command keep their files", arguments: describedFiles)
+    func describedFilesStayOwed(request: DescribedFiles) {
+        let task = AgentTask(title: "Task", goal: request.goal)
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(task) == request.filenames)
+    }
+
+    @Test("A page asked for after a command is still owed", arguments: [
+        "Run `node build.js` and create an HTML page",
+        "Run npm run build and create a website",
+        "Run ls -la, write csv file",
+        "Run this task: make a website",
+        "Write a script to run cat on every file"
+    ])
+    func artifactAskedForAfterACommandStaysOwed(goal: String) {
+        #expect(TaskDeliverableExpectation.requiresStandaloneArtifact(AgentTask(title: "Task", goal: goal)))
     }
 
     @Test("Asking to see an output does not change the rest of the request")
