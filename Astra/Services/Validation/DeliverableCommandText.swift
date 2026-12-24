@@ -341,7 +341,7 @@ enum DeliverableCommandText {
         #"(?i)\b(?:write|create|creat|cerate|crefate|build|buid|make|generate|save|produce)\b"#
 
     private static let scriptCommandPattern =
-        #"^\s*(?:(?:python3?|node|ruby|perl|bash|sh|zsh|swift|pytest)\s[^;|&]*?)?[\w./~-]*\w\.(?:py|js|mjs|cjs|ts|rb|pl|sh|swift|go)\b"#
+        #"^\s*(?:(?:python3?|node|ruby|perl|bash|sh|zsh|swift|pytest|go\s+run|java)\s[^;|&]*?)?[\w./~-]*\w\.(?:py|js|mjs|cjs|ts|rb|pl|sh|swift|go|java)\b"#
 
     private static let namePattern =
         #"(?i)\b(?:as|named|called|in|into|to|files?|write|create|build|make|generate|save|produce)\s*:?\s*$"#
@@ -358,7 +358,7 @@ enum DeliverableCommandText {
 
     private static let readPathPattern: String = {
         let path = #"(?>[`"']?~?/[^\s`"',;]*[^\s`"',;.:!?)][`"']?)"#
-        let notDestination = #"(?!\s+as\s+(?:the|an?|your)\s+(?:output|target|destination))"#
+        let notDestination = #"(?!\s+as\s+(?:(?:the|an?|your|its)\s+)?(?:output|target|destination))"#
         // "Create the file my app reads /srv/jobs.json", "write the contents of ~/todo.md"
         let notRequested = #"(?i)(?<!\b(?:can|service|app|job|loads|open|opened|served|readable)\s)(?<!\b(?:write|create|generate|produce|make)\s(?:the\s)?(?:new\s)?)"#
         let verb = #"\b(?:read(?:s|ing)?|load(?:ing)?|pars(?:e|es|ing)|from|using|contents?\s+of)\s+"#
@@ -367,8 +367,12 @@ enum DeliverableCommandText {
     }()
 
     /// Redirections, `tee`, `-o`/`--output`, and commands that write their arguments.
-    private static let writePattern =
-        #">>?\s*(?:"[^"]*"|'[^']*'|[^\s;|&<>"']+)|\btee\s+(?:-a\s+)?[^\s;|&]+|(?<!\S)(?:-o|-O|--out(?:put)?(?:[-_](?:file|path))?|--outfile)(?:\s+|=)[^\s;|&]+|(?:^|(?<=[;&|\s]))(?:touch|cp|mv|rsync|make)\s[^;|&]+"#
+    private static let writePattern: String = {
+        let path = #"(?:"[^"]*"|'[^']*'|[^\s;|&<>"']+)"#
+        let option = #"(?<!\S)(?:-o|-O|--out(?:put)?(?:[-_](?:file|path))?|--outfile)(?:\s+|=)"#
+        let program = #"(?:^|(?<=[;&|\s]))(?:touch|cp|mv|rsync|make)\s[^;|&]+"#
+        return ">>?\\s*\(path)|\\btee\\s+(?:-a\\s+)?\(path)|\(option)\(path)|\(program)"
+    }()
 
     private static let closingQuotes: [Character: Character] = ["\"": "\"", "'": "'", "“": "”", "‘": "’"]
     private static let shellLanguages: Set<String> = ["bash", "sh", "zsh", "shell", "console", "terminal"]

@@ -184,7 +184,10 @@ struct TaskTextOnlyDeliverableTests {
         "Write a file with the output of ls -la called report.md",
         "Write the contents of ~/notes/report.md",
         "Create the file my cron job reads /srv/report.md",
-        "Write the summary using /srv/out/report.md as the output path"
+        "Write the summary using /srv/out/report.md as the output path",
+        "Write the summary using /srv/out/report.md as output path",
+        "Run python gen.py --output 'output files/report.md' and paste its output",
+        "Run `python gen.py | tee 'output files/report.md'` and paste its output"
     ])
     func filesAskedForBesideACommandStayOwed(goal: String) {
         #expect(TaskDeliverableExpectation.requiredOutputFilenames(AgentTask(title: "Task", goal: goal)) == ["report.md"])
@@ -194,6 +197,8 @@ struct TaskTextOnlyDeliverableTests {
         DescribedFiles("Create and run analysis.py", ["analysis.py"]),
         DescribedFiles("Create and run `python analysis.py`", ["analysis.py"]),
         DescribedFiles("Write a program that I can run with `python hello.py`", ["hello.py"]),
+        DescribedFiles("Create and run `go run main.go`", ["main.go"]),
+        DescribedFiles("Create and run `java Main.java`", ["main.java"]),
         DescribedFiles("Create a test suite so `pytest test_app.py` passes", ["test_app.py"]),
         DescribedFiles("Output: python script analysis.py", ["analysis.py"]),
         DescribedFiles("I need a command line tool, output: main.go", ["main.go"]),
