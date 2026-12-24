@@ -373,11 +373,14 @@ enum DeliverableCommandText {
 
     private static let readPathPattern: String = {
         let path = #"[`"']?~?/[^\s`"',;]*[^\s`"',;.:!?)][`"']?"#
-        // "Create the file my app reads /srv/jobs.json", "write the contents of ~/todo.md"
-        let notRequested = #"(?i)(?<!\b(?:can|service|app|job|loads|open|opened|served|readable)\s)(?<!\b(?:write|create|generate|produce|make)\s(?:the\s)?(?:new\s)?)"#
-        let verb = #"\b(read(?:s|ing)?|load(?:ing)?|pars(?:e|es|ing)|from|contents?\s+of)\s+"#
+        // An instruction to read, or a program "that reads" the path. In "the
+        // file the server reads /srv/config.json" the path is the file to make,
+        // and so may be the scripts a web page "loads".
+        let reads = #"(?<=^|[-,.;:]\s|\b(?:and|then|please|first|that|which)\s)(?:reads?|parses?|load)|(?:read|load|pars)ing"#
+        let from = #"(?<!\b(?:reads|loads|open|opened|served|readable)\s)from"#
+        let contents = #"(?<!\b(?:write|create|generate|produce|make)\s(?:the\s)?(?:new\s)?)contents?\s+of"#
         let article = #"(?:(?:the|both)\s+)?(?:files?\s+)?"#
-        return "\(notRequested)\(verb)\(article)\(path)(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)\(path))*"
+        return "(?i)\\b(\(reads)|\(from)|\(contents))\\s+\(article)\(path)(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)\(path))*"
     }()
 
     /// Redirections, `tee`, `-o`/`--output`, and commands that write their arguments.
