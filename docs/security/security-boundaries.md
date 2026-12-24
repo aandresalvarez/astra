@@ -171,6 +171,26 @@ and `~/Documents/Astra Dev/Workspaces`.
   turn outputs, and runtime-bin folders are ASTRA-owned task state. Agents may
   read them for context when prompted, but they must not be treated as
   user-facing deliverables or writable completion targets.
+- The helper programs ASTRA puts first on a provider's `PATH` (`astra-browser`,
+  the `ssh` wrapper, `astra-workspace-job`) lie in the channel's Application
+  Support folder, under `RuntimeHelpers/`, one folder per task. The provider
+  runs them on the Mac, so nothing a container can write may hold them:
+  container planning refuses any mount that reaches that folder of any
+  channel, and every sandbox profile of ASTRA denies writes to it, whatever
+  other folder the run may write. The profile is not there when sandboxing is
+  Off, or below Auto for Codex and Cursor, which use their own sandbox: those
+  can write the helpers if the person gives them a folder that holds them.
+  `TaskRuntimeHelperDirectory` is the only owner of the path. Both checks cover
+  the folder itself, any folder above or inside it, every channel, and every
+  link on the way to it, also one that another link leads to. The mount check
+  brings paths to one spelling first (links, letter case,
+  `/System/Volumes/Data`), also when the last part does not exist yet, and
+  refuses a path whose first folder is not at the top of this Mac, such as
+  Docker's `/host_mnt/…` or `/.nofollow/…`. It looks at the folders as they
+  are when the container is planned: a link the person makes or changes in
+  Application Support after that is not seen until the next run. A
+  `.runtime-bin` folder in a task folder is left from an earlier version; it
+  is on no `PATH`, and the file listings still hide it.
 - Runtime adapters are a trust boundary for provider output. Provider-reported
   stream events, file paths, permission prompts, usage, diagnostics, and
   inferred file changes must still pass ASTRA recording, policy, validation,
