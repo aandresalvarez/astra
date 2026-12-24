@@ -1240,6 +1240,7 @@ public struct ASTRAApp: App {
         guard !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--uitesting") }) else { return }
         await workspaceRecoveryAfterLaunch?.value
         guard workspaceRecoveryAfterLaunch != nil, workspaceRecoveryTrusted else { return }
+        TaskRuntimeHelperDirectory.sweep { WorkspaceContainerCleanup.use(ofTask: $0, in: modelContext) }
         // Not awaited: Docker can be slow to answer and nothing waits for this.
         Task { @MainActor in
             await WorkspaceContainerCleanup().sweep { WorkspaceContainerCleanup.use(ofTask: $0, in: modelContext) }

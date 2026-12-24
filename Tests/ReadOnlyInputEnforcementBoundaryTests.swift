@@ -210,7 +210,7 @@ struct ReadOnlyInputEnforcementBoundaryTests {
             executionEnvironment: .host
         )
         let ancestorDenyRoots = ExecutionSandbox.protectedWriteAncestorDenyRoots(
-            plan: plan, writableRoots: [canonicalWorkspace])
+            paths: plan.sandboxProtectedWriteDenyPaths, writableRoots: [canonicalWorkspace])
 
         // `sandboxPathSpellings` always includes its input path verbatim as the
         // first returned spelling, so the symlink's own standardized path must

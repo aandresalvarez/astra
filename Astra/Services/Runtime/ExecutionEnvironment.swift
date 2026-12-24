@@ -314,7 +314,9 @@ enum DockerExecutionPlanner {
         for mount in mounts {
             let canonical = ExecutionSandbox.canonicalize(mount.hostPath) ?? mount.hostPath
             if isDockerSocketMount(rawPath: mount.hostPath, canonicalPath: canonical) { return .dockerSocketDenied }
-            if ExecutionSandbox.isForbiddenWritableRoot(canonical) || ExecutionSandbox.isOverlyBroadRoot(canonical) {
+            // Read-only too: the helpers on the provider's `PATH` are the Mac's.
+            if ExecutionSandbox.isForbiddenWritableRoot(canonical) || ExecutionSandbox.isOverlyBroadRoot(canonical)
+                || TaskRuntimeHelperDirectory.isReached(byMountOf: mount.hostPath) {
                 return .forbiddenMount(mount.hostPath)
             }
         }
