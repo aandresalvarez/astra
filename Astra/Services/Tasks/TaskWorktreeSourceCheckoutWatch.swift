@@ -196,10 +196,12 @@ enum TaskWorktreeSourceCheckoutWatch {
     /// What Git prints for one question, waited on by a dispatch worker,
     /// never by the main actor. Nil when Git could not run or reported failure.
     private static func git(_ arguments: [String], in checkout: String) async -> Data? {
-        await BlockingWork.run {
+        let safe = await HostGitSafety.prepared(checkout: checkout, arguments: arguments)
+        return await BlockingWork.run {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = ["git", "-C", checkout] + arguments
+            process.arguments = ["git", "-C", checkout] + safe.arguments
+            process.environment = safe.environment
             let pipe = Pipe()
             process.standardOutput = pipe
             process.standardError = FileHandle.nullDevice
