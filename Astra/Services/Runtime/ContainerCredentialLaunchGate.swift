@@ -357,9 +357,13 @@ enum ContainerCredentialLaunchGate {
     /// Docker has names of its own for the Mac's folders, as `/host_mnt/Users`,
     /// and macOS has forms such as `/.nofollow/Users` that nothing resolves.
     /// Neither starts with a folder that lies at the top of this Mac.
-    private nonisolated static func isPlaced(_ folder: String) -> Bool {
-        guard let top = comparable(folder).split(separator: "/").first else { return true }
-        return !top.hasPrefix(".") && FileManager.default.fileExists(atPath: "/" + top)
+    /// The Mac is asked in the letter case of the path: its disk may tell
+    /// `/Users` from `/users`.
+    nonisolated static func isPlaced(
+        _ folder: String, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> Bool {
+        guard let top = resolved(folder).split(separator: "/").first else { return true }
+        return !top.hasPrefix(".") && exists("/" + top)
     }
 
     /// Whether `folder` is `path` or holds it, also when it is a folder of
@@ -371,12 +375,15 @@ enum ContainerCredentialLaunchGate {
 
     private nonisolated static let dataVolume = "/system/volumes/data"
 
-    /// One spelling for a folder that has several: through a link, in other
-    /// letter case, or through the data volume. macOS resolves none of them
+    /// `resolved` in one letter case, only to compare two paths.
+    private nonisolated static func comparable(_ path: String) -> String { resolved(path).lowercased() }
+
+    /// One spelling for a folder that has several, through a link or through
+    /// the data volume, in the letter case it was found in. macOS resolves none of them
     /// for a path that does not exist yet, and Docker makes a missing folder,
     /// so `resolvedPath` starts from the part that does exist.
-    private nonisolated static func comparable(_ path: String) -> String {
-        let resolved = ContainerCredentialProject.canonical(WorkspacePathPresentation.resolvedPath(path)).lowercased()
-        return resolved.hasPrefix(dataVolume + "/") ? String(resolved.dropFirst(dataVolume.count)) : resolved
+    private nonisolated static func resolved(_ path: String) -> String {
+        let resolved = ContainerCredentialProject.canonical(WorkspacePathPresentation.resolvedPath(path))
+        return resolved.lowercased().hasPrefix(dataVolume + "/") ? String(resolved.dropFirst(dataVolume.count)) : resolved
     }
 }

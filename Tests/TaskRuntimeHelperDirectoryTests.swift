@@ -144,6 +144,11 @@ struct TaskRuntimeHelperDirectoryTests {
         for path in ["/host_mnt" + root.path, "/mnt/mac" + root.path, "/.nofollow" + root.path, "/.resolve/1" + root.path, "/tmp/../host_mnt/Users"] {
             #expect(TaskRuntimeHelperDirectory.isReached(byMountOf: path), "\(path)")
         }
+        // A disk that tells `/Users` from `/users` is asked for the first.
+        for path in ["/Users/someone/project", "/System/Volumes/Data/Users/someone/project"] {
+            #expect(ContainerCredentialLaunchGate.isPlaced(path) { $0 == "/Users" }, "\(path)")
+        }
+        #expect(ContainerCredentialLaunchGate.isPlaced("/Volumes/Work/project") { $0 == "/Volumes" })
         // ASTRA's other folders stay usable: a task's checkout can be in one.
         #expect(!TaskRuntimeHelperDirectory.isReached(byMountOf: root.deletingLastPathComponent().path + "/WorkspaceCopies"))
     }
