@@ -103,6 +103,37 @@ enum ClaudeSettingsStore {
         return string
     }
 
+    /// What ASTRA writes into the checkout's settings for a launch, for one that
+    /// does not read them (`ContainerTaskProjectSettings`): the permissions, and
+    /// the task's template hooks in the phase that injects them. The project's
+    /// own `deny` and `ask` rules come along, since a rule that only withholds
+    /// is safe to take from the checkout. Nil when there is nothing to say.
+    static func launchSettingsJSON(
+        workspacePath: String,
+        policy: PermissionPolicy,
+        allowedTools: [String],
+        templateHooksJSON: String,
+        fileManager: FileManager = .default
+    ) -> String? {
+        var settings: [String: Any] = [:]
+        var permissions = policy.subAgentPermissions(allowedTools: allowedTools).first ?? [:]
+        let project = ["settings.json", "settings.local.json"].compactMap { name in
+            let path = (settingsDirectory(for: workspacePath) as NSString).appendingPathComponent(name)
+            return readSettingsData(at: path, workspacePath: workspacePath, fileManager: fileManager)
+                .flatMap(parseSettings)?["permissions"] as? [String: Any]
+        }
+        for key in ["deny", "ask"] {
+            let rules = project.flatMap { $0[key] as? [String] ?? [] }
+            if !rules.isEmpty { permissions[key] = (permissions[key] as? [String] ?? []) + rules }
+        }
+        if !permissions.isEmpty { settings["permissions"] = permissions }
+        let hooks = injectableHooks(templateHooksJSON)
+        if !hooks.isEmpty { settings["hooks"] = hooks }
+        guard !settings.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
     /// Hook event types ASTRA's template editor can author (mirrors
     /// `TaskTemplate.TemplateHooks` CodingKeys). Any other type in a template's
     /// raw JSON — notably a startup hook like `SessionStart` — is not injected.
@@ -110,16 +141,37 @@ enum ClaudeSettingsStore {
         "PreToolUse", "PostToolUse", "Stop", "Notification"
     ]
 
+    private static func hasHookObject(_ hooksJSON: String) -> Bool {
+        !hooksJSON.isEmpty && hooksJSON != "{}"
+            && (try? JSONSerialization.jsonObject(with: Data(hooksJSON.utf8))) is [String: Any]
+    }
+
+    /// The template hooks a launch may carry.
+    private static func injectableHooks(_ hooksJSON: String) -> [String: [[String: Any]]] {
+        let hooks = (try? JSONSerialization.jsonObject(with: Data(hooksJSON.utf8))) as? [String: Any] ?? [:]
+        var injectable: [String: [[String: Any]]] = [:]
+        for (hookType, entries) in hooks {
+            // Only inject the hook types ASTRA's editor models. A raw/imported
+            // template could otherwise smuggle in a startup hook (e.g. SessionStart)
+            // that aborts the Claude Code session before any response is produced.
+            guard injectableHookTypes.contains(hookType) else {
+                AppLogger.warning(
+                    "Dropped unsupported template hook type '\(hookType)' before launch.",
+                    category: "ClaudeSettings"
+                )
+                continue
+            }
+            if let entries = entries as? [[String: Any]] { injectable[hookType] = entries }
+        }
+        return injectable
+    }
+
     static func injectTemplateHooks(
         hooksJSON: String,
         workspacePath: String,
         fileManager: FileManager = .default
     ) -> Data? {
-        guard !hooksJSON.isEmpty, hooksJSON != "{}" else { return nil }
-        guard let hooksData = hooksJSON.data(using: .utf8),
-              let hooks = try? JSONSerialization.jsonObject(with: hooksData) as? [String: Any] else {
-            return nil
-        }
+        guard hasHookObject(hooksJSON) else { return nil }
 
         let path = settingsPath(for: workspacePath)
         guard !path.isEmpty else { return nil }
@@ -127,25 +179,12 @@ enum ClaudeSettingsStore {
         var settings = loadSettings(workspacePath: workspacePath, fileManager: fileManager)
 
         var existingHooks = settings["hooks"] as? [String: [[String: Any]]] ?? [:]
-        for (hookType, entries) in hooks {
-            // Only inject the hook types ASTRA's editor models. A raw/imported
-            // template could otherwise smuggle in a startup hook (e.g. SessionStart)
-            // that aborts the Claude Code session before any response is produced.
-            guard Self.injectableHookTypes.contains(hookType) else {
-                AppLogger.warning(
-                    "Dropped unsupported template hook type '\(hookType)' before launch.",
-                    category: "ClaudeSettings"
-                )
-                continue
-            }
-            guard let entries = entries as? [[String: Any]] else { continue }
-            var current = existingHooks[hookType] ?? []
-            for entry in entries {
+        for (hookType, entries) in injectableHooks(hooksJSON) {
+            existingHooks[hookType, default: []] += entries.map { entry in
                 var taggedEntry = entry
                 taggedEntry["_astra_template"] = true
-                current.append(taggedEntry)
+                return taggedEntry
             }
-            existingHooks[hookType] = current
         }
         settings["hooks"] = existingHooks
 

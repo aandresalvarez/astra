@@ -175,6 +175,15 @@ and `~/Documents/Astra Dev/Workspaces`.
   stream events, file paths, permission prompts, usage, diagnostics, and
   inferred file changes must still pass ASTRA recording, policy, validation,
   and artifact reconciliation layers before affecting task completion.
+- A Container task's provider still runs on the Mac with the checkout as its
+  folder, and the container can write that checkout. Provider settings there
+  can name programs, so `ContainerTaskProjectSettings` has the provider leave
+  them out with its own supported switch. The project's instruction files still
+  reach the model: the provider loads them, or ASTRA adds their text to the
+  prompt. Claude Code and OpenCode are limited this way. Codex already runs the
+  project untrusted (`--ignore-user-config`). ASTRA never tells Copilot to trust
+  the checkout; Copilot and Antigravity have no switch, so a limit for them
+  needs a decision of its own. Host tasks read project settings as before.
 - Runtime readiness, diagnostics, and logs may receive credential-looking
   provider output and must avoid persisting secret values.
 - Runtime permission manifests may list environment key names, credential

@@ -770,6 +770,7 @@ final class AgentRuntimeWorker {
             approvedSandboxReadablePaths: approvedSandboxPaths, runsProjectCommands: executionOwner.decideContainerProjectCommands)
         run.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(runEnvironment.runSnapshot)
         let workspaceOrientation = await WorkspaceOrientationPromptGuidance.load(directory: executionPath)
+        let projectInstructions = await ContainerTaskProjectSettings.missingInstructions(runtime: selectedRuntime, environment: runEnvironment.runSnapshot, workspacePath: executionPath)
         let inputFolder = TaskWorkspaceAccess(task: executionTask).taskFolder
         var folderWalk: TaskFolderInventory.FreshWalk // the prompt below reads this real walk, never the kept list
         do {
@@ -957,7 +958,7 @@ final class AgentRuntimeWorker {
         // Appended after the resource resolver read the prompt, so README text
         // never steers capability scoping; and to a native resume as well, whose
         // session may predate the orientation and whose folder may have changed.
-        let orientedPrompt = workspaceOrientation.appending(to: prompt) + historyGuidance + reviewThreadGuidance
+        let orientedPrompt = workspaceOrientation.appending(to: prompt) + historyGuidance + reviewThreadGuidance + projectInstructions
         let promptWithoutResume = repositoryInstructions?.appending(to: orientedPrompt) ?? orientedPrompt
         // Compact only after this launch has proved native continuation safe; fresh handoffs (including changed signatures) keep the wider context.
         if auditPhase == .resume, approvedPlan == nil, nativeContinuationSessionID != nil {
@@ -970,7 +971,7 @@ final class AgentRuntimeWorker {
                 prompt += "\n\n" + TaskWorkspaceConsultationPolicy.providerGuidance
             }
         }
-        prompt = workspaceOrientation.appending(to: prompt) + historyGuidance + reviewThreadGuidance
+        prompt = workspaceOrientation.appending(to: prompt) + historyGuidance + reviewThreadGuidance + projectInstructions
         prompt = repositoryInstructions?.appending(to: prompt) ?? prompt
         logContextPromptDiagnostics(for: task, prompt: prompt, phase: auditPhase)
         guard AgentRuntimeBudgetPolicy.enforcePromptBudgetIfNeeded(
