@@ -376,8 +376,8 @@ enum DeliverableCommandText {
         // An instruction to read, or a program "that reads" the path. In "the
         // file the server reads /srv/config.json" the path is the file to make,
         // and so may be the scripts a web page "loads".
-        let reads = #"(?<=^|[-,.;:]\s|\b(?:and|then|please|first|that|which)\s)(?:reads?|parses?|load)|(?:read|load|pars)ing"#
-        let from = #"(?<!\b(?:reads|loads|open|opened|served|readable)\s)from"#
+        let reads = #"(?<=^|[-,.;:]\s|\b(?:and|then|please|first|that|which)\s)(?:reads?|parses?|load)(?:\s+from)?|(?:read|load|pars)ing(?:\s+from)?"#
+        let from = #"(?<!\b(?:reads?|loads?|loaded|open|opened|served|readable)\s)from"#
         let contents = #"(?<!\b(?:write|create|generate|produce|make)\s(?:the\s)?(?:new\s)?)contents?\s+of"#
         let article = #"(?:(?:the|both)\s+)?(?:files?\s+)?"#
         return "(?i)\\b(\(reads)|\(from)|\(contents))\\s+\(article)\(path)(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)\(path))*"

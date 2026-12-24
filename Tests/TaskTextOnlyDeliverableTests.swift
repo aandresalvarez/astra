@@ -151,6 +151,7 @@ struct TaskTextOnlyDeliverableTests {
         "Run the script build.py and paste the output",
         "Run python -u build.py data.csv and paste the output",
         "What does cat /lock.txt output?",
+        "Read from /srv/lock.txt and output its first line",
         "Run “cat /a.txt” and paste the output",
         "Ejecuta `cat /lock.txt` y pega el output",
         "Ejecuta este comando y muestrame el output: cat /version /lock.txt; pwd"
@@ -189,6 +190,7 @@ struct TaskTextOnlyDeliverableTests {
         "Write the contents of ~/notes/report.md",
         "Create the file my cron job reads /srv/report.md",
         "Create the file the server reads /srv/report.md",
+        "Create a file that the app will read from /srv/report.md",
         "Create a script that reads /srv/a.csv and writes report.md",
         "Write the summary using /srv/out/report.md as the output path",
         "Write the summary using /srv/out/report.md as output path",
