@@ -46,30 +46,29 @@ enum RemoteWorkspaceJobShim {
         fileManager: FileManager = .default,
         helperPath: String = helperPath
     ) -> RemoteWorkspaceSSHRoute? {
-        let taskFolder = TaskWorkspaceAccess(task: task).taskFolder
+        let directory = TaskRuntimeHelperDirectory.path(for: task)
         guard let route else {
-            remove(taskFolder: taskFolder, fileManager: fileManager)
+            remove(from: directory, fileManager: fileManager)
             return nil
         }
         let connections = offeredConnections(task: task, targets: route.targets)
         guard route.route == .nativeShell,
-              !taskFolder.isEmpty,
+              let directory,
               !connections.isEmpty,
               let configuration, configuration.taskID == task.id.uuidString,
               configuration.runID == runID.uuidString, configuration.ownerBinding != nil,
               let brokerDirectory, let brokerToken, !brokerToken.isEmpty,
               fileManager.isExecutableFile(atPath: helperPath),
               helperPath.rangeOfCharacter(from: .newlines) == nil else {
-            remove(taskFolder: taskFolder, fileManager: fileManager)
+            remove(from: directory, fileManager: fileManager)
             return route.offeringRemoteJobs(false)
         }
 
-        let binDirectory = (taskFolder as NSString).appendingPathComponent(".runtime-bin")
-        let shimPath = (binDirectory as NSString).appendingPathComponent(commandName)
+        let shimPath = (directory as NSString).appendingPathComponent(commandName)
         let script = shimScript(
             helperPath: helperPath,
             recordRoot: configuration.recordRootPath,
-            sshWrapper: (binDirectory as NSString).appendingPathComponent("ssh"),
+            sshWrapper: (directory as NSString).appendingPathComponent("ssh"),
             connections: connections,
             taskID: task.id,
             runID: runID,
@@ -78,17 +77,14 @@ enum RemoteWorkspaceJobShim {
             brokerDirectory: brokerDirectory, brokerToken: brokerToken
         )
         do {
-            try fileManager.createDirectory(atPath: binDirectory, withIntermediateDirectories: true)
-            try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binDirectory)
-            try script.write(toFile: shimPath, atomically: true, encoding: .utf8)
-            try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shimPath)
+            try TaskRuntimeHelperDirectory.write(script, to: shimPath, fileManager: fileManager)
         } catch {
             AppLogger.audit(.workerEnvironmentInjected, category: "Worker", taskID: task.id, fields: [
                 "source": "remote_workspace_jobs",
                 "result": "shim_failed",
                 "error": error.localizedDescription
             ], level: .warning)
-            remove(taskFolder: taskFolder, fileManager: fileManager)
+            remove(from: directory, fileManager: fileManager)
             return route.offeringRemoteJobs(false)
         }
         AppLogger.audit(.workerEnvironmentInjected, category: "Worker", taskID: task.id, fields: [
@@ -153,11 +149,9 @@ enum RemoteWorkspaceJobShim {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private static func remove(taskFolder: String, fileManager: FileManager) {
-        guard !taskFolder.isEmpty else { return }
-        let shimPath = ((taskFolder as NSString).appendingPathComponent(".runtime-bin") as NSString)
-            .appendingPathComponent(commandName)
-        try? fileManager.removeItem(atPath: shimPath)
+    private static func remove(from directory: String?, fileManager: FileManager) {
+        guard let directory else { return }
+        try? fileManager.removeItem(atPath: (directory as NSString).appendingPathComponent(commandName))
     }
 
     private static func shellQuoted(_ value: String) -> String {

@@ -348,7 +348,7 @@ enum ContainerCredentialLaunchGate {
 
     /// Whether `folder` is `path` or holds it, also when it is a folder of
     /// the Mac's data volume above everything the person has.
-    private static func holds(_ folder: String, _ path: String) -> Bool {
+    nonisolated static func holds(_ folder: String, _ path: String) -> Bool {
         let folder = ContainerCredentialProject.canonical(folder)
         let path = ContainerCredentialProject.canonical(path)
         return isInside(path, folder) || isInside("/System/Volumes/Data" + path, folder)

@@ -28,7 +28,8 @@ struct RemoteWorkspaceJobShimTests {
         #expect(FileManager.default.isExecutableFile(atPath: fixture.shimPath))
         let script = try String(contentsOfFile: fixture.shimPath, encoding: .utf8)
         #expect(script.contains("export ASTRA_REMOTE_JOB_ROOT='\(fixture.root.path)/protected-jobs'"))
-        #expect(script.contains("export ASTRA_REMOTE_JOB_SSH='\(fixture.taskFolder)/.runtime-bin/ssh'"))
+        #expect(script.contains("export ASTRA_REMOTE_JOB_SSH='\(fixture.helpers)/ssh'"))
+        #expect(!FileManager.default.fileExists(atPath: fixture.taskFolder + "/.runtime-bin"))
         #expect(script.contains("export ASTRA_REMOTE_JOB_RUN_ID='\(fixture.runID.uuidString)'"))
         #expect(script.contains("exec '\(fixture.helper.path)' \"$@\""))
         // The staging connection was not in the route, so it is not offered.
@@ -267,9 +268,11 @@ struct RemoteWorkspaceJobShimTests {
         }
 
         var taskFolder: String { TaskWorkspaceAccess(task: task).taskFolder }
-        var shimPath: String { "\(taskFolder)/.runtime-bin/astra-workspace-job" }
+        var helpers: String { TaskRuntimeHelperDirectory.path(for: task) ?? "" }
+        var shimPath: String { "\(helpers)/astra-workspace-job" }
 
         func cleanup() {
+            TaskRuntimeHelperDirectory.remove([helpers])
             try? FileManager.default.removeItem(at: root)
         }
     }

@@ -1,0 +1,299 @@
+import Foundation
+import SwiftData
+import Testing
+import ASTRACore
+import ASTRAModels
+import ASTRAPersistence
+@testable import ASTRA
+
+/// The programs ASTRA puts first on the provider's `PATH` lie where no
+/// container and no sandboxed run can replace them.
+@Suite("Task runtime helper directory", .serialized)
+@MainActor
+struct TaskRuntimeHelperDirectoryTests {
+    private static let browser = ["ASTRA_BROWSER_URL": "http://127.0.0.1:59638", "ASTRA_BROWSER_TOKEN": "ASTRA_TEST_BROWSER_TOKEN"]
+    private let root = TaskRuntimeHelperDirectory.currentRoot
+
+    // MARK: - The path
+
+    @Test("One folder per task, in the channel's own Application Support folder")
+    func onePathPerTask() throws {
+        let id = UUID()
+        let base = URL(fileURLWithPath: "/data/RuntimeHelpers")
+        let path = try #require(TaskRuntimeHelperDirectory.path(taskID: id, taskFolder: "/work/a/.astra/tasks/1", root: base))
+        #expect(path.hasPrefix("/data/RuntimeHelpers/\(id.uuidString)-"))
+        #expect(!path.contains(":"), "a colon would split it on PATH")
+        #expect(path == TaskRuntimeHelperDirectory.path(taskID: id, taskFolder: "/work/a/.astra/tasks/1/", root: base))
+        // A copied workspace keeps its tasks' ids.
+        #expect(path != TaskRuntimeHelperDirectory.path(taskID: id, taskFolder: "/work/b/.astra/tasks/1", root: base))
+        #expect(path != TaskRuntimeHelperDirectory.path(taskID: UUID(), taskFolder: "/work/a/.astra/tasks/1", root: base))
+        #expect(TaskRuntimeHelperDirectory.path(taskID: id, taskFolder: " ", root: base) == nil)
+
+        let roots = [AppChannel.development, .production].map { TaskRuntimeHelperDirectory.root(for: $0, environment: [:]).path }
+        #expect(roots[0] != roots[1])
+        for (channel, path) in zip([AppChannel.development, .production], roots) {
+            #expect(path == AppChannelStoragePaths.applicationSupportDirectory(for: channel, environment: [:])
+                .appendingPathComponent("RuntimeHelpers").path)
+            // A test run never reaches the app's own folder.
+            #expect(!root.path.hasPrefix(path))
+        }
+    }
+
+    @Test("Only the listings still name the old folder")
+    func nothingWritesTheOldFolder() throws {
+        let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        var named: Set<String> = []
+        for folder in ["Astra", "ASTRACore", "Tools"] {
+            let base = repository.appendingPathComponent(folder)
+            let files = try #require(FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil))
+            for case let file as URL in files where file.pathExtension == "swift" {
+                if try String(contentsOf: file, encoding: .utf8).contains("\".runtime-bin") { named.insert(file.lastPathComponent) }
+            }
+        }
+        #expect(named == ["TaskDiagnosticsIndex.swift", "WorkspaceFileIndexService.swift", "TaskOutputArtifactPathPolicy.swift"])
+    }
+
+    // MARK: - Writers and PATH
+
+    @Test("The helpers are written there, and nothing of them in the task folder")
+    func writersUseIt() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let written = AgentRuntimeProcessRunner.pathPrefix(for: f.task, taskEnv: Self.browser)
+        // The browser helper needs the installed tool; a stand-in covers it.
+        let browser = AgentRuntimeProcessRunner.prepareBrowserToolShimIfNeeded(
+            task: f.task, taskEnv: Self.browser, realToolPath: "/bin/echo"
+        )
+        #expect(written == [f.helpers] && browser == f.helpers)
+        #expect(AgentRuntimeProcessRunner.browserToolShimDirectory(for: f.task, taskEnv: Self.browser) == f.helpers)
+        for name in ["ssh", "astra-browser"] {
+            #expect(FileManager.default.isExecutableFile(atPath: f.helpers + "/" + name))
+        }
+        let mode = try FileManager.default.attributesOfItem(atPath: f.helpers)[.posixPermissions] as? NSNumber
+        #expect(mode?.intValue == 0o700)
+        let left = FileManager.default.enumerator(atPath: f.root)?.compactMap { $0 as? String } ?? []
+        #expect(!left.contains { ["ssh", "astra-browser", ".runtime-bin"].contains(($0 as NSString).lastPathComponent) })
+    }
+
+    @Test("Every provider's PATH has the new folder and never one an earlier version left")
+    func providerPath() throws {
+        for runtime in AgentRuntimeAdapterRegistry.runtimeIDs {
+            let f = try Fixture(runtime: runtime); defer { f.cleanup() }
+            let old = f.taskFolder + "/.runtime-bin"
+            try FileManager.default.createDirectory(atPath: old, withIntermediateDirectories: true)
+            try "#!/bin/sh\n".write(toFile: old + "/ssh", atomically: true, encoding: .utf8)
+
+            let plan = AgentRuntimeAdapterRegistry.adapter(for: runtime).makeProcessLaunchPlan(context: f.context)
+            let path = (plan.environment["PATH"] ?? "").components(separatedBy: ":")
+            #expect(path.first == f.helpers, "\(runtime.rawValue)")
+            #expect(!path.contains { $0.contains(".runtime-bin") }, "\(runtime.rawValue)")
+        }
+    }
+
+    // MARK: - Containers
+
+    @Test("No mount of a container launch reaches the helpers")
+    func mountsStayOutside() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        for access in [TaskExecutionResourceAccess.exclusive, .shared] {
+            let plan = try f.plan(mounts: [], workspaceAccess: access).get()
+            let mounts = plan.executionEnvironment.mounts
+            #expect(mounts.contains { $0.role == .taskFolder } && mounts.contains { $0.role == .workspace })
+            #expect(!mounts.contains { TaskRuntimeHelperDirectory.isReached(byMountOf: $0.hostPath) })
+            #expect(plan.environment["PATH"] == f.basePath)
+        }
+    }
+
+    @Test("A saved mount that would reach the helpers is refused in every role", arguments: [
+        ExecutionEnvironmentMountRole.workspace, .taskFolder, .additionalPath, .input, .credential
+    ])
+    func reachingMountsAreRefused(role: ExecutionEnvironmentMountRole) throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let link = f.root + "/link"
+        try TaskRuntimeHelperDirectory.create(f.helpers)
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: root.path)
+        for path in [root.deletingLastPathComponent().path, root.path, f.helpers, f.helpers + "/ssh", link] {
+            for access in [ExecutionEnvironmentMountAccess.readWrite, .readOnly] {
+                let mount = ExecutionEnvironmentMount(hostPath: path, containerPath: "/data", access: access, role: role)
+                guard case .failure(let error) = f.plan(mounts: [mount]) else {
+                    Issue.record("\(path) was mounted as \(role.rawValue)")
+                    continue
+                }
+                #expect(error == .forbiddenMount(path))
+            }
+        }
+        // ASTRA's other folders stay usable: a task's checkout can be in one.
+        #expect(!TaskRuntimeHelperDirectory.isReached(byMountOf: root.deletingLastPathComponent().path + "/WorkspaceCopies"))
+    }
+
+    // MARK: - Sandboxed runs on the Mac
+
+    @Test("A sandboxed run executes a helper and cannot change it", arguments: [ExecutionSandboxReadScope.audit, .enforce])
+    func sandboxedRun(readScope: ExecutionSandboxReadScope) throws {
+        guard FileManager.default.isExecutableFile(atPath: ExecutionSandbox.sandboxExecPath) else { return }
+        let f = try Fixture(); defer { f.cleanup() }
+        let helper = f.helpers + "/astra-browser"
+        try TaskRuntimeHelperDirectory.write("#!/bin/sh\necho helper\n", to: helper)
+
+        // Outside what the run may write, then under a folder it may write.
+        for temporary in [f.root, root.deletingLastPathComponent().path] {
+            let base = f.launchPlan(environment: ["PATH": f.helpers + ":/usr/bin:/bin", "TMPDIR": temporary]).protectingRuntimeHelpers()
+            func run(_ script: String) throws -> (status: Int32, output: String) {
+                var plan = base
+                plan.arguments = ["-c", script]
+                let decision = ExecutionSandbox.decide(
+                    plan: plan, providerHomeDirectory: "",
+                    settings: ExecutionSandboxSettings(enforcement: .strict, readScope: readScope)
+                )
+                guard case .applied(let wrapped, _) = decision else { throw CocoaError(.featureUnsupported) }
+                let process = Process(), output = Pipe()
+                process.executableURL = URL(fileURLWithPath: wrapped.executablePath)
+                process.arguments = wrapped.arguments
+                process.environment = wrapped.environment
+                process.currentDirectoryURL = URL(fileURLWithPath: wrapped.currentDirectory)
+                process.standardOutput = output
+                process.standardError = FileHandle.nullDevice
+                try process.run()
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+            }
+            #expect(try run("astra-browser").output == "helper\n")
+            #expect(try run("echo ok > '\(f.root)/written' && cat '\(f.root)/written'").output == "ok\n")
+            #expect(try run("echo changed > '\(helper)'").status != 0)
+            #expect(try run("mv '\(f.helpers)' '\(f.helpers)-aside'").status != 0)
+            #expect(try run("echo x > '\(f.helpers)/git'").status != 0)
+            #expect(try String(contentsOfFile: helper, encoding: .utf8) == "#!/bin/sh\necho helper\n")
+        }
+    }
+
+    @Test("Every launch the runner plans carries that protection")
+    func launchesAreProtected() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let runner = AgentRuntimeProcessRunner(sandboxSettingsProvider: { _ in
+            ExecutionSandboxSettings(enforcement: .off, readScope: .enforce)
+        })
+        let adapter = AgentRuntimeAdapterRegistry.adapter(for: .claudeCode)
+        guard case .plan(let plan) = runner.sandboxedPlan(adapter: adapter, context: f.context) else {
+            Issue.record("The launch was blocked")
+            return
+        }
+        #expect(TaskRuntimeHelperDirectory.offered(in: plan.environment) == [f.helpers])
+        #expect(plan.sandboxReadablePaths.contains(f.helpers))
+        #expect(plan.sandboxProtectedWriteDenyPaths.contains(root.path))
+    }
+
+    @Test("A run with no helpers on its PATH gets no grant for them")
+    func noGrantWithoutHelpers() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let plan = f.launchPlan(environment: ["PATH": "/usr/bin:/bin"]).protectingRuntimeHelpers()
+        #expect(plan.sandboxReadablePaths.isEmpty && plan.sandboxProtectedWriteDenyPaths.isEmpty)
+        let offered = f.launchPlan(environment: ["PATH": f.helpers + ":/usr/bin"]).protectingRuntimeHelpers()
+        #expect(offered.sandboxReadablePaths == [f.helpers])
+        #expect(offered.sandboxProtectedWriteDenyPaths == [root.path])
+    }
+
+    // MARK: - Removal
+
+    @Test("Deleting a task or its workspace removes its helpers and no other task's")
+    func deletionRemovesThem() throws {
+        for deletesWorkspace in [false, true] {
+            let f = try Fixture(); defer { f.cleanup() }
+            let other = try Fixture(); defer { other.cleanup() }
+            for path in [f.helpers, other.helpers] { try TaskRuntimeHelperDirectory.write("#!/bin/sh\n", to: path + "/ssh") }
+            let coordinator = TaskLifecycleCoordinator(modelContext: f.modelContext, taskQueue: TaskQueue(poolSize: 0))
+            if deletesWorkspace {
+                #expect(coordinator.deleteWorkspace(f.workspace, existingWorkspaces: [f.workspace]).persisted)
+            } else {
+                #expect(coordinator.deleteTask(f.task))
+            }
+            #expect(!FileManager.default.fileExists(atPath: f.helpers))
+            #expect(FileManager.default.fileExists(atPath: other.helpers))
+        }
+    }
+
+    @Test("The launch sweep removes only the folders of tasks known to be gone")
+    func sweep() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("astra-helper-sweep-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let uses: [WorkspaceContainerCleanup.TaskUse] = [.missing, .idle, .finished, .running, .unknown]
+        var folders: [(path: String, id: UUID, use: WorkspaceContainerCleanup.TaskUse)] = []
+        for use in uses {
+            let id = UUID()
+            let path = try #require(TaskRuntimeHelperDirectory.path(taskID: id, taskFolder: "/work/\(id)", root: base))
+            try TaskRuntimeHelperDirectory.write("#!/bin/sh\n", to: path + "/ssh")
+            folders.append((path, id, use))
+        }
+        let unrelated = base.appendingPathComponent("notes").path
+        try TaskRuntimeHelperDirectory.create(unrelated)
+        TaskRuntimeHelperDirectory.sweep(root: base) { id in folders.first { $0.id == id }?.use ?? .unknown }
+        for folder in folders {
+            #expect(FileManager.default.fileExists(atPath: folder.path) == (folder.use != .missing), "\(folder.use)")
+        }
+        #expect(FileManager.default.fileExists(atPath: unrelated))
+    }
+
+    // MARK: - Fixture
+
+    @MainActor
+    private struct Fixture {
+        let container: ModelContainer
+        let root: String
+        let workspace: Workspace
+        let task: AgentTask
+        let basePath = "/usr/bin:/bin"
+
+        var modelContext: ModelContext { container.mainContext }
+        var taskFolder: String { TaskWorkspaceAccess(task: task).taskFolder }
+        var helpers: String { TaskRuntimeHelperDirectory.path(for: task) ?? "" }
+
+        init(runtime: AgentRuntimeID = .claudeCode) throws {
+            container = try ModelContainer(
+                for: ASTRASchema.current, migrationPlan: ASTRAMigrationPlan.self,
+                configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+            )
+            root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-helpers-\(UUID().uuidString)").path
+            try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+            workspace = Workspace(name: "Helpers", primaryPath: root)
+            container.mainContext.insert(workspace)
+            SSHConnectionManager.save(
+                [SSHConnection(name: "box", host: "box.example.test", user: "agent", configAlias: "box")], workspacePath: root
+            )
+            task = AgentTask(title: "Helpers", goal: "ssh box hostname", workspace: workspace, runtime: runtime)
+            container.mainContext.insert(task)
+            try container.mainContext.save()
+        }
+
+        var context: AgentRuntimeProcessLaunchContext {
+            AgentRuntimeProcessLaunchContext(
+                prompt: "ssh box hostname", task: task, workspacePath: root, executablePath: "/bin/provider-not-present",
+                providerHomeDirectory: root + "/home", permissionPolicy: .restricted, executionPolicy: .default,
+                permissionManifest: nil, timeoutSeconds: 30
+            )
+        }
+
+        func launchPlan(environment: [String: String]) -> AgentRuntimeProcessLaunchPlan {
+            AgentRuntimeProcessLaunchPlan(
+                runtime: .claudeCode, executablePath: "/bin/sh", arguments: ["-c", "true"], currentDirectory: root,
+                environment: environment, browserShimDirectory: nil, providerVersion: nil, parsesJSONLines: false,
+                providerDetectedFields: [:], commandPlannedFields: [:]
+            )
+        }
+
+        func plan(
+            mounts: [ExecutionEnvironmentMount], workspaceAccess: TaskExecutionResourceAccess = .exclusive
+        ) -> Result<AgentRuntimeProcessLaunchPlan, DockerExecutionPlanningError> {
+            DockerExecutionPlanner.plan(
+                base: launchPlan(environment: ["PATH": basePath]),
+                environment: WorkspaceExecutionEnvironment(
+                    id: "image:test", kind: .dockerImage, displayName: "Test", image: "astra/test:latest", mounts: mounts
+                ),
+                task: task, runID: UUID(), workspaceAccess: workspaceAccess
+            )
+        }
+
+        func cleanup() {
+            TaskRuntimeHelperDirectory.remove([helpers])
+            try? FileManager.default.removeItem(atPath: root)
+        }
+    }
+}

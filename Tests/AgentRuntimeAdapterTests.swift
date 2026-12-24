@@ -1067,7 +1067,8 @@ struct AgentRuntimeAdapterTests {
             ))
 
         #expect(!plan.arguments.contains("sandbox_permissions=[\"disk-full-read-access\"]"))
-        #expect(plan.environment["PATH"]?.contains(".runtime-bin") == true)
+        let helpers = try #require(TaskRuntimeHelperDirectory.path(for: task))
+        #expect(plan.environment["PATH"]?.contains(helpers) == true)
     }
 
     @Test("Codex launch permission flags come from persisted provider render")
@@ -2923,7 +2924,7 @@ struct AgentRuntimeAdapterTests {
             ))
 
         #expect(plan.environment["ASTRA_BROWSER_URL"] == "http://127.0.0.1:49152")
-        #expect(plan.browserShimDirectory?.hasSuffix(".runtime-bin") == true)
+        #expect(plan.browserShimDirectory == TaskRuntimeHelperDirectory.path(for: task))
     }
 
     @Test("Copilot browser bridge launch plan records missing shell execution support")
