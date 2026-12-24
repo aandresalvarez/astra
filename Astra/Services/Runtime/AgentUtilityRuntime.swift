@@ -12,6 +12,8 @@ struct AgentUtilityRuntimeConfiguration: Codable, Equatable {
     }
     var timeoutSeconds: TimeInterval
     private var providerSettings: AgentRuntimeProviderSettings
+    /// Set by whoever knows the task or workspace the call is for.
+    var project = AgentUtilityProject.asUsual
 
     init(
         runtime: AgentRuntimeID = TaskExecutionDefaults.runtime,
@@ -118,19 +120,42 @@ enum AgentUtilityRuntimeRunner {
         _ prompt: String,
         workspacePath: String,
         configuration: AgentUtilityRuntimeConfiguration,
-        toolMode: AgentUtilityToolMode = .none
+        toolMode: AgentUtilityToolMode = .none,
+        project use: AgentUtilityProjectUse
     ) async -> AgentUtilityRunResult {
         if toolMode == .supervision,
            let reason = ClaudeCodeUtilityLaunchPolicy.investigationUnavailableReason(for: configuration.runtime) {
             return .init(exitCode: -1, output: "", error: reason)
         }
-        return await AgentRuntimeAdapterRegistry
-            .adapter(for: configuration.runtime)
-            .runUtilityPrompt(
-                prompt,
-                workspacePath: workspacePath,
-                configuration: configuration,
-                toolMode: toolMode
+        let adapter = AgentRuntimeAdapterRegistry.adapter(for: configuration.runtime)
+        // An investigation already starts in an empty folder of its own.
+        guard configuration.project == .containerCanWrite, toolMode != .supervision else {
+            return await adapter.runUtilityPrompt(
+                prompt, workspacePath: workspacePath, configuration: configuration, toolMode: toolMode
             )
+        }
+
+        var configuration = configuration
+        var prompt = prompt
+        if use == .unused || workspacePath.isEmpty {
+            configuration.project = .leftOut
+        } else if configuration.runtime == .copilotCLI {
+            // Copilot has no switch, but it takes nothing from an added folder.
+            configuration.project = .addedFolder(workspacePath)
+            prompt += "\n\nThe project is in the folder \(workspacePath), which you may read."
+        } else {
+            // Antigravity and Cursor have no switch and still read it here.
+            prompt += await ContainerTaskProjectSettings.missingInstructions(
+                runtime: configuration.runtime, workspacePath: workspacePath
+            )
+            return await adapter.runUtilityPrompt(
+                prompt, workspacePath: workspacePath, configuration: configuration, toolMode: toolMode
+            )
+        }
+        return await AgentUtilityLaunchFolder.withEmpty { [prompt, configuration] folder in
+            await adapter.runUtilityPrompt(
+                prompt, workspacePath: folder, configuration: configuration, toolMode: toolMode
+            )
+        }
     }
 }

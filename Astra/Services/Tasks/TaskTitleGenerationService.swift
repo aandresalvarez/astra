@@ -42,7 +42,8 @@ enum TaskTitleGenerationService {
             let result = await AgentUtilityRuntimeRunner.runPrompt(
                 prompt,
                 workspacePath: workspacePath,
-                configuration: candidateRuntime
+                configuration: candidateRuntime,
+                project: .unused
             )
 
             guard result.exitCode == 0 else {

@@ -150,9 +150,9 @@ struct ChatPanelView: View {
         composerSkipPermissions ? .autonomous : AgentPolicyLevel.normalized(composerPolicyLevelRaw)
     }
 
-    private var planningUtilityRuntime: AgentUtilityRuntimeConfiguration {
+    private func planningUtilityRuntime(for draft: AgentTask?) -> AgentUtilityRuntimeConfiguration {
         _ = roleProfileRevision
-        return TaskRoleProfileStore.utilityRuntime(
+        var configuration = TaskRoleProfileStore.utilityRuntime(
             for: .planner,
             defaultRuntimeID: defaultRuntime.rawValue,
             defaultModel: normalizedDefaultModel,
@@ -161,6 +161,8 @@ struct ChatPanelView: View {
             providerSettings: providerSettingsSnapshot.providerSettings,
             cache: runtimeModelCache
         ).configuration
+        configuration.project = .of(draft ?? draftTask, in: workspace)
+        return configuration
     }
 
     private var workerRoleSelection: TaskRoleProfileSelection {
@@ -1364,7 +1366,7 @@ struct ChatPanelView: View {
                     messages: conversationHistory,
                     workspacePath: planningDraft.map { TaskWorkspaceAccess(task: $0).codeWorkingDirectory } ?? ws,
                     skillContext: skillCtx,
-                    utilityRuntime: planningUtilityRuntime
+                    utilityRuntime: planningUtilityRuntime(for: planningDraft)
                 )
                 try Task.checkCancellation()
                 guard planningDraft?.isLive != false else { return }
@@ -1512,7 +1514,7 @@ struct ChatPanelView: View {
                     messages: conversationHistory,
                     workspacePath: planningDraft.map { TaskWorkspaceAccess(task: $0).codeWorkingDirectory } ?? ws,
                     skillContext: skillContext,
-                    utilityRuntime: planningUtilityRuntime
+                    utilityRuntime: planningUtilityRuntime(for: planningDraft)
                 )
                 try Task.checkCancellation()
                 guard planningDraft?.isLive != false else { return }

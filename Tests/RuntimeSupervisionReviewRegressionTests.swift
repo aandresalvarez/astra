@@ -150,7 +150,7 @@ struct RuntimeSupervisionReviewRegressionTests {
     @Test("Unverified investigator providers fail before launching", arguments: AgentRuntimeAdapterRegistry.runtimeIDs.filter { $0 != .claudeCode })
     func unsupportedInvestigator(runtime: AgentRuntimeID) async {
         let result = await AgentUtilityRuntimeRunner.runPrompt("Evidence", workspacePath: "/tmp",
-            configuration: .init(runtime: runtime), toolMode: .supervision)
+            configuration: .init(runtime: runtime), toolMode: .supervision, project: .unused)
         #expect(result.exitCode != 0)
         #expect(result.error.contains("tool-free investigation contract"))
     }

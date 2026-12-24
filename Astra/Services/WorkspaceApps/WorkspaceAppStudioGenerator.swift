@@ -64,7 +64,8 @@ enum WorkspaceAppStudioGenerator {
             prompt,
             workspacePath: workspacePath,
             configuration: configuration,
-            toolMode: .readOnly
+            toolMode: .readOnly,
+            project: .unused
         )
     }
 

@@ -159,13 +159,13 @@ final class WorkspaceGitViewModel: ObservableObject {
             UserDefaults.standard.string(forKey: "validationModel") ?? "claude-haiku-4-5-20251001",
             for: runtime
         )
-        return AgentGitAuthoringService(
-            utilityRuntime: AgentUtilityRuntimeConfiguration(
-                runtime: runtime,
-                model: model,
-                providerSettings: RuntimeProviderSettingsStore.settings()
-            )
+        var configuration = AgentUtilityRuntimeConfiguration(
+            runtime: runtime,
+            model: model,
+            providerSettings: RuntimeProviderSettingsStore.settings()
         )
+        configuration.project = .of(selectedTask, in: workspace)
+        return AgentGitAuthoringService(utilityRuntime: configuration)
     }
 
     func setup(for workspace: Workspace, selectedTask: AgentTask? = nil) {

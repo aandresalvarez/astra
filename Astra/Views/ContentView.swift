@@ -235,11 +235,13 @@ struct ContentView: View {
             fallback: fallbackRuntime
         )
         let preferredModel = selectedTask?.model ?? RuntimeModelAvailability.defaultModel(for: runtime)
-        return AgentUtilityRuntimeConfiguration(
+        var configuration = AgentUtilityRuntimeConfiguration(
             runtime: runtime,
             model: RuntimeModelAvailability.normalizedModel(preferredModel, for: runtime),
             providerSettings: providerSettingsSnapshot.providerSettings
         )
+        configuration.project = .of(selectedTask, in: effectiveWorkspace)
+        return configuration
     }
 
     private var providerSettingsSnapshot: ProviderSettingsSnapshot {

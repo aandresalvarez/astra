@@ -8,6 +8,7 @@ import SwiftUI
 struct WorkspaceAppTestPanelView: View {
     let manifest: WorkspaceAppManifest
     let workspacePath: String
+    let project: AgentUtilityProject
     var onSaveChecks: ([WorkspaceAppCheck]) -> Void
     var onFixIssue: (String) -> Void
     var onDismiss: () -> Void
@@ -22,12 +23,14 @@ struct WorkspaceAppTestPanelView: View {
     init(
         manifest: WorkspaceAppManifest,
         workspacePath: String,
+        project: AgentUtilityProject,
         onSaveChecks: @escaping ([WorkspaceAppCheck]) -> Void,
         onFixIssue: @escaping (String) -> Void = { _ in },
         onDismiss: @escaping () -> Void
     ) {
         self.manifest = manifest
         self.workspacePath = workspacePath
+        self.project = project
         self.onSaveChecks = onSaveChecks
         self.onFixIssue = onFixIssue
         self.onDismiss = onDismiss
@@ -168,9 +171,12 @@ struct WorkspaceAppTestPanelView: View {
         isGeneratingScenario = true
         scenarioResult = nil
         let scenarioText = scenario
-        Task {
+        var configuration = AgentUtilityRuntimeConfiguration.claude()
+        configuration.project = project
+        Task { [configuration] in
             let result = await WorkspaceAppScenarioCheckGenerator.generate(
-                scenario: scenarioText, manifest: manifest, workspacePath: workspacePath
+                scenario: scenarioText, manifest: manifest, workspacePath: workspacePath,
+                configuration: configuration
             )
             await MainActor.run {
                 scenarioResult = result

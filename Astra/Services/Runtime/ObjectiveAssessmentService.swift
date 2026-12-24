@@ -41,7 +41,8 @@ enum ObjectiveAssessmentService {
             prompt,
             workspacePath: workspacePath,
             configuration: configuration,
-            toolMode: .none
+            toolMode: .none,
+            project: .unused
         )
     }
 
@@ -149,7 +150,8 @@ enum ObjectiveAssessmentService {
             return
         }
 
-        let configuration = utilityRuntime ?? resolvedUtilityRuntime()
+        var configuration = utilityRuntime ?? resolvedUtilityRuntime()
+        configuration.project = .of(task)
         let workspacePath = TaskWorkspaceAccess(task: task).effectiveWorkspacePath
         let prompt = assessmentPrompt(
             originalGoal: originalGoal,

@@ -85,6 +85,7 @@ struct WorkspaceAppStudioChatView: View {
                 WorkspaceAppTestPanelView(
                     manifest: draft.manifest,
                     workspacePath: workspace.primaryPath,
+                    project: .of(nil, in: workspace),
                     onSaveChecks: { session.applyChecks($0, workspace: workspace) },
                     onFixIssue: { prompt in
                         isTesting = false

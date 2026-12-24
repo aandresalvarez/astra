@@ -13,7 +13,8 @@ import ASTRACore
 /// Codex needs nothing here: `--ignore-user-config` leaves the project without
 /// saved trust, and an untrusted project's `.codex` folder is not loaded.
 /// Copilot and Antigravity have no switch for this, so the task shows a notice
-/// (`ContainerTaskHostSettingsNotice`). Host tasks are untouched.
+/// (`ContainerTaskHostSettingsNotice`). Host tasks are untouched. ASTRA's
+/// helper calls for a Container task follow `AgentUtilityProject`.
 enum ContainerTaskProjectSettings {
     /// A provider placed inside the container runs nothing on the Mac.
     static func areIgnored(in environment: WorkspaceExecutionEnvironment) -> Bool {
@@ -42,7 +43,12 @@ enum ContainerTaskProjectSettings {
         environment: WorkspaceExecutionEnvironment,
         workspacePath: String
     ) async -> String {
-        guard areIgnored(in: environment), [.claudeCode, .openCodeCLI].contains(runtime) else { return "" }
+        guard areIgnored(in: environment) else { return "" }
+        return await missingInstructions(runtime: runtime, workspacePath: workspacePath)
+    }
+
+    static func missingInstructions(runtime: AgentRuntimeID, workspacePath: String) async -> String {
+        guard [.claudeCode, .openCodeCLI].contains(runtime) else { return "" }
         return await Task.detached(priority: .utility) {
             render(missingFiles(runtime: runtime, workspacePath: workspacePath))
         }.value

@@ -16,7 +16,7 @@ struct WorkspaceAppScenarioCheckResult: Sendable, Equatable {
 enum WorkspaceAppScenarioCheckGenerator {
     static let defaultRunner: WorkspaceAppStudioPromptRunner = { prompt, workspacePath, configuration in
         await AgentUtilityRuntimeRunner.runPrompt(
-            prompt, workspacePath: workspacePath, configuration: configuration, toolMode: .readOnly
+            prompt, workspacePath: workspacePath, configuration: configuration, toolMode: .readOnly, project: .unused
         )
     }
 

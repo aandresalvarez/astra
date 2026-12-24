@@ -409,7 +409,8 @@ enum SpecEngine {
             prompt,
             workspacePath: workspacePath,
             configuration: utilityRuntime,
-            toolMode: .readOnly
+            toolMode: .readOnly,
+            project: .read
         )
 
         guard result.exitCode == 0 else {

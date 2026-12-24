@@ -57,7 +57,7 @@ enum RuntimeSupervisionInvestigator {
         let result = await AgentUtilityExecutionLimits.$maximumOutputBytes.withValue(32_768) {
             await AgentUtilityExecutionLimits.$requiresIsolation.withValue(true) {
                 await AgentUtilityRuntimeRunner.runPrompt(prompt, workspacePath: folder.path,
-                    configuration: configuration, toolMode: .supervision)
+                    configuration: configuration, toolMode: .supervision, project: .unused)
             }
         }
         guard !Task.isCancelled, result.exitCode == 0,

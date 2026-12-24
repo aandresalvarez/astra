@@ -213,6 +213,15 @@ and `~/Documents/Astra Dev/Workspaces`.
   `container.host_settings`. It is a notice, not a limit: it looks just before
   the provider starts, so a file written during a run is named on the next
   turn. Host tasks read project settings as before.
+- ASTRA's own helper calls (titles, commit text, a verifier) start a provider on
+  the Mac too, even for a task whose provider is placed in the container. When a
+  container can write the project (`AgentUtilityProject`), a call that has all
+  it needs in its prompt starts in an empty folder, with every provider. The
+  planning chat, the verifier and the AI self-check may read the project: Claude
+  Code and OpenCode get the switches above, and Copilot starts in an empty
+  folder with the project as an added folder, from which it took no hooks or
+  tool servers when measured. Antigravity and Cursor still start those three
+  in the project, so the gap above holds there too.
 - Runtime readiness, diagnostics, and logs may receive credential-looking
   provider output and must avoid persisting secret values.
 - Runtime permission manifests may list environment key names, credential

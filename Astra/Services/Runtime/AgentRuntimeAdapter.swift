@@ -2215,7 +2215,7 @@ struct CopilotCLIRuntimeAdapter: AgentRuntimeAdapter {
             prompt: prompt,
             model: AgentRuntimeProcessRunner.model(configuration.model, for: id),
             workspacePath: workspacePath,
-            additionalPaths: [],
+            additionalPaths: configuration.project.addedFolders,
             permissionPolicy: .restricted,
             allowedTools: allowedTools,
             timeoutSeconds: configuration.timeoutSeconds,
@@ -2245,7 +2245,8 @@ struct CopilotCLIRuntimeAdapter: AgentRuntimeAdapter {
                 copilotStateHome: copilotStateHome,
                 userHome: userHome
             ),
-            sandboxReadablePaths: CopilotCLIRuntime.authReadablePaths(userHome: userHome),
+            sandboxReadablePaths: CopilotCLIRuntime.authReadablePaths(userHome: userHome)
+                + configuration.project.addedFolders,
             sandboxProtectedWriteDenyPaths: CopilotCLIRuntime.configWriteDenyPaths(userHome: userHome)
         )
         let utilityPlan = AgentUtilityLaunchPlan(

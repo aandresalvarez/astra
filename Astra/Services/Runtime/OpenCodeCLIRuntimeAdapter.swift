@@ -363,7 +363,8 @@ struct OpenCodeCLIRuntimeAdapter: AgentRuntimeAdapter {
             additionalPaths: [],
             permissionPolicy: permissionPolicy,
             timeoutSeconds: configuration.timeoutSeconds,
-            taskEnvironment: [:],
+            taskEnvironment: configuration.project == .containerCanWrite
+                ? ContainerTaskProjectSettings.openCodeEnvironment : [:],
             permissionArguments: ProviderPolicyRender.openCodeLaunchPermissionArguments(policy: permissionPolicy)
         )
 

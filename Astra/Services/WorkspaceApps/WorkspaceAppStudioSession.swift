@@ -391,11 +391,12 @@ final class WorkspaceAppStudioSession: ObservableObject {
                 draftRevision &+= 1
             }
         }
-        let configuration = AgentUtilityRuntimeConfiguration(
+        var configuration = AgentUtilityRuntimeConfiguration(
             runtime: AgentRuntimeAdapterRegistry.registeredRuntime(rawValue: runtimeID),
             model: model,
             timeoutSeconds: Self.generationTimeoutSeconds
         )
+        configuration.project = .of(nil, in: workspace)
         // Capability-aware generation: the workspace's ENABLED capabilities contribute contract families
         // (their app-read CLI tools) so the model knows it may declare a `capability.<x>.read` requirement
         // + source + capability.read action + astra.read. Without this the model can't author an app that
@@ -451,6 +452,7 @@ final class WorkspaceAppStudioSession: ObservableObject {
         // The turn's app is in and the user can act on it — verification is informational.
         isGenerating = false
         await verifyTurn(intent: text, result: result, workspacePath: workspace.primaryPath,
+                         project: configuration.project,
                          runtimeID: effectiveRuntimeID, model: effectiveModel, token: token)
     }
 
@@ -462,6 +464,7 @@ final class WorkspaceAppStudioSession: ObservableObject {
         intent: String,
         result: WorkspaceAppStudioGenerationResult,
         workspacePath: String,
+        project: AgentUtilityProject,
         runtimeID: String,
         model: String,
         token: Int
@@ -472,11 +475,12 @@ final class WorkspaceAppStudioSession: ObservableObject {
         // alone isn't enough: the unchanged app is still valid, so it must be gated on `accepted`.
         guard result.accepted, result.canPublish, !result.manifest.actions.isEmpty else { return }
         isVerifying = true
-        let configuration = AgentUtilityRuntimeConfiguration(
+        var configuration = AgentUtilityRuntimeConfiguration(
             runtime: AgentRuntimeAdapterRegistry.registeredRuntime(rawValue: runtimeID),
             model: model,
             timeoutSeconds: Self.verificationTimeoutSeconds
         )
+        configuration.project = project
         let verification = await verify(intent, result.manifest, workspacePath, configuration)
         // The user may have moved on while the check ran (new turn / reset / publish bumped the token).
         // Leave `isVerifying` to whoever owns the current token — clobbering it here could clear a

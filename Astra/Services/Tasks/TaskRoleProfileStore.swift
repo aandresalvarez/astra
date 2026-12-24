@@ -161,14 +161,13 @@ enum TaskRoleProfileStore {
             cache: cache,
             defaults: defaults
         )
-        return (
-            AgentUtilityRuntimeConfiguration(
-                runtime: selection.profile.runtime,
-                model: selection.profile.model,
-                providerSettings: providerSettings
-            ),
-            selection
+        var configuration = AgentUtilityRuntimeConfiguration(
+            runtime: selection.profile.runtime,
+            model: selection.profile.model,
+            providerSettings: providerSettings
         )
+        configuration.project = .of(task)
+        return (configuration, selection)
     }
 
     @MainActor

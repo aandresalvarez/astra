@@ -47,7 +47,16 @@ enum ClaudeCodeUtilityLaunchPolicy {
             arguments += ["--allowedTools", "Read,Glob,Grep", "--disallowedTools",
                           "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch"]
         }
-        let environment = observation ? observationEnvironment(environment) : environment
+        var environment = observation ? observationEnvironment(environment) : environment
+        if !observation, configuration.project == .containerCanWrite {
+            arguments += ContainerTaskProjectSettings.claudeArguments(workspacePath: workspacePath,
+                settingsJSON: ClaudeSettingsStore.launchSettingsJSON(workspacePath: workspacePath,
+                    policy: .interactive, allowedTools: [], templateHooksJSON: ""))
+            environment.merge(ContainerTaskProjectSettings.claudeEnvironment) { _, required in required }
+        } else if !observation, configuration.project == .leftOut {
+            // Claude Code keeps one history folder per working folder.
+            arguments.append("--no-session-persistence")
+        }
         let home = environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
         var readable = ClaudeCodeRuntime.authReadablePaths(userHome: home)
         if let directory = environment["CLAUDE_CONFIG_DIR"], directory.hasPrefix("/") {

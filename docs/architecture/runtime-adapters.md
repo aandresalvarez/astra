@@ -53,7 +53,9 @@ An adapter owns:
 - Provider event persistence: recording parsed worker stream events into
   `TaskEvent` rows for initial and follow-up runs.
 - Utility prompts: verifier, recap, validation, and other non-primary provider
-  calls through `runUtilityPrompt`.
+  calls through `runUtilityPrompt`. Each caller says whether it reads the
+  project (`AgentUtilityProjectUse`); one that does not starts in an empty
+  folder when a container can write the project (`AgentUtilityProject`).
 - Post-run provider diagnostics and follow-up event recording.
 
 ## Task-Scoped MCP Delivery
