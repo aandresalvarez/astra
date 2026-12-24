@@ -175,8 +175,11 @@ and `~/Documents/Astra Dev/Workspaces`.
   the `ssh` wrapper, `astra-workspace-job`) lie in the channel's Application
   Support folder, under `RuntimeHelpers/`, one folder per task. The provider
   runs them on the Mac, so nothing a container can write may hold them:
-  container planning refuses any mount that reaches that folder, and a
-  sandboxed run may execute the helpers but not change them.
+  container planning refuses any mount that reaches that folder of any
+  channel, and every sandbox profile of ASTRA denies writes to it, whatever
+  other folder the run may write. The profile is not there when sandboxing is
+  Off, or below Auto for Codex and Cursor, which use their own sandbox: those
+  can write the helpers if the person gives them a folder that holds them.
   `TaskRuntimeHelperDirectory` is the only owner of the path. A
   `.runtime-bin` folder in a task folder is left from an earlier version; it
   is on no `PATH`, and the file listings still hide it.

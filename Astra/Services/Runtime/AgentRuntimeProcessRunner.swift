@@ -275,7 +275,7 @@ final class AgentRuntimeProcessRunner {
             ]) { current, _ in current }
         )
         plan = plan.addingSandboxProtectedWriteDenyPaths(launchResourcePlan.hostProtectedWriteDenyPaths)
-            .protectingRuntimeHelpers()
+            .readingRuntimeHelpers()
         if !gitCredentialContext.isEmpty {
             plan = plan.addingGitCredentialContext(gitCredentialContext)
         }

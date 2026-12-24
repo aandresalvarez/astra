@@ -713,10 +713,11 @@ enum ExecutionSandbox: Sendable {
             explicitReadRoots: explicitReadRoots + developerRoots,
             protectedReadRoots: protectedReadRoots
         )
-        let protectedWriteDenyRoots = protectedWriteDenyRoots(plan: plan, writableRoots: roots)
+        let protectedWriteDenyRoots = protectedWriteDenyRoots(
+            paths: plan.sandboxProtectedWriteDenyPaths, writableRoots: roots
+        )
         let protectedWriteAncestorDenyRoots = protectedWriteAncestorDenyRoots(
-            plan: plan,
-            writableRoots: roots
+            paths: plan.sandboxProtectedWriteDenyPaths, writableRoots: roots
         )
         let hostControlBrokerSockets = hostControlBrokerSockets(plan: plan)
         let profile = makeProfile(
@@ -839,10 +840,14 @@ enum ExecutionSandbox: Sendable {
             explicitReadRoots: explicitReadRoots + developerRoots,
             protectedReadRoots: protectedReadRoots
         )
+        let writeDenyRoots = protectedWriteDenyRoots(writableRoots: roots)
+        let writeAncestorDenyRoots = protectedWriteAncestorDenyRoots(writableRoots: roots)
         let profile = makeProfile(
             writableRootCount: roots.count,
             protectedReadRootCount: protectedReadRoots.count,
             explicitProtectedReadAllowRootCount: explicitProtectedReadAllowRoots.count,
+            protectedWriteDenyRootCount: writeDenyRoots.count,
+            protectedWriteAncestorDenyRootCount: writeAncestorDenyRoots.count,
             allowNetwork: settings.allowNetwork,
             readScope: .open
         )
@@ -851,6 +856,8 @@ enum ExecutionSandbox: Sendable {
             writableRoots: roots,
             protectedReadRoots: protectedReadRoots,
             explicitProtectedReadAllowRoots: explicitProtectedReadAllowRoots,
+            protectedWriteDenyRoots: writeDenyRoots,
+            protectedWriteAncestorDenyRoots: writeAncestorDenyRoots,
             executablePath: executablePath,
             arguments: arguments
         )
@@ -1160,15 +1167,19 @@ enum ExecutionSandbox: Sendable {
     /// root (e.g. injection-sensitive config under a shared provider home). Only
     /// paths that actually fall under a granted writable root are emitted — a
     /// deny for a path nothing can write would be a no-op.
-    static func protectedWriteDenyRoots(
-        plan: AgentRuntimeProcessLaunchPlan,
-        writableRoots: [String]
-    ) -> [String] {
-        guard !plan.sandboxProtectedWriteDenyPaths.isEmpty else { return [] }
-        var seen: Set<String> = []
-        return plan.sandboxProtectedWriteDenyPaths
-            .compactMap { canonicalize($0) }
+    ///
+    /// ASTRA's runtime helpers are always among them, whatever the caller
+    /// asked for, and no grant opens them: also not one that lies inside. For
+    /// `paths` such a grant wins, as when a workspace is in a read-only input.
+    static func protectedWriteDenyRoots(paths: [String] = [], writableRoots: [String]) -> [String] {
+        let asked = paths.compactMap { canonicalize($0) }
             .filter { path in writableRoots.contains { isSameOrDescendant(path, of: $0) } }
+        let helpers = TaskRuntimeHelperDirectory.protectedRoots.compactMap { canonicalize($0) }
+            .filter { path in
+                writableRoots.contains { isSameOrDescendant(path, of: $0) || isSameOrDescendant($0, of: path) }
+            }
+        var seen: Set<String> = []
+        return (asked + helpers)
             .flatMap(sandboxPathSpellings)
             .filter { seen.insert($0).inserted }
     }
@@ -1177,15 +1188,10 @@ enum ExecutionSandbox: Sendable {
     /// move a protected input to a new spelling and then mutate it outside the
     /// path-based deny above. These rules intentionally do not deny writes to
     /// descendants; ordinary workspace files beside the input remain writable.
-    static func protectedWriteAncestorDenyRoots(
-        plan: AgentRuntimeProcessLaunchPlan,
-        writableRoots: [String]
-    ) -> [String] {
-        guard !plan.sandboxProtectedWriteDenyPaths.isEmpty else { return [] }
-
+    static func protectedWriteAncestorDenyRoots(paths: [String] = [], writableRoots: [String]) -> [String] {
         var seen: Set<String> = []
         var ancestors: [String] = []
-        for rawPath in plan.sandboxProtectedWriteDenyPaths {
+        for rawPath in paths + TaskRuntimeHelperDirectory.protectedRoots {
             guard let protectedPath = canonicalize(rawPath) else { continue }
             var current = (protectedPath as NSString).deletingLastPathComponent
             while current != "/", !current.isEmpty {
