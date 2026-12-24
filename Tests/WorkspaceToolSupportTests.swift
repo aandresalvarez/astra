@@ -27,7 +27,7 @@ struct WorkspaceToolSupportTests {
             "ASTRA_WORKSPACE_DOCKER_ENV": containerEnvironmentJSON,
             "ASTRA_WORKSPACE_TASK_ID": "task-1",
             "ASTRA_WORKSPACE_RUN_ID": "run-1",
-            "DOCKER_CONFIG": "/tmp/workspace/.astra/tasks/task-1/.runtime/docker-client/run-1",
+            "DOCKER_CONFIG": "/data/DockerClients/task-1/run-1",
             "ASTRA_WORKSPACE_DIAGNOSTICS_HOST": "/tmp/workspace/.astra/tasks/task-1/diagnostics",
             "ASTRA_WORKSPACE_SUBAGENT_PARENT_ID": "parent-task"
         ])
@@ -42,7 +42,7 @@ struct WorkspaceToolSupportTests {
         #expect(configuration.containerEnvironment["GOOGLE_APPLICATION_CREDENTIALS"] == "/root/.config/gcloud/application_default_credentials.json")
         #expect(configuration.jobRootHostPath == "/tmp/workspace/.astra/tasks/task-1/jobs")
         #expect(configuration.jobRootContainerPath == "/workspace/.astra/tasks/task-1/jobs")
-        #expect(configuration.dockerClientConfigPath == "/tmp/workspace/.astra/tasks/task-1/.runtime/docker-client/run-1")
+        #expect(configuration.dockerClientConfigPath == "/data/DockerClients/task-1/run-1")
         #expect(configuration.diagnosticsHostPath == "/tmp/workspace/.astra/tasks/task-1/diagnostics")
         #expect(configuration.subagentParentID == "parent-task")
         let path = try #require(configuration.containerEnvironment["PATH"])

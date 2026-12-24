@@ -889,7 +889,7 @@ final class TaskLifecycleCoordinator {
         AppLogger.audit(.taskDeleted, category: "UI", taskID: task.id)
         let workspace = task.workspace
         let containers = WorkspaceContainerCleanup.containerNames(of: [task])
-        let helpers = [task].compactMap(TaskRuntimeHelperDirectory.path(for:))
+        let hostFolders = TaskHostFolders.paths(of: [task])
         // A draft that never ran gives back its untouched worktrees, including
         // one it was retargeted away from; any other task's worktree holds the
         // user's work and is kept.
@@ -910,7 +910,7 @@ final class TaskLifecycleCoordinator {
         ).persisted
         if persisted {
             workspaceContainerCleanup.discard(containers, in: modelContext)
-            TaskRuntimeHelperDirectory.remove(helpers)
+            TaskRuntimeHelperDirectory.remove(hostFolders)
         } else { settleAfterUnsavedDeletion([task]) }
         return persisted
     }
@@ -979,7 +979,7 @@ final class TaskLifecycleCoordinator {
     ) {
         let next = existingWorkspaces.first(where: { $0.id != ws.id })
         let containers = WorkspaceContainerCleanup.containerNames(of: ws.tasks)
-        let helpers = ws.tasks.compactMap(TaskRuntimeHelperDirectory.path(for:))
+        let hostFolders = TaskHostFolders.paths(of: ws.tasks)
         // Mirrors and Keychain items can't be rolled back, so they are removed
         // only once the deletion is saved. What to remove is recorded first,
         // so a quit after the save is finished at the next launch.
@@ -1064,7 +1064,7 @@ final class TaskLifecycleCoordinator {
         // the deletion are saved. An unsaved deletion owes nothing new.
         if result.persisted {
             workspaceContainerCleanup.discard(containers, in: modelContext)
-            TaskRuntimeHelperDirectory.remove(helpers)
+            TaskRuntimeHelperDirectory.remove(hostFolders)
             // Marked saved before anything is removed, so a retry after a quit
             // knows the deletion happened. Without the mark, as after a quit
             // just before it, a retry against the same store still knows.

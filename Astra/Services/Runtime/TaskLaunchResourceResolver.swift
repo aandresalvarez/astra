@@ -1251,20 +1251,20 @@ enum TaskLaunchResourceResolver {
         }
 
         if DockerWorkspaceMCPProjection.isEnabled(for: environment),
-           let dockerConfigDirectory = DockerWorkspaceMCPProjection.taskScopedDockerConfigDirectory(
-                task: task,
-                runID: runID,
-                fileManager: fileManager
-           ) {
-            hostPathGrants.append(RuntimePathGrant(
-                path: normalizedPath(dockerConfigDirectory),
-                access: .readWrite,
-                source: .dockerEnvironment,
-                reason: "ASTRA's Docker workspace helper uses an ASTRA-managed Docker client config instead of the user's ~/.docker/config.json.",
-                sensitivity: .normal,
-                lifetime: .run,
-                exists: true
-            ))
+           let dockerConfigDirectory = TaskDockerClientDirectory.prepare(for: task, runID: runID) {
+            // Over the command relay ASTRA starts Docker itself, outside the
+            // sandbox, so the run gets no say in that client's settings.
+            if shellRoute != .commandLine {
+                hostPathGrants.append(RuntimePathGrant(
+                    path: normalizedPath(dockerConfigDirectory),
+                    access: .readWrite,
+                    source: .dockerEnvironment,
+                    reason: "ASTRA's Docker workspace helper uses an ASTRA-managed Docker client config instead of the user's ~/.docker/config.json.",
+                    sensitivity: .normal,
+                    lifetime: .run,
+                    exists: true
+                ))
+            }
             environmentGrants.append(RuntimeEnvironmentGrant(
                 key: "DOCKER_CONFIG",
                 source: .dockerEnvironment,

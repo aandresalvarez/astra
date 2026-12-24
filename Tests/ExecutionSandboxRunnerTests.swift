@@ -456,10 +456,7 @@ struct ExecutionSandboxRunnerTests {
                 Issue.record("Expected Docker workspace execution to proceed to a launch plan")
                 return
             }
-            guard let dockerConfigDirectory = DockerWorkspaceMCPProjection.taskScopedDockerConfigDirectory(
-                task: task,
-                runID: runID
-            ) else {
+            guard let dockerConfigDirectory = TaskDockerClientDirectory.prepare(for: task, runID: runID) else {
                 Issue.record("Expected task-scoped Docker client config directory")
                 return
             }

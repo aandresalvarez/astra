@@ -54,7 +54,9 @@ public struct SSHRemoteWorkspaceJobTransport: RemoteWorkspaceJobTransport {
     }
 
     public static func arguments(for connection: RemoteWorkspaceJobConnection) -> [String] {
-        sshOptions + connection.arguments + ["sh", "-s"]
+        // The destination is the last argument. `--` before it, so that it is
+        // never read as an option.
+        sshOptions + connection.arguments.dropLast() + ["--"] + connection.arguments.suffix(1) + ["sh", "-s"]
     }
 
     public func run(

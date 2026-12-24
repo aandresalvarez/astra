@@ -82,7 +82,7 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         self.jobRootHostPath = Self.clean(jobRootHostPath) ?? Self.defaultJobRootHostPath(taskID: taskID, mounts: mounts)
         self.jobRootContainerPath = Self.clean(jobRootContainerPath) ?? Self.defaultJobRootContainerPath(taskID: taskID, mounts: mounts)
         self.dockerClientConfigPath = Self.clean(dockerClientConfigPath)
-            ?? Self.defaultDockerClientConfigPath(jobRootHostPath: self.jobRootHostPath, runID: runID)
+            ?? DockerClientSettings.defaultPath(taskID: Self.taskPrefix(taskID), runID: Self.taskPrefix(runID))
         self.diagnosticsHostPath = Self.clean(diagnosticsHostPath)
             ?? Self.defaultDiagnosticsHostPath(jobRootHostPath: self.jobRootHostPath)
         self.subagentParentID = Self.clean(subagentParentID)
@@ -257,13 +257,6 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
     private static func defaultJobRootContainerPath(taskID: String, mounts: [WorkspaceDockerMount]) -> String {
         let workspace = mounts.first { $0.role == "workspace" }?.containerPath ?? "/workspace"
         return (workspace as NSString).appendingPathComponent(".astra/tasks/\(taskPrefix(taskID))/jobs")
-    }
-
-    private static func defaultDockerClientConfigPath(jobRootHostPath: String, runID: String) -> String {
-        URL(fileURLWithPath: jobRootHostPath, isDirectory: true)
-            .deletingLastPathComponent()
-            .appendingPathComponent(".runtime/docker-client/\(taskPrefix(runID))", isDirectory: true)
-            .standardizedFileURL.path
     }
 
     private static func defaultDiagnosticsHostPath(jobRootHostPath: String) -> String {
@@ -2667,29 +2660,14 @@ extension DockerWorkspaceCommandExecutor {
                 .filter { !$0.isEmpty && seen.insert($0).inserted }
                 .joined(separator: ":")
         }
-        prepareDockerClientConfigDirectory()
+        // Not thrown: Docker still reports a usable error of its own.
+        try? DockerClientSettings.write(in: URL(fileURLWithPath: configuration.dockerClientConfigPath, isDirectory: true))
         dockerEnvironment["DOCKER_CONFIG"] = configuration.dockerClientConfigPath
         // Always set, so an inherited value never decides which Docker is used.
         // Docker reads an empty value as unset.
         dockerEnvironment["DOCKER_HOST"] = configuration.dockerHost ?? ""
         dockerEnvironment["DOCKER_CONTEXT"] = ""
         return dockerEnvironment
-    }
-
-    private func prepareDockerClientConfigDirectory() {
-        let directory = URL(fileURLWithPath: configuration.dockerClientConfigPath, isDirectory: true)
-        let config = directory.appendingPathComponent("config.json", isDirectory: false)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            if !FileManager.default.fileExists(atPath: config.path) {
-                try #"{"auths":{}}"#
-                    .appending("\n")
-                    .write(to: config, atomically: true, encoding: .utf8)
-            }
-        } catch {
-            // Keep the MCP helper non-throwing. Docker will still surface a
-            // usable error if it cannot read the prepared client config.
-        }
     }
 }
 
