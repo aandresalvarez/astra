@@ -112,8 +112,14 @@ struct TaskDockerClientDirectoryTests {
         let run = try #require(TaskDockerClientDirectory.prepare(for: f.task, runID: UUID()))
         let link = f.root + "/link"
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: root.path)
-        let channels = AppChannel.allCases.map { TaskDockerClientDirectory.root(for: $0, environment: [:]).path }
-        for path in [root.path, f.directory, run, run + "/config.json", link] + channels.flatMap({ [$0, $0 + "/some-task/run"] }) {
+        var paths: [String] = [f.directory, run, run + "/config.json", link]
+        for folder in [root.path] + AppChannel.allCases.map({ TaskDockerClientDirectory.root(for: $0, environment: [:]).path }) {
+            paths += [folder, folder + "/some-task/run"]
+            paths.append("/System/Volumes/Data" + (ExecutionSandbox.canonicalize(folder) ?? "") + "/not-yet")
+        }
+        // Another way to name a folder that Docker would make there.
+        paths += [link + "/not-yet", root.path.uppercased() + "/not-yet"]
+        for path in paths {
             for access in [ExecutionEnvironmentMountAccess.readWrite, .readOnly] {
                 let mount = ExecutionEnvironmentMount(hostPath: path, containerPath: "/data", access: access, role: .additionalPath)
                 guard case .failure(let error) = f.plan(mounts: [mount]) else {
@@ -225,6 +231,29 @@ struct TaskDockerClientDirectoryTests {
             TaskHostFolders.sweep { $0 == other.task.id ? .missing : .unknown }
             #expect(!FileManager.default.fileExists(atPath: other.directory))
         }
+    }
+
+    @Test("A copy of the task that is still there keeps the folder both use", arguments: [false, true])
+    func duplicateKeepsIt(deletesWorkspace: Bool) throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let copy = Workspace(name: "Copy", primaryPath: f.root)
+        f.modelContext.insert(copy)
+        let twin = AgentTask(title: "Docker", goal: "test", workspace: copy, runtime: .claudeCode)
+        twin.id = f.task.id
+        f.modelContext.insert(twin)
+        try f.modelContext.save()
+        let directory = f.directory
+        #expect(TaskDockerClientDirectory.path(for: twin) == directory)
+        #expect(TaskDockerClientDirectory.prepare(for: f.task, runID: UUID()) != nil)
+        let coordinator = TaskLifecycleCoordinator(modelContext: f.modelContext, taskQueue: TaskQueue(poolSize: 0))
+        if deletesWorkspace {
+            #expect(coordinator.deleteWorkspace(copy, existingWorkspaces: [f.workspace, copy]).persisted)
+        } else {
+            #expect(coordinator.deleteTask(twin))
+        }
+        #expect(FileManager.default.fileExists(atPath: directory))
+        #expect(coordinator.deleteTask(f.task))
+        #expect(!FileManager.default.fileExists(atPath: directory))
     }
 
     @MainActor

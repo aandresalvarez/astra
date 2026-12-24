@@ -119,8 +119,17 @@ struct TaskRuntimeHelperDirectoryTests {
         try TaskRuntimeHelperDirectory.create(f.helpers)
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: root.path)
         let channels = AppChannel.allCases.map { TaskRuntimeHelperDirectory.root(for: $0, environment: [:]) }
-        let paths = [root.deletingLastPathComponent().path, root.path, f.helpers, f.helpers + "/ssh", link]
-            + channels.flatMap { [$0.deletingLastPathComponent().path, $0.path, $0.path + "/some-task"] }
+        var paths: [String] = [f.helpers, f.helpers + "/ssh", link]
+        for folder in [root] + channels {
+            paths += [folder.deletingLastPathComponent().path, folder.path, folder.path + "/some-task"]
+            let alias = "/System/Volumes/Data" + (ExecutionSandbox.canonicalize(folder.path) ?? "")
+            paths += [alias, alias + "/not-yet"]
+        }
+        // Docker makes a folder that is not there yet, and these name one of
+        // theirs in another way, as the data volume does above.
+        let dangling = f.root + "/dangling"
+        try FileManager.default.createSymbolicLink(atPath: dangling, withDestinationPath: root.path + "/not-yet")
+        paths += [link + "/not-yet", dangling, root.path.uppercased() + "/not-yet"]
         for path in paths {
             for access in [ExecutionEnvironmentMountAccess.readWrite, .readOnly] {
                 let mount = ExecutionEnvironmentMount(hostPath: path, containerPath: "/data", access: access, role: role)
@@ -233,6 +242,43 @@ struct TaskRuntimeHelperDirectoryTests {
         #expect(ExecutionSandbox.protectedWriteDenyRoots(paths: ["/work/input"], writableRoots: ["/work"]) == ["/work/input"])
     }
 
+    @Test("A link on the way to a protected folder cannot be replaced", arguments: ["Support", "Support/AstraDev", "Support/AstraDev/RuntimeHelpers"])
+    func linksOnTheWayStay(linked: String) throws {
+        guard FileManager.default.isExecutableFile(atPath: ExecutionSandbox.sandboxExecPath) else { return }
+        let f = try Fixture(); defer { f.cleanup() }
+        let files = FileManager.default
+        let link = f.root + "/work/" + linked, elsewhere = f.root + "/elsewhere"
+        let helpers = f.root + "/work/Support/AstraDev/RuntimeHelpers"
+        let rest = String(helpers.dropFirst(link.count))
+        try files.createDirectory(atPath: elsewhere + rest, withIntermediateDirectories: true)
+        try files.createDirectory(atPath: (link as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try files.createSymbolicLink(atPath: link, withDestinationPath: elsewhere)
+        try "kept".write(toFile: helpers + "/ssh", atomically: true, encoding: .utf8)
+
+        var plan = f.launchPlan(environment: ["PATH": f.basePath, "TMPDIR": f.root + "/work"])
+            .addingSandboxProtectedWriteDenyPaths([helpers])
+        // Each level in turn, the link and the folders above and below it.
+        let levels = ["Support/AstraDev/RuntimeHelpers", "Support/AstraDev", "Support"].map { f.root + "/work/" + $0 }
+        let attempts = levels.map { "mv '\($0)' '\($0)-aside'; rm -f '\($0)'; mkdir -p '\(helpers)'; echo changed > '\(helpers)/ssh'; " }
+        plan.arguments = ["-c", "echo ok > '\(f.root)/work/written'; " + attempts.joined()]
+        guard case .applied(let wrapped, _) = ExecutionSandbox.decide(
+            plan: plan, providerHomeDirectory: "", settings: ExecutionSandboxSettings(enforcement: .strict, readScope: .open)
+        ) else {
+            Issue.record("not sandboxed")
+            return
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: wrapped.executablePath)
+        process.arguments = wrapped.arguments
+        process.environment = wrapped.environment
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        #expect(files.fileExists(atPath: f.root + "/work/written"), "the run itself works")
+        #expect((try? files.destinationOfSymbolicLink(atPath: link)) == elsewhere)
+        #expect((try? String(contentsOfFile: helpers + "/ssh", encoding: .utf8)) == "kept")
+    }
+
     @Test("A launch may read the helpers on its PATH, and gets no grant without them")
     func readGrant() throws {
         let f = try Fixture(); defer { f.cleanup() }
@@ -266,6 +312,30 @@ struct TaskRuntimeHelperDirectoryTests {
             #expect(!FileManager.default.fileExists(atPath: f.helpers))
             #expect(FileManager.default.fileExists(atPath: other.helpers))
         }
+    }
+
+    @Test("A copy of the task that is still there keeps the helpers both use", arguments: [false, true])
+    func duplicateKeepsThem(deletesWorkspace: Bool) throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        // Import, Duplicate: another workspace on the same folder, same task ids.
+        let copy = Workspace(name: "Copy", primaryPath: f.root)
+        f.modelContext.insert(copy)
+        let twin = AgentTask(title: "Helpers", goal: "ssh box hostname", workspace: copy)
+        twin.id = f.task.id
+        f.modelContext.insert(twin)
+        try f.modelContext.save()
+        #expect(TaskRuntimeHelperDirectory.path(for: twin) == f.helpers)
+        let helpers = f.helpers
+        try TaskRuntimeHelperDirectory.write("#!/bin/sh\n", to: helpers + "/ssh")
+        let coordinator = TaskLifecycleCoordinator(modelContext: f.modelContext, taskQueue: TaskQueue(poolSize: 0))
+        if deletesWorkspace {
+            #expect(coordinator.deleteWorkspace(copy, existingWorkspaces: [f.workspace, copy]).persisted)
+        } else {
+            #expect(coordinator.deleteTask(twin))
+        }
+        #expect(FileManager.default.isExecutableFile(atPath: helpers + "/ssh"))
+        #expect(coordinator.deleteTask(f.task))
+        #expect(!FileManager.default.fileExists(atPath: helpers))
     }
 
     @Test("The launch sweep removes only the folders of tasks known to be gone")

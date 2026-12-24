@@ -910,7 +910,7 @@ final class TaskLifecycleCoordinator {
         ).persisted
         if persisted {
             workspaceContainerCleanup.discard(containers, in: modelContext)
-            TaskRuntimeHelperDirectory.remove(hostFolders)
+            TaskRuntimeHelperDirectory.discard(hostFolders) { WorkspaceContainerCleanup.use(ofTask: $0, in: modelContext) }
         } else { settleAfterUnsavedDeletion([task]) }
         return persisted
     }
@@ -1064,7 +1064,7 @@ final class TaskLifecycleCoordinator {
         // the deletion are saved. An unsaved deletion owes nothing new.
         if result.persisted {
             workspaceContainerCleanup.discard(containers, in: modelContext)
-            TaskRuntimeHelperDirectory.remove(hostFolders)
+            TaskRuntimeHelperDirectory.discard(hostFolders) { WorkspaceContainerCleanup.use(ofTask: $0, in: modelContext) }
             // Marked saved before anything is removed, so a retry after a quit
             // knows the deletion happened. Without the mark, as after a quit
             // just before it, a retry against the same store still knows.

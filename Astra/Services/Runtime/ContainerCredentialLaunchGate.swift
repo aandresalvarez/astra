@@ -349,8 +349,18 @@ enum ContainerCredentialLaunchGate {
     /// Whether `folder` is `path` or holds it, also when it is a folder of
     /// the Mac's data volume above everything the person has.
     nonisolated static func holds(_ folder: String, _ path: String) -> Bool {
-        let folder = ContainerCredentialProject.canonical(folder)
-        let path = ContainerCredentialProject.canonical(path)
-        return isInside(path, folder) || isInside("/System/Volumes/Data" + path, folder)
+        let folder = comparable(folder), path = comparable(path)
+        return isInside(path, folder) || isInside(dataVolume + path, folder)
+    }
+
+    private nonisolated static let dataVolume = "/system/volumes/data"
+
+    /// One spelling for a folder that has several: through a link, in other
+    /// letter case, or through the data volume. macOS resolves none of them
+    /// for a path that does not exist yet, and Docker makes a missing folder,
+    /// so `resolvedPath` starts from the part that does exist.
+    private nonisolated static func comparable(_ path: String) -> String {
+        let resolved = ContainerCredentialProject.canonical(WorkspacePathPresentation.resolvedPath(path)).lowercased()
+        return resolved.hasPrefix(dataVolume + "/") ? String(resolved.dropFirst(dataVolume.count)) : resolved
     }
 }

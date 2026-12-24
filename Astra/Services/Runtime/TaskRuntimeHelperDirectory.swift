@@ -104,6 +104,20 @@ enum TaskRuntimeHelperDirectory {
 
     // MARK: - Removal
 
+    /// For deleted tasks, once the deletion is saved.
+    @MainActor
+    static func discard(_ directories: [String], use: (UUID) -> WorkspaceContainerCleanup.TaskUse) {
+        remove(directories.filter { hasNoTask(($0 as NSString).lastPathComponent, use: use) })
+    }
+
+    /// Whether no task has the id in this folder's name. A duplicated
+    /// workspace's tasks keep their ids and can use the same folder, so one
+    /// that is still there keeps it, and so does a store that did not say.
+    @MainActor
+    private static func hasNoTask(_ name: String, use: (UUID) -> WorkspaceContainerCleanup.TaskUse) -> Bool {
+        UUID(uuidString: String(name.prefix(36))).map { use($0) == .missing } ?? false
+    }
+
     static func remove(_ directories: [String], fileManager: FileManager = .default) {
         for directory in directories where fileManager.fileExists(atPath: directory) {
             do {
@@ -118,14 +132,11 @@ enum TaskRuntimeHelperDirectory {
 
     /// Removes the folders of tasks that no longer exist, at launch: a quit
     /// between a deletion and its cleanup leaves one behind, and the store's
-    /// own maintenance deletes tasks too. A task the store could not be asked
-    /// about keeps its folder.
+    /// own maintenance deletes tasks too.
     @MainActor
     static func sweep(root: URL = currentRoot, use: (UUID) -> WorkspaceContainerCleanup.TaskUse) {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-        remove(names.filter { name in
-            UUID(uuidString: String(name.prefix(36))).map { use($0) == .missing } ?? false
-        }.map { root.appendingPathComponent($0, isDirectory: true).path })
+        discard(names.map { root.appendingPathComponent($0, isDirectory: true).path }, use: use)
     }
 }
 
