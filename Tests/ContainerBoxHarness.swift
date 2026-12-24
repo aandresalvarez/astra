@@ -12,7 +12,10 @@ import ASTRAPersistence
 final class ContainerBoxHarness {
     struct FixedPath: DockerImageWorkspacePathResolving {
         var answer: DockerImageWorkspace? = .folder("/app")
-        func workspace(inImage image: String) async -> DockerImageWorkspace? { answer }
+        func workspace(inImage image: String) async -> DockerImageWorkspace? {
+            #expect(image.hasPrefix("sha256:"), "Only an ID always means the image that was just checked")
+            return answer
+        }
     }
 
     struct NoTerminal: TerminalCommandLaunching {

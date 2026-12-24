@@ -305,7 +305,8 @@ final class WorkspaceContainerPreparer: ObservableObject {
         case .success(let imageID):
             guard saysPath else { return .success(imageID) }
             let image = request.specification.configuration.image
-            switch await paths.workspace(inImage: image) {
+            // By its ID: the name can move to another image meanwhile.
+            switch await paths.workspace(inImage: imageID) {
             case .folder(let path): answers[key] = ImageAnswer(imageID: imageID, workspacePath: path)
             case .noShell: return .failure(.noShell(DockerImagePreparationError.noShell(image).localizedDescription))
             case nil: return .failure(.docker("It could not start \(image) to look at it."))

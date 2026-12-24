@@ -35,7 +35,8 @@ struct ContainerImagePathSettlement: Sendable {
         case .failure(let problem): return .failed(problem)
         case .success(let imageID):
             let image = specification.configuration.image
-            switch await paths.workspace(inImage: image) {
+            // By its ID: the name can move to another image meanwhile.
+            switch await paths.workspace(inImage: imageID) {
             case .folder(let path): return .found(imageID: imageID, path: path)
             case .noShell: return .failed(.noShell(DockerImagePreparationError.noShell(image).localizedDescription))
             case nil: return .failed(.docker("It could not start \(image) to look at it."))
