@@ -9,7 +9,10 @@ import ASTRAModels
 @MainActor
 struct ImportedTaskExecutionOwnershipTests {
     private func fixture() throws -> (ModelContainer, AgentTask, AgentTask) {
-        let container = try ModelContainer(for: AgentTask.self, TaskTurnRequest.self,
+        // The app's own schema, not a list of the models named here. Since V22
+        // a task no longer lists its events, so a list without TaskEvent leaves
+        // it out, and macOS 27 then drops every inserted event without an error.
+        let container = try ModelContainer(for: ASTRASchema.current,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let a = AgentTask(title: "A", goal: "A"), b = AgentTask(title: "B", goal: "B")
         b.id = a.id
@@ -60,6 +63,8 @@ struct ImportedTaskExecutionOwnershipTests {
         do { let lease = try store.acquire(taskID: a.id); try lease.save(saved) }
         context.insert(TaskEvent(task: b, type: "imported.runtime.execution_ownership", payload: TaskEvent.payloadString(saved)))
         context.delete(a); try context.save()
+        // Refused because the audit is imported, not because it was never stored.
+        #expect(try context.fetch(FetchDescriptor<TaskEvent>()).map(\.type) == ["imported.runtime.execution_ownership"])
         #expect(throws: (any Error).self) { try RuntimeExecutionOwner.existing(task: b, context: context) }
         if case .blocked = RuntimeExecutionOwner.retryDecision(task: b, context: context) {} else {
             Issue.record("Imported receipt authorized Retry")
