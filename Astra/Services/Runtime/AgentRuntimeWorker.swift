@@ -702,8 +702,11 @@ final class AgentRuntimeWorker {
             task: task,
             run: run,
             modelContext: modelContext,
-            phase: auditPhase
+            phase: auditPhase, launchTask: launchTask, isCancelled: { [stopRequested] in stopRequested.withLock { $0 } }
         )
+        guard !cancellationRequested, !Task.isCancelled, task.status != .cancelled else {
+            return AgentRuntimeLaunchPreflight.settleStop(task: task, run: run, modelContext: modelContext)
+        }
         guard dockerPreflight.didPass else { return }
         executionPolicy.localDockerEndpoint = dockerPreflight.localDockerEndpoint
 
@@ -783,11 +786,7 @@ final class AgentRuntimeWorker {
             return
         }
         guard !cancellationRequested, task.status != .cancelled else {
-            if run.status == .running || task.status != .cancelled {
-                TaskRunLifecycleService.cancelTask(task, modelContext: modelContext, source: .userAction)
-                WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
-            }
-            return
+            return AgentRuntimeLaunchPreflight.settleStop(task: task, run: run, modelContext: modelContext)
         }
         let basePrompt = TaskFolderInventory.whileReading(folderWalk) { (auditPhase == .resume && approvedPlan == nil
             ? AgentPromptBuilder.buildFreshFollowUpPrompt(message: sessionMessage ?? startPayload,

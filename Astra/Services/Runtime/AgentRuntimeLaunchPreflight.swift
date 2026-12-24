@@ -919,9 +919,23 @@ enum AgentRuntimeLaunchPreflight {
         modelContext: ModelContext,
         phase: RunPhase,
         imageReadinessChecker: any DockerImageReadinessChecking = DockerImageReadinessService(),
-        localDockerEndpoint: @Sendable () async -> String? = { await DockerContextProbe.currentLocalEndpoint() }
+        localDockerEndpoint: @Sendable () async -> String? = { await DockerContextProbe.currentLocalEndpoint() },
+        launchTask: AgentTask? = nil,
+        isCancelled: @escaping @Sendable () -> Bool = { false }
     ) async -> AgentRuntimeLaunchPreflightResult {
-        let environment = DockerExecutionPlanner.resolveEnvironment(for: task)
+        if let failed = await settleContainerImagePath(
+            task: task, launchTask: launchTask, run: run, modelContext: modelContext, phase: phase, isCancelled: isCancelled
+        ) { return failed }
+        // Nothing after a Stop may fail the run or ask the person something.
+        // The worker settles it.
+        guard !isCancelled(), !Task.isCancelled, task.status != .cancelled else {
+            return AgentRuntimeLaunchPreflightResult(
+                status: .dockerImageAvailabilityFailed, phase: phase, reason: WorkspaceContainerProblem.cancelled.stopReason,
+                detail: WorkspaceContainerProblem.cancelled.localizedDescription, auditFields: [:]
+            )
+        }
+        // The image the launch will use: the admitted copy's.
+        let environment = DockerExecutionPlanner.resolveEnvironment(for: launchTask ?? task)
         let runtime = registeredLaunchRuntime(task: task, run: run)
         var fields: [String: String] = [
             "source": "docker_image_availability_preflight",
@@ -956,7 +970,7 @@ enum AgentRuntimeLaunchPreflight {
             let message = dockerImagePreflightFailureMessage(
                 image: environment.image ?? environment.displayName,
                 detail: "The selected Docker execution environment does not have an image configured.",
-                remediation: "Build or select a loaded Docker image in the Container panel, then retry the task."
+                remediation: "Choose where the task runs in the Environment box, then retry it."
             )
             AppLogger.audit(.taskFailed, category: "Worker", taskID: task.id, fields: fields, level: .error, fieldMaxLength: 240)
             finishPreLaunchFailure(
@@ -969,7 +983,7 @@ enum AgentRuntimeLaunchPreflight {
                     kind: .dockerImageUnavailable,
                     title: "Docker image is not configured",
                     message: "The selected Docker execution environment does not have an image configured.",
-                    remediation: "Build or select a loaded Docker image in the Container panel, then retry the task."
+                    remediation: "Choose where the task runs in the Environment box, then retry it."
                 )
             )
             return AgentRuntimeLaunchPreflightResult(
@@ -1476,14 +1490,14 @@ enum AgentRuntimeLaunchPreflight {
                 .dockerImageUnavailable,
                 "image_tag_unresolvable",
                 readiness.detail,
-                "Rebuild or retag the image from the Container panel, or choose another environment, then retry."
+                "Use Retry in the Environment box, or choose where the task runs there, then retry."
             )
         case .missing:
             return (
                 .dockerImageUnavailable,
                 "image_missing",
                 readiness.detail,
-                "Build the workspace image from the Container panel, pull the image, or choose a loaded image before retrying."
+                "Choose where the task runs in the Environment box, then retry."
             )
         case .invalidReference:
             return (

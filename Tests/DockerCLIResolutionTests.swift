@@ -110,48 +110,6 @@ struct DockerCLIResolutionTests {
         #expect(result == .failure(.cliMissing))
         #expect(await runner.recordedCalls().isEmpty)
     }
-
-    @MainActor
-    @Test("Docker UI distinguishes a missing CLI from a disconnected daemon")
-    func viewModelPresentsMissingCLI() async throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("docker-cli-missing-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        try "FROM scratch\n".write(
-            to: root.appendingPathComponent("Dockerfile"),
-            atomically: true,
-            encoding: .utf8
-        )
-        let workspace = Workspace(name: "Docker", primaryPath: root.path)
-        let viewModel = WorkspaceDockerViewModel(
-            imageInventory: MissingDockerCLIInventory()
-        )
-        viewModel.setWorkspaceForTesting(workspace)
-
-        await viewModel.refresh()
-
-        #expect(viewModel.dockerIssueTitle == "Docker CLI was not found")
-        #expect(viewModel.dockerIssueSubtitle == "Install or reopen Docker Desktop, then refresh.")
-        #expect(viewModel.imageInventoryIssue == "Docker CLI was not found. Install or reopen Docker Desktop, then refresh.")
-    }
-
-    @MainActor
-    @Test("Docker UI remediation covers a DOCKER_HOST override")
-    func viewModelPresentsDockerHostRemediation() async throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("docker-host-remediation-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let workspace = Workspace(name: "Docker", primaryPath: root.path)
-        let viewModel = WorkspaceDockerViewModel(imageInventory: UnsafeRemoteDockerInventory())
-        viewModel.setWorkspaceForTesting(workspace)
-
-        await viewModel.refresh()
-
-        #expect(viewModel.dockerIssueTitle == "Docker context needs approval")
-        #expect(viewModel.dockerIssueSubtitle == "Switch to a local Docker context and unset DOCKER_HOST, then refresh.")
-    }
 }
 
 private final class DockerEnvironmentBox: @unchecked Sendable {
@@ -218,17 +176,5 @@ private actor OverlapDetectingDockerRunner: BinaryRunner {
         try? await Task.sleep(nanoseconds: 30_000_000)
         activeBuilds -= 1
         return .exited(code: 0, stdout: "built\n", stderr: "")
-    }
-}
-
-private struct MissingDockerCLIInventory: DockerImageInventoryListing {
-    func listLoadedImages() async -> Result<[DockerImageReference], DockerImageInventoryError> {
-        .failure(.cliMissing)
-    }
-}
-
-private struct UnsafeRemoteDockerInventory: DockerImageInventoryListing {
-    func listLoadedImages() async -> Result<[DockerImageReference], DockerImageInventoryError> {
-        .failure(.unsafeRemoteContext("Remote Docker host is not approved."))
     }
 }

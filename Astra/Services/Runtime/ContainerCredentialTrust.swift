@@ -117,7 +117,7 @@ extension ContainerCredentialSubject {
                 == ContainerCredentialProject.identity(ofFolder: checkout).project
         else { return false }
         return ContainerDefinitionResolver.definitions(folder: folder, title: "").contains {
-            $0.isUsable && $0.environment.image == environment.image && $0.environment.setupCommands == commands
+            $0.isUsable && $0.environment.givesImage(of: environment) && $0.environment.setupCommands == commands
                 && ($0.environment.containerVariables ?? [:]) == (environment.containerVariables ?? [:])
                 && ($0.environment.namedVolumes ?? []) == (environment.namedVolumes ?? [])
         }
@@ -269,7 +269,7 @@ struct ContainerCredentialTrustEvent: Codable, Equatable, Sendable {
             return "This task's container runs without your Google credential. Commands that need Google Cloud will fail in it. "
                 + "A new task asks again."
         case .forgotten:
-            return "ASTRA forgot that \(subject.projectName) may use your Google credential in its container. The next run that needs it asks again."
+            return "ASTRA forgot that \(subject.projectName) may use your Google credential in its container. It asks before it connects the credential again."
         }
     }
 

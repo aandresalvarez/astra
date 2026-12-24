@@ -482,7 +482,7 @@ struct WorkspaceRightRailView: View {
             }
         }
         if showsDockerEnvironment, dockerViewModel.selectedEnvironment.isContainerized {
-            facts.executionEnvironment = .container(name: dockerViewModel.selectedEnvironment.displayName)
+            facts.executionEnvironment = .container(name: dockerViewModel.selectedTitle)
         }
         return facts
     }
@@ -648,14 +648,7 @@ struct WorkspaceRightRailView: View {
                 .padding(.bottom, 8)
         }
 
-        if showsDockerEnvironment {
-            WorkspaceDockerSectionView(
-                viewModel: dockerViewModel,
-                workspace: workspace,
-                selectedTask: selectedTask,
-                isCompact: isCompact
-            )
-        }
+        if showsDockerEnvironment { WorkspaceDockerSectionView(viewModel: dockerViewModel) }
 
         if hasGitRepositories {
             WorkspaceGitSectionView(
@@ -1744,9 +1737,8 @@ struct WorkspaceRightRailView: View {
             primaryPath: workspace.primaryPath,
             additionalPaths: workspace.additionalPaths
         )
-        let isContainerized = ExecutionEnvironmentStore
-            .decode(workspace.activeExecutionEnvironmentJSON)
-            .isContainerized
+        // Also one it used before it went back to Host, which the row offers again.
+        let isContainerized = ExecutionEnvironmentStore.container(in: workspace.activeExecutionEnvironmentJSON) != nil
         hasDockerEnvironments = isContainerized
         // Discovery stats every workspace path and reads the xattrs of any
         // Dockerfile it finds. A path the filesystem is slow to answer for — a

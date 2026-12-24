@@ -1,437 +1,383 @@
 import Foundation
-import SwiftData
 import Testing
 import ASTRACore
 import ASTRAModels
 import ASTRAPersistence
 @testable import ASTRA
 
+/// The container rows of the Environment box, state by state.
+@Suite("Container row of the Environment box")
+@MainActor
 struct WorkspaceDockerViewModelTests {
-    @MainActor
-    @Test("Container view model never promotes a listed but unresolvable image")
-    func viewModelRejectsUnresolvableListedImage() async throws {
-        let root = try makeTempDir("docker-viewmodel-unresolvable")
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let repository = DockerWorkspaceDiscoveryService.generatedImageName(for: root)
-        let image = "\(repository):latest"
-        let viewModel = WorkspaceDockerViewModel(
-            imageInventory: RecoveryImageInventory(result: .success([
-                DockerImageReference(repository: repository, tag: "latest", imageID: "sha256:abc")
-            ])),
-            imageReadiness: RecoveryFixedReadiness(readiness: DockerImageReadiness(
-                image: image,
-                state: .listedButUnresolvable,
-                imageID: "sha256:abc",
-                detail: "Docker lists \(image), but cannot resolve that tag."
-            ))
-        )
-        viewModel.setWorkspaceForTesting(Workspace(name: "Docker", primaryPath: root))
+    private func emptyProject() throws -> ContainerProjectFixture { try ContainerProjectFixture(files: ["notes.txt": "x"]) }
 
-        await viewModel.refresh()
+    // MARK: - Which rows there are
 
-        #expect(viewModel.runnableCandidates.isEmpty)
-        #expect(viewModel.environmentOptions.map(\.title) == ["Host"])
-        #expect(viewModel.dockerIssueTitle == "Docker image is not runnable")
-        #expect(viewModel.dockerIssueSubtitle?.contains("cannot resolve") == true)
+    @Test("A folder that defines no container has no row, and Docker is not asked")
+    func nothingDefined() async throws {
+        let project = try emptyProject(); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        #expect(box.row == nil)
+        #expect(box.docker.calls.isEmpty)
     }
 
-    @MainActor
-    @Test("Container view model validates image readiness off the main actor")
-    func viewModelValidatesReadinessOffMainActor() async throws {
-        let root = try makeTempDir("docker-viewmodel-off-main")
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        try "FROM scratch\n".write(
-            toFile: (root as NSString).appendingPathComponent("Dockerfile"),
-            atomically: true,
-            encoding: .utf8
-        )
-        let repository = DockerWorkspaceDiscoveryService.generatedImageName(for: root)
-        let image = "\(repository):latest"
-        let readiness = RecoveryThreadRecordingReadiness(
-            result: DockerImageReadiness(image: image, state: .ready, imageID: "sha256:ready", detail: "ready")
-        )
-        let viewModel = WorkspaceDockerViewModel(
-            imageInventory: RecoveryImageInventory(result: .success([
-                DockerImageReference(repository: repository, tag: "latest", imageID: "sha256:ready")
-            ])),
-            imageReadiness: readiness
-        )
-        viewModel.setWorkspaceForTesting(Workspace(name: "Docker", primaryPath: root))
-
-        await viewModel.refresh()
-
-        #expect(await readiness.mainThreadObservations() == [false])
-        #expect(viewModel.runnableCandidates.map(\.environment.image) == [image])
+    @Test("A project that defines one runs on the Mac until the person chooses", arguments: [
+        "F2-one-stage", "F7-dev-container-image", "F8-dev-container-build"
+    ])
+    func hostByDefault(name: String) async throws {
+        let project = try ContainerProjectFixture(name); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        #expect(box.line == "Run new tasks in · Host")
+        #expect(box.options == ["Host", "Container"])
+        #expect(box.problem == nil)
+        #expect(box.docker.calls.isEmpty)
+        #expect(box.workspace.activeExecutionEnvironmentJSON == nil)
     }
 
-    @MainActor
-    @Test("Container view model persists the image ID readiness verified, not the stale inventory ID")
-    func viewModelPersistsVerifiedImageID() async throws {
-        let root = try makeTempDir("docker-viewmodel-verified-id")
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let repository = DockerWorkspaceDiscoveryService.generatedImageName(for: root)
-        let image = "\(repository):latest"
-        // The tag is re-pointed between the `docker image ls` inventory pass
-        // (sha256:stale) and the exact-reference readiness check (sha256:verified).
-        let viewModel = WorkspaceDockerViewModel(
-            imageInventory: RecoveryImageInventory(result: .success([
-                DockerImageReference(repository: repository, tag: "latest", imageID: "sha256:stale")
-            ])),
-            imageReadiness: RecoveryFixedReadiness(readiness: DockerImageReadiness(
-                image: image,
-                state: .ready,
-                imageID: "sha256:verified",
-                detail: "ready"
-            ))
-        )
-        viewModel.setWorkspaceForTesting(Workspace(name: "Docker", primaryPath: root))
+    @Test("Choosing Container is the only input: the image is built ahead and it is ready")
+    func containerPreparesItself() async throws {
+        let project = try ContainerProjectFixture("F8-dev-container-build"); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        box.docker.workTime = .milliseconds(150)
+        await box.open()
+        try box.choose("Container")
+        #expect(box.line == "Run new tasks in · Container")
+        try await box.until("the build") { box.line == "Run new tasks in · Building…" }
+        #expect(box.row?.isWorking == true && box.row?.problem == nil)
+        try await box.until("the end") { box.line == "Run new tasks in · Container · Ready" }
+        #expect(box.row?.isWorking == false)
+        // No project code ran: the setup runs in the first task's own container.
+        #expect(box.docker.containers.isEmpty)
+        #expect(box.docker.commands().isEmpty)
+        #expect(!box.docker.calls.contains { ["create", "exec"].contains($0.first ?? "") })
+        // Only the check that the image has a shell, with nothing of the project.
+        let runs = box.docker.calls.filter { $0.first == "run" }
+        #expect(runs.count == 1)
+        #expect(runs.allSatisfy { $0.contains("--rm") && $0.contains("none") && !$0.contains("-v") && !$0.contains("--mount") })
 
-        await viewModel.refresh()
-
-        #expect(viewModel.runnableCandidates.map(\.environment.imageDigest) == ["sha256:verified"])
+        #expect(box.saved.kind == .devcontainer)
+        #expect(box.saved.containerWorkingDirectory == "/srv/fixture")
+        // Looking again finds it ready and repeats nothing.
+        await box.open()
+        try await box.until("ready again") { box.line?.hasSuffix("Ready") == true }
+        #expect(box.docker.count("build") == 1)
     }
 
-    @MainActor
-    @Test("Container view model hides unrelated image failures when a runnable image exists")
-    func viewModelHidesUnselectedImageFailure() {
-        let broken = DockerWorkspaceCandidate(
-            environment: WorkspaceExecutionEnvironment(
-                id: "image:broken",
-                kind: .dockerImage,
-                displayName: "Broken Image",
-                image: "astra-broken:latest"
-            ),
-            isRunnable: false,
-            issue: "Docker cannot resolve this image."
-        )
-        let ready = DockerWorkspaceCandidate(
-            environment: WorkspaceExecutionEnvironment(
-                id: "image:ready",
-                kind: .dockerImage,
-                displayName: "Ready Image",
-                image: "astra-ready:latest"
-            ),
-            isRunnable: true,
-            issue: nil
-        )
-        let viewModel = WorkspaceDockerViewModel(
-            imageInventory: RecoveryImageInventory(result: .success([]))
-        )
-        viewModel.candidates = [broken, ready]
-
-        #expect(viewModel.dockerIssueTitle == nil)
-        #expect(viewModel.dockerIssueSubtitle == nil)
-        viewModel.selectedEnvironment = broken.environment
-        #expect(viewModel.dockerIssueTitle == "Docker image is not runnable")
+    @Test("A dev container that names an image is downloaded")
+    func namedByTheProject() async throws {
+        let project = try ContainerProjectFixture("F7-dev-container-image"); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        box.docker.workTime = .milliseconds(150)
+        await box.open()
+        try box.choose("Container")
+        try await box.until("the download") { box.line?.hasSuffix("Downloading…") == true }
+        try await box.until("ready") { box.line?.hasSuffix("Ready") == true }
+        #expect(box.docker.count("build") == 0 && box.docker.count("pull") == 1)
     }
 
-    @MainActor
-    @Test("Naming an image makes it the workspace's environment and keeps it selectable")
-    func namedImageBecomesTheWorkspaceEnvironment() async throws {
-        let root = try makeTempDir("docker-viewmodel-named-image")
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let preparer = RecordingImagePreparer(result: .success(
-            DockerImagePreparationSummary(image: "python:3.12", imageID: "sha256:py", downloaded: true)
-        ))
-        // No Dockerfile, and the image is not named after the folder: nothing
-        // but the person's choice connects it to this workspace.
-        let viewModel = WorkspaceDockerViewModel(
-            imageInventory: RecoveryImageInventory(result: .success([
-                DockerImageReference(repository: "python", tag: "3.12", imageID: "sha256:py"),
-                DockerImageReference(repository: "unrelated", tag: "latest", imageID: "sha256:other")
-            ])),
-            imageReadiness: RecoveryFixedReadiness(readiness: DockerImageReadiness(
-                image: "python:3.12", state: .ready, imageID: "sha256:py", detail: "ready"
-            )),
-            imagePreparer: preparer
-        )
-        let workspace = Workspace(name: "Plain", primaryPath: root)
-        viewModel.setWorkspaceForTesting(workspace)
-
-        let failure = await viewModel.useImage(named: "  python:3.12 ")
-
-        #expect(failure == nil)
-        #expect(await preparer.requestedImages() == ["python:3.12"])
-        let saved = ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON)
-        #expect(saved.kind == .dockerImage)
-        #expect(saved.image == "python:3.12")
-        #expect(saved.imageDigest == "sha256:py")
-        #expect(saved.workspaceCommandsRunInsideContainer)
-        #expect(!saved.providerRunsInsideContainer)
-        #expect(viewModel.selectedEnvironment.id == saved.id)
-        #expect(!viewModel.isPreparingImage)
-        #expect(viewModel.environmentOptions.map(\.environment.image) == [nil, "python:3.12"])
-        let option = try #require(viewModel.environmentOptions.last)
-        #expect(option.isEnabled)
-        #expect(option.isSelected)
+    @Test("A plain Dockerfile takes the folder its image says, and the workspace keeps it")
+    func plainDockerfile() async throws {
+        let project = try ContainerProjectFixture("F2-one-stage"); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        try box.choose("Container")
+        try await box.until("ready") { box.line?.hasSuffix("Ready") == true && box.saved.imageDigest != nil }
+        #expect(box.saved.containerWorkingDirectory == "/app")
+        #expect(box.row?.details.first { $0.key == "Project folder" }?.value == "/app")
+        #expect(!box.saved.awaitsImagePath)
     }
 
-    @MainActor
-    @Test("An image without a tag, named by its ID, stays selectable although Docker's list leaves it out")
-    func untaggedImageStaysSelectable() async throws {
-        let root = try makeTempDir("docker-viewmodel-untagged-image")
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let id = "sha256:" + String(repeating: "a", count: 64)
-        let viewModel = WorkspaceDockerViewModel(
-            imageInventory: RecoveryImageInventory(result: .success([])),
-            imageReadiness: RecoveryFixedReadiness(readiness: DockerImageReadiness(
-                image: id, state: .ready, imageID: id, detail: "ready"
-            )),
-            imagePreparer: RecordingImagePreparer(result: .success(
-                DockerImagePreparationSummary(image: id, imageID: id, downloaded: false)
-            ))
-        )
-        viewModel.setWorkspaceForTesting(Workspace(name: "Plain", primaryPath: root))
+    @Test("Host leaves Docker alone, and the container the workspace used stays one choice away")
+    func hostRemembersTheContainer() async throws {
+        let project = try emptyProject(); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        #expect(await box.model.useImage(named: "python:3.12") == nil)
+        try await box.until("ready") { box.line == "Run new tasks in · Container · Ready" }
+        #expect(box.row?.details.first { $0.key == "Image" }?.value == "python:3.12")
 
-        #expect(await viewModel.useImage(named: id) == nil)
+        try box.choose("Host")
+        #expect(box.saved.isHost)
+        #expect(box.line == "Run new tasks in · Host")
+        #expect(box.options == ["Host", "Container"])
+        box.docker.forgetCalls()
+        await box.open()
+        #expect(box.docker.calls.isEmpty)
+        // New work gets the Mac, and nothing of what is remembered.
+        let task = box.task()
+        #expect(DockerExecutionPlanner.resolveEnvironment(for: task) == .host)
 
-        let option = try #require(viewModel.environmentOptions.last)
-        #expect(option.environment.image == id)
-        #expect(option.isEnabled && option.isSelected)
+        try box.choose("Container")
+        #expect(box.saved.image == "python:3.12")
     }
 
-    @MainActor
+    // MARK: - More than one container
+
+    @Test("Two folders that each define one are chosen by name")
+    func twoFolders() async throws {
+        let first = try ContainerProjectFixture("F2-one-stage"); defer { first.remove() }
+        let second = try ContainerProjectFixture("F7-dev-container-image"); defer { second.remove() }
+        let box = try ContainerBoxHarness(first.path, additionalPaths: [second.path]); defer { box.cleanup() }
+        await box.open()
+        #expect(box.options.count == 3)
+        #expect(!box.options.contains("Container"))
+        let name = try #require(box.options.last)
+        try box.choose(name)
+        try await box.until("ready") { box.line == "Run new tasks in · \(name) · Ready" }
+        #expect(box.saved.sourcePath == second.path)
+    }
+
+    @Test("Several dev containers are chosen by name")
+    func severalDevContainers() async throws {
+        let project = try ContainerProjectFixture(files: [
+            ".devcontainer/api/devcontainer.json": #"{"image": "python:3.12"}"#,
+            ".devcontainer/web/devcontainer.json": #"{"image": "node:22"}"#
+        ])
+        defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        #expect(box.options.count == 3 && Set(box.options).count == 3)
+    }
+
+    @Test("A container ASTRA cannot run leaves the Mac and says why inside the row", arguments: [
+        ["docker-compose.yml": "services:\n  app:\n    image: python:3.12\n"],
+        [".devcontainer/devcontainer.json": "{ not json"]
+    ])
+    func unusableDefinition(files: [String: String]) async throws {
+        let project = try ContainerProjectFixture(files: files); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        #expect(box.line == "Run new tasks in · Host")
+        #expect(box.options.isEmpty)
+        #expect(box.problem == nil)
+        let detail = try #require(box.row?.details.first)
+        #expect(detail.key == "Not used")
+        #expect(detail.note?.isEmpty == false)
+    }
+
+    @Test("A Compose project's service is the container, with its services, and another stage of it can be built")
+    func composeProject() async throws {
+        let project = try ContainerProjectFixture("F11-compose-database"); defer { project.remove() }
+        try project.write("FROM alpine:3.20 AS development\nFROM alpine:3.20 AS deployment\n", to: "Dockerfile")
+        let compose = try RecordedCompose("F11-compose-database", for: project)
+        let box = try ContainerBoxHarness(project.path, compose: compose.reader); defer { box.cleanup() }
+        await box.open()
+        #expect(box.line == "Run new tasks in · Host" && box.options == ["Host", "Container"])
+        try box.choose("Container")
+        try await box.until("ready") { box.line == "Run new tasks in · Container · Ready" }
+        #expect(box.saved.kind == .dockerCompose)
+        #expect(box.row?.details.first { $0.key == "Services" }?.value == "db")
+        #expect(box.row?.details.first?.key == "Source")
+        #expect(box.row?.details.first?.value.contains("@") == false)
+        #expect(box.docker.calls.last { $0.first == "build" }?.contains("development") == true)
+
+        let stages = try #require(box.row?.details.first { $0.key == "Build stage" })
+        #expect(stages.value == "development" && stages.choices == ["development", "deployment"])
+        let other = "deployment"
+        box.model.selectBuildStage(other)
+        try await box.until("the other stage") { box.docker.calls.last { $0.first == "build" }?.contains(other) == true }
+        try await box.until("ready again") { box.line?.hasSuffix("Ready") == true }
+        #expect(box.saved.buildTarget == other && box.saved.companionServices?.map(\.name) == ["db"])
+    }
+
+    // MARK: - Drafts and tasks that ran
+
+    @Test("A draft's choice stays with the draft, also when it chooses the Mac")
+    func draftChoice() async throws {
+        let project = try ContainerProjectFixture("F7-dev-container-image"); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        try box.choose("Container")
+        // While it downloads the row shows only that, whichever task is open.
+        try await box.until("the image") { box.line == "Run new tasks in · Container · Ready" }
+        let workspaceJSON = box.workspace.activeExecutionEnvironmentJSON
+        let draft = box.task()
+        await box.open(draft)
+        #expect(box.line?.hasPrefix("Run this draft in · Container") == true)
+        try box.choose("Host")
+        #expect(box.line == "Run this draft in · Host")
+        #expect(DockerExecutionPlanner.resolveEnvironment(for: draft).isHost)
+        #expect(box.workspace.activeExecutionEnvironmentJSON == workspaceJSON)
+    }
+
+    @Test("A task that ran keeps its place, is not prepared by looking at it, and moves with one choice")
+    func pinnedTask() async throws {
+        let project = try ContainerProjectFixture("F8-dev-container-build"); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        let task = box.task(.completed)
+        await box.open(task)
+        #expect(box.line == "Pinned to · Host")
+        #expect(box.options == ["Host", "Container"])
+        try box.choose("Container")
+        try await box.until("ready") { box.line == "Pinned to · Container · Ready" }
+        #expect(box.workspace.activeExecutionEnvironmentJSON == nil)
+
+        box.docker.images = [:]
+        box.docker.forgetCalls()
+        await box.open(task)
+        try await box.until("the look") { box.line == "Pinned to · Container" }
+        #expect(box.docker.count("build") == 0)
+    }
+
+    @Test("Changed files rebuild the container for new work, and a task that ran keeps the earlier one")
+    func changedDefinition() async throws {
+        let project = try ContainerProjectFixture("F2-one-stage"); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        try box.choose("Container")
+        try await box.until("ready") { box.saved.imageDigest != nil }
+        let earlier = box.saved
+        let ran = box.task(.completed)
+        let draft = box.task()
+
+        try project.write("FROM debian:stable\nRUN true\n", to: "Dockerfile")
+        box.docker.workTime = .milliseconds(150)
+        await box.open(draft)
+        try await box.until("the rebuild") { box.line == "Run this draft in · Building…" }
+        #expect(box.saved.id != earlier.id && box.saved.definitionSource == earlier.definitionSource)
+        #expect(DockerExecutionPlanner.resolveEnvironment(for: draft).id == box.saved.id)
+        #expect(box.options == ["Host", "Container"])
+
+        await box.open(ran)
+        #expect(DockerExecutionPlanner.resolveEnvironment(for: ran).id == earlier.id)
+        #expect(box.line?.hasPrefix("Pinned to · Container (earlier version)") == true)
+        #expect(box.options == ["Host", "Container", "Container (earlier version)"])
+        try box.choose("Container")
+        #expect(DockerExecutionPlanner.resolveEnvironment(for: ran).id == box.saved.id)
+    }
+
+    // MARK: - Inside the row
+
+    @Test("The expanded row holds the facts: source, image, folder, volumes and what was left out")
+    func details() async throws {
+        let project = try ContainerProjectFixture("F9-dev-container-boundary"); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        let keys = try #require(box.row?.details.map(\.key))
+        #expect(keys.first == "Source" && keys.contains("Image") && keys.contains("Project folder") && keys.contains("Left out"))
+        #expect(box.row?.details.first?.value == ".devcontainer/devcontainer.json")
+        #expect(box.row?.details.filter { $0.key == "Left out" }.allSatisfy { $0.note?.isEmpty == false } == true)
+    }
+
+    @Test("Another build stage is another image, and the choice survives a change of files")
+    func buildStage() async throws {
+        let project = try ContainerProjectFixture("F3-two-stages"); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        try box.choose("Container")
+        let stage = try #require(box.row?.details.first { $0.key == "Build stage" })
+        #expect(stage.choices.count == 2 && stage.choices.last == stage.value)
+        let first = try #require(stage.choices.first)
+        let original = box.saved
+        box.model.selectBuildStage(first)
+        try await box.until("ready") { box.line?.hasSuffix("Ready") == true }
+        #expect(box.saved.buildTarget == first && box.saved.image != original.image)
+        let build = try #require(box.docker.calls.last { $0.first == "build" })
+        #expect(build.contains(first))
+        #expect(box.options == ["Host", "Container"])
+
+        let text = try String(contentsOf: project.url("Dockerfile"), encoding: .utf8)
+        try project.write(text + "\nRUN true\n", to: "Dockerfile")
+        await box.open()
+        #expect(box.saved.buildTarget == first)
+        #expect(box.saved.definitionSource == original.definitionSource)
+    }
+
+    @Test("An unnamed last stage is a choice, and choosing it again builds without a target")
+    func unnamedFinalStage() async throws {
+        let project = try ContainerProjectFixture(files: [
+            "Dockerfile": "FROM node:22 AS development\nWORKDIR /app\nFROM nginx:alpine\nWORKDIR /srv\n"
+        ]); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        try box.choose("Container")
+        let stage = try #require(box.row?.details.first { $0.key == "Build stage" })
+        #expect(stage.choices == ["development", WorkspaceDockerViewModel.finalStage])
+        #expect(stage.value == WorkspaceDockerViewModel.finalStage)
+        box.model.selectBuildStage("development")
+        #expect(box.saved.buildTarget == "development")
+        box.model.selectBuildStage(WorkspaceDockerViewModel.finalStage)
+        #expect(box.saved.buildTarget == nil)
+        try await box.until("ready") { box.line?.hasSuffix("Ready") == true }
+        let build = try #require(box.docker.calls.last { $0.first == "build" })
+        #expect(!build.contains("--target"))
+    }
+
+    // MARK: - An image a person names
+
     @Test("An image that cannot be used changes nothing and returns the reason")
-    func unusableNamedImageChangesNothing() async throws {
-        let root = try makeTempDir("docker-viewmodel-named-image-failed")
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let viewModel = WorkspaceDockerViewModel(
-            imageInventory: RecoveryImageInventory(result: .success([])),
-            imagePreparer: RecordingImagePreparer(result: .failure(.noShell("gcr.io/distroless/static")))
-        )
-        let workspace = Workspace(name: "Plain", primaryPath: root)
-        viewModel.setWorkspaceForTesting(workspace)
-
-        let failure = await viewModel.useImage(named: "gcr.io/distroless/static")
-
-        #expect(failure?.contains("no shell") == true)
-        #expect(workspace.activeExecutionEnvironmentJSON == nil)
-        #expect(viewModel.selectedEnvironment.isHost)
-        #expect(viewModel.environmentOptions.map(\.title) == ["Host"])
-        #expect(!viewModel.isPreparingImage)
-    }
-
-    @MainActor
-    @Test("A composer closed and opened again follows the same download, and can stop it")
-    func imageRequestOutlivesTheComposer() async throws {
-        let root = try makeTempDir("docker-viewmodel-named-image-remount")
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let preparer = RecordingImagePreparer(result: .success(
-            DockerImagePreparationSummary(image: "python:3.12", imageID: "sha256:py", downloaded: true)
-        ))
-        let viewModel = WorkspaceDockerViewModel(
-            imageInventory: RecoveryImageInventory(result: .success([])), imagePreparer: preparer
-        )
-        let workspace = Workspace(name: "Plain", primaryPath: root)
-        let other = Workspace(name: "Other", primaryPath: root)
-        viewModel.setWorkspaceForTesting(workspace)
-        viewModel.openImageComposer(for: workspace)
-        let (reached, isReached) = AsyncStream<Void>.makeStream()
-        await preparer.whilePreparing {
-            // What a composer opened during the download reads.
-            #expect(viewModel.imageRequests[workspace.id] == .preparing("python:3.12"))
-            #expect(viewModel.showsImageComposer(for: workspace) && !viewModel.showsImageComposer(for: other))
-            viewModel.cancelImageRequest(for: workspace)
-            isReached.finish()
+    func unusableNamedImage() async throws {
+        let project = try emptyProject(); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        box.docker.isDown = true
+        await box.open()
+        box.model.openImageComposer(for: box.workspace)
+        box.model.requestImage(named: "python:3.12", for: box.workspace)
+        try await box.until("the answer") { box.model.imageRequests[box.workspace.id]?.isPreparing == false }
+        guard case .failed("python:3.12", let reason)? = box.model.imageRequests[box.workspace.id] else {
+            Issue.record("The composer lost its reason"); return
         }
-
-        viewModel.requestImage(named: " python:3.12 ", for: workspace)
-        for await _ in reached {}
-        while viewModel.isPreparingImage { await Task.yield() }
-
-        #expect(workspace.activeExecutionEnvironmentJSON == nil)
-        #expect(viewModel.imageRequests.isEmpty && !viewModel.showsImageComposer(for: workspace))
-
-        await preparer.whilePreparing {}
-        viewModel.openImageComposer(for: workspace)
-        viewModel.requestImage(named: "python:3.12", for: workspace)
-        while viewModel.imageRequests[workspace.id] != nil { await Task.yield() }
-        #expect(ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON).image == "python:3.12")
-        #expect(!viewModel.showsImageComposer(for: workspace))
+        #expect(!reason.isEmpty)
+        #expect(box.workspace.activeExecutionEnvironmentJSON == nil && box.row == nil)
+        #expect(box.model.showsImageComposer(for: box.workspace))
+        box.model.cancelImageRequest(for: box.workspace)
+        #expect(box.model.imageRequests.isEmpty && !box.model.showsImageComposer(for: box.workspace))
     }
 
-    @MainActor
-    @Test("A failed request keeps its reason until the person tries again or closes it")
-    func failedImageRequestKeepsItsReason() async throws {
-        let root = try makeTempDir("docker-viewmodel-named-image-failure")
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let viewModel = WorkspaceDockerViewModel(
-            imageInventory: RecoveryImageInventory(result: .success([])),
-            imagePreparer: RecordingImagePreparer(result: .failure(.cliMissing))
-        )
-        let workspace = Workspace(name: "Plain", primaryPath: root)
-        viewModel.setWorkspaceForTesting(workspace)
-        viewModel.openImageComposer(for: workspace)
-        viewModel.requestImage(named: "python:3.12", for: workspace)
-        while viewModel.imageRequests[workspace.id]?.isPreparing == true { await Task.yield() }
-
-        let reason = DockerImagePreparationError.cliMissing.localizedDescription
-        #expect(viewModel.imageRequests[workspace.id] == .failed(image: "python:3.12", reason: reason))
-        #expect(viewModel.showsImageComposer(for: workspace))
-        viewModel.cancelImageRequest(for: workspace)
-        #expect(viewModel.imageRequests.isEmpty && !viewModel.showsImageComposer(for: workspace))
+    @Test("Closing the composer's request during the download changes nothing")
+    func cancelledNamedImage() async throws {
+        let project = try emptyProject(); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        box.docker.workTime = .seconds(20)
+        await box.open()
+        box.model.requestImage(named: " python:3.12 ", for: box.workspace)
+        try await box.until("the download") { box.docker.count("pull") == 1 }
+        #expect(box.model.imageRequests[box.workspace.id] == .preparing("python:3.12"))
+        box.model.cancelImageRequest(for: box.workspace)
+        #expect(box.model.imageRequests.isEmpty)
+        box.docker.workTime = .zero
+        try await box.until("another try") {
+            box.model.requestImage(named: "python:3.12", for: box.workspace)
+            return box.saved.image == "python:3.12"
+        }
     }
 
-    @MainActor
-    @Test("A task that already ran keeps its environment when the workspace gets a named image")
-    func namedImageLeavesAPinnedTaskAlone() async throws {
-        let root = try makeTempDir("docker-viewmodel-named-image-pinned")
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let viewModel = WorkspaceDockerViewModel(
-            imageInventory: RecoveryImageInventory(result: .success([
-                DockerImageReference(repository: "python", tag: "3.12", imageID: "sha256:py")
-            ])),
-            imageReadiness: RecoveryFixedReadiness(readiness: DockerImageReadiness(
-                image: "python:3.12", state: .ready, imageID: "sha256:py", detail: "ready"
-            )),
-            imagePreparer: RecordingImagePreparer(result: .success(
-                DockerImagePreparationSummary(image: "python:3.12", imageID: "sha256:py", downloaded: false)
-            ))
-        )
-        let workspace = Workspace(name: "Plain", primaryPath: root)
-        let task = AgentTask(title: "Done", goal: "Done", workspace: workspace)
-        task.status = .completed
-        let pinned = ExecutionEnvironmentStore.encodeSnapshot(.host)
-        task.executionEnvironmentSnapshotJSON = pinned
-        viewModel.setWorkspaceForTesting(workspace, selectedTask: task)
-
-        let failure = await viewModel.useImage(named: "python:3.12")
-
-        #expect(failure == nil)
-        #expect(ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON).image == "python:3.12")
-        #expect(task.executionEnvironmentSnapshotJSON == pinned)
-        #expect(viewModel.selectedEnvironment.isHost)
-        #expect(viewModel.statusMessage == "New tasks will run in python:3.12")
+    @Test("A named image stays one choice away after Host, beside the project's container")
+    func namedImageBesideDefinition() async throws {
+        let project = try ContainerProjectFixture("F7-dev-container-image"); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        await box.open()
+        #expect(await box.model.useImage(named: "python:3.12") == nil)
+        await box.open()
+        try box.choose("Host")
+        #expect(box.saved.isHost)
+        #expect(box.options.contains("python:3.12"))
+        #expect(box.options.count == 3)
+        try box.choose("python:3.12")
+        #expect(box.saved.image == "python:3.12")
     }
 
-    @MainActor
-    @Test("Opening another draft during the download leaves that draft's environment alone")
-    func namedImageFollowsTheDraftThatAsked() async throws {
-        let root = try makeTempDir("docker-viewmodel-named-image-navigation")
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let preparer = RecordingImagePreparer(result: .success(
-            DockerImagePreparationSummary(image: "python:3.12", imageID: "sha256:py", downloaded: true)
-        ))
-        let viewModel = WorkspaceDockerViewModel(
-            imageInventory: RecoveryImageInventory(result: .success([])), imagePreparer: preparer
-        )
-        let workspace = Workspace(name: "Plain", primaryPath: root)
-        let asked = AgentTask(title: "Asked", goal: "Asked", workspace: workspace)
-        let opened = AgentTask(title: "Opened", goal: "Opened", workspace: workspace)
-        asked.status = .draft
-        opened.status = .draft
-        let own = ExecutionEnvironmentStore.encode(WorkspaceExecutionEnvironment(
-            id: "image:node:22", kind: .dockerImage, displayName: "node:22", image: "node:22"
-        ))
-        opened.executionEnvironmentSnapshotJSON = own
-        viewModel.setWorkspaceForTesting(workspace, selectedTask: asked)
-        await preparer.whilePreparing { viewModel.setWorkspaceForTesting(workspace, selectedTask: opened) }
+    @Test("A named image is for new work: a task that ran and another draft keep theirs")
+    func namedImageLeavesOthersAlone() async throws {
+        let project = try emptyProject(); defer { project.remove() }
+        let box = try ContainerBoxHarness(project.path); defer { box.cleanup() }
+        let ran = box.task(.completed)
+        await box.open(ran)
+        #expect(await box.model.useImage(named: "python:3.12") == nil)
+        #expect(box.saved.image == "python:3.12")
+        #expect(DockerExecutionPlanner.resolveEnvironment(for: ran).isHost)
 
-        let failure = await viewModel.useImage(named: "python:3.12")
-
-        #expect(failure == nil)
-        #expect(opened.executionEnvironmentSnapshotJSON == own)
-        #expect(viewModel.selectedEnvironment.image == "node:22")
-        #expect(ExecutionEnvironmentStore.decode(asked.executionEnvironmentSnapshotJSON).image == "python:3.12")
-        #expect(ExecutionEnvironmentStore.decode(workspace.activeExecutionEnvironmentJSON).image == "python:3.12")
-    }
-
-    @MainActor
-    @Test("A named image Docker no longer has stays visible but cannot be picked")
-    func removedNamedImageIsNotSelectable() async throws {
-        let root = try makeTempDir("docker-viewmodel-named-image-removed")
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let viewModel = WorkspaceDockerViewModel(
-            imageInventory: RecoveryImageInventory(result: .success([])),
-            imageReadiness: RecoveryFixedReadiness(readiness: DockerImageReadiness(
-                image: "python:3.12", state: .missing, imageID: nil, detail: "not loaded on this Mac"
-            ))
-        )
-        let workspace = Workspace(name: "Plain", primaryPath: root)
-        workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(WorkspaceExecutionEnvironment(
-            id: "image:python:3.12", kind: .dockerImage, displayName: "python:3.12", image: "python:3.12"
-        ))
-        viewModel.setWorkspaceForTesting(workspace)
-
-        await viewModel.refresh()
-
-        #expect(viewModel.runnableCandidates.isEmpty)
-        let option = try #require(viewModel.environmentOptions.first { $0.environment.image == "python:3.12" })
-        #expect(!option.isEnabled)
-    }
-
-    @MainActor
-    @Test("The credential has one row, the button that connects and disconnects it")
-    func credentialHasOneRow() throws {
-        let root = try makeTempDir("docker-viewmodel-credential-row")
-        defer { try? FileManager.default.removeItem(atPath: root) }
-        let environment = WorkspaceExecutionEnvironment(
-            id: "image:credential-row", kind: .dockerImage, displayName: "Test Image", sourcePath: root, image: "astra/test:latest"
-        )
-        let workspace = Workspace(name: "Docker", primaryPath: root)
-        workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(environment)
-        let viewModel = WorkspaceDockerViewModel(imageInventory: RecoveryImageInventory(result: .success([])))
-        viewModel.setWorkspaceForTesting(workspace)
-
-        #expect(viewModel.shouldShowCredentialProjectionRow)
-        #expect(viewModel.runtimeContractRows.map(\.id) == ["provider", "workspace-commands", "host-capabilities"])
-        #expect(!viewModel.runtimeContractRows.map(\.title).contains(viewModel.credentialProjectionTitle))
-    }
-
-    private func makeTempDir(_ name: String) throws -> String {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url.path
-    }
-}
-
-private struct RecoveryImageInventory: DockerImageInventoryListing {
-    let result: Result<[DockerImageReference], DockerImageInventoryError>
-    func listLoadedImages() async -> Result<[DockerImageReference], DockerImageInventoryError> { result }
-}
-
-private struct RecoveryFixedReadiness: DockerImageReadinessChecking {
-    let readiness: DockerImageReadiness
-    func checkImageReadiness(_ image: String) async -> DockerImageReadiness { readiness }
-}
-
-private actor RecoveryThreadRecordingReadiness: DockerImageReadinessChecking {
-    private let result: DockerImageReadiness
-    private var observations: [Bool] = []
-
-    init(result: DockerImageReadiness) {
-        self.result = result
-    }
-
-    func mainThreadObservations() -> [Bool] { observations }
-
-    func checkImageReadiness(_ image: String) async -> DockerImageReadiness {
-        observations.append(recoveryThreadIsMain())
-        return result
-    }
-}
-
-private func recoveryThreadIsMain() -> Bool { Thread.isMainThread }
-
-private actor RecordingImagePreparer: DockerImagePreparing {
-    private let result: Result<DockerImagePreparationSummary, DockerImagePreparationError>
-    private var images: [String] = []
-    private var duringPreparation: (@MainActor @Sendable () -> Void)?
-
-    init(result: Result<DockerImagePreparationSummary, DockerImagePreparationError>) {
-        self.result = result
-    }
-
-    func whilePreparing(_ action: @escaping @MainActor @Sendable () -> Void) { duringPreparation = action }
-
-    func requestedImages() -> [String] { images }
-
-    func prepareImage(
-        _ image: String
-    ) async -> Result<DockerImagePreparationSummary, DockerImagePreparationError> {
-        images.append(image)
-        await duringPreparation?()
-        return result
+        let (asked, opened) = (box.task(), box.task())
+        await box.open(asked)
+        box.docker.workTime = .milliseconds(150)
+        async let failure = box.model.useImage(named: "node:22")
+        try await box.until("the download") { box.docker.count("pull", "node:22") == 1 }
+        box.model.show(box.workspace, selectedTask: opened)
+        #expect(await failure == nil)
+        #expect(DockerExecutionPlanner.resolveEnvironment(for: asked).image == "node:22")
+        #expect(DockerExecutionPlanner.resolveEnvironment(for: opened).image == "python:3.12")
     }
 }

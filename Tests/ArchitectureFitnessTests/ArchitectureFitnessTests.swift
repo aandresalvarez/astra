@@ -2196,12 +2196,7 @@ struct ArchitectureFitnessTests {
             // Companion -> owner on 2026-09-10: the file it accompanied dropped
             // under the threshold and lost its entry, and a companion of nothing
             // fails the registry's own consistency rule.
-            "Tests/HostControlToolSupportTests.swift": .init(2_175, .owner("Host-control MCP tool tests")),
-            // New in PR #364: ExecutionEnvironmentSharedMountTests coverage for the
-            // shared-workspace mount-downgrade fix pushed this over the 2,000-line
-            // threshold. Owns itself since ExecutionEnvironment.swift is still
-            // under budget.
-            "Tests/ExecutionEnvironmentTests.swift": .init(2_100, .owner("Execution environment tests"))
+            "Tests/HostControlToolSupportTests.swift": .init(2_175, .owner("Host-control MCP tool tests"))
         ]
     }
 

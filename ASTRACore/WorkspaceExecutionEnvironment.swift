@@ -261,6 +261,12 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
     public var unsetContainerVariables: [String]?
     public var setupCommands: [ExecutionEnvironmentSetupCommand]?
     public var leftOutItems: [ExecutionEnvironmentLeftOutItem]?
+    // What a person chose in the Environment box. Optional for the same reason.
+    /// The build stage is the person's choice and not the definition's.
+    public var buildTargetIsChosen: Bool?
+    /// Only in a workspace that is set to Host: the container it used before,
+    /// encoded, so that choosing Container brings back the same one.
+    public var previousContainerJSON: String?
     /// The services a Compose file starts beside this one, in the order they
     /// start.
     public var companionServices: [ExecutionEnvironmentCompanionService]?
@@ -307,6 +313,15 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
             let folders = Set((declinedCredentialFolders ?? []) + (replaced.declinedCredentialFolders ?? []))
             declinedCredentialFolders = folders.isEmpty ? nil : folders.sorted()
         }
+    }
+
+    /// Takes the connected credentials of an earlier version of this
+    /// environment, with every no and the task it was said in.
+    public mutating func takeCredentialChoices(of earlier: WorkspaceExecutionEnvironment) {
+        setCredentialProjections(earlier.effectiveCredentialProjections)
+        declinedCredentialIDs = earlier.declinedCredentialIDs
+        credentialsDeclinedInTask = earlier.credentialsDeclinedInTask
+        declinedCredentialFolders = earlier.declinedCredentialFolders
     }
 
     /// Takes back every no to this credential.
@@ -508,12 +523,34 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
 
 public enum ExecutionEnvironmentStore {
     public static func encode(_ environment: WorkspaceExecutionEnvironment?) -> String? {
-        guard let environment, !environment.isHost else { return nil }
+        guard let environment else { return nil }
+        // Host is saved as nothing, except for the container it remembers.
+        guard !environment.isHost else { return encodeHost(remembering: decode(environment.previousContainerJSON)) }
         return encodeRaw(environment)
     }
 
+    /// What a task or a run keeps. It never needs the container the workspace
+    /// used before.
     public static func encodeSnapshot(_ environment: WorkspaceExecutionEnvironment?) -> String? {
-        encodeRaw(environment ?? .host)
+        var environment = environment ?? .host
+        environment.previousContainerJSON = nil
+        return encodeRaw(environment)
+    }
+
+    /// A workspace that goes back to Host and remembers its container.
+    public static func encodeHost(remembering container: WorkspaceExecutionEnvironment?) -> String? {
+        guard let container, container.isContainerized else { return nil }
+        var host = WorkspaceExecutionEnvironment.host
+        host.previousContainerJSON = encodeSnapshot(container)
+        return encodeRaw(host)
+    }
+
+    /// The container a workspace uses, or used before it went back to Host.
+    public static func container(in json: String?) -> WorkspaceExecutionEnvironment? {
+        let environment = decode(json)
+        if environment.isContainerized { return environment }
+        let previous = decode(environment.previousContainerJSON)
+        return previous.isContainerized ? previous : nil
     }
 
     private static func encodeRaw(_ environment: WorkspaceExecutionEnvironment) -> String? {

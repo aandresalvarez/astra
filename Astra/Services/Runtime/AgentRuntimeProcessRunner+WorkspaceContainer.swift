@@ -21,6 +21,8 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
         case serviceFailed = "service_failed"
         case ready
         case failed
+        /// A draft follows its project's container files.
+        case definitionChanged = "definition_changed"
     }
 
     static let eventType: TaskEventType = "container.preparation"
@@ -60,6 +62,7 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
             return "A service the project runs beside its container did not come up, and the work goes on without it.\(detail.map { "\n\($0)" } ?? "")"
         case .ready: return "Container ready\(seconds.map { " after \(Self.duration($0))" } ?? "")."
         case .failed: return "The project's container could not be prepared."
+        case .definitionChanged: return "The project's container files changed. This task now uses the container they define."
         }
     }
 

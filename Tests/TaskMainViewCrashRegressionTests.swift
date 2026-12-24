@@ -104,22 +104,20 @@ struct TaskMainViewCrashRegressionTests {
         }
     }
 
-    @Test("Container environment picker keeps text from being squeezed by scope badge")
-    func containerEnvironmentPickerKeepsTextFromBeingSqueezedByScopeBadge() throws {
+    @Test("Container environment row keeps its title from being squeezed by a long value")
+    func containerEnvironmentRowKeepsTitleFromBeingSqueezed() throws {
         let dockerSource = try fileText("Astra/Views/WorkspaceDockerSectionView.swift")
-        let pickerStart = try #require(dockerSource.range(of: "private var environmentPickerRow"))
-        let nextRowStart = try #require(dockerSource[pickerStart.upperBound...].range(of: "private var credentialProjectionRow"))
-        let pickerSource = String(dockerSource[pickerStart.lowerBound..<nextRowStart.lowerBound])
+        let rowStart = try #require(dockerSource.range(of: "private var row: some View"))
+        let rowEnd = try #require(dockerSource[rowStart.upperBound...].range(of: "RailMenuButton("))
+        let titleSource = String(dockerSource[rowStart.lowerBound..<rowEnd.lowerBound])
 
-        // The one-line row (rail v2) gives the key layout priority over the
-        // trailing value, so a long scope value can never squeeze the title.
-        #expect(pickerSource.contains("key: viewModel.environmentPickerTitle"))
-        #expect(pickerSource.contains("Image(systemName: \"chevron.up.chevron.down\")"))
-        #expect(!pickerSource.contains("RailCountBadge"))
-        let rowLineStart = try #require(dockerSource.range(of: "private func rowLine<Trailing: View>("))
-        let rowLineSource = String(dockerSource[rowLineStart.lowerBound...])
-        #expect(rowLineSource.contains(".layoutPriority(1)"))
-        #expect(rowLineSource.contains(".frame(maxWidth: .infinity, minHeight: Layout.rowHeight, alignment: .leading)"))
+        // The title is sized first and at its own width; only the filler
+        // between it and the value menu may shrink, so a long value gives way.
+        #expect(titleSource.contains("Text(presentation.title)"))
+        #expect(titleSource.contains(".fixedSize()"))
+        #expect(titleSource.contains(".layoutPriority(1)"))
+        #expect(titleSource.contains(".layoutPriority(-1)"))
+        #expect(!titleSource.contains("RailCountBadge"))
     }
 
     private func fileText(_ path: String) throws -> String {

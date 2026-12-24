@@ -120,6 +120,53 @@ struct WorkspaceContainerService: Sendable {
     }
 }
 
+// MARK: - Without a task
+
+extension WorkspaceContainerService {
+    /// The image's ID when Docker has it, nil when not. Changes nothing.
+    func imageID(
+        of specification: WorkspaceContainerSpecification, docker: DockerRuntimeResolution
+    ) async -> Result<String?, WorkspaceContainerProblem> {
+        await Self.outcome { try await preparation(specification, docker: docker) { _ in }.inspectImage(specification.configuration.image)?.id }
+    }
+
+    /// Only the image, built or downloaded as a task would get it: before any
+    /// task needs it, or for a launch that has to ask it something first.
+    /// `checkingShell` also starts it once, without any folder, to see that a
+    /// task could run commands in it. `rebuilding` builds it although Docker
+    /// has it.
+    func obtainImage(
+        of specification: WorkspaceContainerSpecification,
+        docker: DockerRuntimeResolution,
+        checkingShell: Bool = false,
+        rebuilding: Bool = false,
+        report: @escaping @Sendable (Step) async -> Void = { _ in }
+    ) async -> Result<String, WorkspaceContainerProblem> {
+        let preparation = preparation(specification, docker: docker, report: report)
+        return await Self.outcome {
+            let image = try await preparation.image(rebuilding: rebuilding)
+            if checkingShell { _ = try await preparation.usableUser(of: image) }
+            return image.id
+        }
+    }
+
+    private func preparation(
+        _ specification: WorkspaceContainerSpecification, docker: DockerRuntimeResolution,
+        report: @escaping @Sendable (Step) async -> Void
+    ) -> Preparation {
+        Preparation(
+            specification: specification, runner: runner, docker: docker, featureTool: featureTool,
+            hold: { _, _ in }, report: report
+        )
+    }
+
+    private static func outcome<Value>(_ work: () async throws -> Value) async -> Result<Value, WorkspaceContainerProblem> {
+        do { return .success(try await work()) }
+        catch let problem as WorkspaceContainerProblem { return .failure(problem) }
+        catch { return .failure(.docker(error.localizedDescription)) }
+    }
+}
+
 private struct Preparation: Sendable {
     typealias Problem = WorkspaceContainerProblem
     typealias Label = WorkspaceContainerSpecification.Label
@@ -132,7 +179,7 @@ private struct Preparation: Sendable {
     let report: @Sendable (WorkspaceContainerService.Step) async -> Void
     var healthWait = WorkspaceContainerService.HealthWait()
 
-    private struct Image {
+    struct Image {
         var id: String
         var environment: [String: String]
         var user: String
@@ -195,15 +242,15 @@ private struct Preparation: Sendable {
 
     // MARK: - Image
 
-    private func image() async throws -> Image {
+    func image(rebuilding: Bool = false) async throws -> Image {
         let name = specification.configuration.image
-        if let image = try await inspectImage(name) { return image }
+        if !rebuilding, let image = try await inspectImage(name) { return image }
         let request = DockerImageBuildRequest(environment: specification.environment)
         if request?.matchesItsDefinition != false { await report(Self.step(for: request, tool: featureTool)) }
         // Tasks that need the same image wait for the first one's work.
         let outcome = await DockerImageBuildLock.shared.withLock(image: "container-image:\(name)") {
             () -> Result<Image, Problem> in
-            do { return .success(try await obtainImage(name)) }
+            do { return .success(try await obtainImage(name, rebuilding: rebuilding)) }
             catch let problem as Problem { return .failure(problem) }
             catch { return .failure(.docker(error.localizedDescription)) }
         }
@@ -219,8 +266,8 @@ private struct Preparation: Sendable {
         return .buildingFeatures(tool: tool)
     }
 
-    private func obtainImage(_ name: String) async throws -> Image {
-        if let image = try await inspectImage(name) { return image }
+    private func obtainImage(_ name: String, rebuilding: Bool) async throws -> Image {
+        if !rebuilding, let image = try await inspectImage(name) { return image }
         let resolve: @Sendable ([String: String]) -> DockerRuntimeResolution? = { [docker] _ in docker }
         if let request = DockerImageBuildRequest(environment: specification.environment) {
             guard request.matchesItsDefinition else {
@@ -237,8 +284,12 @@ private struct Preparation: Sendable {
             }
         } else {
             let service = DockerImagePreparationService(runner: runner, environment: docker.environment, resolveDockerRuntime: resolve)
-            if case .failure(let error) = await service.prepareImage(name) {
-                throw error == .cancelled ? Problem.cancelled : .imageUnavailable(error.localizedDescription)
+            switch await service.prepareImage(name) {
+            case .success: break
+            case .failure(.cancelled): throw Problem.cancelled
+            case .failure(.noShell(let image)):
+                throw Problem.noShell(DockerImagePreparationError.noShell(image).localizedDescription)
+            case .failure(let error): throw Problem.imageUnavailable(error.localizedDescription)
             }
         }
         guard let image = try await inspectImage(name) else {
@@ -247,7 +298,7 @@ private struct Preparation: Sendable {
         return image
     }
 
-    private func inspectImage(_ name: String) async throws -> Image? {
+    func inspectImage(_ name: String) async throws -> Image? {
         let result = try await run(WorkspaceContainerImageDescription.arguments(image: name), timeout: 10)
         guard result.isSuccess else {
             guard DockerImageInventoryService.reportsMissingImage(result.stderr) else { throw Problem.docker(Self.lastLine(result)) }
@@ -350,7 +401,7 @@ private struct Preparation: Sendable {
 
     /// The user to run as, once the image is known to have both the user and a
     /// shell. Nil runs as the image's own.
-    private func usableUser(of image: Image) async throws -> String? {
+    func usableUser(of image: Image) async throws -> String? {
         let name = specification.configuration.image
         func probe(_ user: String?) async throws -> RunResult {
             try await run(DockerWorkspaceContainerStart.shellProbeArguments(image: image.id, user: user))
