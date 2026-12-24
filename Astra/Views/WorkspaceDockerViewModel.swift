@@ -387,7 +387,9 @@ final class WorkspaceDockerViewModel: ObservableObject {
         }
 
         let image = selectedEnvironment.image ?? selectedEnvironment.displayName
-        var rows = [
+        // The credential is not listed here: its one row is the button that
+        // connects and disconnects it.
+        return [
             DockerRuntimeContractRow(
                 id: "provider",
                 title: "Provider: Host",
@@ -410,16 +412,6 @@ final class WorkspaceDockerViewModel: ObservableObject {
                 help: "Control-plane work must use enabled ASTRA capabilities. The Docker workspace shell is only for project commands inside the image."
             )
         ]
-        if shouldShowCredentialProjectionRow {
-            rows.append(DockerRuntimeContractRow(
-                id: "gcp-credentials",
-                title: credentialProjectionTitle,
-                subtitle: credentialProjectionSubtitle,
-                iconSystemName: "key.fill",
-                help: credentialProjectionHelp
-            ))
-        }
-        return rows
     }
 
     var dockerIssueTitle: String? {

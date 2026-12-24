@@ -154,7 +154,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     private var controlledBrowserCancellable: AnyCancellable?
     private var bridgeServer: BrowserBridgeServer?
     let bridgeSessionID = UUID()
-    private var bridgeAccessToken = BrowserBridgeServer.generateAccessToken()
+    private var bridgeAccess = BrowserBridgeAccess()
     private var bridgeGeneration = UUID()
     private(set) var boundOwner: ShelfBrowserOwner?
     private(set) var inFlightBridgeRequests = 0
@@ -527,7 +527,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
 
     private func renewBridgeAuthority() {
         bridgeGeneration = UUID()
-        bridgeAccessToken = BrowserBridgeServer.generateAccessToken()
+        bridgeAccess = BrowserBridgeAccess()
         bridgeServer?.stop()
         bridgeEndpoint = nil
         if !isRetiring, !isTornDown { startBridge() }
@@ -1060,7 +1060,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
 
     private func startBridge() {
         let generation = bridgeGeneration
-        let server = BrowserBridgeServer(requiredAccessToken: bridgeAccessToken, route: makeBridgeRoute(), onEndpointChanged: { [weak self] endpoint in
+        let server = BrowserBridgeServer(access: bridgeAccess, route: makeBridgeRoute(), onEndpointChanged: { [weak self] endpoint in
             Task { @MainActor [weak self] in
                 guard let self, self.bridgeGeneration == generation,
                       !self.isRetiring, !self.isTornDown else { return }
@@ -1078,6 +1078,10 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
         guard generation == bridgeGeneration, !isRetiring, !isTornDown else {
             return .json(["ok": false, "error": "browser_session_changed",
                 "message": "Browser ownership changed. Reopen Browser for this task before continuing."], statusCode: 409)
+        }
+        guard !request.accessTokens.contains(where: bridgeAccess.isStopped) else {
+            return .json(["ok": false, "error": "run_stopped",
+                "message": "This run was stopped, so ASTRA did nothing for this request."], statusCode: 409)
         }
         inFlightBridgeRequests += 1
         let operationID = UUID()
@@ -1100,7 +1104,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
             taskID: boundTaskID,
             taskOwnerID: boundOwner?.modelID,
             sessionID: bridgeSessionID,
-            accessToken: bridgeAccessToken,
+            access: bridgeAccess,
             isPresented: isPresented,
             isEnabled: isAgentBridgeEnabled,
             enabledBrowserAdapters: Array(enabledBrowserAdapters).sorted(),

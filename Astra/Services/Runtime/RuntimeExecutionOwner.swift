@@ -255,6 +255,7 @@ final class RuntimeExecutionOwner {
             record.taskOwnerID = task.persistentModelID
             record.legacyReferenceOwnerID = previous?.legacyReferenceOwnerID ?? previous?.ownerID
             record.inheritedToolUncertainty = workspaceAdmission != nil || previous?.hasUnverifiedTools == true
+                || previous?.stoppedGroupMayEmptyLater == true
             record.workspaceContinuationRequestID = workspaceAdmission?.authorization.requestID ?? previous?.workspaceContinuationRequestID
             if workspaceAdmission != nil { record.continuingUserRequestID = userRequest?.id }
             record.resourceClaims = claims
