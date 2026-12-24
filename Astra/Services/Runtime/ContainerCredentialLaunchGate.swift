@@ -338,7 +338,7 @@ enum ContainerCredentialLaunchGate {
         }
         return environment.mounts.first { mount in
             let path = canonicalPath(mount)
-            return mount.access == .readWrite && kept.contains { holds(path, $0) || holds($0, path) }
+            return mount.access == .readWrite && kept.contains { reaches(path, $0) }
         }?.hostPath
     }
 
@@ -346,21 +346,44 @@ enum ContainerCredentialLaunchGate {
         "ASTRA did not start this project's container. It could write to \(folder), where ASTRA keeps its own data and your answers about credentials. Remove that folder from the workspace or from its container settings, or run the task on this Mac."
     }
 
+    /// Whether a container given `folder` could change what `kept` leads to:
+    /// the folder is, holds or lies in it, or holds a link on the way to it.
+    /// So does one that this Mac cannot place.
+    nonisolated static func reaches(_ folder: String, _ kept: String) -> Bool {
+        !isPlaced(folder) || holds(folder, kept) || holds(kept, folder)
+            || WorkspacePathPresentation.links(onTheWayTo: kept).contains { holds(folder, ($0 as NSString).deletingLastPathComponent) }
+    }
+
+    /// Docker has names of its own for the Mac's folders, as `/host_mnt/Users`,
+    /// and macOS has forms such as `/.nofollow/Users` that nothing resolves.
+    /// Neither starts with a folder that lies at the top of this Mac.
+    /// The Mac is asked in the letter case of the path: its disk may tell
+    /// `/Users` from `/users`.
+    nonisolated static func isPlaced(
+        _ folder: String, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> Bool {
+        guard let top = resolved(folder).split(separator: "/").first else { return true }
+        return !top.hasPrefix(".") && exists("/" + top)
+    }
+
     /// Whether `folder` is `path` or holds it, also when it is a folder of
     /// the Mac's data volume above everything the person has.
-    nonisolated static func holds(_ folder: String, _ path: String) -> Bool {
+    private nonisolated static func holds(_ folder: String, _ path: String) -> Bool {
         let folder = comparable(folder), path = comparable(path)
         return isInside(path, folder) || isInside(dataVolume + path, folder)
     }
 
     private nonisolated static let dataVolume = "/system/volumes/data"
 
-    /// One spelling for a folder that has several: through a link, in other
-    /// letter case, or through the data volume. macOS resolves none of them
+    /// `resolved` in one letter case, only to compare two paths.
+    private nonisolated static func comparable(_ path: String) -> String { resolved(path).lowercased() }
+
+    /// One spelling for a folder that has several, through a link or through
+    /// the data volume, in the letter case it was found in. macOS resolves none of them
     /// for a path that does not exist yet, and Docker makes a missing folder,
     /// so `resolvedPath` starts from the part that does exist.
-    private nonisolated static func comparable(_ path: String) -> String {
-        let resolved = ContainerCredentialProject.canonical(WorkspacePathPresentation.resolvedPath(path)).lowercased()
-        return resolved.hasPrefix(dataVolume + "/") ? String(resolved.dropFirst(dataVolume.count)) : resolved
+    private nonisolated static func resolved(_ path: String) -> String {
+        let resolved = ContainerCredentialProject.canonical(WorkspacePathPresentation.resolvedPath(path))
+        return resolved.lowercased().hasPrefix(dataVolume + "/") ? String(resolved.dropFirst(dataVolume.count)) : resolved
     }
 }

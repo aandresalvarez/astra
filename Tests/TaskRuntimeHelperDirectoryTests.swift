@@ -140,8 +140,40 @@ struct TaskRuntimeHelperDirectoryTests {
                 #expect(error == .forbiddenMount(path))
             }
         }
+        // Names that Docker or macOS understand and this Mac cannot place.
+        for path in ["/host_mnt" + root.path, "/mnt/mac" + root.path, "/.nofollow" + root.path, "/.resolve/1" + root.path, "/tmp/../host_mnt/Users"] {
+            #expect(TaskRuntimeHelperDirectory.isReached(byMountOf: path), "\(path)")
+        }
+        // A disk that tells `/Users` from `/users` is asked for the first.
+        for path in ["/Users/someone/project", "/System/Volumes/Data/Users/someone/project"] {
+            #expect(ContainerCredentialLaunchGate.isPlaced(path) { $0 == "/Users" }, "\(path)")
+        }
+        #expect(ContainerCredentialLaunchGate.isPlaced("/Volumes/Work/project") { $0 == "/Volumes" })
         // ASTRA's other folders stay usable: a task's checkout can be in one.
         #expect(!TaskRuntimeHelperDirectory.isReached(byMountOf: root.deletingLastPathComponent().path + "/WorkspaceCopies"))
+    }
+
+    @Test("A mount that holds a link on the way to the helpers is refused", arguments: [false, true])
+    func mountsHoldingLinksAreRefused(relative: Bool) throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let files = FileManager.default
+        for folder in ["Support/Astra/Copies", "hops/deep", "elsewhere/helpers/some-task", "elsewhere/other"] {
+            try files.createDirectory(atPath: f.root + "/" + folder, withIntermediateDirectories: true)
+        }
+        // Support/Astra/RuntimeHelpers -> hops/deep/hop -> elsewhere/helpers
+        let helpers = f.root + "/Support/Astra/RuntimeHelpers"
+        try files.createSymbolicLink(atPath: helpers, withDestinationPath: (relative ? "../.." : f.root) + "/hops/deep/hop")
+        try files.createSymbolicLink(atPath: f.root + "/hops/deep/hop", withDestinationPath: (relative ? "../.." : f.root) + "/elsewhere/helpers")
+        for path in ["", "/Support", "/Support/Astra", "/Support/Astra/RuntimeHelpers", "/hops", "/hops/deep", "/hops/deep/hop",
+                     "/elsewhere", "/elsewhere/helpers", "/elsewhere/helpers/some-task", "/SUPPORT/ASTRA"] {
+            #expect(TaskRuntimeHelperDirectory.isReached(byMountOf: f.root + path, roots: [helpers]), "\(path)")
+        }
+        for path in ["/Support/Astra/Copies", "/elsewhere/other", "/unrelated"] {
+            #expect(!TaskRuntimeHelperDirectory.isReached(byMountOf: f.root + path, roots: [helpers]), "\(path)")
+        }
+        // A link that leads to itself ends the search.
+        try files.createSymbolicLink(atPath: f.root + "/loop", withDestinationPath: f.root + "/loop")
+        #expect(TaskRuntimeHelperDirectory.isReached(byMountOf: f.root, roots: [f.root + "/loop/helpers"]))
     }
 
     // MARK: - Sandboxed runs on the Mac
@@ -229,13 +261,21 @@ struct TaskRuntimeHelperDirectoryTests {
     }
 
     @Test("The write is denied for every channel, and other read-only paths keep their rule")
-    func deniedForEveryChannel() {
+    func deniedForEveryChannel() throws {
         for channel in AppChannel.allCases {
             let folder = TaskRuntimeHelperDirectory.root(for: channel, environment: [:])
+            // Not every channel has a folder on this Mac.
+            let denied = TaskRuntimeHelperDirectory.folderDeniedToRuns(for: folder.path)
             for writable in [folder.deletingLastPathComponent().path, folder.path, folder.path + "/some-task"] {
-                #expect(ExecutionSandbox.protectedWriteDenyRoots(writableRoots: [writable]).contains(folder.path))
+                #expect(ExecutionSandbox.protectedWriteDenyRoots(writableRoots: [writable]).contains(denied))
             }
         }
+        // A run could make a folder that is not there yet a link to its own.
+        let f = try Fixture(); defer { f.cleanup() }
+        let channel = f.root + "/AstraBeta", helpers = channel + "/RuntimeHelpers"
+        #expect(TaskRuntimeHelperDirectory.folderDeniedToRuns(for: helpers) == channel)
+        try FileManager.default.createDirectory(atPath: channel, withIntermediateDirectories: true)
+        #expect(TaskRuntimeHelperDirectory.folderDeniedToRuns(for: helpers) == helpers)
         #expect(ExecutionSandbox.protectedWriteDenyRoots(writableRoots: ["/work"]).isEmpty)
         // A workspace inside a read-only input stays writable.
         #expect(ExecutionSandbox.protectedWriteDenyRoots(paths: ["/work"], writableRoots: ["/work/checkout"]).isEmpty)
@@ -247,18 +287,21 @@ struct TaskRuntimeHelperDirectoryTests {
         guard FileManager.default.isExecutableFile(atPath: ExecutionSandbox.sandboxExecPath) else { return }
         let f = try Fixture(); defer { f.cleanup() }
         let files = FileManager.default
-        let link = f.root + "/work/" + linked, elsewhere = f.root + "/elsewhere"
+        // The link leads to another one, which lies in a folder of its own.
+        let link = f.root + "/work/" + linked, hop = f.root + "/work/hops/hop", elsewhere = f.root + "/elsewhere"
         let helpers = f.root + "/work/Support/AstraDev/RuntimeHelpers"
         let rest = String(helpers.dropFirst(link.count))
         try files.createDirectory(atPath: elsewhere + rest, withIntermediateDirectories: true)
         try files.createDirectory(atPath: (link as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        try files.createSymbolicLink(atPath: link, withDestinationPath: elsewhere)
+        try files.createDirectory(atPath: (hop as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try files.createSymbolicLink(atPath: hop, withDestinationPath: elsewhere)
+        try files.createSymbolicLink(atPath: link, withDestinationPath: hop)
         try "kept".write(toFile: helpers + "/ssh", atomically: true, encoding: .utf8)
 
         var plan = f.launchPlan(environment: ["PATH": f.basePath, "TMPDIR": f.root + "/work"])
             .addingSandboxProtectedWriteDenyPaths([helpers])
         // Each level in turn, the link and the folders above and below it.
-        let levels = ["Support/AstraDev/RuntimeHelpers", "Support/AstraDev", "Support"].map { f.root + "/work/" + $0 }
+        let levels = ["hops/hop", "hops", "Support/AstraDev/RuntimeHelpers", "Support/AstraDev", "Support"].map { f.root + "/work/" + $0 }
         let attempts = levels.map { "mv '\($0)' '\($0)-aside'; rm -f '\($0)'; mkdir -p '\(helpers)'; echo changed > '\(helpers)/ssh'; " }
         plan.arguments = ["-c", "echo ok > '\(f.root)/work/written'; " + attempts.joined()]
         guard case .applied(let wrapped, _) = ExecutionSandbox.decide(
@@ -275,7 +318,8 @@ struct TaskRuntimeHelperDirectoryTests {
         try process.run()
         process.waitUntilExit()
         #expect(files.fileExists(atPath: f.root + "/work/written"), "the run itself works")
-        #expect((try? files.destinationOfSymbolicLink(atPath: link)) == elsewhere)
+        #expect((try? files.destinationOfSymbolicLink(atPath: link)) == hop)
+        #expect((try? files.destinationOfSymbolicLink(atPath: hop)) == elsewhere)
         #expect((try? String(contentsOfFile: helpers + "/ssh", encoding: .utf8)) == "kept")
     }
 

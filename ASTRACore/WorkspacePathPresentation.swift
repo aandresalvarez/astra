@@ -136,6 +136,35 @@ public enum WorkspacePathPresentation {
             .standardizedFileURL.path
     }
 
+    /// Every link that reading `rawPath` goes through, also one that another
+    /// link leads to, each spelled through the real path of its folder. Who
+    /// can write that folder decides where `rawPath` leads, wherever its
+    /// contents lie. Stops after as many links as macOS follows.
+    public static func links(onTheWayTo rawPath: String) -> [String] {
+        func components(_ path: String) -> [String] { path.components(separatedBy: "/").filter { !$0.isEmpty && $0 != "." } }
+        var ahead = components(standardizedPath(rawPath))
+        var folder: [String] = []
+        var links: [String] = []
+        var followed = 0
+        while !ahead.isEmpty, followed < 32 {
+            let name = ahead.removeFirst()
+            if name == ".." {
+                _ = folder.popLast()
+                continue
+            }
+            let entry = "/" + (folder + [name]).joined(separator: "/")
+            guard let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: entry) else {
+                folder.append(name)
+                continue
+            }
+            followed += 1
+            if !links.contains(entry) { links.append(entry) }
+            ahead = components(destination) + ahead
+            if destination.hasPrefix("/") { folder = [] }
+        }
+        return links
+    }
+
     public static func abbreviatePath(_ path: String) -> String {
         let standardized = standardizedPath(path)
         guard !standardized.isEmpty else { return "" }

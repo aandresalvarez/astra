@@ -180,17 +180,26 @@ and `~/Documents/Astra Dev/Workspaces`.
   other folder the run may write. The profile is not there when sandboxing is
   Off, or below Auto for Codex and Cursor, which use their own sandbox: those
   can write the helpers if the person gives them a folder that holds them.
-  `TaskRuntimeHelperDirectory` is the only owner of the path. A
+  `TaskRuntimeHelperDirectory` is the only owner of the path. Both checks cover
+  the folder itself, any folder above or inside it, every channel, and every
+  link on the way to it, also one that another link leads to. The mount check
+  brings paths to one spelling first (links, letter case,
+  `/System/Volumes/Data`), also when the last part does not exist yet, and
+  refuses a path whose first folder is not at the top of this Mac, such as
+  Docker's `/host_mnt/…` or `/.nofollow/…`. It looks at the folders as they
+  are when the container is planned: a link the person makes or changes in
+  Application Support after that is not seen until the next run. A
   `.runtime-bin` folder in a task folder is left from an earlier version; it
   is on no `PATH`, and the file listings still hide it.
 - `DOCKER_CONFIG` of a run is `DockerClients/<task>/<run>` in the same
   Application Support folder, with the same mount refusal, the same denied
-  writes and the same removal
-  (`TaskDockerClientDirectory`, `TaskHostFolders`). Docker takes `cli-plugins/`
+  writes and the same removal (`TaskDockerClientDirectory`,
+  `TaskHostFolders`). Docker takes `cli-plugins/`
   and the credential helper it starts from that folder. A sandboxed run may
   write its own `<run>` folder, and only when it starts the Docker client
-  itself, not when ASTRA does so for it over the command relay. ASTRA writes `config.json` each time, also over
-  one that is there, and never through a link. A
+  itself, not when ASTRA does so for it over the command relay. ASTRA writes
+  `config.json` each time, also over one that is there, and never through a
+  link. A
   `.runtime/docker-client` folder in a task folder is left from an earlier
   version and nothing reads it.
 - `.astra/ssh-connections.json` lies in the checkout, so a container or a commit

@@ -202,8 +202,9 @@ struct TaskDockerClientDirectoryTests {
         // The folders of every channel, also for the commands ASTRA sandboxes.
         for channel in AppChannel.allCases {
             let folder = TaskDockerClientDirectory.root(for: channel, environment: [:])
+            let denied = TaskRuntimeHelperDirectory.folderDeniedToRuns(for: folder.path)
             for writable in [folder.deletingLastPathComponent().path, folder.path, folder.path + "/some-task/run"] {
-                #expect(ExecutionSandbox.protectedWriteDenyRoots(writableRoots: [writable]).contains(folder.path))
+                #expect(ExecutionSandbox.protectedWriteDenyRoots(writableRoots: [writable]).contains(denied))
                 #expect(ExecutionSandbox.dockerClientRunFolders(in: [writable]).isEmpty)
             }
         }
