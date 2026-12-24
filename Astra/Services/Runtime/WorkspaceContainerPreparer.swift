@@ -68,6 +68,14 @@ final class WorkspaceContainerPreparer: ObservableObject {
     private let startLimit: Duration
     private var work: [Key: Task<Void, Never>] = [:]
     private var tokens: [Key: UUID] = [:]
+    /// The image each container was found ready with. A name can be given to
+    /// another image, which is then checked like a new one.
+    private var verified: [Key: String] = [:]
+    /// Images the person asked to build again, until that worked.
+    private var rebuilds: Set<Key> = []
+    /// Docker being opened, also after the wait for it ended, so that asking
+    /// again never opens it twice at once.
+    private var opening: Opening?
 
     init(
         service: WorkspaceContainerService = WorkspaceContainerService(),
@@ -121,6 +129,19 @@ final class WorkspaceContainerPreparer: ObservableObject {
             guard retrying else { return }
             states[key] = nil
         }
+        start(request)
+    }
+
+    /// Builds the image although Docker has it, for changes the definition
+    /// does not show, such as a list of packages the Dockerfile copies. Docker
+    /// itself reuses every step that did not change.
+    func rebuild(_ request: Request) {
+        rebuilds.insert(request.key)
+        start(request)
+    }
+
+    private func start(_ request: Request) {
+        let key = request.key
         let previous = work[key]
         let token = UUID()
         tokens[key] = token
@@ -164,8 +185,11 @@ final class WorkspaceContainerPreparer: ObservableObject {
         guard dockerStart != .starting else { return }
         dockerStart = .starting
         let deadline = ContinuousClock.now + startLimit
-        guard await starter.start() else { dockerStart = .failed; return }
-        while ContinuousClock.now < deadline {
+        // Opening it can take longer than the limit (colima waits for its
+        // machine), so Docker is asked meanwhile. What was started goes on
+        // after the limit: ending it halfway would only lose its work.
+        let opening = opening ?? open()
+        while ContinuousClock.now < deadline, !opening.hasFailed {
             if await answers(within: deadline - .now) {
                 dockerStart = .idle
                 return
@@ -174,6 +198,16 @@ final class WorkspaceContainerPreparer: ObservableObject {
             guard left > .zero, (try? await Task.sleep(for: min(answerInterval, left))) != nil else { break }
         }
         dockerStart = .failed
+    }
+
+    private func open() -> Opening {
+        let opening = Opening()
+        self.opening = opening
+        Task {
+            opening.hasFailed = !(await starter.start())
+            self.opening = nil
+        }
+        return opening
     }
 
     /// One question to Docker, given up when the time is over: a daemon
@@ -194,6 +228,8 @@ final class WorkspaceContainerPreparer: ObservableObject {
             }
         }
     }
+
+    @MainActor private final class Opening { var hasFailed = false }
 
     @MainActor private final class Once {
         private var isDone = false
@@ -226,15 +262,18 @@ final class WorkspaceContainerPreparer: ObservableObject {
         // It answers, however it was opened.
         if dockerStart == .failed { dockerStart = .idle }
         // Known to be ready since ASTRA opened: only whether it still is.
-        if states[key] == .ready, !request.environment.awaitsImagePath,
-           case .success(.some) = await service.imageID(of: request.specification, docker: docker) { return }
+        if states[key] == .ready, !rebuilds.contains(key), let known = verified[key], !awaitsAnswer(request),
+           case .success(known) = await service.imageID(of: request.specification, docker: docker) { return }
         switch await attempt(request, docker: docker) {
-        case .success:
+        case .success(let imageID):
+            verified[key] = imageID
+            rebuilds.remove(key)
             states[key] = .ready
         case .failure(.cancelled):
+            rebuilds.remove(key)
             states[key] = nil
         case .failure(let problem):
-            guard !Task.isCancelled else { states[key] = nil; return }
+            guard !Task.isCancelled else { rebuilds.remove(key); states[key] = nil; return }
             // Docker may have gone away in the middle, which is another
             // problem with another fix.
             if case .failure(let error) = await connection.connect() { states[key] = .noDocker(error.trouble) }
@@ -245,28 +284,33 @@ final class WorkspaceContainerPreparer: ObservableObject {
         }
     }
 
+    private func awaitsAnswer(_ request: Request) -> Bool {
+        request.environment.awaitsImagePath && answers[request.key] == nil
+    }
+
     private func attempt(
         _ request: Request, docker: DockerRuntimeResolution
-    ) async -> Result<Void, WorkspaceContainerProblem> {
+    ) async -> Result<String, WorkspaceContainerProblem> {
         let key = request.key
         // A plain Dockerfile's image is asked for its folder below, which
         // finds a missing shell too.
+        let saysPath = request.environment.kind == .dockerfile
         let outcome = await service.obtainImage(
-            of: request.specification, docker: docker, checkingShell: !request.environment.awaitsImagePath
+            of: request.specification, docker: docker, checkingShell: !saysPath, rebuilding: rebuilds.contains(key)
         ) { [weak self] step in
             await self?.show(step, for: key)
         }
         switch outcome {
         case .failure(let problem): return .failure(problem)
         case .success(let imageID):
-            guard request.environment.awaitsImagePath else { return .success(()) }
+            guard saysPath else { return .success(imageID) }
             let image = request.specification.configuration.image
             switch await paths.workspace(inImage: image) {
             case .folder(let path): answers[key] = ImageAnswer(imageID: imageID, workspacePath: path)
             case .noShell: return .failure(.noShell(DockerImagePreparationError.noShell(image).localizedDescription))
             case nil: return .failure(.docker("It could not start \(image) to look at it."))
             }
-            return .success(())
+            return .success(imageID)
         }
     }
 

@@ -926,6 +926,14 @@ enum AgentRuntimeLaunchPreflight {
         if let failed = await settleContainerImagePath(
             task: task, launchTask: launchTask, run: run, modelContext: modelContext, phase: phase, isCancelled: isCancelled
         ) { return failed }
+        // Nothing after a Stop may fail the run or ask the person something.
+        // The worker settles it.
+        guard !isCancelled(), !Task.isCancelled, task.status != .cancelled else {
+            return AgentRuntimeLaunchPreflightResult(
+                status: .dockerImageAvailabilityFailed, phase: phase, reason: WorkspaceContainerProblem.cancelled.stopReason,
+                detail: WorkspaceContainerProblem.cancelled.localizedDescription, auditFields: [:]
+            )
+        }
         // The image the launch will use: the admitted copy's.
         let environment = DockerExecutionPlanner.resolveEnvironment(for: launchTask ?? task)
         let runtime = registeredLaunchRuntime(task: task, run: run)

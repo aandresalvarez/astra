@@ -810,6 +810,18 @@ struct ContainerCredentialTrustTests {
         volumes.namedVolumes = (volumes.namedVolumes ?? []) + [.init(name: "other", containerPath: "/usr/local/bin")]
         #expect(!runs(volumes))
 
+        // Another stage of the same file is the project's too, but not under another stage's image.
+        let staged = try ContainerProjectFixture(files: [
+            "Dockerfile": "FROM python:3.12 AS dev\nFROM dev AS final\n",
+            ".devcontainer/devcontainer.json": #"{"build": {"dockerfile": "../Dockerfile"}, "postCreateCommand": "pip install x"}"#
+        ])
+        defer { staged.remove() }
+        let whole = try #require(ContainerDefinitionResolver.definitions(folder: staged.path, title: "App").first { $0.isUsable }).environment
+        var stage = try #require(whole.choosing(stage: "dev"))
+        #expect(ContainerCredentialSubject.commandsAreTheProjects(stage, checkout: staged.path))
+        stage.image = "astra-other:latest"
+        #expect(!ContainerCredentialSubject.commandsAreTheProjects(stage, checkout: staged.path))
+
         // The same holds when the credential comes through a mount and not as a connected one.
         var mounted = environment
         mounted.setCredentialProjections([])

@@ -12,7 +12,7 @@ struct WorkspaceDockerSectionView: View {
             WorkspaceContainerRows(
                 presentation: presentation, isExpanded: $isExpanded,
                 onSelect: viewModel.select, onStage: viewModel.selectBuildStage,
-                onVerb: { viewModel.setGoogleCloud(connected: $0 == .connectGoogleCloud) },
+                onVerb: { viewModel.perform($0) },
                 onFix: { fix in Task { await viewModel.fix(fix) } }
             )
         }

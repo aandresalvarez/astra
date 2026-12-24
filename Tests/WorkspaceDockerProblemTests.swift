@@ -80,6 +80,28 @@ struct WorkspaceDockerProblemTests {
         #expect(preparer.dockerStart == .failed)
     }
 
+    @Test("Opening Docker counts toward the deadline, and asking again meanwhile does not open it twice")
+    func dockerOpeningHasTheDeadline() async throws {
+        let docker = StatefulFakeDocker()
+        docker.isDown = true
+        let opened = Switch()
+        let preparer = WorkspaceContainerPreparer(
+            connection: LocalDockerConnection(runner: docker, runtime: { docker.runtime }),
+            // Like `colima start`, which returns when its machine runs.
+            starter: DockerStarter(runtime: { nil }, isInstalled: { _ in true }, open: { _ in
+                opened.add()
+                try? await Task.sleep(for: .seconds(30))
+                return true
+            }),
+            answerInterval: .milliseconds(5), startLimit: .milliseconds(100)
+        )
+        await preparer.startDocker()
+        #expect(preparer.dockerStart == .failed && opened.count == 1)
+        docker.isDown = false
+        await preparer.startDocker()
+        #expect(preparer.dockerStart == .idle && opened.count == 1)
+    }
+
     @Test("A failure is shown once, is not repeated by looking again, and Retry asks again")
     func failureWaitsForRetry() async throws {
         let project = try ContainerProjectFixture("F2-one-stage"); defer { project.remove() }

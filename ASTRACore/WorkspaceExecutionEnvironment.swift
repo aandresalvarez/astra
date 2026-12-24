@@ -523,7 +523,9 @@ public struct WorkspaceExecutionEnvironment: Codable, Equatable, Sendable {
 
 public enum ExecutionEnvironmentStore {
     public static func encode(_ environment: WorkspaceExecutionEnvironment?) -> String? {
-        guard let environment, !environment.isHost else { return nil }
+        guard let environment else { return nil }
+        // Host is saved as nothing, except for the container it remembers.
+        guard !environment.isHost else { return encodeHost(remembering: decode(environment.previousContainerJSON)) }
         return encodeRaw(environment)
     }
 

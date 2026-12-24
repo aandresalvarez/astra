@@ -117,7 +117,7 @@ extension ContainerCredentialSubject {
                 == ContainerCredentialProject.identity(ofFolder: checkout).project
         else { return false }
         return ContainerDefinitionResolver.definitions(folder: folder, title: "").contains {
-            $0.isUsable && $0.environment.image == environment.image && $0.environment.setupCommands == commands
+            $0.isUsable && $0.environment.givesImage(of: environment) && $0.environment.setupCommands == commands
                 && ($0.environment.containerVariables ?? [:]) == (environment.containerVariables ?? [:])
                 && ($0.environment.namedVolumes ?? []) == (environment.namedVolumes ?? [])
         }

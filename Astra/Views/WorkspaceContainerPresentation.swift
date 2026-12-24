@@ -16,8 +16,15 @@ struct WorkspaceContainerPresentation: Equatable {
         enum Verb: Equatable {
             case connectGoogleCloud
             case disconnectGoogleCloud
+            case rebuildImage
 
-            var title: String { self == .connectGoogleCloud ? "Connect" : "Disconnect" }
+            var title: String {
+                switch self {
+                case .connectGoogleCloud: "Connect"
+                case .disconnectGoogleCloud: "Disconnect"
+                case .rebuildImage: "Rebuild"
+                }
+            }
         }
 
         var id: String { key + value }

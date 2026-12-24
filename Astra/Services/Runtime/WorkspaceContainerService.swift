@@ -133,16 +133,18 @@ extension WorkspaceContainerService {
     /// Only the image, built or downloaded as a task would get it: before any
     /// task needs it, or for a launch that has to ask it something first.
     /// `checkingShell` also starts it once, without any folder, to see that a
-    /// task could run commands in it.
+    /// task could run commands in it. `rebuilding` builds it although Docker
+    /// has it.
     func obtainImage(
         of specification: WorkspaceContainerSpecification,
         docker: DockerRuntimeResolution,
         checkingShell: Bool = false,
+        rebuilding: Bool = false,
         report: @escaping @Sendable (Step) async -> Void = { _ in }
     ) async -> Result<String, WorkspaceContainerProblem> {
         let preparation = preparation(specification, docker: docker, report: report)
         return await Self.outcome {
-            let image = try await preparation.image()
+            let image = try await preparation.image(rebuilding: rebuilding)
             if checkingShell { _ = try await preparation.usableUser(of: image) }
             return image.id
         }
@@ -240,15 +242,15 @@ private struct Preparation: Sendable {
 
     // MARK: - Image
 
-    func image() async throws -> Image {
+    func image(rebuilding: Bool = false) async throws -> Image {
         let name = specification.configuration.image
-        if let image = try await inspectImage(name) { return image }
+        if !rebuilding, let image = try await inspectImage(name) { return image }
         let request = DockerImageBuildRequest(environment: specification.environment)
         if request?.matchesItsDefinition != false { await report(Self.step(for: request, tool: featureTool)) }
         // Tasks that need the same image wait for the first one's work.
         let outcome = await DockerImageBuildLock.shared.withLock(image: "container-image:\(name)") {
             () -> Result<Image, Problem> in
-            do { return .success(try await obtainImage(name)) }
+            do { return .success(try await obtainImage(name, rebuilding: rebuilding)) }
             catch let problem as Problem { return .failure(problem) }
             catch { return .failure(.docker(error.localizedDescription)) }
         }
@@ -264,8 +266,8 @@ private struct Preparation: Sendable {
         return .buildingFeatures(tool: tool)
     }
 
-    private func obtainImage(_ name: String) async throws -> Image {
-        if let image = try await inspectImage(name) { return image }
+    private func obtainImage(_ name: String, rebuilding: Bool) async throws -> Image {
+        if !rebuilding, let image = try await inspectImage(name) { return image }
         let resolve: @Sendable ([String: String]) -> DockerRuntimeResolution? = { [docker] _ in docker }
         if let request = DockerImageBuildRequest(environment: specification.environment) {
             guard request.matchesItsDefinition else {

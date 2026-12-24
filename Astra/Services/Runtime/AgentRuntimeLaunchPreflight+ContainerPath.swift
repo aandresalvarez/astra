@@ -18,6 +18,14 @@ struct ContainerImagePathSettlement: Sendable {
         case noDocker
     }
 
+    /// Whether the name now belongs to another image, or to none. False when
+    /// Docker does not say: the checks that follow tell what is wrong with it.
+    func hasChanged(_ specification: WorkspaceContainerSpecification, since known: String) async -> Bool {
+        guard case .success(let docker) = await connection.connect(),
+              case .success(let found) = await service.imageID(of: specification, docker: docker) else { return false }
+        return found != known
+    }
+
     func settle(
         _ specification: WorkspaceContainerSpecification,
         report: @escaping @Sendable (WorkspaceContainerService.Step) async -> Void
@@ -39,7 +47,8 @@ struct ContainerImagePathSettlement: Sendable {
 extension AgentRuntimeLaunchPreflight {
     /// A plain Dockerfile does not say where the project goes; its image does.
     /// A task can be sent before that image exists, so its first launch gets
-    /// the image and asks, before the mounts and the prompt are made. Nil goes
+    /// the image and asks, before the mounts and the prompt are made. An image
+    /// built again since the task learned its folder is asked again. Nil goes
     /// on with the launch.
     static func settleContainerImagePath(
         task: AgentTask,
@@ -54,9 +63,12 @@ extension AgentRuntimeLaunchPreflight {
         // waits, and the launch mounts this copy.
         let launched = launchTask ?? task
         let environment = DockerExecutionPlanner.resolveEnvironment(for: launched)
-        guard environment.awaitsImagePath, let workspace = task.workspace,
+        guard environment.kind == .dockerfile, let workspace = task.workspace,
               case .success(let request)? = WorkspaceContainerPreparer.request(for: environment, workspace: workspace, task: launched)
         else { return nil }
+        if let known = environment.imageDigest, !environment.awaitsImagePath {
+            guard await settlement.hasChanged(request.specification, since: known) else { return nil }
+        }
         let image = request.specification.configuration.image
         func record(_ event: WorkspaceContainerPreparationEvent) {
             modelContext.insert(TaskEvent.structuredPayloadEvent(
@@ -97,7 +109,8 @@ extension AgentRuntimeLaunchPreflight {
             // The live task learns it only while it still has this container.
             for target in launched === task ? [task] : [launched, task] {
                 var settled = DockerExecutionPlanner.resolveEnvironment(for: target)
-                guard settled.id == environment.id, settled.image == environment.image, settled.awaitsImagePath else { continue }
+                guard settled.id == environment.id, settled.image == environment.image,
+                      settled.imageDigest == environment.imageDigest else { continue }
                 settled.containerWorkingDirectory = path
                 settled.imageDigest = imageID
                 target.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(settled)
@@ -116,5 +129,12 @@ extension AgentRuntimeLaunchPreflight {
                 auditFields: ["container_image": image, "environment_id": environment.id]
             )
         }
+    }
+
+    /// Ends a run the person stopped before its provider started.
+    static func settleStop(task: AgentTask, run: TaskRun, modelContext: ModelContext) {
+        guard run.status == .running || task.status != .cancelled else { return }
+        TaskRunLifecycleService.cancelTask(task, modelContext: modelContext, source: .userAction)
+        WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
     }
 }

@@ -66,6 +66,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
     private var refusal: String?
     private var imageRequestTasks: [UUID: Task<Void, Never>] = [:]
     private var isPreparingImage = false
+    private var refreshToken: UUID?
     private var workspace: Workspace?
     private var selectedTask: AgentTask?
     private var request: WorkspaceContainerPreparer.Request?
@@ -117,8 +118,10 @@ final class WorkspaceDockerViewModel: ObservableObject {
     /// container in use is. With Host selected Docker is left alone.
     func refresh() async {
         guard let workspace else { return }
+        let token = UUID()
+        refreshToken = token
         isRefreshing = true
-        defer { isRefreshing = false }
+        defer { if refreshToken == token { isRefreshing = false } }
         let (primaryPath, additionalPaths, compose) = (workspace.primaryPath, workspace.additionalPaths, composeReader)
         let found = await Task.detached(priority: .userInitiated) {
             let found = await DockerWorkspaceDiscoveryService.candidates(
@@ -126,9 +129,10 @@ final class WorkspaceDockerViewModel: ObservableObject {
             )
             return (found, Dictionary(found.map { ($0.environment.id, $0.environment.buildStages) }) { first, _ in first })
         }.value
-        guard self.workspace === workspace else { return }
+        // A newer look at the files knows better than this one.
+        guard self.workspace === workspace, refreshToken == token else { return }
         (candidates, stages) = found
-        followDefinitions()
+        WorkspaceEnvironmentUpdateService.follow(definitions, workspace: workspace, draft: isPinned ? nil : selectedTask)
         syncSelectedEnvironment()
         prepare()
     }
@@ -173,32 +177,34 @@ final class WorkspaceDockerViewModel: ObservableObject {
         settleImagePath()
     }
 
+    /// Files the Dockerfile copies are not part of the definition, so only
+    /// the person knows that the image is out of date.
+    private var canRebuild: Bool {
+        guard let request, preparation == .ready, DockerImageBuildRequest(environment: request.environment) != nil else { return false }
+        return current(request.environment)?.definitionID == request.environment.definitionID
+    }
+
+    func perform(_ verb: WorkspaceContainerPresentation.Detail.Verb) {
+        switch verb {
+        case .connectGoogleCloud: setGoogleCloud(connected: true)
+        case .disconnectGoogleCloud: setGoogleCloud(connected: false)
+        case .rebuildImage:
+            guard canRebuild, let request else { return }
+            preparer.rebuild(request)
+        }
+    }
+
     private func preparationChanged() {
         settleImagePath()
         present()
     }
 
-    /// A plain Dockerfile's image says where the project goes. The workspace
-    /// keeps the answer, so that its next tasks start with it.
     private func settleImagePath() {
-        guard let workspace, let request, preparer.states[request.key] == .ready, let answer = preparer.answers[request.key] else { return }
-        func settled(_ json: String?) -> WorkspaceExecutionEnvironment? {
-            var environment = ExecutionEnvironmentStore.decode(json)
-            guard environment.id == request.environment.id, environment.awaitsImagePath else { return nil }
-            environment.containerWorkingDirectory = answer.workspacePath
-            environment.imageDigest = answer.imageID
-            return environment
-        }
-        var changed = false
-        if let environment = settled(workspace.activeExecutionEnvironmentJSON) {
-            workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(environment)
-            changed = true
-        }
-        if let selectedTask, !isPinned, let environment = settled(selectedTask.executionEnvironmentSnapshotJSON) {
-            selectedTask.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
-            changed = true
-        }
-        if changed { syncSelectedEnvironment() }
+        guard let workspace, let request, preparer.states[request.key] == .ready, let answer = preparer.answers[request.key],
+              WorkspaceEnvironmentUpdateService.settle(
+                  answer, for: request.environment.id, workspace: workspace, draft: isPinned ? nil : selectedTask
+              ) else { return }
+        syncSelectedEnvironment()
     }
 
     // MARK: - Definitions
@@ -209,28 +215,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
     }
 
     private func current(_ environment: WorkspaceExecutionEnvironment) -> WorkspaceExecutionEnvironment? {
-        guard let source = environment.definitionSource else { return nil }
-        return definitions.first { $0.definitionSource == source }
-    }
-
-    /// New work uses the project's container as its files define it now. A task
-    /// that already ran keeps the one it has.
-    private func followDefinitions() {
-        func next(_ json: String?) -> WorkspaceExecutionEnvironment? {
-            let saved = ExecutionEnvironmentStore.decode(json)
-            guard let current = current(saved), current.definitionID != saved.definitionID else { return nil }
-            return current.keepingChoices(of: saved)
-        }
-        if let workspace, let environment = next(workspace.activeExecutionEnvironmentJSON) {
-            workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(environment)
-            workspace.updatedAt = Date()
-            audit("definition_changed", environment)
-        }
-        if let selectedTask, !isPinned, let environment = next(selectedTask.executionEnvironmentSnapshotJSON) {
-            selectedTask.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
-            selectedTask.updatedAt = Date()
-            audit("definition_changed", environment)
-        }
+        environment.current(in: definitions)
     }
 
     /// The containers a person can choose, in the project's order.
@@ -504,7 +489,10 @@ final class WorkspaceDockerViewModel: ObservableObject {
             if let file = environment.definitionFile {
                 details.append(Detail(key: "Source", value: file, help: environment.definitionSource))
             }
-            if let image = environment.image { details.append(Detail(key: "Image", value: image, help: image)) }
+            let isInUse = environment.id == selectedEnvironment.id
+            if let image = environment.image {
+                details.append(Detail(key: "Image", value: image, help: image, verb: isInUse && canRebuild ? .rebuildImage : nil))
+            }
             // An unnamed last stage is a choice only while the definition
             // itself names no target: building it means building without one.
             let definition = current(environment)
@@ -535,7 +523,6 @@ final class WorkspaceDockerViewModel: ObservableObject {
                     help: "They start beside each task's container and stop with it."
                 ))
             }
-            let isInUse = environment.id == selectedEnvironment.id
             if isInUse, let googleCloudDetail { details.append(googleCloudDetail) }
             for item in environment.leftOutItems ?? [] { details.append(Detail(key: "Left out", value: item.item, note: item.reason)) }
             if isInUse, leavesOutCommands {

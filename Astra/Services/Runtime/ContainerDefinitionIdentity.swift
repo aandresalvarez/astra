@@ -21,6 +21,12 @@ extension WorkspaceExecutionEnvironment {
         return String(id[..<mark.lowerBound])
     }
 
+    /// What the project's files define now for the definition this came from.
+    func current(in definitions: [WorkspaceExecutionEnvironment]) -> WorkspaceExecutionEnvironment? {
+        guard let source = definitionSource else { return nil }
+        return definitions.first { $0.definitionSource == source }
+    }
+
     /// The file that defines the container, as the project names it.
     var definitionFile: String? {
         guard let source = definitionSource, let colon = source.firstIndex(of: ":") else { return nil }
@@ -46,6 +52,12 @@ extension WorkspaceExecutionEnvironment {
             features: featureBuild?.identity
         )
         return chosen
+    }
+
+    /// Whether `environment` runs this definition's image, as the files ask
+    /// for it or at the stage it says the person chose.
+    func givesImage(of environment: WorkspaceExecutionEnvironment) -> Bool {
+        image == environment.image || choosing(stage: environment.buildTarget)?.image == environment.image
     }
 
     /// This definition with what the person chose for the earlier version, as

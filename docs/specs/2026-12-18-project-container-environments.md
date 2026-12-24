@@ -370,7 +370,8 @@ Not covered by PR 2, and stated so the next increments pick it up:
 - An image a person names still mounts the checkout at `/workspace`.
 - A setting that mounts a subfolder of the workspace somewhere else is reported, not applied.
 - The fingerprint covers the definition file and the Dockerfile. A change only in a file the build
-  copies, such as a lock file, is not noticed; `Build another image` rebuilds the same tag.
+  copies, such as a lock file, is not noticed; `Rebuild`, beside the
+  image in the expanded row (PR 5), builds the same tag again.
 
 ### PR 3. ASTRA owns the environment's lifetime
 
@@ -869,6 +870,12 @@ How it was built, where the text above left room:
   prepares nothing.
 - A plain Dockerfile's folder is known only when its image exists. A task sent before that used to
   need the box to build first; now its launch asks the image before it makes the mounts.
+- An image is ready when Docker has the one that was checked. A tag given to another image is
+  checked again, and a plain Dockerfile's folder is asked again, also by the next launch.
+- `Rebuild` is in the expanded row only, for a container that is ready and that the project's
+  files define. It is for changes ASTRA cannot see, such as a lock file the build copies.
+- A change in the project's container files is followed by one service, which saves it, audits it
+  and writes it to a draft's history.
 - The box remembers one container while Host is selected. A definition's earlier version is listed
   only on a task that is pinned to it.
 - `Retry` is also the fix when Docker is not installed or is on another computer: ASTRA cannot do
@@ -877,7 +884,8 @@ How it was built, where the text above left room:
   inside it. One it can run is `Container` like any other, with its services in the expanded row.
 
 The box in each state, as the app draws it (names are made up):
-[light](images/2026-12-18-environment-box-light.png), [dark](images/2026-12-18-environment-box-dark.png).
+[light](images/2026-12-18-environment-box-light.png), [dark](images/2026-12-18-environment-box-dark.png). They were
+drawn before `Rebuild` was added at the end of the image's line, where it looks like `Disconnect`.
 
 ### PR 6. Compose
 

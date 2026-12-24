@@ -1339,6 +1339,29 @@ struct ExecutionEnvironmentTests {
         #expect(ExecutionEnvironmentStore.decode(importedRun.executionEnvironmentSnapshotJSON).id == "image:test")
     }
 
+    @Test("A workspace on Host keeps the container it remembers through export and import")
+    @MainActor
+    func workspaceConfigKeepsTheRememberedContainer() throws {
+        let container = try makeContainer()
+        let root = try makeTempDir("docker-remembered")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let workspace = Workspace(name: "Docker", primaryPath: root)
+        var remembered = WorkspaceExecutionEnvironment(id: "image:test", kind: .dockerImage, displayName: "Test", image: "astra/test")
+        remembered.previousContainerJSON = "{}"
+        workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encodeHost(remembering: remembered)
+        container.mainContext.insert(workspace)
+        try container.mainContext.save()
+        let config = try #require(WorkspaceConfigManager.export(workspace: workspace, modelContext: container.mainContext))
+        let importedContainer = try makeContainer()
+        let imported = WorkspaceConfigManager.importWorkspace(from: config, modelContext: importedContainer.mainContext)
+        let json = imported.activeExecutionEnvironmentJSON
+        #expect(ExecutionEnvironmentStore.decode(json).isHost)
+        let kept = try #require(ExecutionEnvironmentStore.container(in: json))
+        #expect(kept.image == "astra/test" && kept.previousContainerJSON == nil)
+        // Plain Host is still saved as nothing.
+        #expect(ExecutionEnvironmentStore.encode(.host) == nil)
+    }
+
     @Test("settling a historical task's environment snapshot before resolving requirements keeps them consistent")
     func settlingHistoricalTaskEnvironmentBeforeRequirementResolutionKeepsThemConsistent() throws {
         let root = try makeTempDir("docker-historical-run-ordering")
