@@ -203,6 +203,17 @@ struct ContainerTaskHelperCallTests {
         // A Host task keeps its behavior in a workspace that has a container.
         #expect(AgentUtilityProject.of(host, in: workspace) == .asUsual)
         #expect(AgentUtilityProject.of(nil) == .asUsual)
+
+        // A new draft saves the environment of its workspace, before planning.
+        let draft = AgentTask(title: "Plan", goal: "Plan it", workspace: workspace)
+        #expect(draft.status == .draft && draft.runs.isEmpty)
+        #expect(AgentUtilityProject.of(draft) == .containerCanWrite)
+        // Without a saved one, the next run takes the workspace's.
+        for status in [TaskStatus.draft, .completed] {
+            draft.executionEnvironmentSnapshotJSON = nil
+            draft.status = status
+            #expect(AgentUtilityProject.of(draft) == .containerCanWrite)
+        }
     }
 
     // MARK: The callers
@@ -224,6 +235,50 @@ struct ContainerTaskHelperCallTests {
         )
         #expect(title == "Fix login page")
         #expect(fixture.hookRan == !container)
+    }
+
+    @Test("Planning in Goal mode runs no hook of the project, with a draft or before there is one", arguments: [true, false])
+    func planningCall(hasDraft: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let workspace = Workspace(name: "Container", primaryPath: fixture.checkout.path)
+        workspace.activeExecutionEnvironmentJSON = ExecutionEnvironmentStore.encode(Self.container)
+        var settings = AgentRuntimeProviderSettings()
+        settings.setExecutablePath(fixture.executable.path, for: .claudeCode)
+        let configuration = TaskRoleProfileStore.utilityRuntime(
+            for: .planner, task: hasDraft ? AgentTask(title: "Plan", goal: "Plan it", workspace: workspace) : nil,
+            workspace: workspace, defaultRuntimeID: AgentRuntimeID.claudeCode.rawValue,
+            providerSettings: settings, defaults: InMemoryDefaults()
+        ).configuration
+        let answer = await SpecEngine.chat(
+            messages: [(role: "user", content: "Plan it")], workspacePath: fixture.checkout.path,
+            utilityRuntime: configuration
+        )
+        guard case .success = answer else {
+            Issue.record("Planning failed: \(answer)")
+            return
+        }
+        #expect(!fixture.hookRan)
+    }
+
+    /// The compiler asks every caller for the project. This keeps one from
+    /// answering "as usual" without looking at its task or workspace, and from
+    /// going around the place that decides where a call starts.
+    @Test("No caller in the app skips the question")
+    func noCallerSkipsTheQuestion() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let app = root.appendingPathComponent("Astra")
+        let files = try #require(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil))
+        var answers: [String] = [], launches: [String] = [], entryPoints: [String] = []
+        for case let file as URL in files where file.pathExtension == "swift" {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            if text.contains(".asUsual") { answers.append(file.lastPathComponent) }
+            if text.contains(".runUtilityPrompt(") { launches.append(file.lastPathComponent) }
+            if text.contains("AgentUtilityRuntimeRunner.runPrompt(") { entryPoints.append(file.lastPathComponent) }
+        }
+        #expect(answers == ["AgentUtilityProject.swift"])
+        #expect(launches == ["AgentUtilityRuntime.swift"])
+        #expect(entryPoints.count >= 10)
     }
 
     @Test("Commit text, planning chat and the AI self-check run no hook of a project a container can write")

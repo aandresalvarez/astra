@@ -171,12 +171,10 @@ struct WorkspaceAppTestPanelView: View {
         isGeneratingScenario = true
         scenarioResult = nil
         let scenarioText = scenario
-        var configuration = AgentUtilityRuntimeConfiguration.claude()
-        configuration.project = project
-        Task { [configuration] in
+        Task {
             let result = await WorkspaceAppScenarioCheckGenerator.generate(
                 scenario: scenarioText, manifest: manifest, workspacePath: workspacePath,
-                configuration: configuration
+                configuration: .claude(project: project)
             )
             await MainActor.run {
                 scenarioResult = result

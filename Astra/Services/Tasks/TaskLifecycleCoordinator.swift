@@ -1397,7 +1397,9 @@ final class TaskLifecycleCoordinator {
         let utilityRuntime = AgentUtilityRuntimeConfiguration(
             runtime: runtime,
             model: RuntimeModelAvailability.normalizedModel(model, for: runtime),
-            providerSettings: resolvedSettings
+            providerSettings: resolvedSettings,
+            // Each task below sets its own.
+            project: .containerCanWrite
         )
         let executablePath = utilityRuntime.executablePath(for: runtime)
         guard FileManager.default.isExecutableFile(atPath: executablePath) else {

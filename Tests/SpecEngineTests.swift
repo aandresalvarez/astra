@@ -117,8 +117,7 @@ struct SpecEngineTests {
         let title = await SpecEngine.generateTitle(
             goal: "Review the query results and summarize the data quality issues.",
             workspacePath: root.path,
-            claudePath: fakeClaude.path,
-            model: "bad-title-model"
+            utilityRuntime: .claude(path: fakeClaude.path, model: "bad-title-model")
         )
 
         #expect(title == "Review query results")
@@ -144,8 +143,7 @@ struct SpecEngineTests {
         let result = await SpecEngine.chat(
             messages: [(role: "user", content: "Plan the work")],
             workspacePath: root.path,
-            claudePath: fakeClaude.path,
-            model: "claude-sonnet-4-6"
+            utilityRuntime: .claude(path: fakeClaude.path, model: "claude-sonnet-4-6")
         )
 
         guard case .success(let response) = result else {

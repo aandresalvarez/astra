@@ -391,12 +391,12 @@ final class WorkspaceAppStudioSession: ObservableObject {
                 draftRevision &+= 1
             }
         }
-        var configuration = AgentUtilityRuntimeConfiguration(
+        let configuration = AgentUtilityRuntimeConfiguration(
             runtime: AgentRuntimeAdapterRegistry.registeredRuntime(rawValue: runtimeID),
             model: model,
-            timeoutSeconds: Self.generationTimeoutSeconds
+            timeoutSeconds: Self.generationTimeoutSeconds,
+            project: .of(nil, in: workspace)
         )
-        configuration.project = .of(nil, in: workspace)
         // Capability-aware generation: the workspace's ENABLED capabilities contribute contract families
         // (their app-read CLI tools) so the model knows it may declare a `capability.<x>.read` requirement
         // + source + capability.read action + astra.read. Without this the model can't author an app that
@@ -475,12 +475,12 @@ final class WorkspaceAppStudioSession: ObservableObject {
         // alone isn't enough: the unchanged app is still valid, so it must be gated on `accepted`.
         guard result.accepted, result.canPublish, !result.manifest.actions.isEmpty else { return }
         isVerifying = true
-        var configuration = AgentUtilityRuntimeConfiguration(
+        let configuration = AgentUtilityRuntimeConfiguration(
             runtime: AgentRuntimeAdapterRegistry.registeredRuntime(rawValue: runtimeID),
             model: model,
-            timeoutSeconds: Self.verificationTimeoutSeconds
+            timeoutSeconds: Self.verificationTimeoutSeconds,
+            project: project
         )
-        configuration.project = project
         let verification = await verify(intent, result.manifest, workspacePath, configuration)
         // The user may have moved on while the check ran (new turn / reset / publish bumped the token).
         // Leave `isVerifying` to whoever owns the current token — clobbering it here could clear a

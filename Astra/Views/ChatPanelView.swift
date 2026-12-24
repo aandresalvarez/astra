@@ -152,8 +152,10 @@ struct ChatPanelView: View {
 
     private func planningUtilityRuntime(for draft: AgentTask?) -> AgentUtilityRuntimeConfiguration {
         _ = roleProfileRevision
-        var configuration = TaskRoleProfileStore.utilityRuntime(
+        return TaskRoleProfileStore.utilityRuntime(
             for: .planner,
+            task: draft ?? draftTask,
+            workspace: workspace,
             defaultRuntimeID: defaultRuntime.rawValue,
             defaultModel: normalizedDefaultModel,
             defaultBudget: defaultBudget,
@@ -161,8 +163,6 @@ struct ChatPanelView: View {
             providerSettings: providerSettingsSnapshot.providerSettings,
             cache: runtimeModelCache
         ).configuration
-        configuration.project = .of(draft ?? draftTask, in: workspace)
-        return configuration
     }
 
     private var workerRoleSelection: TaskRoleProfileSelection {

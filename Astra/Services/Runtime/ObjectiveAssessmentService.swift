@@ -150,7 +150,7 @@ enum ObjectiveAssessmentService {
             return
         }
 
-        var configuration = utilityRuntime ?? resolvedUtilityRuntime()
+        var configuration = utilityRuntime ?? resolvedUtilityRuntime(project: .of(task))
         configuration.project = .of(task)
         let workspacePath = TaskWorkspaceAccess(task: task).effectiveWorkspacePath
         let prompt = assessmentPrompt(
@@ -415,7 +415,9 @@ enum ObjectiveAssessmentService {
     /// resolves its utility runtime from the user's configured Settings >
     /// Runtime Utility Model, reading the same `UserDefaults`-backed keys the
     /// Settings view writes via `@AppStorage`.
-    private static func resolvedUtilityRuntime(defaults: UserDefaults = .standard) -> AgentUtilityRuntimeConfiguration {
+    private static func resolvedUtilityRuntime(
+        project: AgentUtilityProject, defaults: UserDefaults = .standard
+    ) -> AgentUtilityRuntimeConfiguration {
         let defaultRuntimeID = defaults.string(forKey: AppStorageKeys.defaultRuntimeID) ?? TaskExecutionDefaults.runtime.rawValue
         let runtime = AgentRuntimeAdapterRegistry.registeredRuntime(rawValue: defaultRuntimeID)
         // Falls back to the same literal default SettingsView's Utility Model
@@ -441,7 +443,8 @@ enum ObjectiveAssessmentService {
         return AgentUtilityRuntimeConfiguration(
             runtime: runtime,
             model: RuntimeModelAvailability.normalizedModel(model, for: runtime),
-            providerSettings: providerSettings
+            providerSettings: providerSettings,
+            project: project
         )
     }
 

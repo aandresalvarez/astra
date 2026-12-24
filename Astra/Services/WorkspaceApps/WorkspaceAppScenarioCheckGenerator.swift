@@ -24,7 +24,7 @@ enum WorkspaceAppScenarioCheckGenerator {
         scenario rawScenario: String,
         manifest: WorkspaceAppManifest,
         workspacePath: String,
-        configuration: AgentUtilityRuntimeConfiguration = .claude(),
+        configuration: AgentUtilityRuntimeConfiguration = .claude(project: .containerCanWrite),
         runner: WorkspaceAppStudioPromptRunner = defaultRunner
     ) async -> WorkspaceAppScenarioCheckResult {
         let scenario = rawScenario.trimmingCharacters(in: .whitespacesAndNewlines)

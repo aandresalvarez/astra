@@ -159,12 +159,12 @@ final class WorkspaceGitViewModel: ObservableObject {
             UserDefaults.standard.string(forKey: "validationModel") ?? "claude-haiku-4-5-20251001",
             for: runtime
         )
-        var configuration = AgentUtilityRuntimeConfiguration(
+        let configuration = AgentUtilityRuntimeConfiguration(
             runtime: runtime,
             model: model,
-            providerSettings: RuntimeProviderSettingsStore.settings()
+            providerSettings: RuntimeProviderSettingsStore.settings(),
+            project: .of(selectedTask, in: workspace)
         )
-        configuration.project = .of(selectedTask, in: workspace)
         return AgentGitAuthoringService(utilityRuntime: configuration)
     }
 

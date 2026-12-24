@@ -402,7 +402,7 @@ enum ValidationService {
         utilityRuntime: AgentUtilityRuntimeConfiguration? = nil,
         workspacePath: String? = nil
     ) async -> ValidationResult {
-        var utilityRuntime = utilityRuntime ?? .claude(path: claudePath, model: model)
+        var utilityRuntime = utilityRuntime ?? .claude(path: claudePath, model: model, project: .of(task))
         utilityRuntime.project = .of(task)
         guard let latestRun = task.runs.sorted(by: { $0.startedAt > $1.startedAt }).first else {
             return .error("No run to validate")
@@ -1267,7 +1267,8 @@ enum ValidationService {
     ) async -> TaskValidationAssertionEventPayload {
         var configuration = verifierRuntime ?? AgentUtilityRuntimeConfiguration(
             runtime: task.resolvedRuntimeID,
-            model: task.model
+            model: task.model,
+            project: .of(task)
         )
         configuration.project = .of(task)
         let startedPayload = TaskVerifierEventPayload(

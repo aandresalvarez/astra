@@ -12,8 +12,9 @@ struct AgentUtilityRuntimeConfiguration: Codable, Equatable {
     }
     var timeoutSeconds: TimeInterval
     private var providerSettings: AgentRuntimeProviderSettings
-    /// Set by whoever knows the task or workspace the call is for.
-    var project = AgentUtilityProject.asUsual
+    /// No default: whoever makes a configuration knows, or can ask for, the
+    /// task or workspace the call is for (`AgentUtilityProject.of`).
+    var project: AgentUtilityProject
 
     init(
         runtime: AgentRuntimeID = TaskExecutionDefaults.runtime,
@@ -22,7 +23,8 @@ struct AgentUtilityRuntimeConfiguration: Codable, Equatable {
         copilotPath: String = CopilotCLIRuntime.detectPath(),
         copilotHome: String = CopilotCLIRuntime.channelHome(),
         timeoutSeconds: TimeInterval = AgentUtilityRuntimeConfiguration.defaultTimeoutSeconds,
-        providerSettings: AgentRuntimeProviderSettings = AgentRuntimeProviderSettings()
+        providerSettings: AgentRuntimeProviderSettings = AgentRuntimeProviderSettings(),
+        project: AgentUtilityProject
     ) {
         var resolvedSettings = providerSettings
         if resolvedSettings.executablePath(for: .claudeCode).isEmpty {
@@ -38,6 +40,7 @@ struct AgentUtilityRuntimeConfiguration: Codable, Equatable {
         self.normalizedModel = RuntimeModelAvailability.normalizedModel(model ?? "", for: runtime)
         self.timeoutSeconds = timeoutSeconds
         self.providerSettings = resolvedSettings
+        self.project = project
     }
 
     var claudePath: String {
@@ -65,9 +68,10 @@ struct AgentUtilityRuntimeConfiguration: Codable, Equatable {
 
     static func claude(
         path: String = RuntimePathResolver.detectClaudePath(),
-        model: String = TaskExecutionDefaults.model
+        model: String = TaskExecutionDefaults.model,
+        project: AgentUtilityProject
     ) -> AgentUtilityRuntimeConfiguration {
-        AgentUtilityRuntimeConfiguration(runtime: .claudeCode, model: model, claudePath: path)
+        AgentUtilityRuntimeConfiguration(runtime: .claudeCode, model: model, claudePath: path, project: project)
     }
 }
 

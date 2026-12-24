@@ -16,11 +16,13 @@ enum AgentUtilityProject: Codable, Equatable {
     /// The call starts in an empty folder and may read the project's files.
     case addedFolder(String)
 
-    /// Of the task the call is for, or of the workspace when there is none.
+    /// Of the task the call is for, or of the workspace when there is none. A
+    /// task without a saved environment takes the workspace's, as its next run
+    /// does; a draft saves it when it is made, before any planning.
     static func of(_ task: AgentTask?, in workspace: Workspace? = nil) -> AgentUtilityProject {
-        let environment = task.map { DockerExecutionPlanner.resolveEnvironment(for: $0) }
-            ?? ExecutionEnvironmentStore.decode(workspace?.activeExecutionEnvironmentJSON)
-        return environment.isContainerized ? .containerCanWrite : .asUsual
+        let saved = task?.executionEnvironmentSnapshotJSON?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let environment = saved.isEmpty ? (task?.workspace ?? workspace)?.activeExecutionEnvironmentJSON : saved
+        return ExecutionEnvironmentStore.decode(environment).isContainerized ? .containerCanWrite : .asUsual
     }
 
     var addedFolders: [String] {
