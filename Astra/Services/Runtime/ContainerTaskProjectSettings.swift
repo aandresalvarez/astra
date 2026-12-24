@@ -12,7 +12,8 @@ import ASTRACore
 ///
 /// Codex needs nothing here: `--ignore-user-config` leaves the project without
 /// saved trust, and an untrusted project's `.codex` folder is not loaded.
-/// Copilot and Antigravity have no switch for this. Host tasks are untouched.
+/// Copilot and Antigravity have no switch for this, so the task shows a notice
+/// (`ContainerTaskHostSettingsNotice`). Host tasks are untouched.
 enum ContainerTaskProjectSettings {
     /// A provider placed inside the container runs nothing on the Mac.
     static func areIgnored(in environment: WorkspaceExecutionEnvironment) -> Bool {

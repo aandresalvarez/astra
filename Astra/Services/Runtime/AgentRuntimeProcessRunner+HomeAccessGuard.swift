@@ -31,6 +31,7 @@ extension AgentRuntimeProcessRunner {
         guard let message else {
             // Last, so nothing is started for a run that another check blocks.
             if let block = await prepareWorkspaceContainer(for: plan, context: context) { return .blocked(block) }
+            await noteProjectSettingsThatRunOnTheMac(for: plan, context: context)
             guard !cancelled() else {
                 return .blocked(await endingUnusedWorkspaceContainer(Self.cancelledHomeLaunch, plan: plan,
                     taskID: context.taskSnapshot.id, localEndpoint: context.executionPolicy.localDockerEndpoint))

@@ -201,9 +201,18 @@ and `~/Documents/Astra Dev/Workspaces`.
   them out with its own supported switch. The project's instruction files still
   reach the model: the provider loads them, or ASTRA adds their text to the
   prompt. Claude Code and OpenCode are limited this way. Codex already runs the
-  project untrusted (`--ignore-user-config`). ASTRA never tells Copilot to trust
-  the checkout; Copilot and Antigravity have no switch, so a limit for them
-  needs a decision of its own. Host tasks read project settings as before.
+  project untrusted (`--ignore-user-config`). Copilot and
+  Antigravity have no such switch, and this gap is open by the owner's
+  decision: ASTRA starts the task and does not refuse it. Antigravity runs the
+  commands of `.agents/hooks.json` and `.agents/mcp_config.json` with no trust
+  check. Copilot runs the project's hooks, plugins and tool servers only in a
+  folder the person trusted, or with `COPILOT_ALLOW_ALL`; ASTRA never tells it
+  to trust the checkout. Where such a file names a command,
+  `ContainerTaskHostSettingsNotice` says so in the task, at every permission
+  level and once for the same files, and records it as the event
+  `container.host_settings`. It is a notice, not a limit: it looks just before
+  the provider starts, so a file written during a run is named on the next
+  turn. Host tasks read project settings as before.
 - Runtime readiness, diagnostics, and logs may receive credential-looking
   provider output and must avoid persisting secret values.
 - Runtime permission manifests may list environment key names, credential
