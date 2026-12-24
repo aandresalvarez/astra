@@ -226,7 +226,7 @@ struct HostGitSafetyTests {
         let notStarted: Set<String> = ["diff.guitool", "diff.tool", "interactive.difffilter", "merge.guitool", "merge.tool"]
         let sectionsNotStarted: Set<String> = [
             "advice", "alias", "browser", "color", "completion", "difftool", "gitcvs", "guitool", "help", "imap",
-            "instaweb", "man", "mergetool", "pager", "sendemail", "trailer", "uploadpackfilter", "web"
+            "instaweb", "man", "mergetool", "pager", "sendemail", "tar", "trailer", "uploadpackfilter", "web"
         ]
         let words = "cmd|command|program|hook|helper|editor|pager|driver|external|textconv|tool|clean$|smudge|process|vcs$|"
             + "receivepack$|uploadpack$|askpass|fsmonitor|difffilter|tunnel|proxy$|update$|worktree$"
@@ -613,6 +613,33 @@ struct HostGitSafetyTests {
         let settings = await HostGitSafety.prepared(
             checkout: repository.checkout.path, arguments: ["fetch"], environment: repository.environment).environment
         #expect(settings["GIT_ALLOW_PROTOCOL"] == "")
+    }
+
+    @Test("No worktree is made for a repository whose settings could change there", arguments: ["gitdir", "onbranch"])
+    func conditionalIncludeKeepsWorktreeOut(kind: String) async throws {
+        let repository = try trapped()
+        let checkout = repository.checkout
+        let git = checkout.appendingPathComponent(".git")
+        let program = try repository.program("included-smudge", body: "cat")
+        try "[filter \"later\"]\n\tsmudge = \(program)\n"
+            .write(to: git.appendingPathComponent("extra"), atomically: true, encoding: .utf8)
+        try "* filter=later\n".write(to: git.appendingPathComponent("info/attributes"), atomically: true, encoding: .utf8)
+        let condition = kind == "gitdir" ? "gitdir:**/.git/worktrees/" : "onbranch:new*"
+        func add(_ name: String) -> [String] {
+            ["worktree", "add", "-q", "-b", name, repository.root.appendingPathComponent(name).path]
+        }
+        // The person's own condition is theirs to set.
+        try "[includeIf \"\(condition)\"]\n\tpath = /own/file\n"
+            .write(to: repository.ownConfiguration, atomically: true, encoding: .utf8)
+        #expect(try await safeGit(add("own"), in: repository).status == 0)
+        try plainGit(["config", "includeIf.\(condition).path", "extra"], in: checkout)
+        #expect(try await safeGit(add("new1"), in: repository).status != 0)
+        #expect(try await safeGit(["status"], in: repository).status == 0)
+        #expect(repository.fired() == [])
+
+        // The trap is live: plain Git runs it.
+        try plainGit(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"] + add("new2"), in: checkout)
+        #expect(repository.fired() == ["included-smudge"])
     }
 
     @Test("Removing a worktree runs no program that only the worktree's own settings name")

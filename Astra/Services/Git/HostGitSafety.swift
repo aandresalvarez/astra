@@ -82,9 +82,10 @@ extension HostGitSafety {
         case .unavailable:
             message = "Git could not list a repository's settings, so ASTRA did not run Git in it this time."
         case .unusable:
-            message = "ASTRA will not run Git in a repository, for one of two reasons. It names a filter, merge driver or "
+            message = "ASTRA did not run Git in a repository, for one of three reasons. It names a filter, merge driver or "
                 + "hook with characters ASTRA cannot pass back to Git: use plain letters in the name. Or its "
-                + "core.worktree setting, or a submodule's, puts its files in another folder: remove that setting."
+                + "core.worktree setting, or a submodule's, puts its files in another folder: remove that setting. Or a "
+                + "new worktree was asked for and it has includeIf settings: move those to your own Git configuration."
         }
         guard reported.withLock({ $0.insert(checkout + "\n" + message).inserted }) else { return }
         AppLogger.warning(message, category: "Git")

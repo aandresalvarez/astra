@@ -39,6 +39,11 @@ extension HostGitSafety {
         guard case var .entries(entries) = own else { return own }
         if let refusal = refusedWorkTree(["-C", checkout], entries: entries, environment: base, ask: ask) { return refusal }
         guard entersSubmodules(arguments) else { return own }
+        // The new worktree has another folder and another branch, so a file
+        // included for those takes effect there and is not listed here.
+        if addsWorktree(arguments), entries.contains(where: { $0.isRepository && $0.key.hasPrefix("includeif.") }) {
+            return .unusable
+        }
 
         var folders = [checkout]
         // By real path: a submodule reached through a link to a folder above
@@ -108,6 +113,11 @@ extension HostGitSafety {
         case let .printed(there) where there == here: return nil
         case .failed, .printed: return .unusable
         }
+    }
+
+    static func addsWorktree(_ arguments: [String]) -> Bool {
+        guard let command = commandIndex(in: arguments) else { return false }
+        return arguments[command...].starts(with: ["worktree", "add"])
     }
 
     /// `git worktree remove <folder>` first runs `git status` in that folder,
