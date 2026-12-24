@@ -187,8 +187,13 @@ struct WorkspaceCommandRelayBoundaryTests {
         let request = fixture.project.appendingPathComponent("request.json")
         let forged = WorkspaceCommandRelay.Request(command: .exec(command: "echo forged", timeoutSeconds: nil), directory: "/")
         try JSONEncoder().encode(forged).write(to: request)
-        let held = open(request.path, O_RDONLY | O_CLOEXEC)
-        try #require(held >= 0)
+        let opened = open(request.path, O_RDONLY | O_CLOEXEC)
+        try #require(opened >= 0)
+        defer { close(opened) }
+        // Not 3, which the child gets it as: duplicating 3 onto itself would
+        // leave it to close when the child starts.
+        let held = fcntl(opened, F_DUPFD_CLOEXEC, 10)
+        try #require(held >= 10)
         defer { close(held) }
         // The process holding the file was started with another command.
         // `yes` stays alive, and stops once nobody reads the pipe it writes to.

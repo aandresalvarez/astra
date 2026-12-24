@@ -84,6 +84,50 @@ struct TaskTextOnlyDeliverableTests {
         #expect(TaskDeliverableExpectation.requiresStandaloneArtifact(AgentTask(title: "Task", goal: goal)))
     }
 
+    @Test("Asking to see a command's output does not make its files deliverables", arguments: [
+        "Run these two commands exactly. Show me the output, or the exact error. Command one: gh pr list - Command two: mkdir -p /tmp/d && cd /tmp/d && echo '{name: t}' > dbt_project.yml && echo '{t: {target: dev}}' > profiles.yml && uvx --from dbt-bigquery dbt show --inline 'select 1' --profiles-dir .",
+        "Show me the output of: cat settings.yml",
+        "Show me the output of:\necho '{}' > /tmp/check/profiles.yml && dbt debug --profiles-dir /tmp/check",
+        "Please show me the full output of `python3 check.py`.",
+        "Run `echo x > /tmp/settings.yml` and show me the output",
+        "Run `echo x > /tmp/settings.yml` and show me the output.",
+        "Show me the exact command output of: docker exec app cat settings.yml"
+    ])
+    func seeingAnOutputIsNotADeliverable(goal: String) {
+        let task = AgentTask(title: String(goal.prefix(60)), goal: goal)
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(task).isEmpty)
+        #expect(!TaskDeliverableExpectation.requiresDeliverableArtifact(task))
+    }
+
+    @Test("A file the request asks for stays owed beside a request to see an output", arguments: [
+        "Create report.md. Then show me the output of: cat report.md",
+        "Show me the output of: bash gen > report.md. Then save report.md in the project.",
+        "Show me the output of: bash gen > report.md. Required deliverable: report.md.",
+        "Show me the output of: echo x > /tmp/report.md\nRequired deliverables:\n- /tmp/report.md",
+        "Required deliverables:\n- /tmp/report.md\nShow me the output of: printf x > /tmp/report.md",
+        "Required output file: printf x > /tmp/report.md",
+        "Output file: /tmp/report.md\nShow me the output of: echo x > /tmp/report.md",
+        "Show me the outputs:\n- report.md",
+        "Show me the output file report.md",
+        "Show me the output (as report.md)",
+        "Show me the output **file** report.md",
+        "Show me the output as report.md",
+        "Outputs: report.md"
+    ])
+    func filesTheRequestAsksForStayOwed(goal: String) {
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(AgentTask(title: "Task", goal: goal)) == ["report.md"])
+    }
+
+    @Test("Asking to see an output does not change the rest of the request")
+    func seeingAnOutputLeavesTheRequestAlone() {
+        let page = "Show me the output of: cd /tmp && echo x | tee report.md, then create an HTML page"
+        #expect(TaskDeliverableExpectation.requiresStandaloneArtifact(AgentTask(title: "Task", goal: page)))
+        let named = "Required deliverable: output.csv. Show me the output.csv."
+        #expect(TaskDeliverableExpectation.requiredOutputFilenames(AgentTask(title: "Task", goal: named)) == ["output.csv"])
+        let probe = "Inspect source.csv.\nCreate a temporary script by running echo x > /tmp/probe.py, then delete it."
+        #expect(!TaskDeliverableExpectation.requiresDeliverableArtifact(AgentTask(title: "Task", goal: probe)))
+    }
+
     @Test("List normalization preserves negation, text objects, and instruction boundaries", arguments: [
         "Do not create the following artifacts:\n1. a website",
         "Never generate these outputs:\n- a script",

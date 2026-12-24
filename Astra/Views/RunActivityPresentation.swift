@@ -131,6 +131,18 @@ struct RunIssuePresentation: Identifiable, Hashable, Sendable {
 }
 
 enum TaskRunNoticePresentationRules {
+    /// What a run's notices show. The `error` of a run that has its own
+    /// surface is left out: the VPN notice, or the question a run stopped to
+    /// ask, which the conversation carries in full and the dock answers.
+    static func displayed(_ notices: [TaskRunNotice], for run: TaskRunSnapshot) -> [TaskRunNotice] {
+        guard run.hasVPNWarning || stoppedToAsk(run) else { return notices }
+        return notices.filter { $0.type != "error" }
+    }
+
+    static func stoppedToAsk(_ run: TaskRunSnapshot) -> Bool {
+        run.stopReason == ContainerCredentialTrustEvent.stopReason
+    }
+
     static func shouldShowInline(_ notice: TaskRunNotice, for run: TaskRunSnapshot) -> Bool {
         guard !run.hasVPNWarning || notice.type != "error" else { return false }
         switch notice.type {
@@ -704,7 +716,7 @@ struct RunActivityPresentation: Hashable, Sendable {
         // the disclosure too stacks a second block under the first; the
         // status-driven expansion is only for runs with no banner to speak
         // for them.
-        if run.status.prefersExpandedRunActivityDetails, !hasInlineNotices {
+        if run.status.prefersExpandedRunActivityDetails, !hasInlineNotices, !TaskRunNoticePresentationRules.stoppedToAsk(run) {
             return true
         }
         if issues.contains(where: { $0.severity == .error }) {

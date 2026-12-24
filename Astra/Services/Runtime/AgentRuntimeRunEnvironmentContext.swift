@@ -8,6 +8,9 @@ import ASTRAModels
 struct AgentRuntimeRunEnvironmentContext: Sendable, Equatable {
     let taskSnapshot: WorkspaceExecutionEnvironment
     let runSnapshot: WorkspaceExecutionEnvironment
+    /// Whether the project's own setup and start commands run beside a
+    /// credential in this run's container: what the runner goes by.
+    var runsProjectCommands = false
 
     @MainActor
     static func prepare(
@@ -15,16 +18,13 @@ struct AgentRuntimeRunEnvironmentContext: Sendable, Equatable {
         currentDirectory: String,
         providerLaunchContextText: String,
         workspaceAccess: TaskExecutionResourceAccess = .exclusive,
-        approvedSandboxReadablePaths: [String] = []
+        approvedSandboxReadablePaths: [String] = [],
+        runsProjectCommands: (WorkspaceExecutionEnvironment) -> Bool = { _ in false }
     ) -> AgentRuntimeRunEnvironmentContext {
         let taskSnapshot = DockerExecutionPlanner.snapshotForRun(
             task: task,
             currentDirectory: currentDirectory,
             workspaceAccess: workspaceAccess
-        )
-        let attachmentPaths = AgentRuntimeAttachmentProjection.readablePaths(
-            for: task,
-            contextText: providerLaunchContextText
         )
         // Canonicalize, dedupe, and sort exactly how `ReadOnlyResourceContract.paths`
         // orders the read-only *input* grants (task inputs, current-message
@@ -33,16 +33,9 @@ struct AgentRuntimeRunEnvironmentContext: Sendable, Equatable {
         // matching its ordering keeps the advertised `/mnt/astra/input-N` mapping in
         // this prompt guidance from drifting out of sync with what actually gets
         // mounted, which would otherwise point the provider at the wrong file.
-        var seenCanonical: Set<String> = []
-        let additionalReadOnlyInputPaths = (attachmentPaths + approvedSandboxReadablePaths)
-            .compactMap { path -> String? in
-                guard let canonical = ExecutionSandbox.canonicalize(path),
-                      seenCanonical.insert(canonical).inserted else {
-                    return nil
-                }
-                return canonical
-            }
-            .sorted()
+        let additionalReadOnlyInputPaths = readOnlyInputPaths(
+            for: task, contextText: providerLaunchContextText, approvedSandboxReadablePaths: approvedSandboxReadablePaths
+        )
         let runSnapshot = DockerExecutionPlanner.snapshotForRun(
             task: task,
             currentDirectory: currentDirectory,
@@ -51,13 +44,43 @@ struct AgentRuntimeRunEnvironmentContext: Sendable, Equatable {
         )
         return AgentRuntimeRunEnvironmentContext(
             taskSnapshot: taskSnapshot,
-            runSnapshot: runSnapshot
+            runSnapshot: runSnapshot,
+            runsProjectCommands: runsProjectCommands(runSnapshot)
         )
     }
 
-    func appendingReadOnlyInputGuidance(to prompt: String) -> String {
-        guard let guidance = Self.readOnlyInputGuidance(for: runSnapshot) else { return prompt }
-        return prompt + "\n\n" + guidance
+    /// The task's inputs, this message's attachments and the paths the person
+    /// let the run read: what the container gets read-only besides its folders.
+    @MainActor
+    static func readOnlyInputPaths(
+        for task: AgentTask, contextText: String, approvedSandboxReadablePaths: [String]
+    ) -> [String] {
+        let attached = AgentRuntimeAttachmentProjection.readablePaths(for: task, contextText: contextText)
+        return Set((attached + approvedSandboxReadablePaths).compactMap { ExecutionSandbox.canonicalize($0) }).sorted()
+    }
+
+    /// What only the launch knows about its container, for every prompt it
+    /// sends: one built before the launch cannot say it.
+    func appendingContainerGuidance(to prompt: String) -> String {
+        ([prompt] + [projectCommandGuidance, Self.readOnlyInputGuidance(for: runSnapshot)].compactMap { $0 }).joined(separator: "\n\n")
+    }
+
+    /// Whether the project's setup ran. Nil for an image a person named.
+    private var projectCommandGuidance: String? {
+        guard runSnapshot.isProjectDefinition, runSnapshot.workspaceCommandsRunInsideContainer else { return nil }
+        let setup = (runSnapshot.setupCommands ?? []).filter { $0.phase == .create }
+        if WorkspaceContainerSpecification.leavesOutProjectCommands(runSnapshot, trusted: runsProjectCommands) {
+            let commands = setup.prefix(6).map { "`\(WorkspaceContainerSpecification.line($0))`" }.joined(separator: "; ")
+            let reason = runSnapshot.composeService == nil
+                ? "a credential is connected and the project's own files do not give the same commands now"
+                : "a credential is connected and ASTRA does not run a Compose project's commands beside one"
+            return ("ASTRA did not run the container setup and start commands saved with this task, because \(reason). "
+                + (setup.isEmpty ? "" : "Its setup is: \(commands). If a tool or package the work needs is missing, run that first. ")
+                + "If the work needs a service the start commands start, look in the project's container definition and start only that.")
+                .replacingOccurrences(of: "\n", with: " ")
+        }
+        guard !setup.isEmpty else { return nil }
+        return "ASTRA runs the project's container setup commands when it first makes the container. Do not repeat them unless a package is missing or a dependency file changed since; then use the project's own command."
     }
 
     private static func readOnlyInputGuidance(

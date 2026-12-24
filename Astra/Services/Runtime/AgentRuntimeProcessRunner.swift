@@ -92,6 +92,8 @@ final class AgentRuntimeProcessRunner {
     private let gitCredentialContextProvider: GitCredentialContextProvider
     let dockerRuntimeProvider: DockerRuntimeProvider
     private let hostControlBrokerSessionManager: any HostControlBrokerSessionManaging
+    private(set) var requestChannels: RunRequestChannels?
+    var browserBridgeRegistry = ShelfBrowserBridgeRegistry.shared
 
     init(
         sandboxSettingsProvider: @escaping SandboxSettingsProvider = { permissionPolicy in
@@ -115,11 +117,10 @@ final class AgentRuntimeProcessRunner {
     }
 
     func cancel() {
+        requestChannels?.refuseNewRequests()
         activeRecovery?.finish()
-        supervisionPreparation?.cancel()
-        workspaceContainerPreparation?.cancel()
-        activeSupervision?.finish()
-        homeAccessCancellation.invalidate()
+        supervisionPreparation?.cancel(); workspaceContainerPreparation?.cancel()
+        activeSupervision?.finish(); homeAccessCancellation.invalidate()
         currentProcess?.terminate()
         currentProcess = nil
     }
@@ -396,8 +397,8 @@ final class AgentRuntimeProcessRunner {
         }
         var appliedBoundarySurfaces: Set<ReadOnlyBoundarySurface> = []
         if readOnlyInputBoundary.requiresContainerReadOnlyMounts {
-            let unprotectedPaths = readOnlyInputBoundary.unprotectedContainerPaths(
-                in: plan.executionEnvironment.mounts
+            let unprotectedPaths = ContainerCredentialLaunchGate.requiredInputs(
+                readOnlyInputBoundary.unprotectedContainerPaths(in: plan.executionEnvironment.mounts), in: plan.executionEnvironment, taskID: context.taskSnapshot.id
             )
             guard unprotectedPaths.isEmpty else {
                 let result = readOnlyInputBoundary.unavailableResult(
@@ -801,9 +802,8 @@ final class AgentRuntimeProcessRunner {
             )
         }
         defer {
-            if brokerPrepared {
-                hostControlBrokerSessionManager.stop(taskID: task.id, runID: runID)
-            }
+            requestChannels = nil
+            if brokerPrepared { hostControlBrokerSessionManager.stop(taskID: task.id, runID: runID) }
         }
         let allowance = Self.attemptAllowance(task: task, policy: executionPolicy)
         guard allowance.tokens > 0, allowance.turns > 0, executionPolicy.recoveryAllowance?.secondsRemaining != 0 else {
@@ -868,6 +868,7 @@ final class AgentRuntimeProcessRunner {
             await releaseWriterIfStopped(writerLease)
             return blockedResult
         }
+        requestChannels = .init(relay: plan.workspaceCommandRelay, broker: hostControlBrokerSessionManager, browsers: browserBridgeRegistry, owner: .init(task), runID: runID)
         let result = await endingUnusedWorkspaceContainer(runProcess(
             adapter: adapter,
             plan: plan,

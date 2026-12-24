@@ -64,6 +64,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
     private var failedSetupIDs: [String] = []
     private let fileManager: FileManager
     private let homeDirectoryPath: String
+    private let composeReader: any ComposeProjectReading
 
     init(
         imageBuilder: any DockerImageBuilding = DockerImageBuildService(),
@@ -75,6 +76,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         self.imageBuilder = imageBuilder
         self.imagePreparer = DockerImagePreparationService()
         self.workspacePathResolver = DockerImageWorkspacePathService()
+        self.composeReader = ComposeProjectReader()
         self.fileManager = fileManager
         self.homeDirectoryPath = WorkspacePathPresentation.standardizedPath(homeDirectoryPath)
     }
@@ -89,6 +91,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         imageBuilder: any DockerImageBuilding = DockerImageBuildService(),
         imagePreparer: any DockerImagePreparing = DockerImagePreparationService(),
         workspacePathResolver: any DockerImageWorkspacePathResolving = FixedWorkspacePathResolver(),
+        composeReader: any ComposeProjectReading = MissingComposeReader(),
         fileManager: FileManager = .default,
         homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) {
@@ -97,6 +100,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         self.imageBuilder = imageBuilder
         self.imagePreparer = imagePreparer
         self.workspacePathResolver = workspacePathResolver
+        self.composeReader = composeReader
         self.fileManager = fileManager
         self.homeDirectoryPath = WorkspacePathPresentation.standardizedPath(homeDirectoryPath)
     }
@@ -123,7 +127,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         defer { isRefreshing = false }
 
         let discovered = await Self.discover(
-            primaryPath: workspace.primaryPath, additionalPaths: workspace.additionalPaths
+            primaryPath: workspace.primaryPath, additionalPaths: workspace.additionalPaths, compose: composeReader
         )
         let loadedImages = await imageInventory.listLoadedImages()
         guard self.workspace === workspace else { return }
@@ -265,7 +269,20 @@ final class WorkspaceDockerViewModel: ObservableObject {
               workspaceEnvironment.isContainerized else {
             return false
         }
-        return selectedEnvironment.signatureFingerprint != workspaceEnvironment.signatureFingerprint
+        return selectedEnvironment.signatureFingerprint != keepingTaskDeclines(in: workspaceEnvironment).signatureFingerprint
+    }
+
+    /// An environment to put in place of the selected task's own, with the
+    /// credentials the person declined for that task still declined.
+    private func keepingTaskDeclines(in environment: WorkspaceExecutionEnvironment) -> WorkspaceExecutionEnvironment {
+        guard let selectedTask else { return environment }
+        return Self.keepingDeclines(of: selectedTask, in: environment)
+    }
+
+    private static func keepingDeclines(of task: AgentTask, in environment: WorkspaceExecutionEnvironment) -> WorkspaceExecutionEnvironment {
+        var kept = environment
+        kept.keepDeclines(of: ExecutionEnvironmentStore.decode(task.executionEnvironmentSnapshotJSON), for: task.id)
+        return kept
     }
 
     var pinnedTaskEnvironmentActionTitle: String {
@@ -370,7 +387,9 @@ final class WorkspaceDockerViewModel: ObservableObject {
         }
 
         let image = selectedEnvironment.image ?? selectedEnvironment.displayName
-        var rows = [
+        // The credential is not listed here: its one row is the button that
+        // connects and disconnects it.
+        return [
             DockerRuntimeContractRow(
                 id: "provider",
                 title: "Provider: Host",
@@ -393,16 +412,6 @@ final class WorkspaceDockerViewModel: ObservableObject {
                 help: "Control-plane work must use enabled ASTRA capabilities. The Docker workspace shell is only for project commands inside the image."
             )
         ]
-        if shouldShowCredentialProjectionRow {
-            rows.append(DockerRuntimeContractRow(
-                id: "gcp-credentials",
-                title: credentialProjectionTitle,
-                subtitle: credentialProjectionSubtitle,
-                iconSystemName: "key.fill",
-                help: credentialProjectionHelp
-            ))
-        }
-        return rows
     }
 
     var dockerIssueTitle: String? {
@@ -474,15 +483,20 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     var setupActionSubtitle: String {
         guard let request = buildRequest else {
-            if let setupImage { return "Download \(setupImage), the image this project's dev container names." }
+            if let setupImage {
+                let source = setupCandidate?.environment.kind == .dockerCompose ? "Compose file" : "dev container"
+                return "Download \(setupImage), the image this project's \(source) names."
+            }
             return "Load or build a Docker image that matches this workspace."
         }
         if isBuildingImage {
             return "Docker is building \(request.image)."
         }
-        return setupCandidate?.environment.kind == .devcontainer
-            ? "Build \(request.image) from this project's dev container."
-            : "Build \(request.image) from this workspace Dockerfile."
+        switch setupCandidate?.environment.kind {
+        case .devcontainer: return "Build \(request.image) from this project's dev container."
+        case .dockerCompose: return "Build \(request.image) from this project's Compose file."
+        default: return "Build \(request.image) from this workspace Dockerfile."
+        }
     }
 
     var setupActionHelp: String {
@@ -645,7 +659,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
     }
 
     func selectHost() {
-        persist(.host)
+        persist(keepingTaskDeclines(in: .host))
     }
 
     func selectCandidate(_ candidate: DockerWorkspaceCandidate) {
@@ -653,7 +667,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
             errorMessage = candidate.issue ?? "This container source is discovered but not runnable yet."
             return
         }
-        persist(candidate.environment)
+        persist(keepingTaskDeclines(in: candidate.environment))
     }
 
     func selectEnvironmentOption(_ optionID: String) {
@@ -662,13 +676,13 @@ final class WorkspaceDockerViewModel: ObservableObject {
             errorMessage = "No alternate loaded Docker environment is available for this pinned task yet."
             return
         }
-        persist(option.environment)
+        persist(keepingTaskDeclines(in: option.environment))
     }
 
     func switchPinnedTaskToWorkspaceEnvironment() {
         guard canSwitchPinnedTaskToWorkspaceEnvironment,
               let selectedTask,
-              let workspaceEnvironment = workspaceDefaultEnvironment else {
+              let workspaceEnvironment = workspaceDefaultEnvironment.map(keepingTaskDeclines(in:)) else {
             errorMessage = "No newer workspace Docker environment is available for this pinned task."
             return
         }
@@ -707,6 +721,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
             projections.removeAll { $0.id == ExecutionEnvironmentCredentialProjection.gcpADCID }
             environment.setCredentialProjections(projections)
             persist(environment)
+            forgetCredentialAnswer(for: environment)
             statusMessage = "GCP credentials disconnected"
             return
         }
@@ -717,6 +732,9 @@ final class WorkspaceDockerViewModel: ObservableObject {
         }
         projections.removeAll { $0.id == ExecutionEnvironmentCredentialProjection.gcpADCID }
         projections.append(ExecutionEnvironmentCredentialProjection.gcpADC(hostPath: gcpADCHostPath))
+        // Connecting here takes back an earlier "not now"; the next launch
+        // still asks before a project that has no yes gets the credential.
+        environment.allowAgain(ExecutionEnvironmentCredentialProjection.gcpADCID)
         environment.setCredentialProjections(projections)
         if canPatchPinnedTask, !canChangeActiveEnvironment {
             updatePinnedTaskCredentialProjection(environment, alsoUpdateWorkspaceDefault: canRepairCredentialProjection)
@@ -823,7 +841,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     private func reloadDefinitions(of workspace: Workspace) async {
         let discovered = await Self.discover(
-            primaryPath: workspace.primaryPath, additionalPaths: workspace.additionalPaths
+            primaryPath: workspace.primaryPath, additionalPaths: workspace.additionalPaths, compose: composeReader
         )
         guard self.workspace === workspace else { return }
         // A definition that did not change keeps what is known about its image.
@@ -927,9 +945,13 @@ final class WorkspaceDockerViewModel: ObservableObject {
             ])
             errorMessage = nil
             if let askedTask, !askedTask.isDeleted, (askedTask.modelContext != nil) == askedTaskWasStored,
-               askedTask.status == .draft, askedTask.executionEnvironmentSnapshotJSON != json {
-                askedTask.executionEnvironmentSnapshotJSON = json
-                askedTask.updatedAt = Date()
+               askedTask.status == .draft {
+                // The workspace's default carries no task's "not now"; the task keeps its own.
+                let taskJSON = ExecutionEnvironmentStore.encode(Self.keepingDeclines(of: askedTask, in: environment))
+                if askedTask.executionEnvironmentSnapshotJSON != taskJSON {
+                    askedTask.executionEnvironmentSnapshotJSON = taskJSON
+                    askedTask.updatedAt = Date()
+                }
             }
             syncSelectedEnvironment()
             await refresh()
@@ -973,7 +995,11 @@ final class WorkspaceDockerViewModel: ObservableObject {
             return
         }
 
-        let json = isPinnedTaskRetarget
+        // A draft on this Mac is saved as nothing, which would lose a "not now".
+        let keepsDecline = selectedTask.map {
+            environment.declines(ExecutionEnvironmentCredentialProjection.gcpADCID, for: $0.id)
+        } ?? false
+        let json = isPinnedTaskRetarget || keepsDecline
             ? ExecutionEnvironmentStore.encodeSnapshot(environment)
             : ExecutionEnvironmentStore.encode(environment)
         if let selectedTask {
@@ -1102,10 +1128,12 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     /// Reads the project's files, so never on the main actor.
     private static func discover(
-        primaryPath: String, additionalPaths: [String]
+        primaryPath: String, additionalPaths: [String], compose: any ComposeProjectReading
     ) async -> [DockerWorkspaceCandidate] {
         await Task.detached(priority: .userInitiated) {
-            DockerWorkspaceDiscoveryService.candidates(primaryPath: primaryPath, additionalPaths: additionalPaths)
+            await DockerWorkspaceDiscoveryService.candidates(
+                primaryPath: primaryPath, additionalPaths: additionalPaths, compose: compose
+            )
         }.value
     }
 
@@ -1288,6 +1316,16 @@ final class WorkspaceDockerViewModel: ObservableObject {
         return "ASTRA will use the selected container environment when launching provider CLIs."
     }
 
+    /// Disconnecting takes back the person's yes for this project, so the next
+    /// run that would connect the credential asks again.
+    private func forgetCredentialAnswer(for environment: WorkspaceExecutionEnvironment) {
+        guard let workspace, let modelContext = workspace.modelContext else { return }
+        ContainerCredentialTrustService.forget(
+            folders: [environment.sourcePath, workspace.activeWorkingPath, workspace.primaryPath].compactMap { $0 } + workspace.additionalPaths,
+            task: selectedTask, modelContext: modelContext
+        )
+    }
+
     private var hasGCPADCProjection: Bool {
         selectedEnvironment.effectiveCredentialProjections.contains {
             $0.id == ExecutionEnvironmentCredentialProjection.gcpADCID
@@ -1363,5 +1401,12 @@ private struct ListedImageReadinessChecker: DockerImageReadinessChecking {
             imageID: nil,
             detail: "Synthetic inventory marks this image as ready."
         )
+    }
+}
+
+/// Synthetic inventories have no Docker to read a Compose file with.
+struct MissingComposeReader: ComposeProjectReading {
+    func project(files: [String], folder: String) async -> Result<ComposeProject, ComposeReadFailure> {
+        .failure(.pluginMissing)
     }
 }
