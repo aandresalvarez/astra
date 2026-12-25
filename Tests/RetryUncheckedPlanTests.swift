@@ -31,8 +31,14 @@ struct RetryUncheckedPlanTests {
 
     /// A finished plan run whose check could not run: what its run recorded
     /// about its container cannot be read.
-    private func uncheckedPlan() async throws -> Fixture {
+    /// With `testCommand`, the task's own test command comes before the plan's
+    /// checks and is what could not run.
+    private func uncheckedPlan(testCommand: Bool = false) async throws -> Fixture {
         let fixture = try Fixture(disk: true)
+        if testCommand {
+            fixture.task.validationStrategy = .runTests
+            fixture.task.testCommand = "make test"
+        }
         try "test:\n\t@true\n".write(to: fixture.root.appendingPathComponent("Makefile"), atomically: true, encoding: .utf8)
         TaskPlanService.recordCreated(Self.plan, task: fixture.task, modelContext: fixture.context)
         let (run, request) = try turns.runningTurn(fixture, plan: .init(plan: Self.plan, step: nil))
@@ -54,9 +60,10 @@ struct RetryUncheckedPlanTests {
         task.events.filter { $0.type == TaskValidationEventTypes.assertionPassed }.count
     }
 
-    @Test("Retry runs the plan again, and the check that could not run decides the result")
-    func retryRunsTheCheck() async throws {
-        let fixture = try await uncheckedPlan()
+    @Test("Retry runs the plan again, and the check that could not run decides the result", arguments: [false, true])
+    func retryRunsTheCheck(testCommand: Bool) async throws {
+        let fixture = try await uncheckedPlan(testCommand: testCommand)
+        #expect(fixture.task.events.contains { $0.type == TaskValidationEventTypes.commandNotRun } == testCommand)
         defer { fixture.cleanup() }
         let queue = TaskQueue(poolSize: 0)
         defer { queue.cancelAll() }
@@ -173,6 +180,42 @@ struct RetryUncheckedPlanTests {
         }
         try failNextStep(planID: checkedSince ? Self.plan.planID : UUID(), fixture)
         #expect(try retry(fixture, queue: queue).1.launchMode != .approvedPlan)
+    }
+
+    @Test("After one approved step, Retry repeats that step and never goes on to the next", arguments: [false, true])
+    func oneStepWithATestCommand(stepIsDone: Bool) async throws {
+        let fixture = try Fixture(disk: true)
+        defer { fixture.cleanup() }
+        let queue = TaskQueue(poolSize: 0)
+        defer { queue.cancelAll() }
+        fixture.task.validationStrategy = .runTests
+        fixture.task.testCommand = "make test"
+        let plan = TaskPlanPayload(
+            title: "Two", goal: "Two", steps: [.init(id: "one", title: "One"), .init(id: "two", title: "Two")],
+            validationContract: Self.plan.validationContract
+        )
+        TaskPlanService.recordCreated(plan, task: fixture.task, modelContext: fixture.context)
+        let approved = RuntimeTurnSettlementService.ApprovedPlan(plan: plan, step: plan.steps[0])
+        let (run, request) = try turns.runningTurn(fixture, plan: approved)
+        run.executionEnvironmentSnapshotJSON = #"{"kind":"of a newer ASTRA"}"#
+        if stepIsDone {
+            TaskPlanService.recordStepProgress(type: TaskPlanEventTypes.stepCompleted, planID: plan.planID, stepID: "one",
+                status: .done, task: fixture.task, modelContext: fixture.context, run: run)
+        }
+        let captured = turns.checkpoint(fixture, request: request, plan: approved)
+        try RuntimeTurnSettlementService.capture(captured, task: fixture.task, run: run, modelContext: fixture.context)
+        #expect(await RuntimeTurnSettlementService.settle(
+            checkpoint: captured, task: fixture.task, run: run, modelContext: fixture.context, autoExport: false
+        ))
+        #expect(request.state == .failed && fixture.task.status == .pendingUser)
+        guard stepIsDone else {
+            let source = try retry(fixture, queue: queue).1
+            #expect(source.launchMode == .approvedPlan && source.planExecutionMode == .nextStep)
+            return
+        }
+        #expect(TaskLifecycleCoordinator(modelContext: fixture.context, taskQueue: queue).retryTask(fixture.task) == nil)
+        #expect(try TaskTurnRequestRepository.requests(for: fixture.task, in: fixture.context).last?.id == request.id)
+        #expect(fixture.task.events.contains { $0.payload.hasPrefix("The step you approved is done") })
     }
 
     enum Edit: CaseIterable, Sendable { case addedStep, changedCheck, draftAgain }

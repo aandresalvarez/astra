@@ -354,6 +354,29 @@ struct WorkspaceContainerValidationTests {
         #expect(await f.host.commands.isEmpty)
     }
 
+    /// Docker, with a service that goes away right after its image was read.
+    private struct VanishingService: BinaryRunner {
+        let docker: StatefulFakeDocker
+        let name: String
+        func run(path: String, args: [String], timeout: TimeInterval, environment: [String: String]?) async -> RunResult {
+            let result = await docker.run(path: path, args: args, timeout: timeout, environment: environment)
+            if args.contains("{{.Config.Image}}") { docker.containers[name] = nil }
+            return result
+        }
+        func run(path: String, args: [String], timeout: TimeInterval, environment: [String: String]?, stdin: Data?) async -> RunResult {
+            await run(path: path, args: args, timeout: timeout, environment: environment)
+        }
+    }
+
+    @Test("A service that goes away while it is looked at is not made again")
+    func serviceVanishes() async throws {
+        let f = try await Fixture { $0.companionServices = [.init(name: "db", image: "postgres:16")] }; defer { f.end() }
+        f.checkRunner = VanishingService(docker: f.docker, name: f.name + ".db")
+        #expect(notRunMessage(await f.runTests())?.contains("db: ") == true)
+        #expect(f.docker.containers[f.name + ".db"] == nil)
+        #expect(f.docker.commands().isEmpty && f.madeNothing() && f.isAtRest())
+    }
+
     @Test("The command waits for a service that is still coming up, and does without one that never calls itself healthy")
     func waitsForServices() async throws {
         let f = try await Fixture { $0.companionServices = [.init(name: "db", image: "postgres:16")] }; defer { f.end() }

@@ -292,6 +292,8 @@ struct WorkspaceContainerCompanions: Sendable {
             guard !usesOnlyExisting else { throw Problem.docker("Its container is not the one this run used.") }
             try await remove(name)
         }
+        // Also one that went away since its image was read.
+        guard !usesOnlyExisting else { throw Self.containerGone }
         return specification.companionCreateArguments(service, imageID: imageID, labels: labels)
     }
 
@@ -378,13 +380,15 @@ struct WorkspaceContainerCompanions: Sendable {
         return (fields.count > 1 ? fields[1] : "", fields[0] == "true")
     }
 
+    private static let containerGone = Problem.docker("The container this run used is gone.")
+
     /// The image a service's container was made from, as `docker create` was given it.
     private func imageOfContainer(_ name: String) async throws -> String {
         let result = try await run(["container", "inspect", "--format", "{{.Config.Image}}", name], timeout: 10)
         guard result.isSuccess else {
             let lower = result.stderr.lowercased()
             let isGone = lower.contains("no such container") || lower.contains("no such object")
-            throw Problem.docker(isGone ? "The container this run used is gone." : Self.lastLine(result))
+            throw isGone ? Self.containerGone : Problem.docker(Self.lastLine(result))
         }
         return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     }

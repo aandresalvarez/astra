@@ -182,6 +182,12 @@ enum RuntimeTurnOutcomeService {
                             let event = TaskEvent(task: task, eventType: TaskEventTypes.System.error, payload: "\(ValidationOutcomeMarker.validationError.rawValue): \(msg). Needs manual review.", run: run)
                             modelContext.insert(event)
                         case .notRun(let reason):
+                            // A plan's own checks come after this command, so they
+                            // are still to run too. Retry finds them by the failed run.
+                            if checkpoint.approvedPlan != nil {
+                                run.status = .failed
+                                run.typedStopReason = ValidationService.notCheckedStopReason
+                            }
                             TaskStateMachine.pauseForValidationReview(task, modelContext: modelContext)
                             modelContext.insert(TaskEvent(task: task, eventType: TaskEventTypes.Validation.commandNotRun, payload: reason, run: run))
                             modelContext.insert(TaskEvent(task: task, eventType: TaskEventTypes.System.info,

@@ -194,13 +194,13 @@ final class TaskLifecycleCoordinator {
             return nil
         }
         let retryTurn = latestRetryableTurnRequest(for: task)
-        if let (plan, mode) = planWaitingForItsCheck(of: task, retryTurn: retryTurn) {
+        if let waiting = planWaitingForItsCheck(of: task, retryTurn: retryTurn) {
             // Retry repeats an approval and never gives one.
-            guard !TaskPlanService.hasChangedSinceApproval(task) else {
-                recordChangedPlan(plan, task: task)
+            if let unapproved = waiting.unapproved {
+                recordPlanNotRetried(unapproved, task: task)
                 return nil
             }
-            return retryPlan(plan, mode: mode, task: task)
+            return retryPlan(waiting.plan, mode: waiting.mode, task: task)
         }
         let durableMessageEventIDs = Set(
             (try? TaskTurnRequestRepository.requests(for: task, in: modelContext))?.map(\.messageEventID) ?? []
@@ -269,9 +269,10 @@ final class TaskLifecycleCoordinator {
     /// in its checks: any other Retry would finish the task without them.
     /// It is launched as the person approved it last. With no step left there
     /// is only the check to approve, and only a whole launch prepares for it.
+    /// `unapproved` says what a launch would run that the person never approved.
     private func planWaitingForItsCheck(
         of task: AgentTask, retryTurn: TaskTurnRequest?
-    ) -> (plan: TaskPlanPayload, mode: TaskPlanExecutionMode)? {
+    ) -> (plan: TaskPlanPayload, mode: TaskPlanExecutionMode, unapproved: String?)? {
         guard let retryTurn, retryTurn.kind == .planStep,
               TaskApprovedPlanRunCommand.isEnabled(for: task, hasQueue: true),
               TaskForkPolicyService.readOnlyReason(for: task) == nil else { return nil }
@@ -279,9 +280,22 @@ final class TaskLifecycleCoordinator {
         guard task.runs.max(by: { $0.startedAt < $1.startedAt })?.typedStopReason != .capabilitySessionExpired else { return nil }
         let state = TaskPlanService.reconstruct(for: task)
         guard [.draft, .approved, .executing, .failed].contains(state.lifecycleStatus), let plan = state.plan,
-              let approved = planSource(of: retryTurn, task: task)?.planExecutionMode,
+              let source = planSource(of: retryTurn, task: task), let approved = source.planExecutionMode,
               isWaitingForItsCheck(plan, task: task) else { return nil }
-        return (plan, TaskPlanService.hasRemainingExecutableSteps(in: plan) ? approved : .fullPlan)
+        let next = TaskPlanService.nextExecutableStep(in: plan)
+        var unapproved: String?
+        if TaskPlanService.hasChangedSinceApproval(task) {
+            // The plan's own card approves the changes when there is a step to run.
+            unapproved = "The plan changed after you approved it, so the task wasn't retried. "
+                + (next != nil && state.lifecycleStatus != .draft
+                    ? "Run the plan from its card to approve the changes."
+                    : "Undo the changes to retry it, or send a message to go on without its check.")
+        } else if let next, approved == .nextStep,
+                  next.id != source.planSnapshot.flatMap({ TaskPlanService.nextExecutableStep(in: $0) })?.id {
+            unapproved = "The step you approved is done, so the task wasn't retried. "
+                + "Run the plan from its card to approve the next step. The checks run after it."
+        }
+        return (plan, next == nil ? .fullPlan : approved, unapproved)
     }
 
     /// Whether this plan's check could not run and no later launch of the same
@@ -301,16 +315,9 @@ final class TaskLifecycleCoordinator {
         TaskHistoryRead.event(id: request.sourceEventID, in: task).flatMap(ExecutionRequestSubmissionService.decodeSourcePayload)
     }
 
-    /// Says how to go on: the plan's own card approves the changes when there is a step to run.
-    private func recordChangedPlan(_ plan: TaskPlanPayload, task: AgentTask) {
-        AppLogger.audit(.taskRetried, category: "UI", taskID: task.id, fields: ["retry_mode": "rejected_changed_plan"], level: .warning)
-        let runs = TaskPlanService.reconstruct(for: task).lifecycleStatus != .draft && TaskPlanService.hasRemainingExecutableSteps(in: plan)
-        modelContext.insert(TaskEvent(
-            task: task, eventType: TaskEventTypes.System.info,
-            payload: "The plan changed after you approved it, so the task wasn't retried. "
-                + (runs ? "Run the plan from its card to approve the changes."
-                    : "Undo the changes to retry it, or send a message to go on without its check.")
-        ))
+    private func recordPlanNotRetried(_ reason: String, task: AgentTask) {
+        AppLogger.audit(.taskRetried, category: "UI", taskID: task.id, fields: ["retry_mode": "rejected_unapproved_plan"], level: .warning)
+        modelContext.insert(TaskEvent(task: task, eventType: TaskEventTypes.System.info, payload: reason))
         _ = persistWorkspaceChange(task.workspace, modelContext)
     }
 
