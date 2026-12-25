@@ -108,13 +108,13 @@ struct WorkspaceContainerService: Sendable {
 
     /// `docker` must already name the local Docker the launch checked. `hold`
     /// is told of a container before anything in it can run, and again once
-    /// Docker confirmed that it is gone.
+    /// Docker confirmed that it is gone. Gives the ID of the container's image.
     func prepare(
         _ specification: WorkspaceContainerSpecification,
         docker: DockerRuntimeResolution,
         hold: @escaping @Sendable (_ container: String, _ mayRun: Bool) async throws -> Void = { _, _ in },
         report: @escaping @Sendable (Step) async -> Void
-    ) async -> Result<Void, WorkspaceContainerProblem> {
+    ) async -> Result<String, WorkspaceContainerProblem> {
         let preparation = Preparation(
             specification: specification, runner: runner, docker: docker, featureTool: featureTool,
             hold: hold, report: report, healthWait: healthWait
@@ -122,7 +122,7 @@ struct WorkspaceContainerService: Sendable {
         // The cleanup takes the same turn, so it never removes a container
         // between the look at it and its start.
         return await DockerImageBuildLock.shared.withLock(image: Self.containerLock(specification.containerName)) {
-            () -> Result<Void, WorkspaceContainerProblem> in
+            () -> Result<String, WorkspaceContainerProblem> in
             do { return .success(try await preparation.run()) }
             catch let problem as WorkspaceContainerProblem { return .failure(problem) }
             catch { return .failure(.docker(error.localizedDescription)) }
@@ -146,6 +146,7 @@ extension WorkspaceContainerService {
     func runInExistingContainer(
         _ command: String,
         of specification: WorkspaceContainerSpecification,
+        imageID: String,
         docker: DockerRuntimeResolution,
         timeout: TimeInterval,
         hold: @escaping @Sendable (_ container: String, _ mayRun: Bool) async throws -> Void
@@ -153,7 +154,7 @@ extension WorkspaceContainerService {
         let troubles = PreparationTroubles()
         let preparation = Preparation(
             specification: specification, runner: runner, docker: docker, featureTool: featureTool,
-            hold: hold, report: { await troubles.note($0) }, healthWait: healthWait, usesOnlyExisting: true
+            hold: hold, report: { await troubles.note($0) }, healthWait: healthWait, existingImageID: imageID
         )
         return await DockerImageBuildLock.shared.withLock(image: Self.containerLock(specification.containerName)) {
             await Self.outcome {
@@ -243,7 +244,9 @@ private struct Preparation: Sendable {
     let report: @Sendable (WorkspaceContainerService.Step) async -> Void
     var healthWait = WorkspaceContainerService.HealthWait()
     /// Nothing is built, downloaded or made for the task's own container.
-    var usesOnlyExisting = false
+    /// The image is the one the container has, whatever its name means now.
+    var existingImageID: String?
+    var usesOnlyExisting: Bool { existingImageID != nil }
 
     struct Image {
         var id: String
@@ -252,8 +255,9 @@ private struct Preparation: Sendable {
         var needs: [ExecutionEnvironmentLeftOutItem] = []
     }
 
-    func run() async throws {
-        let image = usesOnlyExisting ? try await existingImage() : try await image()
+    @discardableResult
+    func run() async throws -> String {
+        let image = if let existingImageID { try await existingImage(existingImageID) } else { try await image() }
         if !image.needs.isEmpty { await report(.featureNeeds(image.needs)) }
         let name = specification.containerName
         let digest = specification.planDigest(imageID: image.id)
@@ -287,6 +291,7 @@ private struct Preparation: Sendable {
             throw error
         }
         try await runStartCommands(image: image, isNew: isNew)
+        return image.id
     }
 
     /// Dev container tools go on when a start command fails, and so does this:
@@ -333,8 +338,8 @@ private struct Preparation: Sendable {
 
     // MARK: - Image
 
-    private func existingImage() async throws -> Image {
-        guard let image = try await inspectImage(specification.configuration.image) else { throw Problem.containerMissing }
+    private func existingImage(_ id: String) async throws -> Image {
+        guard let image = try await inspectImage(id) else { throw Problem.containerMissing }
         return image
     }
 

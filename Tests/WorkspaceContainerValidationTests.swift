@@ -34,7 +34,12 @@ struct WorkspaceContainerValidationTests {
         let scope = RuntimeSettlementExecutionScope(mayLaunch: true)
         let name: String
 
-        init(environment changed: (inout WorkspaceExecutionEnvironment) -> Void = { _ in }) async throws {
+        /// Not the Docker in use, which the fake calls `/fake.sock`.
+        nonisolated static let endpoint = "unix:///of-the-run.sock"
+
+        init(
+            endpoint: String? = Fixture.endpoint, environment changed: (inout WorkspaceExecutionEnvironment) -> Void = { _ in }
+        ) async throws {
             harness = try HeadlessChatHarness(persistentStore: true)
             task = harness.makeTask(runtime: .claudeCode, goal: "Run", model: "test")
             task.testCommand = Self.command
@@ -54,12 +59,14 @@ struct WorkspaceContainerValidationTests {
             let runner = AgentRuntimeProcessRunner(dockerRuntimeProvider: { runtime })
             runner.workspaceContainerService = WorkspaceContainerService(runner: docker)
             runner.configureExecutionOwner(owner)
+            var policy = AgentRuntimeExecutionPolicy.default
+            policy.localDockerEndpoint = endpoint
             let refused = await runner.prepareWorkspaceContainer(for: AgentRuntimeProcessLaunchPlan(
                 runtime: .claudeCode, executablePath: "/usr/bin/false", arguments: [], currentDirectory: folder, environment: [:],
                 browserShimDirectory: nil, providerVersion: nil, parsesJSONLines: false, executionEnvironment: environment
             ), context: AgentRuntimeProcessLaunchContext(
                 prompt: "Run", task: task, workspacePath: folder, executablePath: "/usr/bin/false", providerHomeDirectory: "",
-                permissionPolicy: .restricted, executionPolicy: .default, permissionManifest: nil, timeoutSeconds: 5
+                permissionPolicy: .restricted, executionPolicy: policy, permissionManifest: nil, timeoutSeconds: 5
             ))
             #expect(refused == nil)
             name = try #require(owner.record.preparationContainers?.first?.name)
@@ -179,6 +186,42 @@ struct WorkspaceContainerValidationTests {
         f.run.executionEnvironmentSnapshotJSON = #"{"kind":"of a newer ASTRA"}"#
         #expect(notRunMessage(await f.runTests()) != nil)
         #expect(await f.host.commands.isEmpty && f.docker.calls.isEmpty)
+    }
+
+    @Test("A run that does not say where it worked is not taken for one on the Mac", arguments: [nil, " \n"])
+    func missingRecord(_ record: String?) async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.run.executionEnvironmentSnapshotJSON = record
+        f.task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(.host)
+        #expect(notRunMessage(await f.runTests()) != nil)
+        #expect(await f.host.commands.isEmpty && f.docker.calls.isEmpty)
+    }
+
+    @Test("The check asks the Docker its run used, not the one in use now")
+    func usesTheDockerOfTheRun() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        let saved = try RuntimeExecutionOwner.existing(task: f.task, context: f.harness.context)?.runContainer
+        #expect(saved == RuntimeRunContainer(endpoint: Fixture.endpoint, imageID: "sha256:one"))
+        guard case .passed = await f.runTests() else { Issue.record("The check did not pass"); return }
+        #expect(f.docker.count("context") == 0)
+        let asked = f.docker.environments.suffix(f.docker.calls.count)
+        #expect(!asked.isEmpty && asked.allSatisfy { $0["DOCKER_HOST"] == Fixture.endpoint })
+    }
+
+    @Test("Without a record of the run's Docker, no other one is asked")
+    func unknownDocker() async throws {
+        let f = try await Fixture(endpoint: nil); defer { f.end() }
+        #expect(notRunMessage(await f.runTests()) != nil)
+        #expect(await f.host.commands.isEmpty && f.docker.calls.isEmpty)
+    }
+
+    @Test("An image built again under the same name does not keep the run's container from its check")
+    func imageBuiltAgain() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.docker.images = ["<none>": .init(id: "sha256:one"), "project:1": .init(id: "sha256:two")]
+        guard case .passed = await f.runTests() else { Issue.record("The check did not pass"); return }
+        #expect(f.docker.commands() == [Fixture.command] && f.madeNothing() && f.isAtRest())
+        #expect(await f.host.commands.isEmpty)
     }
 
     // MARK: - No container

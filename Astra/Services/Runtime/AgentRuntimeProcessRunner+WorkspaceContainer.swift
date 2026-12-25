@@ -216,8 +216,8 @@ extension AgentRuntimeProcessRunner {
             "volume_count": String(specification.volumes.count), "run_id": context.runID?.uuidString ?? ""
         ]
         switch result {
-        case .success:
-            executionOwner?.recordContainerEnvironment(environment)
+        case .success(let imageID):
+            executionOwner?.recordContainer(.init(endpoint: endpoint, imageID: imageID), environment: environment)
             if announced { record(.init(stage: .ready, image: image, seconds: seconds)) }
             fields["result"] = "container_ready"
             AppLogger.audit(.executionEnvironmentChanged, category: "Worker", taskID: taskID, fields: fields)

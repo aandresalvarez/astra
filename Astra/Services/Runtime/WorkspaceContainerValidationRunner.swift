@@ -22,11 +22,12 @@ struct WorkspaceContainerValidationRunner: Sendable {
     }
 
     /// Where a check belongs: where its run worked, whatever the task was
-    /// changed to since. Without a run the task's own environment decides.
+    /// changed to since. A run that does not say is not taken for one on this
+    /// Mac. Without a run the task's own environment decides.
     @MainActor
     static func place(task: AgentTask, run: TaskRun?) -> Place {
-        let record = [run?.executionEnvironmentSnapshotJSON, task.executionEnvironmentSnapshotJSON]
-            .compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let record = run.map { $0.executionEnvironmentSnapshotJSON ?? "" }
+            ?? task.executionEnvironmentSnapshotJSON.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         let environment: WorkspaceExecutionEnvironment
         if let record {
             // `ExecutionEnvironmentStore.decode` reads what it does not know as Host.
@@ -63,6 +64,13 @@ struct WorkspaceContainerValidationRunner: Sendable {
               }) else {
             return Self.notRun("The folder this run worked in is no longer there, or is not the one to check.")
         }
+        // The Docker in use now can be another one, which does not know this
+        // container or has one of the same name.
+        guard let used = owner.record.runContainer,
+              case let context = DockerContextSnapshot(name: "", endpoint: used.endpoint),
+              let endpoint = context.localEndpoint else {
+            return Self.notRun("ASTRA has no record of the Docker this run's container is in.")
+        }
         let resolved = specification.configuration.containerCommand(for: command)
         if let message = resolved.errorMessage { return Self.notRun(message) }
 
@@ -77,16 +85,11 @@ struct WorkspaceContainerValidationRunner: Sendable {
         guard let runtime = dockerRuntime(), !runtime.usesEnvironmentLookup else {
             return Self.notRun("Docker was not found on this Mac.")
         }
-        guard case .local(let context) = await DockerContextProbe.resolve(runner: service.runner, dockerRuntime: runtime),
-              let endpoint = context.localEndpoint else {
-            return Self.notRun("Docker on this Mac did not answer.")
-        }
-
         let docker = context.pinning(runtime)
         let service = service
         let work = Task.detached {
             await service.runInExistingContainer(
-                resolved.command, of: specification, docker: docker, timeout: Self.timeout
+                resolved.command, of: specification, imageID: used.imageID, docker: docker, timeout: Self.timeout
             ) { container, mayRun in
                 if mayRun, let refusal = await owner.containerRefusal(for: environment) {
                     throw WorkspaceContainerProblem.credentialRefused(refusal)
