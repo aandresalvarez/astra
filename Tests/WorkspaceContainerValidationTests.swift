@@ -71,10 +71,13 @@ struct WorkspaceContainerValidationTests {
             scope.executionOwner = owner
         }
 
+        /// What the check talks to in place of `docker` itself.
+        var checkRunner: (any BinaryRunner)?
+
         var containerRunner: WorkspaceContainerValidationRunner {
             let runtime = docker.runtime
             return WorkspaceContainerValidationRunner(
-                service: WorkspaceContainerService(runner: docker), dockerRuntime: { runtime }
+                service: WorkspaceContainerService(runner: checkRunner ?? docker), dockerRuntime: { runtime }
             )
         }
 
@@ -335,6 +338,64 @@ struct WorkspaceContainerValidationTests {
         }
         #expect(notRunMessage(result)?.contains("stopped before the command finished") == true)
         #expect(await f.host.commands.isEmpty && f.isAtRest())
+    }
+
+    /// Holds a check's command in the container until the test lets it go on.
+    private actor Gate {
+        private(set) var isReached = false
+        private var isOpen = false
+        private var waiting: CheckedContinuation<Void, Never>?
+        func pass() async {
+            isReached = true
+            guard !isOpen else { return }
+            await withCheckedContinuation { waiting = $0 }
+        }
+        func open() { isOpen = true; waiting?.resume(); waiting = nil }
+    }
+
+    private struct HeldCommand: BinaryRunner {
+        let docker: StatefulFakeDocker
+        let gate: Gate
+        func run(path: String, args: [String], timeout: TimeInterval, environment: [String: String]?, stdin: Data?) async -> RunResult {
+            await run(path: path, args: args, timeout: timeout, environment: environment)
+        }
+        func run(path: String, args: [String], timeout: TimeInterval, environment: [String: String]?) async -> RunResult {
+            if args.first == "exec", args.last == Fixture.command { await gate.pass() }
+            return await docker.run(path: path, args: args, timeout: timeout, environment: environment)
+        }
+    }
+
+    /// A plan is checked when its task and run are over already, so their
+    /// status does not tell a clean-up that the container is in use.
+    @Test("A clean-up that starts during a check waits for the command's result", arguments: [false, true])
+    func cleanUpDuringTheCheck(taskIsDone: Bool) async throws {
+        let f = try await Fixture(); defer { f.end() }
+        f.task.status = .completed
+        f.task.isDone = taskIsDone
+        f.run.status = .completed
+        #expect(WorkspaceContainerCleanup.use(ofTask: f.task.id, in: f.harness.context) == (taskIsDone ? .finished : .idle))
+        let gate = Gate()
+        f.checkRunner = HeldCommand(docker: f.docker, gate: gate)
+        let check = Task { await f.runContract() }
+        while await !gate.isReached { await Task.yield() }
+
+        var cleanup = WorkspaceContainerCleanup(runner: f.docker)
+        let (runtime, context) = (f.docker.runtime, f.harness.context)
+        cleanup.localDocker = { runtime }
+        let sweep = Task { [cleanup] in await cleanup.sweep { WorkspaceContainerCleanup.use(ofTask: $0, in: context) } }
+        let turn = WorkspaceContainerService.containerLock(f.name)
+        // Ends too when the clean-up does not wait, so that this fails and does not hang.
+        while await DockerImageBuildLock.shared.waiterCountForTesting(image: turn) == 0,
+              f.docker.count("stop") + f.docker.count("rm") == 0 { await Task.yield() }
+        #expect(f.docker.count("stop") == 0 && f.docker.count("rm") == 0)
+        #expect(f.docker.containers[f.name]?.isRunning == true)
+
+        await gate.open()
+        #expect(await check.value.canComplete)
+        await sweep.value
+        #expect(await f.host.commands.isEmpty && f.isAtRest())
+        // The clean-up did look at this container, and had its turn afterwards.
+        #expect((f.docker.containers[f.name] == nil) == taskIsDone)
     }
 
     @Test("A stop that Docker does not confirm keeps the checkout reserved, by the container and not by the check")
