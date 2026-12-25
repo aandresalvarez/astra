@@ -1486,11 +1486,14 @@ public enum TaskContextStateManager {
         if let event = latestValidation,
            latestDeliverableVerification == nil || event.timestamp >= latestDeliverableVerification!.timestamp {
             let status = verificationStatus(for: event)
+            // The record of a check that did not run lists it as a failed one.
+            // A person gets its sentence, which says what happened.
+            let sentence = status == "not_run" ? decodeContractPayload(event.payload)?.summary : nil
             return TaskContextState.Verification(
                 status: status,
                 strategy: validationStrategy(for: task, event: event),
                 command: command,
-                summary: boundedInline(event.payload, maxCharacters: 500),
+                summary: boundedInline(sentence ?? event.payload, maxCharacters: 500),
                 evidence: [eventSource(event, summary: "Validation event")],
                 updatedAt: timestamp(event.timestamp),
                 completionVerified: status == "passed",

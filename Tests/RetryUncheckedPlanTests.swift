@@ -168,6 +168,9 @@ struct RetryUncheckedPlanTests {
         let unchecked = try verdict(fixture)
         #expect(unchecked.didNotRun && unchecked.title == "Could not be checked" && unchecked.tone == .attention)
         #expect(try mission(fixture).statusTitle == "Could not be checked")
+        let shown = try #require(unchecked.detail)
+        #expect(shown.contains("The result could not be checked, so it needs your review. The check did not run"))
+        #expect(!shown.contains("{") && !shown.localizedCaseInsensitiveContains("failed"))
         let event = TaskEvent(
             task: fixture.task, type: passed ? "task.completed" : "error",
             payload: (passed ? ValidationOutcomeMarker.testsPassed : .testsFailed).rawValue
