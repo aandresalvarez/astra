@@ -114,15 +114,14 @@ struct CopilotRepositoryInstructions: Sendable {
     }
 
     /// Up to 32 files, sorted. A container can fill these folders with anything,
-    /// so the search also ends after `entryLimit` entries of any kind, and when
-    /// its task is cancelled.
+    /// so the search also ends after `entryLimit` entries of any kind.
     static func modularFiles(under folder: URL, suffix: String, entryLimit: Int = 2_000) -> [URL] {
         guard let entries = FileManager.default.enumerator(
             at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]
         ) else { return [] }
         var files: [URL] = []
         var visited = 0
-        while visited < entryLimit, files.count < 32, !Task.isCancelled, let file = entries.nextObject() as? URL {
+        while visited < entryLimit, files.count < 32, let file = entries.nextObject() as? URL {
             visited += 1
             if (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
                 entries.skipDescendants()

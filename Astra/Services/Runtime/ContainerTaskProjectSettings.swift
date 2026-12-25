@@ -49,10 +49,9 @@ enum ContainerTaskProjectSettings {
 
     static func missingInstructions(runtime: AgentRuntimeID, workspacePath: String) async -> String {
         guard [.claudeCode, .openCodeCLI].contains(runtime) else { return "" }
-        let read = Task.detached(priority: .utility) {
+        return await Task.detached(priority: .utility) {
             render(missingFiles(runtime: runtime, workspacePath: workspacePath))
-        }
-        return await withTaskCancellationHandler { await read.value } onCancel: { read.cancel() }
+        }.value
     }
 
     static func missingFiles(runtime: AgentRuntimeID, workspacePath: String) -> [CopilotRepositoryInstructions.File] {

@@ -84,8 +84,8 @@ struct CopilotRepositoryInstructionsTests {
         #expect(snapshot.files[0].truncated)
     }
 
-    @Test("The search for rule files counts folders and other files too, and ends when its task is cancelled")
-    func boundedRuleSearch() async throws {
+    @Test("The search for rule files counts folders and other files too")
+    func boundedRuleSearch() throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
         // A folder is always seen before what is in it, so the rule is entry 4.
@@ -97,12 +97,6 @@ struct CopilotRepositoryInstructionsTests {
         #expect(names(3).isEmpty)
         #expect(names(4) == ["rule.md"])
 
-        let search = Task.detached {
-            while !Task.isCancelled { await Task.yield() }
-            return CopilotRepositoryInstructions.modularFiles(under: folder, suffix: ".md")
-        }
-        search.cancel()
-        #expect(await search.value.isEmpty)
         #expect(CopilotRepositoryInstructions.load(workspacePath: root.path, mode: .guidance).files.map(\.content) == ["Rule"])
     }
 
