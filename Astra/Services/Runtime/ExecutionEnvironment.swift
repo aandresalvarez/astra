@@ -1299,7 +1299,7 @@ enum DockerWorkspaceMCPProjection {
             "ASTRA_WORKSPACE_JOB_ROOT_CONTAINER": jobRootContainer
         ]
         // Always named. Left out, an inherited value would stand in for it, and
-        // the tool writes its settings there. For an empty one it uses its own.
+        // the tool writes its settings there. With an empty one it starts no Docker.
         variables["DOCKER_CONFIG"] = TaskDockerClientDirectory.prepare(for: task, runID: runID) ?? ""
         // The tool's Docker client config is empty, so on its own it would use
         // the default socket path. Naming the endpoint the launch check found

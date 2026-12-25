@@ -695,7 +695,8 @@ struct WorkspaceToolSupportTests {
             runID: "run-1",
             mounts: [
                 WorkspaceDockerMount(hostPath: hostWorkspace.path, containerPath: "/workspace", access: "rw", role: "workspace")
-            ]
+            ],
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path
         )
         let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
 
@@ -734,7 +735,8 @@ struct WorkspaceToolSupportTests {
             runID: "run-1",
             mounts: [
                 WorkspaceDockerMount(hostPath: root.path, containerPath: "/workspace", access: "rw", role: "workspace")
-            ]
+            ],
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path
         )
         let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
 
@@ -774,7 +776,8 @@ struct WorkspaceToolSupportTests {
             runID: "run-1",
             mounts: [
                 WorkspaceDockerMount(hostPath: hostWorkspace.path, containerPath: "/workspace", access: "rw", role: "workspace")
-            ]
+            ],
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path
         )
         let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
 
@@ -813,7 +816,8 @@ struct WorkspaceToolSupportTests {
             runID: "run-1",
             mounts: [
                 WorkspaceDockerMount(hostPath: root.path, containerPath: "/workspace", access: "rw", role: "workspace")
-            ]
+            ],
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path
         )
         let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
 
@@ -853,7 +857,8 @@ struct WorkspaceToolSupportTests {
             runID: "run-1",
             mounts: [
                 WorkspaceDockerMount(hostPath: root.path, containerPath: "/workspace", access: "rw", role: "workspace")
-            ]
+            ],
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path
         )
         let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
 
@@ -950,7 +955,8 @@ struct WorkspaceToolSupportTests {
                 WorkspaceDockerMount(hostPath: root.path, containerPath: "/workspace", access: "rw", role: "workspace")
             ],
             jobRootHostPath: jobRoot.path,
-            jobRootContainerPath: "/workspace/jobs"
+            jobRootContainerPath: "/workspace/jobs",
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path
         )
         let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
         let manager = DockerWorkspaceJobManager(configuration: configuration, executor: executor)
@@ -1054,7 +1060,8 @@ struct WorkspaceToolSupportTests {
                 WorkspaceDockerMount(hostPath: root.path, containerPath: "/workspace", access: "rw", role: "workspace")
             ],
             jobRootHostPath: jobRoot.path,
-            jobRootContainerPath: "/workspace/jobs"
+            jobRootContainerPath: "/workspace/jobs",
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path
         )
         let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
         let manager = DockerWorkspaceJobManager(configuration: configuration, executor: executor)
@@ -1297,7 +1304,8 @@ struct WorkspaceToolSupportTests {
                 WorkspaceDockerMount(hostPath: hostWorkspace.path, containerPath: "/workspace", access: "rw", role: "workspace")
             ],
             jobRootHostPath: jobRoot.path,
-            jobRootContainerPath: "/workspace/jobs"
+            jobRootContainerPath: "/workspace/jobs",
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path
         )
         let manager = DockerWorkspaceJobManager(
             configuration: configuration,
@@ -1426,7 +1434,8 @@ struct WorkspaceToolSupportTests {
             runID: "run-missing",
             mounts: [],
             jobRootHostPath: jobRoot.path,
-            jobRootContainerPath: "/workspace/jobs"
+            jobRootContainerPath: "/workspace/jobs",
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path
         )
         let manager = DockerWorkspaceJobManager(
             configuration: configuration,
@@ -1611,7 +1620,8 @@ struct WorkspaceToolSupportTests {
                 WorkspaceDockerMount(hostPath: root.path, containerPath: "/workspace", access: "rw", role: "workspace")
             ],
             jobRootHostPath: jobRoot.path,
-            jobRootContainerPath: "/workspace/jobs"
+            jobRootContainerPath: "/workspace/jobs",
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path
         )
         let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
         let manager = DockerWorkspaceJobManager(configuration: configuration, executor: executor)
@@ -1724,7 +1734,8 @@ struct WorkspaceToolSupportTests {
                 WorkspaceDockerMount(hostPath: hostWorkspace.path, containerPath: "/workspace", access: "rw", role: "workspace")
             ],
             jobRootHostPath: jobRoot.path,
-            jobRootContainerPath: "/workspace/jobs"
+            jobRootContainerPath: "/workspace/jobs",
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path
         )
         let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
         let manager = DockerWorkspaceJobManager(configuration: configuration, executor: executor)
@@ -1789,6 +1800,7 @@ struct WorkspaceToolSupportTests {
             ],
             jobRootHostPath: jobRoot.path,
             jobRootContainerPath: "/workspace/.astra/tasks/task-4/jobs",
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path,
             diagnosticsHostPath: diagnostics.path
         )
         let executor = DockerWorkspaceCommandExecutor(configuration: configuration)
@@ -1884,7 +1896,8 @@ struct WorkspaceToolSupportTests {
             runID: "run-1",
             mounts: [
                 WorkspaceDockerMount(hostPath: root.path, containerPath: "/workspace", access: "rw", role: "workspace")
-            ]
+            ],
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path
         )
     }
 }

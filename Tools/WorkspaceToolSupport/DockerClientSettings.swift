@@ -8,17 +8,23 @@ import Glibc
 /// The settings of the Docker client ASTRA starts: none of the person's, and
 /// no credential helper.
 public enum DockerClientSettings {
+    static let unavailableMessage = "ASTRA did not start Docker: it could not write the settings Docker would use for this run. Send the message again. If it happens again, restart ASTRA."
+
     static let contents = #"{"auths":{}}"# + "\n"
 
     /// Written each time, also over a file that is there: Docker starts the
     /// credential helper this file names. Links are not followed: a sandboxed
     /// run may write this folder, and ASTRA, which is not sandboxed, must not
     /// write through a link such a run left to a folder like `~/.docker`.
-    public static func write(in directory: URL) throws {
+    public static func write(in directory: String) throws {
+        // A relative path would name a folder in the checkout.
+        guard directory.hasPrefix("/") else { throw POSIXError(.ENOENT) }
+        // With a slash at its end, a link would be followed.
+        let directory = URL(fileURLWithPath: directory, isDirectory: false).path
         try FileManager.default.createDirectory(
-            at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
         )
-        let folder = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let folder = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard folder >= 0 else { throw failure() }
         defer { close(folder) }
         let draft = ".config-\(UUID().uuidString)"
@@ -34,13 +40,4 @@ public enum DockerClientSettings {
     }
 
     private static func failure() -> Error { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-
-    /// For a caller that names no folder. Never one in the task folder, which
-    /// the container can write.
-    static func defaultPath(taskID: String, runID: String) -> String {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent("astra-docker-client", isDirectory: true)
-            .appendingPathComponent("\(taskID)-\(runID)", isDirectory: true)
-            .standardizedFileURL.path
-    }
 }

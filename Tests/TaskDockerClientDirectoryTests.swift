@@ -46,11 +46,36 @@ struct TaskDockerClientDirectoryTests {
         let mode = try FileManager.default.attributesOfItem(atPath: f.directory)[.posixPermissions] as? NSNumber
         #expect(mode?.intValue == 0o700)
 
-        // Without the variable the tool does not go back to the task folder.
-        var unnamed = variables
-        unnamed["DOCKER_CONFIG"] = nil
-        let fallback = try WorkspaceToolConfiguration.fromEnvironment(unnamed).dockerClientConfigPath
-        #expect(!fallback.hasPrefix(f.root) && fallback.hasPrefix(FileManager.default.temporaryDirectory.path))
+    }
+
+    @Test("Docker does not start when its settings cannot be written")
+    func noDockerWithoutSettings() throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let docker = f.root + "/docker", started = f.root + "/started", personal = f.root + "/personal"
+        try "#!/bin/sh\ntouch '\(started)'\n".write(toFile: docker, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: docker)
+        try FileManager.default.createDirectory(atPath: personal, withIntermediateDirectories: true)
+        try Self.planted.write(toFile: personal + "/config.json", atomically: true, encoding: .utf8)
+        // A link in place of the folder, and a `config.json` that stays.
+        let link = f.root + "/link", kept = f.root + "/kept"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: personal)
+        try FileManager.default.createDirectory(atPath: kept + "/config.json/in-the-way", withIntermediateDirectories: true)
+
+        var variables = f.variables(runID: UUID())
+        variables["ASTRA_WORKSPACE_DOCKER_EXECUTABLE"] = docker
+        func run(_ folder: String?) throws -> WorkspaceCommandResult {
+            variables["DOCKER_CONFIG"] = folder
+            return DockerWorkspaceCommandExecutor(configuration: try .fromEnvironment(variables)).run(command: "true", timeoutSeconds: 10)
+        }
+        // None named: it does not pick one a run could write.
+        for folder in [nil, "", "relative", link, link + "/", kept] {
+            let result = try run(folder)
+            #expect(result.exitCode != 0 && result.stderr == DockerClientSettings.unavailableMessage, "\(folder ?? "none")")
+            #expect(!FileManager.default.fileExists(atPath: started), "\(folder ?? "none")")
+        }
+        #expect(try String(contentsOfFile: personal + "/config.json", encoding: .utf8) == Self.planted)
+        #expect(try run(f.root + "/settings").exitCode == 0)
+        #expect(FileManager.default.fileExists(atPath: started))
     }
 
     @Test("The tool writes the settings again before each Docker command")
@@ -100,6 +125,7 @@ struct TaskDockerClientDirectoryTests {
         for (runtime, granted) in [(AgentRuntimeID.claudeCode, true), (.openCodeCLI, false)] {
             let plan = f.resources(runID: UUID(), runtime: runtime)
             #expect(plan.hostPathGrants.contains { $0.path.contains("/DockerClients-") } == granted, "\(runtime.rawValue)")
+            #expect((plan.dockerClientFolder != nil) == granted, "\(runtime.rawValue)")
         }
     }
 
@@ -148,6 +174,7 @@ struct TaskDockerClientDirectoryTests {
             plan.arguments = ["-c", script]
             guard case .applied(let wrapped, _) = ExecutionSandbox.decide(
                 plan: plan, providerHomeDirectory: "", additionalWritablePaths: resources.hostWritablePaths,
+                dockerClientFolder: resources.dockerClientFolder,
                 settings: ExecutionSandboxSettings(enforcement: .strict, readScope: readScope)
             ) else { throw CocoaError(.featureUnsupported) }
             let process = Process()
@@ -166,7 +193,7 @@ struct TaskDockerClientDirectoryTests {
         #expect(try status("echo x > '\(root.path)/other-task'") != 0)
     }
 
-    @Test("A wider writable folder opens only the run's own Docker folder, and none to a relayed run")
+    @Test("No writable folder opens a Docker folder but the one ASTRA gave the run")
     func widerGrant() throws {
         guard FileManager.default.isExecutableFile(atPath: ExecutionSandbox.sandboxExecPath) else { return }
         let f = try Fixture(); defer { f.cleanup() }
@@ -181,7 +208,8 @@ struct TaskDockerClientDirectoryTests {
                 var plan = f.launchPlan(environment: ["PATH": "/usr/bin:/bin", "TMPDIR": work])
                 plan.arguments = ["-c", written.map { "echo x > '\($0)'" }.joined(separator: "; ") + "; mv '\(f.directory)' '\(f.directory)-aside'"]
                 guard case .applied(let wrapped, _) = ExecutionSandbox.decide(
-                    plan: plan, providerHomeDirectory: "", additionalWritablePaths: [wide] + (granted ? [own] : []),
+                    plan: plan, providerHomeDirectory: "", additionalWritablePaths: [wide, own, other],
+                    dockerClientFolder: granted ? own : nil,
                     settings: ExecutionSandboxSettings(enforcement: .strict, readScope: .open)
                 ) else {
                     Issue.record("\(wide) was not sandboxed")
@@ -205,7 +233,7 @@ struct TaskDockerClientDirectoryTests {
             let denied = TaskRuntimeHelperDirectory.folderDeniedToRuns(for: folder.path)
             for writable in [folder.deletingLastPathComponent().path, folder.path, folder.path + "/some-task/run"] {
                 #expect(ExecutionSandbox.protectedWriteDenyRoots(writableRoots: [writable]).contains(denied))
-                #expect(ExecutionSandbox.dockerClientRunFolders(in: [writable]).isEmpty)
+                #expect(ExecutionSandbox.dockerClientRunFolders(in: [writable], granted: writable).isEmpty)
             }
         }
     }

@@ -632,6 +632,7 @@ enum ExecutionSandbox: Sendable {
         providerHomeDirectory: String,
         additionalWritablePaths: [String] = [],
         additionalReadablePaths: [String]? = nil,
+        dockerClientFolder: String? = nil,
         workspaceWritable: Bool = true,
         settings: ExecutionSandboxSettings,
         fileManager: FileManager = .default
@@ -728,7 +729,7 @@ enum ExecutionSandbox: Sendable {
             explicitProtectedReadAllowRootCount: explicitProtectedReadAllowRoots.count,
             protectedWriteDenyRootCount: protectedWriteDenyRoots.count,
             protectedWriteAncestorDenyRootCount: protectedWriteAncestorDenyRoots.count,
-            reopenedWritableRoots: dockerClientRunFolders(in: roots),
+            reopenedWritableRoots: dockerClientRunFolders(in: roots, granted: dockerClientFolder),
             hostControlBrokerSocketCount: hostControlBrokerSockets.count,
             allowNetwork: settings.allowNetwork,
             readScope: settings.readScope
@@ -1187,14 +1188,15 @@ enum ExecutionSandbox: Sendable {
             .filter { seen.insert($0).inserted }
     }
 
-    /// Which of `writableRoots` are the Docker folder of a run. A run gets one
-    /// only when it starts Docker itself, and it stays writable inside the
-    /// denied folder of all tasks.
-    static func dockerClientRunFolders(in writableRoots: [String]) -> [Int] {
-        let folders = canonicalize(TaskDockerClientDirectory.currentRoot.path).map(sandboxPathSpellings) ?? []
-        return writableRoots.indices.filter { index in
-            folders.contains { TaskDockerClientDirectory.isRunFolder(writableRoots[index], root: $0) }
-        }
+    /// Which of `writableRoots` is the Docker folder ASTRA gave this run, which
+    /// stays writable inside the denied folder of all tasks. A run gets one
+    /// only when it starts Docker itself. The folder of another run stays
+    /// denied, also when it is a folder of the workspace.
+    static func dockerClientRunFolders(in writableRoots: [String], granted: String?) -> [Int] {
+        guard let granted = granted.flatMap(canonicalize),
+              let root = canonicalize(TaskDockerClientDirectory.currentRoot.path),
+              TaskDockerClientDirectory.isRunFolder(granted, root: root) else { return [] }
+        return writableRoots.indices.filter { writableRoots[$0] == granted }
     }
 
     /// Literal ancestors whose rename/unlink must be denied so a provider cannot

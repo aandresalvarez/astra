@@ -81,8 +81,9 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         self.unsetProjectEnvironment = DockerWorkspaceContainerStart.removableVariables(unsetProjectEnvironment)
         self.jobRootHostPath = Self.clean(jobRootHostPath) ?? Self.defaultJobRootHostPath(taskID: taskID, mounts: mounts)
         self.jobRootContainerPath = Self.clean(jobRootContainerPath) ?? Self.defaultJobRootContainerPath(taskID: taskID, mounts: mounts)
-        self.dockerClientConfigPath = Self.clean(dockerClientConfigPath)
-            ?? DockerClientSettings.defaultPath(taskID: Self.taskPrefix(taskID), runID: Self.taskPrefix(runID))
+        // Without one no Docker command runs. There is no other folder to use:
+        // a run can write the task folder and the temporary one.
+        self.dockerClientConfigPath = Self.clean(dockerClientConfigPath) ?? ""
         self.diagnosticsHostPath = Self.clean(diagnosticsHostPath)
             ?? Self.defaultDiagnosticsHostPath(jobRootHostPath: self.jobRootHostPath)
         self.subagentParentID = Self.clean(subagentParentID)
@@ -2616,6 +2617,15 @@ public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
         timeoutSeconds: TimeInterval,
         environment: [String: String] = [:]
     ) -> WorkspaceCommandResult {
+        // Written each time, and Docker does not start without them: it would
+        // use what is in the folder instead.
+        do {
+            try DockerClientSettings.write(in: configuration.dockerClientConfigPath)
+        } catch {
+            return WorkspaceCommandResult(
+                command: commandLabel, exitCode: 125, stdout: "", stderr: DockerClientSettings.unavailableMessage
+            )
+        }
         let invocation = dockerInvocation(arguments)
         return ProcessRunner.run(
             executablePath: invocation.executablePath,
@@ -2660,8 +2670,6 @@ extension DockerWorkspaceCommandExecutor {
                 .filter { !$0.isEmpty && seen.insert($0).inserted }
                 .joined(separator: ":")
         }
-        // Not thrown: Docker still reports a usable error of its own.
-        try? DockerClientSettings.write(in: URL(fileURLWithPath: configuration.dockerClientConfigPath, isDirectory: true))
         dockerEnvironment["DOCKER_CONFIG"] = configuration.dockerClientConfigPath
         // Always set, so an inherited value never decides which Docker is used.
         // Docker reads an empty value as unset.

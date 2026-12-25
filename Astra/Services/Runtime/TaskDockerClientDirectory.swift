@@ -47,7 +47,7 @@ enum TaskDockerClientDirectory {
             .appendingPathComponent(String((runID?.uuidString ?? "run").prefix(8)), isDirectory: true)
         do {
             try TaskRuntimeHelperDirectory.create(taskDirectory)
-            try DockerClientSettings.write(in: directory)
+            try DockerClientSettings.write(in: directory.path)
             return directory.path
         } catch {
             AppLogger.audit(.workerBlocked, category: "Worker", taskID: task.id, fields: [
