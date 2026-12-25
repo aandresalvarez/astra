@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import ASTRACore
 import ASTRAModels
+import ASTRAPersistence
 @testable import ASTRA
 
 @Suite("Task decision dock presentation")
@@ -948,6 +949,27 @@ struct TaskDecisionDockPresentationTests {
                 modelContext: fixture.context) else { Issue.record("Primary offered approval did not save"); return }
             #expect(!TaskRuntimePermissionOpenRequestStore.hasOpenRequest(for: fixture.task))
         }
+    }
+
+    @Test("The Proof says why a task's own test command did not run, also without a plan")
+    func proofOfATestCommandThatDidNotRun() throws {
+        let reason = "The check did not run, because this run's container is gone."
+        let mission = MissionControlPresentation(
+            objective: "Fix the parser", statusTitle: "Needs attention", statusSummary: "pending_user", tone: .failed,
+            activeStepTitle: nil, validationSummary: "No validation contract", assertionRows: [],
+            latestHandoffSummary: nil, blockerCount: 0, artifactCount: 0, changedFileCount: 0, budgetSummary: nil,
+            nextAction: nil, correction: nil, sourcePointerCount: 0
+        )
+        let dock = try #require(TaskDecisionDockPresentation.build(context(
+            status: .pendingUser,
+            mission: mission,
+            verification: TaskPresentationState.verificationPresentation(for: TaskContextState.Verification(
+                status: "not_run", strategy: "run_tests", command: "make test", summary: reason,
+                evidence: [], updatedAt: nil, completionVerified: false, artifactStatus: "none recorded"
+            ))
+        )))
+        let proof = try #require(dock.details.first { $0.id == "proof" })
+        #expect(proof.summary.contains(reason) && !proof.summary.contains("No validation contract"))
     }
 
     private func context(

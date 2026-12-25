@@ -1020,7 +1020,8 @@ struct TaskDecisionDockPresentation: Equatable {
                 }
                 return firstNonEmpty(verifiedProofSummary(artifactSentence), verificationSummary(verification))
             case .attention, .neutral:
-                if context.mission?.validationSummary == "No validation contract" {
+                // A test command that could not run says why, also without a plan.
+                if !verification.didNotRun, context.mission?.validationSummary == "No validation contract" {
                     return firstNonEmpty(
                         ["No validation contract.", artifactSentence].compactMap { $0 }.joined(separator: " "),
                         "No validation contract."
