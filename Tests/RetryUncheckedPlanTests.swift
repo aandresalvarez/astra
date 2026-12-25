@@ -155,12 +155,19 @@ struct RetryUncheckedPlanTests {
         return TaskPresentationState.verificationPresentation(for: try #require(TaskContextStateManager.load(taskFolder: folder)).verification)
     }
 
+    private func mission(_ fixture: Fixture) throws -> MissionControlPresentation {
+        TaskContextStateManager.refresh(task: fixture.task)
+        let state = TaskContextStateManager.load(taskFolder: TaskWorkspaceAccess(task: fixture.task).taskFolder)
+        return try #require(MissionControlPresentation.build(task: fixture.task, planState: .empty, state: state))
+    }
+
     @Test("A newer verdict replaces that of a plan that could not be checked", arguments: [true, false])
     func newerVerdict(passed: Bool) async throws {
         let fixture = try await uncheckedPlan()
         defer { fixture.cleanup() }
         let unchecked = try verdict(fixture)
         #expect(unchecked.didNotRun && unchecked.title == "Could not be checked" && unchecked.tone == .attention)
+        #expect(try mission(fixture).statusTitle == "Could not be checked")
         let event = TaskEvent(
             task: fixture.task, type: passed ? "task.completed" : "error",
             payload: (passed ? ValidationOutcomeMarker.testsPassed : .testsFailed).rawValue
@@ -169,6 +176,11 @@ struct RetryUncheckedPlanTests {
         fixture.context.insert(event)
         #expect(try verdict(fixture).tone == (passed ? .verified : .failed))
         #expect(try !verdict(fixture).didNotRun)
+        let newer = try mission(fixture)
+        #expect(newer.tone == (passed ? .verified : .failed))
+        #expect(newer.statusTitle == (passed ? "Verification passed" : "Verification failed"))
+        // What the plan itself still lacks stays in its details.
+        #expect(newer.validationSummary.hasPrefix("failed: 0/1 required") && newer.assertionRows.map(\.status) == ["skipped"])
     }
 
     @Test("A test command that could not run asks for a review and is not shown as a failure")

@@ -86,7 +86,7 @@ struct MissionControlPresentation: Equatable {
         let couldNotBeChecked = state?.validationContract?.status == "failed"
             && !missing.isEmpty && missing.allSatisfy { $0.status == "skipped" }
         let status = couldNotBeChecked && correction == nil
-            ? (title: TaskPresentationState.notCheckedRunLabel, summary: "A required check did not run", tone: .attention)
+            ? uncheckedStatus(newest: state?.verification)
             : statusPresentation(task: task, state: state, correction: correction)
         let latestHandoffSummary = state?.latestHandoff.map { handoff in
             let next = handoff.suggestedNextAction?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -182,6 +182,23 @@ struct MissionControlPresentation: Equatable {
         default:
             return ("Mission ready", task.status.rawValue, .neutral)
         }
+    }
+
+    /// The plan's checks did not run. A newer verdict, as of a follow-up,
+    /// counts instead: the Proof beside this shows that one too.
+    private static func uncheckedStatus(
+        newest: TaskContextState.Verification?
+    ) -> (title: String, summary: String, tone: MissionControlTone) {
+        guard let newest = newest.map(TaskPresentationState.verificationPresentation), !newest.didNotRun else {
+            return (TaskPresentationState.notCheckedRunLabel, "A required check did not run", .attention)
+        }
+        let tone: MissionControlTone = switch newest.tone {
+        case .verified: .verified
+        case .failed: .failed
+        case .attention: .attention
+        case .neutral: .neutral
+        }
+        return (newest.title, "Newer than the plan's own check, which did not run", tone)
     }
 
     private static func validationSummary(for contract: TaskContextState.ValidationContractSummary?) -> String {

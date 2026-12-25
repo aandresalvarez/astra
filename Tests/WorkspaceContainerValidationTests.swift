@@ -258,6 +258,8 @@ struct WorkspaceContainerValidationTests {
         #expect(corrections(f).isEmpty)
         #expect(!f.task.events.contains { $0.type == TaskValidationEventTypes.assertionFailed })
 
+        // As the settlement records it.
+        f.run.typedStopReason = TaskCompletionPolicy.decide(validationContract: contract).typedStopReason
         let mission = try mission(f)
         #expect(mission.correction == nil)
         #expect(mission.statusTitle == "Could not be checked" && mission.tone == .attention)
@@ -336,7 +338,7 @@ struct WorkspaceContainerValidationTests {
         #expect(f.docker.commands() == [Fixture.command] && f.madeNothing() && f.isAtRest())
     }
 
-    enum ServiceObstacle: CaseIterable, Sendable { case gone, another, networkLost }
+    enum ServiceObstacle: CaseIterable, Sendable { case gone, another, recreated, networkLost }
 
     @Test("A check never makes, replaces or removes a service", arguments: ServiceObstacle.allCases)
     func serviceUnavailable(_ obstacle: ServiceObstacle) async throws {
@@ -345,6 +347,8 @@ struct WorkspaceContainerValidationTests {
         switch obstacle {
         case .gone: f.docker.containers[database] = nil
         case .another: f.docker.containers[database]?.labels["com.coral.astra.plan"] = "another"
+        // As another tool does it: a newer image, no data, and the labels ASTRA gave the old one.
+        case .recreated: f.docker.containers[database]?.image = "sha256:newer"
         case .networkLost:
             f.docker.onStart = { $0 == database ? StatefulFakeDocker.failed("network 7 not found") : StatefulFakeDocker.ok() }
         }
