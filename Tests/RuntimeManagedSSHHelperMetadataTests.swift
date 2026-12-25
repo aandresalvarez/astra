@@ -120,6 +120,51 @@ struct RuntimeManagedSSHHelperMetadataTests {
         #expect(evidence.providerTurnEnded && evidence.managedSSHOnly && !evidence.toolsStopped)
     }
 
+    /// The helper's frames with the fields Claude Code 2.1.358 added to them.
+    private static func currentFrames(resultMeta: [[String: Any]]) throws -> [[String: Any]] {
+        var frames = try Self.frames(.claudeCode)
+        for index in frames.indices where frames[index]["type"] as? String == "stream_event" {
+            frames[index]["api_message_id"] = "msg_fixture"; frames[index]["thinking_display"] = "updates"
+        }
+        frames[2]["thinking_display"] = "updates"; frames[2]["thinking_duration_ms"] = 132
+        frames[5]["tool_result_meta"] = resultMeta
+        return frames
+    }
+
+    private static let accepted: [String: Any] = ["decision": "accept", "source": "config", "reason_type": "rule"]
+
+    @Test("Claude 2.1.358 metadata preserves helper accounting")
+    func claudeCurrentMetadata() throws {
+        let captured = try #require(try Self.captured("claude", fixture: "bash-2.1.358").first { $0["type"] as? String == "user" })
+        var meta = try #require(captured["tool_result_meta"] as? [[String: Any]])
+        meta[0]["id"] = "helper-1"
+        #expect(try Self.evidence(.claudeCode, frames: Self.currentFrames(resultMeta: meta)).managedSSHOnly)
+        let asked: [String: Any] = ["decision": "accept", "source": "user_temporary"]
+        #expect(try Self.evidence(.claudeCode, frames: Self.currentFrames(
+            resultMeta: [["id": "helper-1", "permission_decision": asked]])).managedSSHOnly)
+    }
+
+    @Test("Claude tool result metadata is accepted only for this frame's accepted call",
+          arguments: ["otherCall", "repeatedCall", "missingID", "rejected", "notExecuted", "unknownEntry", "unknownDecision", "onAssistant"])
+    func claudeResultMetadataFaults(fault: String) throws {
+        var entry: [String: Any] = ["id": "helper-1", "permission_decision": Self.accepted]
+        var decision = Self.accepted
+        switch fault {
+        case "otherCall": entry["id"] = "helper-2"
+        case "missingID": entry.removeValue(forKey: "id")
+        case "rejected": decision["decision"] = "reject"
+        case "notExecuted": entry["non_execution_kind"] = "permission-rule"
+        case "unknownEntry": entry["unknown_native_work"] = true
+        case "unknownDecision": decision["unknown_native_work"] = "ssh"
+        default: break
+        }
+        entry["permission_decision"] = decision
+        var frames = try Self.currentFrames(resultMeta: fault == "repeatedCall" ? [entry, entry] : [entry])
+        if fault == "onAssistant" { frames[2]["tool_result_meta"] = [entry] }
+        let evidence = try Self.evidence(.claudeCode, frames: frames)
+        #expect(!evidence.managedSSHOnly && !evidence.toolsStopped)
+    }
+
     static let stages = ["copilot.delta", "copilot.message", "copilot.start", "copilot.progress", "copilot.complete",
         "claude.start", "claude.delta", "claude.assistant", "claude.stop", "claude.messageDelta", "claude.user"]
 

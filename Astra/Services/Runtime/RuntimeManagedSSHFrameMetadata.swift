@@ -80,11 +80,13 @@ enum RuntimeManagedSSHFrameMetadata {
     /// rejected helper envelope cannot regain clean evidence as rendered text.
     static func acceptsClaudeFrame(_ frame: [String: Any]) -> Bool {
         guard let type = frame["type"] as? String,
-              fields(frame, strings: ["type", "session_id", "uuid", "timestamp", "request_id", "user_message_uuid", "resume_reason"],
+              fields(frame, strings: ["type", "session_id", "uuid", "timestamp", "request_id", "user_message_uuid", "resume_reason",
+                    "api_message_id", "thinking_display"],
                 special: ["parent_tool_use_id": { $0 is NSNull }, "user_message_uuids": { $0 is [String] },
                     "message": { $0 is [String: Any] }, "event": { $0 is [String: Any] },
                     "wire_tool_inputs": { $0 is [String: Any] }, "tool_use_result": claudeShellResult,
-                    "ttft_ms": nonnegativeNumber]) else { return false }
+                    "tool_result_meta": { $0 is [[String: Any]] },
+                    "thinking_duration_ms": nonnegativeNumber, "ttft_ms": nonnegativeNumber]) else { return false }
         if frame["ttft_ms"] != nil,
            type != "stream_event" || (frame["event"] as? [String: Any])?["type"] as? String != "message_start" { return false }
         switch type {
@@ -92,13 +94,13 @@ enum RuntimeManagedSSHFrameMetadata {
             guard frame["event"] == nil, let message = frame["message"] as? [String: Any],
                   let blocks = message["content"] as? [[String: Any]], claudeMessage(message, role: type) else { return false }
             if type == "assistant" {
-                return frame["tool_use_result"] == nil && wireInputs(frame["wire_tool_inputs"], blocks: blocks)
+                return frame["tool_use_result"] == nil && frame["tool_result_meta"] == nil && wireInputs(frame["wire_tool_inputs"], blocks: blocks)
             }
-            return frame["wire_tool_inputs"] == nil
+            return frame["wire_tool_inputs"] == nil && resultMetadata(frame["tool_result_meta"], blocks: blocks)
                 && (frame["tool_use_result"] == nil || blocks.count == 1 && blocks[0]["type"] as? String == "tool_result")
         case "stream_event":
             guard frame["message"] == nil, frame["wire_tool_inputs"] == nil, frame["tool_use_result"] == nil,
-                  let event = frame["event"] as? [String: Any] else { return false }
+                  frame["tool_result_meta"] == nil, let event = frame["event"] as? [String: Any] else { return false }
             switch event["type"] as? String {
             case "message_start":
                 guard let message = event["message"] as? [String: Any], claudeMessage(message, role: "assistant") else { return false }
@@ -180,6 +182,23 @@ enum RuntimeManagedSSHFrameMetadata {
                   input(original), let lhs = try? JSONSerialization.data(withJSONObject: original, options: .sortedKeys),
                   let rhs = try? JSONSerialization.data(withJSONObject: observed, options: .sortedKeys) else { return false }
             return lhs == rhs
+        }
+    }
+
+    /// Claude Code 2.1.358 repeats how each result's call was permitted. Only
+    /// an accepted call of this same frame is plain metadata: a rejected or
+    /// unexecuted call carries other fields and stays unaccounted.
+    private static func resultMetadata(_ value: Any?, blocks: [[String: Any]]) -> Bool {
+        guard let value else { return true }
+        guard let entries = value as? [[String: Any]] else { return false }
+        let results = blocks.filter { $0["type"] as? String == "tool_result" }.compactMap { $0["tool_use_id"] as? String }
+        let ids = entries.compactMap { $0["id"] as? String }
+        guard ids.count == entries.count, Set(ids).count == ids.count, Set(ids).isSubset(of: Set(results)) else { return false }
+        return entries.allSatisfy {
+            fields($0, strings: ["id"], special: ["permission_decision": { value in
+                guard let decision = value as? [String: Any], decision["decision"] as? String == "accept" else { return false }
+                return fields(decision, strings: ["decision", "source", "reason_type"])
+            }])
         }
     }
 

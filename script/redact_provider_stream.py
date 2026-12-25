@@ -994,6 +994,9 @@ def minimized(frame):
         return result
     if kind == "system" and str(frame.get("subtype") or "").lower() == "init":
         return {key: value for key, value in frame.items() if key in INIT_KEEP_KEYS}
+    if kind == "system" and str(frame.get("subtype") or "").lower() == "commands_changed" and "commands" in frame:
+        # Claude repeats every installed command, skill and plugin here.
+        return dict(frame, commands=[])
     if kind == "rate_limit_event" and isinstance(frame.get("rate_limit_info"), dict):
         return {"type": "rate_limit_event", "rate_limit_info": {"status": frame["rate_limit_info"].get("status")}}
     if str(frame.get("event") or "").lower() == "init" and isinstance(frame.get("init"), dict):
