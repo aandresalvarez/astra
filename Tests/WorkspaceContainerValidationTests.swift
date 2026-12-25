@@ -327,6 +327,33 @@ struct WorkspaceContainerValidationTests {
         #expect(await f.host.commands.isEmpty)
     }
 
+    @Test("A service keeps its container and its data when its image's name means another image by now")
+    func serviceImageMoved() async throws {
+        let f = try await Fixture { $0.companionServices = [.init(name: "db", image: "postgres:16")] }; defer { f.end() }
+        f.docker.images["postgres:16"] = .init(id: "sha256:newer")
+        guard case .passed = await f.runTests() else { Issue.record("The check did not pass"); return }
+        #expect(f.docker.containers[f.name + ".db"]?.image == "sha256:db")
+        #expect(f.docker.commands() == [Fixture.command] && f.madeNothing() && f.isAtRest())
+    }
+
+    enum ServiceObstacle: CaseIterable, Sendable { case gone, another, networkLost }
+
+    @Test("A check never makes, replaces or removes a service", arguments: ServiceObstacle.allCases)
+    func serviceUnavailable(_ obstacle: ServiceObstacle) async throws {
+        let f = try await Fixture { $0.companionServices = [.init(name: "db", image: "postgres:16")] }; defer { f.end() }
+        let database = f.name + ".db"
+        switch obstacle {
+        case .gone: f.docker.containers[database] = nil
+        case .another: f.docker.containers[database]?.labels["com.coral.astra.plan"] = "another"
+        case .networkLost:
+            f.docker.onStart = { $0 == database ? StatefulFakeDocker.failed("network 7 not found") : StatefulFakeDocker.ok() }
+        }
+        #expect(notRunMessage(await f.runTests())?.contains("db: ") == true)
+        #expect((f.docker.containers[database] == nil) == (obstacle == .gone))
+        #expect(f.docker.commands().isEmpty && f.madeNothing() && f.isAtRest())
+        #expect(await f.host.commands.isEmpty)
+    }
+
     @Test("The command waits for a service that is still coming up, and does without one that never calls itself healthy")
     func waitsForServices() async throws {
         let f = try await Fixture { $0.companionServices = [.init(name: "db", image: "postgres:16")] }; defer { f.end() }

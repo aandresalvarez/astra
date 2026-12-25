@@ -195,6 +195,11 @@ final class TaskLifecycleCoordinator {
         }
         let retryTurn = latestRetryableTurnRequest(for: task)
         if let (plan, mode) = planWaitingForItsCheck(of: task, retryTurn: retryTurn) {
+            // Retry repeats an approval and never gives one.
+            guard !TaskPlanService.hasChangedSinceApproval(task) else {
+                recordChangedPlan(plan, task: task)
+                return nil
+            }
             return retryPlan(plan, mode: mode, task: task)
         }
         let durableMessageEventIDs = Set(
@@ -273,7 +278,7 @@ final class TaskLifecycleCoordinator {
         // That run resumes where its sign-in ended, as any other does.
         guard task.runs.max(by: { $0.startedAt < $1.startedAt })?.typedStopReason != .capabilitySessionExpired else { return nil }
         let state = TaskPlanService.reconstruct(for: task)
-        guard [.approved, .executing, .failed].contains(state.lifecycleStatus), let plan = state.plan,
+        guard [.draft, .approved, .executing, .failed].contains(state.lifecycleStatus), let plan = state.plan,
               let approved = planSource(of: retryTurn, task: task)?.planExecutionMode,
               isWaitingForItsCheck(plan, task: task) else { return nil }
         return (plan, TaskPlanService.hasRemainingExecutableSteps(in: plan) ? approved : .fullPlan)
@@ -294,6 +299,19 @@ final class TaskLifecycleCoordinator {
 
     private func planSource(of request: TaskTurnRequest, task: AgentTask) -> TaskExecutionSourcePayloadV1? {
         TaskHistoryRead.event(id: request.sourceEventID, in: task).flatMap(ExecutionRequestSubmissionService.decodeSourcePayload)
+    }
+
+    /// Says how to go on: the plan's own card approves the changes when there is a step to run.
+    private func recordChangedPlan(_ plan: TaskPlanPayload, task: AgentTask) {
+        AppLogger.audit(.taskRetried, category: "UI", taskID: task.id, fields: ["retry_mode": "rejected_changed_plan"], level: .warning)
+        let runs = TaskPlanService.reconstruct(for: task).lifecycleStatus != .draft && TaskPlanService.hasRemainingExecutableSteps(in: plan)
+        modelContext.insert(TaskEvent(
+            task: task, eventType: TaskEventTypes.System.info,
+            payload: "The plan changed after you approved it, so the task wasn't retried. "
+                + (runs ? "Run the plan from its card to approve the changes."
+                    : "Undo the changes to retry it, or send a message to go on without its check.")
+        ))
+        _ = persistWorkspaceChange(task.workspace, modelContext)
     }
 
     /// The agent is told not to redo finished steps. Its launch makes a

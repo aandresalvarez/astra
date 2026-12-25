@@ -147,6 +147,8 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
         case ("run", _): return onProbe(args)
         case ("container", "inspect"):
             guard let found = _containers[last] else { return Self.failed("Error: No such container: \(last)") }
+            // ASTRA names an image by its ID when it creates a container.
+            if args[3] == "{{.Config.Image}}" { return Self.ok(found.image + "\n") }
             if args[3].contains(".State.Health") {
                 let health = health(last)
                 // As when Docker is too busy to answer.

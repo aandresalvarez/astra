@@ -140,9 +140,10 @@ extension WorkspaceContainerService {
     /// The command runs in the container's turn, so a cleanup cannot stop the
     /// container under it. The caller stops it afterwards.
     ///
-    /// Services beside it come up as for the next message. The agent was told
-    /// of one that did not; here the command would fail for it and look like
-    /// a fault of the work, so it does not run.
+    /// Services beside it are started again too, and like it never made or
+    /// replaced: they hold the data the run worked with. The agent was told
+    /// of one that did not come up; here the command would fail for it and
+    /// look like a fault of the work, so it does not run.
     func runInExistingContainer(
         _ command: String,
         of specification: WorkspaceContainerSpecification,
@@ -243,7 +244,7 @@ private struct Preparation: Sendable {
     let hold: @Sendable (_ container: String, _ mayRun: Bool) async throws -> Void
     let report: @Sendable (WorkspaceContainerService.Step) async -> Void
     var healthWait = WorkspaceContainerService.HealthWait()
-    /// Nothing is built, downloaded or made for the task's own container.
+    /// Nothing is built, downloaded or made, for the task's own container or beside it.
     /// The image is the one the container has, whatever its name means now.
     var existingImageID: String?
     var usesOnlyExisting: Bool { existingImageID != nil }
@@ -267,7 +268,7 @@ private struct Preparation: Sendable {
         // Before the task's own container: its setup may need the database.
         let companions = WorkspaceContainerCompanions(
             specification: specification, runner: runner, docker: docker, healthWait: healthWait,
-            waitsForAll: usesOnlyExisting, report: report
+            usesOnlyExisting: usesOnlyExisting, report: report
         )
         let made = try await companions.prepare()
         var isNew = true

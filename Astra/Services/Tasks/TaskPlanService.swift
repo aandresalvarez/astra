@@ -233,6 +233,33 @@ enum TaskPlanService: Sendable {
         }
     }
 
+    /// Whether the plan is another one than the person approved last. An edit
+    /// keeps the plan's ID, and it can keep its status too, so neither tells.
+    /// What its runs did to the steps since is no edit. Without an answer the
+    /// plan counts as changed: nothing runs that was perhaps never approved.
+    static func hasChangedSinceApproval(_ task: AgentTask) -> Bool {
+        guard let modelContext = task.modelContext, let input = try? TaskPlanStateReader.read(
+            taskID: task.id, owner: task.persistentModelID, modelContext: modelContext
+        ) else { return true }
+        let events = sortedEventsForReconstruction(input.events).planEvents
+        guard let approval = events.lastIndex(where: { $0.type == TaskPlanEventTypes.approved }) else { return true }
+        let unedited = events.prefix(through: approval) + events.dropFirst(approval + 1).filter {
+            $0.type != TaskPlanEventTypes.created && $0.type != TaskPlanEventTypes.updated
+        }
+        guard unedited.count < events.count else { return false }
+        func content(_ events: [TaskEvent]) -> TaskPlanPayload? {
+            guard var plan = reconstruct(from: events, recoveryRuns: input.recoveryRuns).plan else { return nil }
+            // Saving a plan only sorts these.
+            plan.steps = plan.steps.map { step in
+                var step = step
+                step.likelyTools = Array(Set(step.likelyTools)).sorted()
+                return step
+            }
+            return plan
+        }
+        return content(events) != content(Array(unedited))
+    }
+
     static func nextExecutableStep(in plan: TaskPlanPayload) -> TaskPlanPayloadStep? {
         plan.steps.first { step in
             switch step.status {
