@@ -225,6 +225,10 @@ struct TaskDockerClientDirectoryTests {
                 process.waitUntilExit()
                 #expect(written.map { FileManager.default.fileExists(atPath: $0) } == [true, granted, false], "\(wide)")
                 #expect(FileManager.default.fileExists(atPath: f.directory), "\(wide)")
+                // What ASTRA reads as the sandbox's own refusal, which stops the run.
+                let receipt = try #require(wrapped.executionSandboxBoundaryReceipt)
+                let explained = written.map { receipt.explains(RuntimeSandboxFileDenial(operation: .write, path: $0, detail: "")) }
+                #expect(explained == [false, !granted, true], "\(wide)")
             }
         }
         // The folders of every channel, also for the commands ASTRA sandboxes.

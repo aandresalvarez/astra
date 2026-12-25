@@ -405,6 +405,8 @@ enum ExecutionSandboxDecision: Equatable {
 struct ExecutionSandboxBoundaryReceipt: Equatable, Sendable {
     let writableRoots: [String]
     let writeDeniedRoots: [String]
+    /// Open for writing inside a denied root.
+    let writeAllowedRoots: [String]
     let readScope: ExecutionSandboxReadScope
     let readableRoots: [String]
     let readDeniedRoots: [String]
@@ -413,6 +415,7 @@ struct ExecutionSandboxBoundaryReceipt: Equatable, Sendable {
     init(
         writableRoots: [String],
         writeDeniedRoots: [String],
+        writeAllowedRoots: [String] = [],
         readScope: ExecutionSandboxReadScope = .open,
         readableRoots: [String] = [],
         readDeniedRoots: [String] = [],
@@ -420,6 +423,7 @@ struct ExecutionSandboxBoundaryReceipt: Equatable, Sendable {
     ) {
         self.writableRoots = writableRoots
         self.writeDeniedRoots = writeDeniedRoots
+        self.writeAllowedRoots = writeAllowedRoots
         self.readScope = readScope
         self.readableRoots = readableRoots
         self.readDeniedRoots = readDeniedRoots
@@ -437,7 +441,7 @@ struct ExecutionSandboxBoundaryReceipt: Equatable, Sendable {
             return readScope == .enforce
                 && !isWithin(path, roots: readableRoots + readAllowedRoots)
         case .write:
-            if writeDeniedRoots.contains(where: { contains(path, root: $0) }) {
+            if isWithin(path, roots: writeDeniedRoots), !isWithin(path, roots: writeAllowedRoots) {
                 return true
             }
             return !writableRoots.contains(where: { contains(path, root: $0) })
@@ -721,6 +725,7 @@ enum ExecutionSandbox: Sendable {
             paths: plan.sandboxProtectedWriteDenyPaths, writableRoots: roots
         )
         let hostControlBrokerSockets = hostControlBrokerSockets(plan: plan)
+        let reopenedWritableRoots = dockerClientRunFolders(in: roots, granted: dockerClientFolder)
         let profile = makeProfile(
             writableRootCount: roots.count,
             readableRootCount: readableRoots.count,
@@ -729,7 +734,7 @@ enum ExecutionSandbox: Sendable {
             explicitProtectedReadAllowRootCount: explicitProtectedReadAllowRoots.count,
             protectedWriteDenyRootCount: protectedWriteDenyRoots.count,
             protectedWriteAncestorDenyRootCount: protectedWriteAncestorDenyRoots.count,
-            reopenedWritableRoots: dockerClientRunFolders(in: roots, granted: dockerClientFolder),
+            reopenedWritableRoots: reopenedWritableRoots,
             hostControlBrokerSocketCount: hostControlBrokerSockets.count,
             allowNetwork: settings.allowNetwork,
             readScope: settings.readScope
@@ -756,6 +761,7 @@ enum ExecutionSandbox: Sendable {
         wrapped.executionSandboxBoundaryReceipt = ExecutionSandboxBoundaryReceipt(
             writableRoots: roots + ["/dev"],
             writeDeniedRoots: protectedWriteDenyRoots,
+            writeAllowedRoots: reopenedWritableRoots.map { roots[$0] },
             readScope: settings.readScope,
             readableRoots: readableRoots + ["/dev"],
             readDeniedRoots: protectedReadRoots,
