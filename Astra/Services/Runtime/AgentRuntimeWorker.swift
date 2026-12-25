@@ -702,7 +702,7 @@ final class AgentRuntimeWorker {
             task: task,
             run: run,
             modelContext: modelContext,
-            phase: auditPhase, launchTask: launchTask, isCancelled: { [stopRequested] in stopRequested.withLock { $0 } }
+            phase: auditPhase, imageReadinessChecker: imageReadinessChecker, launchTask: launchTask, isCancelled: { [stopRequested] in stopRequested.withLock { $0 } }
         )
         guard !cancellationRequested, !Task.isCancelled, task.status != .cancelled else {
             return AgentRuntimeLaunchPreflight.settleStop(task: task, run: run, modelContext: modelContext)
@@ -1957,6 +1957,7 @@ final class AgentRuntimeWorker {
     /// to `InstantSuccessBinaryRunner` so the check never shells out to
     /// real host CLIs.
     var environmentHealthChecker = EnvironmentHealthChecker.runEnvironment()
+    var imageReadinessChecker: any DockerImageReadinessChecking = DockerImageReadinessService() // scenario tests swap it: not every Mac has Docker
 #if DEBUG
     var connectorPreflightOverrideForTesting: (() async -> Bool)?
 #endif
@@ -1994,5 +1995,4 @@ final class AgentRuntimeWorker {
     /// without reaching a network.
     var connectorMutationCoordinatorFactory: (@MainActor (ModelContext) -> ConnectorMutationCoordinator)?
     var gitHubReviewPublicationServiceFactory: (@MainActor (ModelContext) -> GitHubReviewPublicationService)?
-
 }

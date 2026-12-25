@@ -180,6 +180,9 @@ struct TemplateHookInjectionPolicyTests {
             hostControlBrokerSessionManager: HostControlBrokerSessionManager(
                 expectedHelperPath: BuiltProductLocator.executablePath(named: "astra-host-control") ?? "")))
         worker.claudePath = try h.writeExecutable(named: "claude", script: HeadlessChatScenarioTests.claudeScript(body: "exit 0"))
+        // The check of the image comes first and asks the Mac's own Docker, which
+        // would end the run there on a Mac without one.
+        worker.imageReadinessChecker = ReadyImage()
         worker.liveApprovalsEnabled = false
         _ = await h.execute(task: task, worker: worker)
         #expect(task.runs.first?.stopReason == "docker_cli_missing")
@@ -214,5 +217,11 @@ struct TemplateHookInjectionPolicyTests {
         #expect(!injects(held, [claim(held, .write, .docker)]))
         // A launch admission never saw keeps the access check alone.
         #expect(injects(moved, nil))
+    }
+}
+
+private struct ReadyImage: DockerImageReadinessChecking {
+    func checkImageReadiness(_ image: String) async -> DockerImageReadiness {
+        DockerImageReadiness(image: image, state: .ready, imageID: "sha256:test", detail: "")
     }
 }
