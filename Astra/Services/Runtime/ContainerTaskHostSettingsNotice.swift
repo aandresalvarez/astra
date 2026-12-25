@@ -72,7 +72,10 @@ struct ContainerTaskHostSettingsNotice: Codable, Equatable, Sendable {
             }
         }
         if !hooksAreOff {
-            found += jsonFiles(under: checkout.root + "/.github/hooks").filter { reads($0) { namesCommand($0["hooks"]) } }
+            let folder = checkout.root + "/.github/hooks"
+            let hooks = jsonFiles(under: folder)
+            found += hooks.files.filter { reads($0) { namesCommand($0["hooks"]) } }
+            if !hooks.complete { found.append(folder) }
         }
         return found
     }
@@ -107,16 +110,19 @@ struct ContainerTaskHostSettingsNotice: Codable, Equatable, Sendable {
         (try? JSONSerialization.jsonObject(with: data, options: .json5Allowed)) as? [String: Any]
     }
 
-    private static func jsonFiles(under folder: String) -> [String] {
+    /// Not complete when the folder holds more than ASTRA looks through, which
+    /// counts like a file too large to check.
+    private static func jsonFiles(under folder: String) -> (files: [String], complete: Bool) {
         let base = URL(fileURLWithPath: folder).resolvingSymlinksInPath()
-        guard let entries = FileManager.default.enumerator(atPath: base.path) else { return [] }
+        guard let entries = FileManager.default.enumerator(atPath: base.path) else { return ([], true) }
         var files: [String] = []
         var visited = 0
-        while visited < 2_000, let entry = entries.nextObject() as? String {
+        while let entry = entries.nextObject() as? String {
+            guard visited < 2_000 else { return (files, false) }
             visited += 1
             if entry.hasSuffix(".json") { files.append(folder + "/" + entry) }
         }
-        return files
+        return (files, true)
     }
 
     private struct Checkout {

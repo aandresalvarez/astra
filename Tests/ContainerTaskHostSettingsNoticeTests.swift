@@ -126,6 +126,19 @@ struct ContainerTaskHostSettingsNoticeTests {
         #expect(files(.antigravityCLI, root) == [".agents/mcp_config.json"])
     }
 
+    @Test("A hook folder too full to look through counts, wherever its hook is")
+    func fullHookFolder() throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent(".github/hooks", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for index in 0..<2_000 {
+            #expect(FileManager.default.createFile(atPath: folder.appendingPathComponent("\(index).txt").path, contents: nil))
+        }
+        #expect(files(.copilotCLI, root).isEmpty)
+        try write(#"{"hooks":{}}"#, ".github/hooks/none.json", in: root)
+        #expect(files(.copilotCLI, root) == [".github/hooks"])
+    }
+
     @Test("The notice names the file, and a file name cannot break out of it")
     func text() {
         let one = ContainerTaskHostSettingsNotice(provider: "Antigravity", files: [".agents/hooks.json"])

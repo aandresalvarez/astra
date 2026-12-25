@@ -119,11 +119,8 @@ enum ClaudeSettingsStore {
         var permissions = policy.subAgentPermissions(allowedTools: allowedTools).first ?? [:]
         let project = ["settings.json", "settings.local.json"].compactMap { name in
             let path = (settingsDirectory(for: workspacePath) as NSString).appendingPathComponent(name)
-            // A container can write these files, also while they are read.
-            let data = try? HostFileAccessBroker(fileManager: fileManager).readRegularFile(
-                at: URL(fileURLWithPath: path), upTo: 1024 * 1024,
-                intent: .astraManagedStorage(root: URL(fileURLWithPath: workspacePath, isDirectory: true)))
-            return data.flatMap(parseSettings)?["permissions"] as? [String: Any]
+            return readSettingsData(at: path, workspacePath: workspacePath, fileManager: fileManager)
+                .flatMap(parseSettings)?["permissions"] as? [String: Any]
         }
         for key in ["deny", "ask"] {
             let rules = project.flatMap { $0[key] as? [String] ?? [] }
@@ -243,6 +240,8 @@ enum ClaudeSettingsStore {
         return settings
     }
 
+    /// A container can write these files, also while they are read. One larger
+    /// than any real settings file is cut off, and so not read as settings.
     private static func readSettingsData(
         at path: String,
         workspacePath: String,
@@ -251,8 +250,9 @@ enum ClaudeSettingsStore {
         let workspaceRoot = URL(fileURLWithPath: workspacePath, isDirectory: true)
         let settingsURL = URL(fileURLWithPath: path)
         let broker = HostFileAccessBroker(fileManager: fileManager)
-        return try? broker.readData(
+        return try? broker.readRegularFile(
             at: settingsURL,
+            upTo: 16 * 1024 * 1024,
             intent: .astraManagedStorage(root: workspaceRoot)
         )
     }

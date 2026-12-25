@@ -414,13 +414,8 @@ final class AgentRuntimeWorker {
         isRunning = true
         defer { isRunning = false }
         cancellationRequested = false
-        let hooks = auditPhase == .run ? RuntimeTemplateHookScope(task: launchTask, path: TaskWorkspaceAccess(
-            task: launchTask).codeWorkingDirectory, runtime: selectedRuntime, workspaceAccess: executionWorkspaceAccess,
-            lease: executionPolicy.admittedResourceClaims) : nil
-        defer { hooks?.restore() }
-
-        // Settle executionEnvironmentSnapshotJSON before resolving
-        // requirements, not the whole TaskRun: the resolver's own
+        // Settle executionEnvironmentSnapshotJSON before the hook scope and the
+        // requirements read it, not the whole TaskRun: the resolver's own
         // DockerExecutionPlanner.resolveEnvironment fallback disagrees with
         // TaskRun.init's for historical tasks with no snapshot yet, so
         // resolving first risked stale requirements. An earlier version of
@@ -436,6 +431,11 @@ final class AgentRuntimeWorker {
                 ExecutionEnvironmentStore.decode(launchTask.workspace?.activeExecutionEnvironmentJSON)
             )
         }
+
+        let hooks = auditPhase == .run ? RuntimeTemplateHookScope(task: launchTask, path: TaskWorkspaceAccess(
+            task: launchTask).codeWorkingDirectory, runtime: selectedRuntime, workspaceAccess: executionWorkspaceAccess,
+            lease: executionPolicy.admittedResourceClaims) : nil
+        defer { hooks?.restore() }
 
         await CodexMCPPolicyService.warmBeforeLaunch(configuration: runtimeConfiguration)
         guard !cancellationRequested, !Task.isCancelled, task.status != .cancelled else {
