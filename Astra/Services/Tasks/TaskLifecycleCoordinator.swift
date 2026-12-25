@@ -298,17 +298,32 @@ final class TaskLifecycleCoordinator {
         return (plan, next == nil ? .fullPlan : approved, unapproved)
     }
 
-    /// Whether this plan's check could not run and no later launch of the same
-    /// plan completed. What happened to another plan of the task says nothing.
+    /// Whether a required check of this plan is still to run: one could not, and
+    /// no later launch of the same plan completed or had all of them answered.
+    /// What happened to another plan of the task says nothing.
     private func isWaitingForItsCheck(_ plan: TaskPlanPayload, task: AgentTask) -> Bool {
         let requests = (try? TaskTurnRequestRepository.requests(for: task, in: modelContext)) ?? []
         for request in requests.reversed() where request.kind == .planStep {
             guard planSource(of: request, task: task)?.planID == plan.planID else { return false }
-            if let run = task.runs.first(where: { $0.id == request.runID }),
-               run.typedStopReason == ValidationService.notCheckedStopReason { return true }
+            if let run = task.runs.first(where: { $0.id == request.runID }) {
+                if run.typedStopReason == ValidationService.notCheckedStopReason { return true }
+                // The checks answered, unless one that did not run was beside the failed ones.
+                if run.typedStopReason == .validationContractFailed { return isMissingARequiredCheck(run, task: task) }
+            }
             if request.state == .completed { return false }
         }
         return false
+    }
+
+    private func isMissingARequiredCheck(_ run: TaskRun, task: AgentTask) -> Bool {
+        var newest: [String: TaskValidationAssertionEventPayload] = [:]
+        for record in TaskHistoryRead.records(for: task, ofTypes: [
+            TaskValidationEventTypes.assertionPassed, TaskValidationEventTypes.assertionFailed, TaskValidationEventTypes.assertionSkipped
+        ]) where record.runID == run.id {
+            guard case .success(let payload) = ValidationService.decodeAssertionPayloadResult(record.payload) else { continue }
+            newest[payload.assertionID] = payload
+        }
+        return newest.values.contains { $0.required && $0.reason == ValidationService.containerUnavailableReason }
     }
 
     private func planSource(of request: TaskTurnRequest, task: AgentTask) -> TaskExecutionSourcePayloadV1? {

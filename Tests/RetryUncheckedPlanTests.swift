@@ -33,15 +33,16 @@ struct RetryUncheckedPlanTests {
     /// about its container cannot be read.
     /// With `testCommand`, the task's own test command comes before the plan's
     /// checks and is what could not run.
-    private func uncheckedPlan(testCommand: Bool = false) async throws -> Fixture {
+    private func uncheckedPlan(testCommand: Bool = false, _ plan: TaskPlanPayload = Self.plan) async throws -> Fixture {
         let fixture = try Fixture(disk: true)
         if testCommand {
             fixture.task.validationStrategy = .runTests
             fixture.task.testCommand = "make test"
         }
         try "test:\n\t@true\n".write(to: fixture.root.appendingPathComponent("Makefile"), atomically: true, encoding: .utf8)
-        TaskPlanService.recordCreated(Self.plan, task: fixture.task, modelContext: fixture.context)
-        let (run, request) = try turns.runningTurn(fixture, plan: .init(plan: Self.plan, step: nil))
+        try "Done".write(to: fixture.root.appendingPathComponent("notes.md"), atomically: true, encoding: .utf8)
+        TaskPlanService.recordCreated(plan, task: fixture.task, modelContext: fixture.context)
+        let (run, request) = try turns.runningTurn(fixture, plan: .init(plan: plan, step: nil))
         run.executionEnvironmentSnapshotJSON = #"{"kind":"of a newer ASTRA"}"#
         try await settle(fixture, run: run, request: request)
         #expect(run.typedStopReason == ValidationService.notCheckedStopReason)
@@ -81,8 +82,10 @@ struct RetryUncheckedPlanTests {
     }
 
     /// Stands for the agent's run of the plan, with the checks that follow it.
-    private func finish(_ request: TaskTurnRequest, _ fixture: Fixture) async throws {
+    @discardableResult
+    private func finish(_ request: TaskTurnRequest, _ fixture: Fixture, commandsCanRun: Bool = true) async throws -> TaskRun {
         let run = TaskRun(task: fixture.task)
+        if !commandsCanRun { run.executionEnvironmentSnapshotJSON = #"{"kind":"of a newer ASTRA"}"# }
         run.runtimeID = fixture.task.resolvedRuntimeID.rawValue
         fixture.context.insert(run)
         fixture.task.status = .running
@@ -92,6 +95,24 @@ struct RetryUncheckedPlanTests {
         try fixture.context.save()
         try RuntimeRecoveryTestReceipt.install(task: fixture.task, run: run, context: fixture.context)
         try await settle(fixture, run: run, request: request)
+        return run
+    }
+
+    @Test("Checks that ran since and failed end the search for a missing one, unless another still did not run", arguments: [true, false])
+    func laterAttemptFails(commandsCanRun: Bool) async throws {
+        var plan = Self.plan
+        plan.validationContract?.assertions.append(.init(id: "notes", description: "Notes", method: .artifact, path: "notes.md"))
+        let fixture = try await uncheckedPlan(plan)
+        defer { fixture.cleanup() }
+        let queue = TaskQueue(poolSize: 0)
+        defer { queue.cancelAll() }
+        try FileManager.default.removeItem(at: fixture.root.appendingPathComponent("notes.md"))
+        let run = try await finish(try retry(fixture, queue: queue).0, fixture, commandsCanRun: commandsCanRun)
+        #expect(run.typedStopReason == .validationContractFailed && passedChecks(fixture.task) == (commandsCanRun ? 2 : 1))
+        // As a check in a container leaves it. One on the Mac, as here, can
+        // leave work behind and blocks any Retry until that is reviewed.
+        try RuntimeRecoveryTestReceipt.install(task: fixture.task, run: run, context: fixture.context)
+        #expect((try retry(fixture, queue: queue).1.launchMode == .approvedPlan) == !commandsCanRun)
     }
 
     /// The person approves the next of two steps, and that launch fails.
