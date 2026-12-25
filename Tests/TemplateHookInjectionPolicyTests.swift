@@ -175,7 +175,10 @@ struct TemplateHookInjectionPolicyTests {
         task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(container)
         try h.context.save()
         let worker = AgentRuntimeWorker.scenarioWorker(processRunner: AgentRuntimeProcessRunner(
-            sandboxSettingsProvider: { _ in .init(enforcement: .off) }, dockerRuntimeProvider: { nil }))
+            sandboxSettingsProvider: { _ in .init(enforcement: .off) }, dockerRuntimeProvider: { nil },
+            // The built helper: one installed by the app is not on every Mac.
+            hostControlBrokerSessionManager: HostControlBrokerSessionManager(
+                expectedHelperPath: BuiltProductLocator.executablePath(named: "astra-host-control") ?? "")))
         worker.claudePath = try h.writeExecutable(named: "claude", script: HeadlessChatScenarioTests.claudeScript(body: "exit 0"))
         worker.liveApprovalsEnabled = false
         _ = await h.execute(task: task, worker: worker)
