@@ -448,7 +448,8 @@ enum ValidationService {
         utilityRuntime: AgentUtilityRuntimeConfiguration? = nil,
         workspacePath: String? = nil
     ) async -> ValidationResult {
-        let utilityRuntime = utilityRuntime ?? .claude(path: claudePath, model: model)
+        var utilityRuntime = utilityRuntime ?? .claude(path: claudePath, model: model, project: .of(task))
+        utilityRuntime.project = .of(task)
         guard let latestRun = task.runs.sorted(by: { $0.startedAt > $1.startedAt }).first else {
             return .error("No run to validate")
         }
@@ -486,7 +487,8 @@ enum ValidationService {
         let result = await AgentUtilityRuntimeRunner.runPrompt(
             prompt,
             workspacePath: workspacePath ?? TaskWorkspaceAccess(task: task).codeWorkingDirectory,
-            configuration: utilityRuntime
+            configuration: utilityRuntime,
+            project: .read
         )
         guard result.exitCode == 0 else {
             return .error("AI check provider failed: \(String(result.error.prefix(300)))")
@@ -1337,10 +1339,12 @@ enum ValidationService {
         workspacePath: String,
         verifierRuntime: AgentUtilityRuntimeConfiguration?
     ) async -> TaskValidationAssertionEventPayload {
-        let configuration = verifierRuntime ?? AgentUtilityRuntimeConfiguration(
+        var configuration = verifierRuntime ?? AgentUtilityRuntimeConfiguration(
             runtime: task.resolvedRuntimeID,
-            model: task.model
+            model: task.model,
+            project: .of(task)
         )
+        configuration.project = .of(task)
         let startedPayload = TaskVerifierEventPayload(
             version: 1,
             planID: plan.planID,
@@ -1370,7 +1374,8 @@ enum ValidationService {
             prompt,
             workspacePath: workspacePath,
             configuration: configuration,
-            toolMode: .readOnly
+            toolMode: .readOnly,
+            project: .read
         )
         guard result.exitCode == 0 else {
             let summary = "Verifier failed to run: \(String(result.error.prefix(500)))"

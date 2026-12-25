@@ -469,6 +469,23 @@ struct TaskCompletionPolicyTests {
         #expect(decision.auditFields["requires_artifact"] == "false")
     }
 
+    @Test("A file a command reads does not trigger a missing deliverable gate")
+    func commandInputDoesNotTriggerMissingDeliverableGate() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let goal = "Run this command exactly once and show me its output: cat /version /lock.txt; pwd; uname -s"
+        let task = AgentTask(title: String(goal.prefix(60)), goal: goal)
+        let run = TaskRun(task: task)
+        context.insert(task)
+        context.insert(run)
+        try context.save()
+
+        let decision = TaskCompletionPolicy.decideSuccessfulCompletion(task: task, run: run)
+
+        #expect(!decision.shouldBlockCompletion)
+        #expect(decision.auditFields["requires_artifact"] == "false")
+    }
+
     @Test("Transient filename stays required when later prose only uses a pronoun")
     func transientFilenameNeedsExplicitRemovalAction() {
         let task = AgentTask(

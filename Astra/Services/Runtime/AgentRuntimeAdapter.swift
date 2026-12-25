@@ -1430,6 +1430,10 @@ struct ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
             isVertexEnabled: processEnvironment["CLAUDE_CODE_USE_VERTEX"] == "1"
         )
         let sandboxReadablePaths = baseSandboxReadablePaths + vertexADCReadablePaths
+        let ignoresProjectSettings = ContainerTaskProjectSettings.areIgnored(in: executionEnvironment)
+        if ignoresProjectSettings {
+            processEnvironment.merge(ContainerTaskProjectSettings.claudeEnvironment) { _, required in required }
+        }
         let model = AgentRuntimeProcessRunner.model(context.taskSnapshot.model, for: id)
         var args = interactiveAsk == nil ? ["-p", context.prompt] : ["-p"]
         if let sessionID = context.nativeContinuationSessionID,
@@ -1459,11 +1463,23 @@ struct ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
             args += ["--effort", reasoningEffort]
         }
         args += context.requiredProviderPolicyRender(for: id).claudeLaunchPermissionArguments()
-        AgentRuntimeProcessRunner.ensureSubAgentPermissions(
-            at: context.workspacePath,
-            policy: effectivePermissionPolicy,
-            allowedTools: nativeAllowedTools
-        )
+        if ignoresProjectSettings {
+            args += ContainerTaskProjectSettings.claudeArguments(
+                workspacePath: context.workspacePath,
+                settingsJSON: ClaudeSettingsStore.launchSettingsJSON(
+                    workspacePath: context.workspacePath,
+                    policy: effectivePermissionPolicy,
+                    allowedTools: nativeAllowedTools,
+                    templateHooksJSON: context.phase == .run ? context.task.templateHooksJSON : ""
+                )
+            )
+        } else {
+            AgentRuntimeProcessRunner.ensureSubAgentPermissions(
+                at: context.workspacePath,
+                policy: effectivePermissionPolicy,
+                allowedTools: nativeAllowedTools
+            )
+        }
         if context.taskSnapshot.maxTurns > 0 {
             args += ["--max-turns", String(context.taskSnapshot.maxTurns)]
         }
@@ -1521,6 +1537,7 @@ struct ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
                 ),
                 "docker_workspace_credential_projection_count": String(executionEnvironment.effectiveCredentialProjections.count),
                 "native_shell_removed_for_workspace_executor": String(usesDockerWorkspaceExecutor),
+                "project_settings_ignored": String(ignoresProjectSettings),
                 "provider_launch_allowed_tool_count": String(nativeAllowedTools.count),
                 "runtime_support_tool_count": String(runtimeSupportTools.count),
                 "runtime_support_tool_names": runtimeSupportTools.joined(separator: ","),
@@ -2198,7 +2215,7 @@ struct CopilotCLIRuntimeAdapter: AgentRuntimeAdapter {
             prompt: prompt,
             model: AgentRuntimeProcessRunner.model(configuration.model, for: id),
             workspacePath: workspacePath,
-            additionalPaths: [],
+            additionalPaths: configuration.project.addedFolders,
             permissionPolicy: .restricted,
             allowedTools: allowedTools,
             timeoutSeconds: configuration.timeoutSeconds,
@@ -2228,7 +2245,8 @@ struct CopilotCLIRuntimeAdapter: AgentRuntimeAdapter {
                 copilotStateHome: copilotStateHome,
                 userHome: userHome
             ),
-            sandboxReadablePaths: CopilotCLIRuntime.authReadablePaths(userHome: userHome),
+            sandboxReadablePaths: CopilotCLIRuntime.authReadablePaths(userHome: userHome)
+                + configuration.project.addedFolders,
             sandboxProtectedWriteDenyPaths: CopilotCLIRuntime.configWriteDenyPaths(userHome: userHome)
         )
         let utilityPlan = AgentUtilityLaunchPlan(

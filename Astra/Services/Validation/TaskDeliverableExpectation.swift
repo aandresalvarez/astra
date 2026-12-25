@@ -18,8 +18,8 @@ enum TaskDeliverableExpectation {
         return StandaloneArtifactRequestPolicy.requiresArtifact(in: [
             persistentDeliverableText(from: task.title),
             persistentDeliverableText(from: task.goal),
-            persistentDeliverableText(from: task.inputs.joined(separator: " ")),
-            persistentDeliverableText(from: task.acceptanceCriteria.joined(separator: " "))
+            persistentDeliverableText(from: task.inputs.joined(separator: DeliverableCommandText.instructionBoundary)),
+            persistentDeliverableText(from: task.acceptanceCriteria.joined(separator: DeliverableCommandText.instructionBoundary))
         ])
     }
 
@@ -232,18 +232,20 @@ enum TaskDeliverableExpectation {
     }
 
     static func requiredOutputFilenames(_ task: AgentTask) -> Set<String> {
-        let text = [
+        let fields = [
             deliverableRelevantText(from: task.title),
             deliverableRelevantText(from: task.goal),
-            deliverableRelevantText(from: task.inputs.joined(separator: " ")),
-            deliverableRelevantText(from: task.acceptanceCriteria.joined(separator: " "))
+            deliverableRelevantText(from: task.inputs.joined(separator: DeliverableCommandText.instructionBoundary)),
+            deliverableRelevantText(from: task.acceptanceCriteria.joined(separator: DeliverableCommandText.instructionBoundary))
         ]
-            .joined(separator: "\n")
+        // Field by field: a title cut inside a code fence must not open one in the goal.
+        let prose = fields.map(DeliverableCommandText.removingCommands).joined(separator: "\n")
 
         var filenames: Set<String> = []
         var acceptsDeliverableListItems = false
-        for rawLine in text.components(separatedBy: .newlines) {
-            let line = removingRequestToSeeOutput(from: rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+        for rawLine in prose.components(separatedBy: .newlines) {
+            let line = removingRequestToSeeOutput(from: DeliverableCommandText.removingReadPaths(from: rawLine))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !line.isEmpty else {
                 acceptsDeliverableListItems = false
                 continue
@@ -269,7 +271,7 @@ enum TaskDeliverableExpectation {
                 filenames.formUnion(persistentOutputFilenames(in: proseOutputSegment(from: line)))
             }
         }
-        return filenames.subtracting(transientOutputFilenames(in: text))
+        return filenames.subtracting(transientOutputFilenames(in: fields.joined(separator: "\n")))
     }
 
     static func hasArtifact(
@@ -445,11 +447,11 @@ enum TaskDeliverableExpectation {
     /// "Show me the output" asks to see what a command prints, in the answer.
     /// It must not read as "output:", which names files to deliver, or every
     /// file name in the command becomes one the run owes. It counts only where
-    /// the sentence ends there or goes on with "of", so "show me the outputs:",
-    /// "the output file" and "output.csv" are read as before.
+    /// the sentence ends there or goes on with "of" or a command, so "show me
+    /// the outputs:", "the output file" and "output.csv" are read as before.
     private static func removingRequestToSeeOutput(from line: String) -> String {
         line.replacingOccurrences(
-            of: #"(?i)\bshow\s+me\s+(?:the\s+|its\s+)?(?:(?:exact|full|complete|raw|command|terminal)\s+)*output(?=\s+of\b|\s*,|\s*$|[.;!?](?:\s|$))"#,
+            of: #"(?i)\bshow\s+me\s+(?:the\s+|its\s+)?(?:(?:exact|full|complete|raw|command|terminal)\s+)*output(?=\s+of\b|\s*:\s*\x{FFFC}|\s*,|\s*$|[.;!?](?:\s|$))"#,
             with: "show me",
             options: .regularExpression
         )
@@ -518,10 +520,12 @@ enum TaskDeliverableExpectation {
     /// requires removing it. Ambiguous or multi-file instructions remain
     /// fail-closed so a cleanup aside cannot erase a real requested output.
     private static func persistentDeliverableText(from rawText: String) -> String {
-        deliverableRelevantText(from: rawText)
+        let text = deliverableRelevantText(from: rawText)
             .components(separatedBy: .newlines)
             .filter { transientOutputFilenames(in: $0).isEmpty }
             .joined(separator: "\n")
+        // A command's own words ("npm run build", "build.js") ask for nothing.
+        return DeliverableCommandText.removingCommands(from: text)
     }
 
     private static func deliverableIntentText(for task: AgentTask) -> String {

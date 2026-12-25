@@ -127,6 +127,29 @@ public struct HostFileAccessBroker {
         }
     }
 
+    /// Up to `maxBytes` of a regular file in a folder that something else, such
+    /// as a container, writes at the same time. A name there can turn into a
+    /// pipe or a link between a check and the read, so the opened file itself
+    /// is checked, opening never waits, and no link is followed after the
+    /// path was resolved and allowed. Ask for one byte more than a limit to
+    /// see that a file is larger. Reads the real filesystem.
+    public func readRegularFile(at url: URL, upTo maxBytes: Int, intent: HostFileAccessIntent) throws -> Data {
+        try requireAccess(to: url, intent: intent)
+        func failure(_ code: Int32) -> NSError {
+            NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: url.path])
+        }
+        guard let resolved = realpath(url.path, nil) else { throw failure(errno) }
+        defer { free(resolved) }
+        try requireAccess(to: URL(fileURLWithPath: String(cString: resolved)), intent: intent)
+        let descriptor = open(resolved, O_RDONLY | O_NONBLOCK | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard descriptor >= 0 else { throw failure(errno) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0 else { throw failure(errno) }
+        guard metadata.st_mode & S_IFMT == S_IFREG else { throw failure(EFTYPE) }
+        return try handle.read(upToCount: maxBytes) ?? Data()
+    }
+
     public func fileSize(at url: URL, intent: HostFileAccessIntent) -> Int? {
         guard !shouldSkip(url, intent: intent) else { return nil }
         guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey]),

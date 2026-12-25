@@ -36,7 +36,8 @@ struct ContainerGoogleCloudCommandTests {
             mounts: [
                 WorkspaceDockerMount(hostPath: workspaceHostPath, containerPath: "/workspace", access: "rw", role: "workspace")
             ] + (credentialMount.map { [$0] } ?? []),
-            containerEnvironment: containerEnvironment
+            containerEnvironment: containerEnvironment,
+            dockerClientConfigPath: workspaceHostPath + "/docker-client"
         )
     }
 

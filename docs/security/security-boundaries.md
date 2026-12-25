@@ -171,10 +171,73 @@ and `~/Documents/Astra Dev/Workspaces`.
   turn outputs, and runtime-bin folders are ASTRA-owned task state. Agents may
   read them for context when prompted, but they must not be treated as
   user-facing deliverables or writable completion targets.
+- The helper programs ASTRA puts first on a provider's `PATH` (`astra-browser`,
+  the `ssh` wrapper, `astra-workspace-job`) lie in the channel's Application
+  Support folder, under `RuntimeHelpers/`, one folder per task. The provider
+  runs them on the Mac, so nothing a container can write may hold them:
+  container planning refuses any mount that reaches that folder of any
+  channel, and every sandbox profile of ASTRA denies writes to it, whatever
+  other folder the run may write. The profile is not there when sandboxing is
+  Off, or below Auto for Codex and Cursor, which use their own sandbox: those
+  can write the helpers if the person gives them a folder that holds them.
+  `TaskRuntimeHelperDirectory` is the only owner of the path. Both checks cover
+  the folder itself, any folder above or inside it, every channel, and every
+  link on the way to it, also one that another link leads to. The mount check
+  brings paths to one spelling first (links, letter case,
+  `/System/Volumes/Data`), also when the last part does not exist yet, and
+  refuses a path whose first folder is not at the top of this Mac, such as
+  Docker's `/host_mnt/…` or `/.nofollow/…`. It looks at the folders as they
+  are when the container is planned: a link the person makes or changes in
+  Application Support after that is not seen until the next run. A
+  `.runtime-bin` folder in a task folder is left from an earlier version; it
+  is on no `PATH`, and the file listings still hide it.
+- `DOCKER_CONFIG` of a run is `DockerClients/<task>/<run>` in the same
+  Application Support folder, with the same mount refusal, the same denied
+  writes and the same removal (`TaskDockerClientDirectory`,
+  `TaskHostFolders`). Docker takes `cli-plugins/`
+  and the credential helper it starts from that folder. A sandboxed run may
+  write only the `<run>` folder its launch was given, and gets one only when
+  it starts the Docker client itself, not when ASTRA does so for it over the
+  command relay. ASTRA writes `config.json` each time, also over one that is
+  there, and never through a link. When it cannot, or no folder is named,
+  Docker does not start: there is no other folder to use, since a run can write
+  the task folder and the temporary one. A `.runtime/docker-client` folder in a
+  task folder is left from an earlier version and nothing reads it.
+- `.astra/ssh-connections.json` lies in the checkout, so a container or a commit
+  can change it. A connection whose host, user or config alias starts with `-`
+  is dropped when the file is read, and ASTRA passes `--` before the
+  destination each time it starts `ssh`.
 - Runtime adapters are a trust boundary for provider output. Provider-reported
   stream events, file paths, permission prompts, usage, diagnostics, and
   inferred file changes must still pass ASTRA recording, policy, validation,
   and artifact reconciliation layers before affecting task completion.
+- A Container task's provider still runs on the Mac with the checkout as its
+  folder, and the container can write that checkout. Provider settings there
+  can name programs, so `ContainerTaskProjectSettings` has the provider leave
+  them out with its own supported switch. The project's instruction files still
+  reach the model: the provider loads them, or ASTRA adds their text to the
+  prompt. Claude Code and OpenCode are limited this way. Codex already runs the
+  project untrusted (`--ignore-user-config`). Copilot and
+  Antigravity have no such switch, and this gap is open by the owner's
+  decision: ASTRA starts the task and does not refuse it. Antigravity runs the
+  commands of `.agents/hooks.json` and `.agents/mcp_config.json` with no trust
+  check. Copilot runs the project's hooks, plugins and tool servers only in a
+  folder the person trusted, or with `COPILOT_ALLOW_ALL`; ASTRA never tells it
+  to trust the checkout. Where such a file names a command,
+  `ContainerTaskHostSettingsNotice` says so in the task, at every permission
+  level and once for the same files, and records it as the event
+  `container.host_settings`. It is a notice, not a limit: it looks just before
+  the provider starts, so a file written during a run is named on the next
+  turn. Host tasks read project settings as before.
+- ASTRA's own helper calls (titles, commit text, a verifier) start a provider on
+  the Mac too, even for a task whose provider is placed in the container. When a
+  container can write the project (`AgentUtilityProject`), a call that has all
+  it needs in its prompt starts in an empty folder, with every provider. The
+  planning chat, the verifier and the AI self-check may read the project: Claude
+  Code and OpenCode get the switches above, and Copilot starts in an empty
+  folder with the project as an added folder, from which it took no hooks or
+  tool servers when measured. Antigravity and Cursor still start those three
+  in the project, so the gap above holds there too.
 - Runtime readiness, diagnostics, and logs may receive credential-looking
   provider output and must avoid persisting secret values.
 - Runtime permission manifests may list environment key names, credential

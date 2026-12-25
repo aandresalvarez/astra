@@ -238,7 +238,8 @@ struct ContentView: View {
         return AgentUtilityRuntimeConfiguration(
             runtime: runtime,
             model: RuntimeModelAvailability.normalizedModel(preferredModel, for: runtime),
-            providerSettings: providerSettingsSnapshot.providerSettings
+            providerSettings: providerSettingsSnapshot.providerSettings,
+            project: .of(selectedTask, in: effectiveWorkspace)
         )
     }
 

@@ -275,6 +275,7 @@ final class AgentRuntimeProcessRunner {
             ]) { current, _ in current }
         )
         plan = plan.addingSandboxProtectedWriteDenyPaths(launchResourcePlan.hostProtectedWriteDenyPaths)
+            .readingRuntimeHelpers()
         if !gitCredentialContext.isEmpty {
             plan = plan.addingGitCredentialContext(gitCredentialContext)
         }
@@ -486,6 +487,7 @@ final class AgentRuntimeProcessRunner {
             providerHomeDirectory: context.providerHomeDirectory,
             additionalWritablePaths: runtimeWritablePaths + launchResourcePlan.hostWritablePaths,
             additionalReadablePaths: runtimeWritablePaths + launchResourcePlan.hostReadablePaths,
+            dockerClientFolder: launchResourcePlan.dockerClientFolder,
             workspaceWritable: launchResourcePlan.workspaceAccess == .exclusive,
             settings: settings
         )
@@ -1618,9 +1620,7 @@ final class AgentRuntimeProcessRunner {
         guard taskEnv["ASTRA_BROWSER_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
             return nil
         }
-        let taskFolder = TaskWorkspaceAccess(task: task).taskFolder
-        guard !taskFolder.isEmpty else { return nil }
-        return (taskFolder as NSString).appendingPathComponent(".runtime-bin")
+        return TaskRuntimeHelperDirectory.path(for: task)
     }
 
     @MainActor
@@ -1646,11 +1646,10 @@ final class AgentRuntimeProcessRunner {
 
         guard fileManager.isExecutableFile(atPath: realToolPath),
               realToolPath.rangeOfCharacter(from: .newlines) == nil,
-              !TaskWorkspaceAccess(task: task).taskFolder.isEmpty else {
+              let shimDirectory = TaskRuntimeHelperDirectory.path(for: task) else {
             return nil
         }
 
-        let shimDirectory = (TaskWorkspaceAccess(task: task).taskFolder as NSString).appendingPathComponent(".runtime-bin")
         let shimPath = (shimDirectory as NSString).appendingPathComponent("astra-browser")
         let requiredEngineExport = requiredEngine?.isEmpty == false
             ? "\nexport \(BrowserAutomationEngineRequirement.environmentKey)=\(shellSingleQuoted(requiredEngine!))"
@@ -1662,17 +1661,7 @@ final class AgentRuntimeProcessRunner {
         """
 
         do {
-            try fileManager.createDirectory(atPath: shimDirectory, withIntermediateDirectories: true)
-            try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shimDirectory)
-            let existing = try? HostFileAccessBroker(fileManager: fileManager).readString(
-                at: URL(fileURLWithPath: shimPath),
-                encoding: .utf8,
-                intent: .astraManagedStorage(root: URL(fileURLWithPath: TaskWorkspaceAccess(task: task).taskFolder, isDirectory: true))
-            )
-            if existing != script {
-                try script.write(toFile: shimPath, atomically: true, encoding: .utf8)
-            }
-            try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shimPath)
+            try TaskRuntimeHelperDirectory.write(script, to: shimPath, fileManager: fileManager)
             AppLogger.audit(.shelfBrowserAction, category: "Browser", taskID: task.id, fields: [
                 "action": "browser_tool_shim",
                 "result": "ready",
@@ -1698,12 +1687,12 @@ final class AgentRuntimeProcessRunner {
         realSSHPath: String = "/usr/bin/ssh",
         hostKnownHostsPath: String = "\(NSHomeDirectory())/.ssh/known_hosts"
     ) -> String? {
-        guard canInjectSSHShim(for: task, fileManager: fileManager, realSSHPath: realSSHPath) else {
+        guard canInjectSSHShim(for: task, fileManager: fileManager, realSSHPath: realSSHPath),
+              let shimDirectory = TaskRuntimeHelperDirectory.path(for: task) else {
             return nil
         }
         let taskFolder = TaskWorkspaceAccess(task: task).taskFolder
 
-        let shimDirectory = (taskFolder as NSString).appendingPathComponent(".runtime-bin")
         let stateDirectory = (taskFolder as NSString).appendingPathComponent(".runtime-ssh")
         let shimPath = (shimDirectory as NSString).appendingPathComponent("ssh")
         let knownHostsPath = (stateDirectory as NSString).appendingPathComponent("known_hosts")
@@ -1713,8 +1702,6 @@ final class AgentRuntimeProcessRunner {
         """
 
         do {
-            try fileManager.createDirectory(atPath: shimDirectory, withIntermediateDirectories: true)
-            try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shimDirectory)
             try fileManager.createDirectory(atPath: stateDirectory, withIntermediateDirectories: true)
             try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stateDirectory)
             if !fileManager.fileExists(atPath: knownHostsPath) {
@@ -1726,15 +1713,7 @@ final class AgentRuntimeProcessRunner {
                 try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: knownHostsPath)
             }
 
-            let existing = try? HostFileAccessBroker(fileManager: fileManager).readString(
-                at: URL(fileURLWithPath: shimPath),
-                encoding: .utf8,
-                intent: .astraManagedStorage(root: URL(fileURLWithPath: taskFolder, isDirectory: true))
-            )
-            if existing != script {
-                try script.write(toFile: shimPath, atomically: true, encoding: .utf8)
-            }
-            try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shimPath)
+            try TaskRuntimeHelperDirectory.write(script, to: shimPath, fileManager: fileManager)
             AppLogger.audit(.workerEnvironmentInjected, category: "Worker", taskID: task.id, fields: [
                 "source": "remote_workspace_ssh",
                 "result": "ssh_shim_ready",

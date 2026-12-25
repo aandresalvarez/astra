@@ -26,8 +26,13 @@ enum RuntimeProviderFrameEvidence {
             case "init": return .activity
             case "status", "thinking_tokens", "post_turn_summary": return .bookkeeping
             case "task_summary" where !cursor:
-                let keys: Set<String> = ["type", "subtype", "session_id", "uuid", "detail"]
+                // A null detail reports that no activity is under way. Claude
+                // Code can send it after `result`. An unknown field is still
+                // refused, even plain text: a `task_id` or `agent_id` could
+                // attribute the report to work that outlives this turn.
+                let keys: Set<String> = ["type", "subtype", "session_id", "uuid", "detail", "written_at"]
                 return frame["detail"] is NSNull && frame["session_id"] is String
+                    && (frame["written_at"] == nil || frame["written_at"] is String)
                     && Set(frame.keys).isSubset(of: keys) ? .postTurnReport : .uncertain
             case "commands_changed": return frame["commands"] is [Any] ? .bookkeeping : .uncertain
             default: return .uncertain

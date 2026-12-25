@@ -580,7 +580,8 @@ struct SSHConnectionEditorView: View {
 
     var isValid: Bool {
         !connection.host.trimmingCharacters(in: .whitespaces).isEmpty &&
-        !connection.user.trimmingCharacters(in: .whitespaces).isEmpty
+        !connection.user.trimmingCharacters(in: .whitespaces).isEmpty &&
+        !connection.hasOptionAsDestination
     }
 
     var body: some View {

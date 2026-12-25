@@ -139,7 +139,8 @@ enum TaskRoleProfileStore {
     @MainActor
     static func utilityRuntime(
         for role: TaskRoleID,
-        task: AgentTask? = nil,
+        task: AgentTask?,
+        workspace: Workspace? = nil,
         defaultRuntimeID: String? = nil,
         defaultModel: String? = nil,
         validationModel: String? = nil,
@@ -161,14 +162,13 @@ enum TaskRoleProfileStore {
             cache: cache,
             defaults: defaults
         )
-        return (
-            AgentUtilityRuntimeConfiguration(
-                runtime: selection.profile.runtime,
-                model: selection.profile.model,
-                providerSettings: providerSettings
-            ),
-            selection
+        let configuration = AgentUtilityRuntimeConfiguration(
+            runtime: selection.profile.runtime,
+            model: selection.profile.model,
+            providerSettings: providerSettings,
+            project: .of(task, in: workspace)
         )
+        return (configuration, selection)
     }
 
     @MainActor

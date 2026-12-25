@@ -1067,7 +1067,8 @@ struct AgentRuntimeAdapterTests {
             ))
 
         #expect(!plan.arguments.contains("sandbox_permissions=[\"disk-full-read-access\"]"))
-        #expect(plan.environment["PATH"]?.contains(".runtime-bin") == true)
+        let helpers = try #require(TaskRuntimeHelperDirectory.path(for: task))
+        #expect(plan.environment["PATH"]?.contains(helpers) == true)
     }
 
     @Test("Codex launch permission flags come from persisted provider render")
@@ -2421,8 +2422,8 @@ struct AgentRuntimeAdapterTests {
         #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_WORKDIR"] == "/workspace")
         #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_ENV"]?.contains("GOOGLE_APPLICATION_CREDENTIALS") == true)
         let dockerConfigDirectory = try #require(plan.environment["DOCKER_CONFIG"])
-        #expect(dockerConfigDirectory.contains("/.astra/tasks/"))
-        #expect(dockerConfigDirectory.contains("/.runtime/docker-client/"))
+        #expect(!dockerConfigDirectory.contains("/.astra/tasks/"))
+        #expect(dockerConfigDirectory.hasPrefix(try #require(TaskDockerClientDirectory.path(for: task)) + "/"))
         #expect(!dockerConfigDirectory.contains("/.docker"))
         #expect(FileManager.default.fileExists(atPath: (dockerConfigDirectory as NSString).appendingPathComponent("config.json")))
         #expect(plan.commandPlannedFields["docker_workspace_executor"] == "true")
@@ -2530,8 +2531,8 @@ struct AgentRuntimeAdapterTests {
         #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_CONTAINER"] == DockerWorkspaceMCPProjection.containerName(taskID: task.id))
         #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_ENV"]?.contains("GOOGLE_APPLICATION_CREDENTIALS") == true)
         let dockerConfigDirectory = try #require(plan.environment["DOCKER_CONFIG"])
-        #expect(dockerConfigDirectory.contains("/.astra/tasks/"))
-        #expect(dockerConfigDirectory.contains("/.runtime/docker-client/"))
+        #expect(!dockerConfigDirectory.contains("/.astra/tasks/"))
+        #expect(dockerConfigDirectory.hasPrefix(try #require(TaskDockerClientDirectory.path(for: task)) + "/"))
         #expect(!dockerConfigDirectory.contains("/.docker"))
         #expect(FileManager.default.fileExists(atPath: (dockerConfigDirectory as NSString).appendingPathComponent("config.json")))
         #expect(plan.commandPlannedFields["docker_workspace_executor"] == "true")
@@ -2624,8 +2625,8 @@ struct AgentRuntimeAdapterTests {
         #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_CONTAINER"] == DockerWorkspaceMCPProjection.containerName(taskID: task.id))
         #expect(plan.environment["ASTRA_WORKSPACE_DOCKER_ENV"]?.contains("GOOGLE_APPLICATION_CREDENTIALS") == true)
         let dockerConfigDirectory = try #require(plan.environment["DOCKER_CONFIG"])
-        #expect(dockerConfigDirectory.contains("/.astra/tasks/"))
-        #expect(dockerConfigDirectory.contains("/.runtime/docker-client/"))
+        #expect(!dockerConfigDirectory.contains("/.astra/tasks/"))
+        #expect(dockerConfigDirectory.hasPrefix(try #require(TaskDockerClientDirectory.path(for: task)) + "/"))
         #expect(!dockerConfigDirectory.contains("/.docker"))
         #expect(FileManager.default.fileExists(atPath: (dockerConfigDirectory as NSString).appendingPathComponent("config.json")))
         #expect(plan.commandPlannedFields["docker_workspace_executor"] == "true")
@@ -2923,7 +2924,7 @@ struct AgentRuntimeAdapterTests {
             ))
 
         #expect(plan.environment["ASTRA_BROWSER_URL"] == "http://127.0.0.1:49152")
-        #expect(plan.browserShimDirectory?.hasSuffix(".runtime-bin") == true)
+        #expect(plan.browserShimDirectory == TaskRuntimeHelperDirectory.path(for: task))
     }
 
     @Test("Copilot browser bridge launch plan records missing shell execution support")

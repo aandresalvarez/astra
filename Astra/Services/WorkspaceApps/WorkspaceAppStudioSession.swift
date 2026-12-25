@@ -394,7 +394,8 @@ final class WorkspaceAppStudioSession: ObservableObject {
         let configuration = AgentUtilityRuntimeConfiguration(
             runtime: AgentRuntimeAdapterRegistry.registeredRuntime(rawValue: runtimeID),
             model: model,
-            timeoutSeconds: Self.generationTimeoutSeconds
+            timeoutSeconds: Self.generationTimeoutSeconds,
+            project: .of(nil, in: workspace)
         )
         // Capability-aware generation: the workspace's ENABLED capabilities contribute contract families
         // (their app-read CLI tools) so the model knows it may declare a `capability.<x>.read` requirement
@@ -451,6 +452,7 @@ final class WorkspaceAppStudioSession: ObservableObject {
         // The turn's app is in and the user can act on it — verification is informational.
         isGenerating = false
         await verifyTurn(intent: text, result: result, workspacePath: workspace.primaryPath,
+                         project: configuration.project,
                          runtimeID: effectiveRuntimeID, model: effectiveModel, token: token)
     }
 
@@ -462,6 +464,7 @@ final class WorkspaceAppStudioSession: ObservableObject {
         intent: String,
         result: WorkspaceAppStudioGenerationResult,
         workspacePath: String,
+        project: AgentUtilityProject,
         runtimeID: String,
         model: String,
         token: Int
@@ -475,7 +478,8 @@ final class WorkspaceAppStudioSession: ObservableObject {
         let configuration = AgentUtilityRuntimeConfiguration(
             runtime: AgentRuntimeAdapterRegistry.registeredRuntime(rawValue: runtimeID),
             model: model,
-            timeoutSeconds: Self.verificationTimeoutSeconds
+            timeoutSeconds: Self.verificationTimeoutSeconds,
+            project: project
         )
         let verification = await verify(intent, result.manifest, workspacePath, configuration)
         // The user may have moved on while the check ran (new turn / reset / publish bumped the token).

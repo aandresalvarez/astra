@@ -1,6 +1,6 @@
 import Foundation
 
-public enum AppChannel: String {
+public enum AppChannel: String, CaseIterable {
     case production = "prod"
     case development = "dev"
     case beta = "beta"

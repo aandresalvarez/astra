@@ -171,7 +171,8 @@ struct AgentQueryBriefGenerator: QueryBriefGenerating {
             prompt,
             workspacePath: workspacePath,
             configuration: utilityRuntime,
-            toolMode: .readOnly
+            toolMode: .readOnly,
+            project: .unused
         )
 
         guard result.exitCode == 0 else {

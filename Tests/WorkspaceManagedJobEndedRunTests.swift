@@ -13,6 +13,7 @@ struct WorkspaceManagedJobEndedRunTests {
             taskID: "task-1", runID: "run-1",
             mounts: [WorkspaceDockerMount(hostPath: root.path, containerPath: "/workspace", access: "rw", role: "workspace")],
             jobRootHostPath: root.appendingPathComponent("jobs").path, jobRootContainerPath: "/workspace/jobs",
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path,
             dockerHost: endpoint
         )
         return DockerWorkspaceJobManager(configuration: configuration, executor: DockerWorkspaceCommandExecutor(configuration: configuration))

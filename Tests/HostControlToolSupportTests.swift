@@ -929,6 +929,7 @@ struct HostControlToolSupportTests {
             ],
             jobRootHostPath: jobRoot.path,
             jobRootContainerPath: "/workspace/.astra/tasks/task-5/jobs",
+            dockerClientConfigPath: root.appendingPathComponent("docker-client").path,
             diagnosticsHostPath: hostDiagnostics.path
         )
         let executor = DockerWorkspaceCommandExecutor(configuration: workspaceConfiguration)

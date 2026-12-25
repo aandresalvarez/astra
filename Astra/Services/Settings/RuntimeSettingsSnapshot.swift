@@ -121,19 +121,6 @@ struct RuntimeSettingsSnapshot: Equatable, Sendable {
             "\(runtime.rawValue)=\(runtimeModelCache.rawSnapshot(for: runtime))"
         }).joined(separator: "|")
     }
-
-    func utilityRuntime(
-        runtime: AgentRuntimeID,
-        model: String,
-        timeoutSeconds: TimeInterval = AgentUtilityRuntimeConfiguration.defaultTimeoutSeconds
-    ) -> AgentUtilityRuntimeConfiguration {
-        AgentUtilityRuntimeConfiguration(
-            runtime: runtime,
-            model: model,
-            timeoutSeconds: timeoutSeconds,
-            providerSettings: providerSnapshot.providerSettings
-        )
-    }
 }
 
 struct AppUIPreferencesSnapshot: Equatable, Sendable {

@@ -81,8 +81,9 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
         self.unsetProjectEnvironment = DockerWorkspaceContainerStart.removableVariables(unsetProjectEnvironment)
         self.jobRootHostPath = Self.clean(jobRootHostPath) ?? Self.defaultJobRootHostPath(taskID: taskID, mounts: mounts)
         self.jobRootContainerPath = Self.clean(jobRootContainerPath) ?? Self.defaultJobRootContainerPath(taskID: taskID, mounts: mounts)
-        self.dockerClientConfigPath = Self.clean(dockerClientConfigPath)
-            ?? Self.defaultDockerClientConfigPath(jobRootHostPath: self.jobRootHostPath, runID: runID)
+        // Without one no Docker command runs. There is no other folder to use:
+        // a run can write the task folder and the temporary one.
+        self.dockerClientConfigPath = Self.clean(dockerClientConfigPath) ?? ""
         self.diagnosticsHostPath = Self.clean(diagnosticsHostPath)
             ?? Self.defaultDiagnosticsHostPath(jobRootHostPath: self.jobRootHostPath)
         self.subagentParentID = Self.clean(subagentParentID)
@@ -257,13 +258,6 @@ public struct WorkspaceToolConfiguration: Equatable, Sendable {
     private static func defaultJobRootContainerPath(taskID: String, mounts: [WorkspaceDockerMount]) -> String {
         let workspace = mounts.first { $0.role == "workspace" }?.containerPath ?? "/workspace"
         return (workspace as NSString).appendingPathComponent(".astra/tasks/\(taskPrefix(taskID))/jobs")
-    }
-
-    private static func defaultDockerClientConfigPath(jobRootHostPath: String, runID: String) -> String {
-        URL(fileURLWithPath: jobRootHostPath, isDirectory: true)
-            .deletingLastPathComponent()
-            .appendingPathComponent(".runtime/docker-client/\(taskPrefix(runID))", isDirectory: true)
-            .standardizedFileURL.path
     }
 
     private static func defaultDiagnosticsHostPath(jobRootHostPath: String) -> String {
@@ -2623,6 +2617,15 @@ public final class DockerWorkspaceCommandExecutor: WorkspaceCommandExecutor {
         timeoutSeconds: TimeInterval,
         environment: [String: String] = [:]
     ) -> WorkspaceCommandResult {
+        // Written each time, and Docker does not start without them: it would
+        // use what is in the folder instead.
+        do {
+            try DockerClientSettings.write(in: configuration.dockerClientConfigPath)
+        } catch {
+            return WorkspaceCommandResult(
+                command: commandLabel, exitCode: 125, stdout: "", stderr: DockerClientSettings.unavailableMessage
+            )
+        }
         let invocation = dockerInvocation(arguments)
         return ProcessRunner.run(
             executablePath: invocation.executablePath,
@@ -2667,29 +2670,12 @@ extension DockerWorkspaceCommandExecutor {
                 .filter { !$0.isEmpty && seen.insert($0).inserted }
                 .joined(separator: ":")
         }
-        prepareDockerClientConfigDirectory()
         dockerEnvironment["DOCKER_CONFIG"] = configuration.dockerClientConfigPath
         // Always set, so an inherited value never decides which Docker is used.
         // Docker reads an empty value as unset.
         dockerEnvironment["DOCKER_HOST"] = configuration.dockerHost ?? ""
         dockerEnvironment["DOCKER_CONTEXT"] = ""
         return dockerEnvironment
-    }
-
-    private func prepareDockerClientConfigDirectory() {
-        let directory = URL(fileURLWithPath: configuration.dockerClientConfigPath, isDirectory: true)
-        let config = directory.appendingPathComponent("config.json", isDirectory: false)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            if !FileManager.default.fileExists(atPath: config.path) {
-                try #"{"auths":{}}"#
-                    .appending("\n")
-                    .write(to: config, atomically: true, encoding: .utf8)
-            }
-        } catch {
-            // Keep the MCP helper non-throwing. Docker will still surface a
-            // usable error if it cannot read the prepared client config.
-        }
     }
 }
 

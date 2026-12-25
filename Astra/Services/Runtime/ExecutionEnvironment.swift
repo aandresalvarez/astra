@@ -314,7 +314,9 @@ enum DockerExecutionPlanner {
         for mount in mounts {
             let canonical = ExecutionSandbox.canonicalize(mount.hostPath) ?? mount.hostPath
             if isDockerSocketMount(rawPath: mount.hostPath, canonicalPath: canonical) { return .dockerSocketDenied }
-            if ExecutionSandbox.isForbiddenWritableRoot(canonical) || ExecutionSandbox.isOverlyBroadRoot(canonical) {
+            // Read-only too: what the Mac runs from is not a container's to see.
+            if ExecutionSandbox.isForbiddenWritableRoot(canonical) || ExecutionSandbox.isOverlyBroadRoot(canonical)
+                || TaskHostFolders.isReached(byMountOf: mount.hostPath) {
                 return .forbiddenMount(mount.hostPath)
             }
         }
@@ -1296,9 +1298,9 @@ enum DockerWorkspaceMCPProjection {
             "ASTRA_WORKSPACE_JOB_ROOT_HOST": jobRootHost,
             "ASTRA_WORKSPACE_JOB_ROOT_CONTAINER": jobRootContainer
         ]
-        if let dockerConfigDirectory = taskScopedDockerConfigDirectory(task: task, runID: runID) {
-            variables["DOCKER_CONFIG"] = dockerConfigDirectory
-        }
+        // Always named. Left out, an inherited value would stand in for it, and
+        // the tool writes its settings there. With an empty one it starts no Docker.
+        variables["DOCKER_CONFIG"] = TaskDockerClientDirectory.prepare(for: task, runID: runID) ?? ""
         // The tool's Docker client config is empty, so on its own it would use
         // the default socket path. Naming the endpoint the launch check found
         // keeps it on the same daemon when that path belongs to another one,
@@ -1441,37 +1443,6 @@ enum DockerWorkspaceMCPProjection {
             return "{}"
         }
         return json
-    }
-
-    static func taskScopedDockerConfigDirectory(
-        task: AgentTask,
-        runID: UUID?,
-        fileManager: FileManager = .default
-    ) -> String? {
-        let taskFolder = TaskWorkspaceAccess(task: task).taskFolder.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !taskFolder.isEmpty else { return nil }
-        let directory = URL(fileURLWithPath: taskFolder, isDirectory: true)
-            .appendingPathComponent(".runtime", isDirectory: true)
-            .appendingPathComponent("docker-client", isDirectory: true)
-            .appendingPathComponent(String((runID?.uuidString ?? "run").prefix(8)), isDirectory: true)
-        let configFile = directory.appendingPathComponent("config.json", isDirectory: false)
-        do {
-            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-            if !fileManager.fileExists(atPath: configFile.path) {
-                try #"{"auths":{}}"#
-                    .appending("\n")
-                    .write(to: configFile, atomically: true, encoding: .utf8)
-            }
-            return directory.standardizedFileURL.path
-        } catch {
-            AppLogger.audit(.workerBlocked, category: "Worker", taskID: task.id, fields: [
-                "reason": "docker_client_config_prepare_failed",
-                "run_id": runID?.uuidString ?? "",
-                "path": directory.path,
-                "error": error.localizedDescription
-            ], level: .error)
-            return nil
-        }
     }
 
     private static func isNativeShellTool(_ tool: String) -> Bool {
