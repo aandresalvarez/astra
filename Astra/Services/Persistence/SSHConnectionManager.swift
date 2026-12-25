@@ -1,5 +1,6 @@
 import Foundation
 import ASTRACore
+import os
 
 /// An SSH connection configuration stored in the workspace folder.
 public struct SSHConnection: Codable, Identifiable, Hashable, Sendable {
@@ -56,11 +57,24 @@ public struct SSHConnection: Codable, Identifiable, Hashable, Sendable {
         }
         return args + [sshTarget]
     }
+
+    /// `ssh` reads a word that starts with `-` as an option, and an option can
+    /// name a program to run (`-oProxyCommand=…`). Some callers trim the value
+    /// first, so leading spaces do not hide it.
+    public static func isReadAsOption(_ value: String) -> Bool {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-")
+    }
+
+    /// Whether a part of the destination could be read as an option.
+    public var hasOptionAsDestination: Bool {
+        [host, user, configAlias].contains(where: Self.isReadAsOption)
+    }
 }
 
 /// Manages SSH connections stored as a JSON file in the workspace folder.
 public enum SSHConnectionManager {
     private static let emptyConnectionsFileMaximumByteCount = 4
+    private static let reportedRefusals = OSAllocatedUnfairLock<[String: Data]>(initialState: [:])
     public static let defaultFileWriter: any SSHConnectionFileWriting = AtomicSSHConnectionFileWriter()
 
     public static func connectionsFilePath(for workspacePath: String) -> String {
@@ -103,7 +117,18 @@ public enum SSHConnectionManager {
             at: URL(fileURLWithPath: path),
             intent: .astraManagedStorage(root: URL(fileURLWithPath: workspacePath, isDirectory: true))
         ) else { return [] }
-        return (try? JSONDecoder().decode([SSHConnection].self, from: data)) ?? []
+        let stored = (try? JSONDecoder().decode([SSHConnection].self, from: data)) ?? []
+        // The file lies in the checkout, where a container or a commit can
+        // change it. Such a connection reaches no caller.
+        let usable = stored.filter { !$0.hasOptionAsDestination }
+        // Said once for each content: admission reads the file on every pass.
+        if usable.count != stored.count, reportedRefusals.withLock({ $0.updateValue(data, forKey: path) }) != data {
+            AuditLoggingSeam.required.audit(.sshConnectionRefused, category: "Persistence", fields: [
+                "reason": "destination_read_as_option",
+                "count": String(stored.count - usable.count)
+            ], level: .warning)
+        }
+        return usable
     }
 
     private static func connectionFilePaths(for workspacePath: String) -> [String] {
@@ -351,18 +376,21 @@ public enum SSHConnectionManager {
         )
     }
 
+    /// What `test` gives `ssh`. The config alias when there is one, so
+    /// ProxyCommand and other config directives are applied. `--` ends the
+    /// options, so the destination is never one.
+    static func testArguments(for connection: SSHConnection) -> [String] {
+        let destination = connection.sshDestinationArguments(expandingTilde: true)
+        return ["-o", "ConnectTimeout=30", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]
+            + destination.dropLast() + ["--"] + destination.suffix(1) + ["echo", "ok"]
+    }
+
     /// Test an SSH connection by running `ssh -o ConnectTimeout=5 <target> echo ok`.
     public static func test(_ connection: SSHConnection) async -> (success: Bool, message: String) {
         await withCheckedContinuation { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-
-            var args = ["-o", "ConnectTimeout=30", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]
-
-            // The config alias when there is one, so ProxyCommand and other
-            // config directives are applied.
-            args += connection.sshDestinationArguments(expandingTilde: true) + ["echo", "ok"]
-            process.arguments = args
+            process.arguments = testArguments(for: connection)
 
             let stdoutPipe = Pipe()
             let stderrPipe = Pipe()

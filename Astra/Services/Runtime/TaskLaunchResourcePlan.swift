@@ -234,6 +234,11 @@ struct TaskLaunchResourcePlan: Codable, Equatable, Sendable {
         })
     }
 
+    /// The Docker client folder of this run, when the run starts Docker itself.
+    var dockerClientFolder: String? {
+        hostPathGrants.first { $0.source == .dockerEnvironment && $0.access == .readWrite }?.path
+    }
+
     var hostProtectedWriteDenyPaths: [String] {
         uniquePaths(hostPathGrants.compactMap { grant in
             grant.access == .read && grant.source != .workspace ? grant.path : nil

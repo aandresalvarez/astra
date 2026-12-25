@@ -1121,10 +1121,7 @@ struct TaskLaunchResourcePlanTests {
                 $0.readiness == .ready
         })
         #expect(plan.diagnostics.contains { $0.code == "mixed_runtime_routing" })
-        let dockerConfigDirectory = try #require(DockerWorkspaceMCPProjection.taskScopedDockerConfigDirectory(
-            task: task,
-            runID: runID
-        ))
+        let dockerConfigDirectory = try #require(TaskDockerClientDirectory.prepare(for: task, runID: runID))
         let dockerConfigFile = (dockerConfigDirectory as NSString).appendingPathComponent("config.json")
         #expect(FileManager.default.fileExists(atPath: dockerConfigFile))
         #expect(plan.hostReadablePaths.contains(dockerConfigDirectory))

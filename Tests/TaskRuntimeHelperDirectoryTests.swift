@@ -267,7 +267,7 @@ struct TaskRuntimeHelperDirectoryTests {
             // Not every channel has a folder on this Mac.
             let denied = TaskRuntimeHelperDirectory.folderDeniedToRuns(for: folder.path)
             for writable in [folder.deletingLastPathComponent().path, folder.path, folder.path + "/some-task"] {
-                #expect(ExecutionSandbox.protectedWriteDenyRoots(writableRoots: [writable]) == [denied])
+                #expect(ExecutionSandbox.protectedWriteDenyRoots(writableRoots: [writable]).contains(denied))
             }
         }
         // A run could make a folder that is not there yet a link to its own.

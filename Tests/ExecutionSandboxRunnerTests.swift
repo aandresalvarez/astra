@@ -119,14 +119,14 @@ struct ExecutionSandboxRunnerTests {
     @discardableResult
     private func withStandardEnforcement<T>(
         _ value: ExecutionSandboxEnforcement,
-        _ body: (@escaping AgentRuntimeProcessRunner.SandboxSettingsProvider) -> T
-    ) -> T {
+        _ body: (@escaping AgentRuntimeProcessRunner.SandboxSettingsProvider) throws -> T
+    ) rethrows -> T {
         let suiteName = "astra-sandbox-runner-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(value.rawValue, forKey: AppStorageKeys.sandboxEnforcement)
         defaults.set(ExecutionSandboxReadScope.audit.rawValue, forKey: AppStorageKeys.sandboxReadScope)
-        return body { permissionPolicy in
+        return try body { permissionPolicy in
             ExecutionSandboxSettings.current(permissionPolicy: permissionPolicy, defaults: defaults)
         }
     }
@@ -456,10 +456,7 @@ struct ExecutionSandboxRunnerTests {
                 Issue.record("Expected Docker workspace execution to proceed to a launch plan")
                 return
             }
-            guard let dockerConfigDirectory = DockerWorkspaceMCPProjection.taskScopedDockerConfigDirectory(
-                task: task,
-                runID: runID
-            ) else {
+            guard let dockerConfigDirectory = TaskDockerClientDirectory.prepare(for: task, runID: runID) else {
                 Issue.record("Expected task-scoped Docker client config directory")
                 return
             }
@@ -468,6 +465,41 @@ struct ExecutionSandboxRunnerTests {
             #expect(plan.commandPlannedFields["launch_resource_diagnostic_count"] != "0")
             #expect(!plan.sandboxReadablePaths.contains { $0.hasSuffix("/.docker/config.json") })
             #expect(FileManager.default.fileExists(atPath: (dockerConfigDirectory as NSString).appendingPathComponent("config.json")))
+        }
+    }
+
+    @Test("A run that starts Docker itself is launched with its own Docker folder writable")
+    func sandboxedPlanOpensTheRunsDockerFolder() throws {
+        let fm = FileManager.default
+        guard fm.isExecutableFile(atPath: ExecutionSandbox.sandboxExecPath) else { return }
+        let ws = fm.temporaryDirectory.appendingPathComponent("astra-runner-docker-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: ws, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: ws) }
+        let workspace = Workspace(name: "Docker Workspace", primaryPath: ws.path)
+        let task = AgentTask(title: "Docker", goal: "Run commands", workspace: workspace, runtime: .claudeCode)
+        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(WorkspaceExecutionEnvironment(
+            id: "image:workspace", kind: .dockerImage, displayName: "Workspace Image", image: "astra/workspace:latest"
+        ))
+        let runID = UUID()
+        let context = AgentRuntimeProcessLaunchContext(
+            prompt: "run pwd through the workspace shell", task: task, workspacePath: ws.path, executablePath: "/bin/claude",
+            providerHomeDirectory: "", permissionPolicy: .restricted, executionPolicy: .default, permissionManifest: nil,
+            timeoutSeconds: 1, runID: runID
+        )
+        try withStandardEnforcement(.strict) { sandboxSettingsProvider in
+            let runner = AgentRuntimeProcessRunner(
+                sandboxSettingsProvider: sandboxSettingsProvider, dockerRuntimeProvider: testDockerRuntimeProvider
+            )
+            guard case .plan(let plan) = runner.sandboxedPlan(
+                adapter: FakeLaunchAdapter(runtime: .claudeCode, currentDirectory: ws.path), context: context
+            ) else {
+                Issue.record("Expected a launch plan")
+                return
+            }
+            let folder = try #require(TaskDockerClientDirectory.prepare(for: task, runID: runID).flatMap(ExecutionSandbox.canonicalize))
+            let root = try #require(plan.arguments.first { $0.hasPrefix("ROOT_") && $0.hasSuffix("=" + folder) })
+            let name = try #require(root.split(separator: "=").first)
+            #expect(plan.arguments.contains { $0.contains("(allow file-write* (subpath (param \"\(name)\")))") })
         }
     }
 
