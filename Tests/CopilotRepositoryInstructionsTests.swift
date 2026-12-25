@@ -84,6 +84,41 @@ struct CopilotRepositoryInstructionsTests {
         #expect(snapshot.files[0].truncated)
     }
 
+    @Test("The search for rule files counts folders and other files too")
+    func boundedRuleSearch() throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // A folder is always seen before what is in it, so the rule is entry 4.
+        try write("Rule", ".claude/rules/one/two/three/rule.md", in: root)
+        let folder = root.appendingPathComponent(".claude/rules")
+        func names(_ limit: Int) -> [String] {
+            CopilotRepositoryInstructions.modularFiles(under: folder, suffix: ".md", entryLimit: limit).map(\.lastPathComponent)
+        }
+        #expect(names(3).isEmpty)
+        #expect(names(4) == ["rule.md"])
+
+        #expect(CopilotRepositoryInstructions.load(workspacePath: root.path, mode: .guidance).files.map(\.content) == ["Rule"])
+    }
+
+    @Test("Files that are no rules count towards the limit, and keep no other instruction file out")
+    func filledRulesFolder() throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for index in 0..<20 {
+            try write("Rule", ".claude/rules/\(index).md", in: root)
+            try write("Other", ".claude/rules/\(index).txt", in: root)
+        }
+        let folder = root.appendingPathComponent(".claude/rules")
+        func count(_ suffix: String, _ limit: Int) -> Int {
+            CopilotRepositoryInstructions.modularFiles(under: folder, suffix: suffix, entryLimit: limit).count
+        }
+        #expect(count(".md", 40) == 20)
+        // Whatever their order, the first 20 entries are 20 of the two kinds.
+        #expect(count(".md", 20) + count(".txt", 20) == 20)
+        try write("Conventions", "AGENTS.md", in: root)
+        #expect(CopilotRepositoryInstructions.load(workspacePath: root.path, mode: .guidance).files.contains { $0.path == "AGENTS.md" })
+    }
+
     @Test("Runtime preference round-trips and invalidates provider settings")
     func preferenceRoundTrip() throws {
         let defaults = InMemoryDefaults()
