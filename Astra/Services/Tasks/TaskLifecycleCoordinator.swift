@@ -194,6 +194,9 @@ final class TaskLifecycleCoordinator {
             return nil
         }
         let retryTurn = latestRetryableTurnRequest(for: task)
+        if let plan = planWaitingForItsCheck(of: task, retryTurn: retryTurn) {
+            return retryPlan(plan, task: task)
+        }
         let durableMessageEventIDs = Set(
             (try? TaskTurnRequestRepository.requests(for: task, in: modelContext))?.map(\.messageEventID) ?? []
         )
@@ -254,6 +257,40 @@ final class TaskLifecycleCoordinator {
             task: task,
             modelContext: modelContext
         )
+    }
+
+    /// The approved plan of a task whose required check could not run, while
+    /// its plan run is still the turn to retry. Only a plan's own launch ends
+    /// in its checks: any other Retry would finish the task without them.
+    private func planWaitingForItsCheck(of task: AgentTask, retryTurn: TaskTurnRequest?) -> TaskPlanPayload? {
+        guard retryTurn?.kind == .planStep,
+              TaskApprovedPlanRunCommand.isEnabled(for: task, hasQueue: true),
+              TaskForkPolicyService.readOnlyReason(for: task) == nil else { return nil }
+        let runs = task.runs.sorted { $0.startedAt < $1.startedAt }
+        guard runs.contains(where: { $0.typedStopReason == ValidationService.notCheckedStopReason }),
+              // That run resumes where its sign-in ended, as any other does.
+              runs.last?.typedStopReason != .capabilitySessionExpired else { return nil }
+        let state = TaskPlanService.reconstruct(for: task)
+        guard [.approved, .executing, .failed].contains(state.lifecycleStatus) else { return nil }
+        return state.plan
+    }
+
+    /// The agent is told not to redo finished steps. Its launch makes a
+    /// missing container again, which a check alone never does.
+    private func retryPlan(_ plan: TaskPlanPayload, task: AgentTask) -> Task<Void, Never>? {
+        AppLogger.audit(.taskRetried, category: "UI", taskID: task.id, fields: ["retry_mode": "approved_plan"])
+        let result = TaskApprovedPlanRunCommand.submit(
+            plan: plan, mode: .fullPlan, task: task, modelContext: modelContext, hasQueue: true,
+            recordReadOnlyBlock: { _ in },
+            recordAdditionalPolicy: { [modelContext] in
+                modelContext.insert(TaskEvent(
+                    task: task, eventType: TaskEventTypes.Task.retried,
+                    payload: "Approved plan re-queued, so that its required check can run."
+                ))
+            }
+        )
+        guard case .success(let submission)? = result else { return nil }
+        return taskQueue.signalExecutionRequest(id: submission.requestID, task: task, modelContext: modelContext)
     }
 
     /// The continuation message Retry sends when the latest run was cut short

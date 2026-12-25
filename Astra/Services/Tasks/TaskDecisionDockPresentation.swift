@@ -622,7 +622,7 @@ struct TaskDecisionDockPresentation: Equatable {
         } else if isMissingArtifact {
             summary = "The task did not create the expected artifact. Retry or dismiss without marking it completed."
         } else if couldNotBeChecked {
-            summary = "A required check did not run. Review the result yourself, then approve it or retry the task."
+            summary = "A required check did not run. Review the result yourself and approve it, or retry to run the check again."
         } else {
             summary = "Review the latest output, then approve it or retry the task."
         }
