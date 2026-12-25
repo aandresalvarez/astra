@@ -22,7 +22,7 @@ written per launch or per task, never into the provider's home:
 | MCP server config (Claude Code, Copilot CLI) | `$TMPDIR/astra-mcp-configs/astra-mcp-<taskID>-<UUID>.json` | One file per launch |
 | MCP servers, reasoning effort, sandbox mode (Codex CLI) | `-c key=value` launch arguments | The process |
 | Model (Antigravity CLI) | `--model` launch argument | The process |
-| Docker client config | `<task folder>/.runtime/docker-client/<run>/config.json` | One run |
+| Docker client config | `<Application Support>/DockerClients/<task>/<run>/config.json` | One run |
 | `ssh` wrapper and the other helpers on `PATH` | `<Application Support>/RuntimeHelpers/<task>` | One task |
 | Known-hosts copy of the `ssh` wrapper | `<task folder>/.runtime-ssh` | One task |
 | Provider logs ASTRA asks for | `<task folder>/diagnostics/…` | One run |

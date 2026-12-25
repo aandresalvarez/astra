@@ -487,6 +487,7 @@ final class AgentRuntimeProcessRunner {
             providerHomeDirectory: context.providerHomeDirectory,
             additionalWritablePaths: runtimeWritablePaths + launchResourcePlan.hostWritablePaths,
             additionalReadablePaths: runtimeWritablePaths + launchResourcePlan.hostReadablePaths,
+            dockerClientFolder: launchResourcePlan.dockerClientFolder,
             workspaceWritable: launchResourcePlan.workspaceAccess == .exclusive,
             settings: settings
         )

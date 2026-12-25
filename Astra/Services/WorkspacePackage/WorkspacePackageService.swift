@@ -1,6 +1,7 @@
 import Foundation
 import ASTRACore
 import ASTRAModels
+import ASTRAPersistence
 
 /// What an embedded capability needs on the recipient machine, surfaced so the
 /// pre-import review can say more than "installs as a draft".
@@ -1020,7 +1021,7 @@ struct WorkspacePackageService {
         // it on the command line. Reject option-like values up front.
         for (index, ssh) in document.sshConnections.enumerated() {
             for (field, value) in [("host", ssh.host), ("user", ssh.user), ("configAlias", ssh.configAlias)]
-            where value.hasPrefix("-") {
+            where SSHConnection.isReadAsOption(value) {
                 issues.append(blocker(
                     "/workspace-share.json/sshConnections[\(index)].\(field)",
                     "SSH \(field) must not begin with '-' (it would be parsed as an ssh option)."

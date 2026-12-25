@@ -20,7 +20,8 @@ enum TaskRuntimeHelperDirectory {
     /// The folder of all tasks, one for each app channel.
     static func root(
         for channel: AppChannel = .current,
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        folderName: String = folderName
     ) -> URL {
         AppChannelStoragePaths.applicationSupportDirectory(for: channel, environment: environment)
             .appendingPathComponent(folderName, isDirectory: true)
@@ -28,21 +29,28 @@ enum TaskRuntimeHelperDirectory {
 
     /// The root this process uses. The test binary resolves Application
     /// Support to the production folder, so a test run gets one of its own.
-    static let currentRoot: URL = AppLogger.isRunningTests
-        ? FileManager.default.temporaryDirectory
+    static let currentRoot = processRoot(folderName: folderName)
+
+    static func processRoot(folderName: String) -> URL {
+        guard AppLogger.isRunningTests else { return root(folderName: folderName) }
+        return FileManager.default.temporaryDirectory
             .appendingPathComponent("AstraTests", isDirectory: true)
             .appendingPathComponent(
                 "\(folderName)-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)", isDirectory: true
             )
-        : root()
+    }
 
     /// The helpers of every channel: a run of one must not choose what the
     /// other runs on this Mac.
-    static let protectedRoots: [String] = {
+    static let protectedRoots = rootsOfEveryChannel(folderName: folderName, currentRoot: currentRoot)
+
+    static func rootsOfEveryChannel(folderName: String, currentRoot: URL) -> [String] {
         let environments = [ProcessInfo.processInfo.environment, [:]]
-        let roots = AppChannel.allCases.flatMap { channel in environments.map { root(for: channel, environment: $0).path } }
+        let roots = AppChannel.allCases.flatMap { channel in
+            environments.map { root(for: channel, environment: $0, folderName: folderName).path }
+        }
         return Array(Set(roots + [currentRoot.path])).sorted()
-    }()
+    }
 
     /// Nil for a task with no folder of its own, which gets no helpers.
     @MainActor
