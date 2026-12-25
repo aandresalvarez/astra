@@ -93,13 +93,18 @@ struct ContainerTaskHostSettingsNotice: Codable, Equatable, Sendable {
     /// and one too large to check counts. Comments are allowed, as in the CLIs.
     private static func reads(_ path: String, where condition: ([String: Any]) -> Bool) -> Bool {
         let file = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-        guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true else { return false }
-        guard (values.fileSize ?? 0) <= 4 * 1024 * 1024 else { return true }
-        return object(at: file).map(condition) ?? false
+        guard let data = data(at: file) else { return false }
+        return data.count > sizeLimit || object(data).map(condition) ?? false
     }
 
-    private static func object(at file: URL) -> [String: Any]? {
-        (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0, options: .json5Allowed) } as? [String: Any]
+    private static let sizeLimit = 4 * 1024 * 1024
+
+    private static func data(at file: URL) -> Data? {
+        try? HostFileAccessBroker().readRegularFile(at: file, upTo: sizeLimit + 1, intent: .explicitUserSelection)
+    }
+
+    private static func object(_ data: Data) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: data, options: .json5Allowed)) as? [String: Any]
     }
 
     private static func jsonFiles(under folder: String) -> [String] {
@@ -138,8 +143,7 @@ struct ContainerTaskHostSettingsNotice: Codable, Equatable, Sendable {
         /// worktree was made from.
         var mainCheckout: String? {
             let link = URL(fileURLWithPath: root + "/.git")
-            guard (try? link.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
-                  let line = try? String(contentsOf: link, encoding: .utf8), line.hasPrefix("gitdir:") else { return nil }
+            guard let line = data(at: link).map({ String(decoding: $0, as: UTF8.self) }), line.hasPrefix("gitdir:") else { return nil }
             let target = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespacesAndNewlines)
             let entry = URL(fileURLWithPath: target, relativeTo: URL(fileURLWithPath: root, isDirectory: true)).standardizedFileURL
             let shared = entry.deletingLastPathComponent().deletingLastPathComponent()
@@ -159,7 +163,7 @@ struct ContainerTaskHostSettingsNotice: Codable, Equatable, Sendable {
             let allowAll = (environment["COPILOT_ALLOW_ALL"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             all = ["true", "1", "yes", "on", "y"].contains(allowAll)
             let home = environment["COPILOT_HOME"] ?? CopilotCLIRuntime.defaultHome()
-            let config = object(at: URL(fileURLWithPath: home).appendingPathComponent("config.json"))
+            let config = data(at: URL(fileURLWithPath: home).appendingPathComponent("config.json")).flatMap(object)
             folders = (config?["trustedFolders"] as? [Any] ?? []).compactMap { $0 as? String }
                 .map { URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath().path }
             self.mainCheckout = mainCheckout

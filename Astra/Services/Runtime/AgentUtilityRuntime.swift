@@ -43,6 +43,17 @@ struct AgentUtilityRuntimeConfiguration: Codable, Equatable {
         self.project = project
     }
 
+    /// A configuration saved before `project` existed is still readable. It is
+    /// taken as one a container can write until its owner says otherwise.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        runtime = try values.decode(AgentRuntimeID.self, forKey: .runtime)
+        normalizedModel = try values.decode(String.self, forKey: .normalizedModel)
+        timeoutSeconds = try values.decode(TimeInterval.self, forKey: .timeoutSeconds)
+        providerSettings = try values.decode(AgentRuntimeProviderSettings.self, forKey: .providerSettings)
+        project = try values.decodeIfPresent(AgentUtilityProject.self, forKey: .project) ?? .containerCanWrite
+    }
+
     var claudePath: String {
         get { providerSettings.executablePath(for: .claudeCode) }
         set { providerSettings.setExecutablePath(newValue, for: .claudeCode) }

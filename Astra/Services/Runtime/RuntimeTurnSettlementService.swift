@@ -24,7 +24,7 @@ enum RuntimeTurnSettlementService {
         let launchSnapshot: AgentTaskLaunchSnapshot
         let permissionPolicy: PermissionPolicy
         let sandboxEnforcement: ExecutionSandboxEnforcement?
-        let verifierRuntime: AgentUtilityRuntimeConfiguration
+        var verifierRuntime: AgentUtilityRuntimeConfiguration
         let timeoutSeconds: TimeInterval
         let budgetEnforcementMode: String
         let effectiveTokenBudget: Int
@@ -58,8 +58,10 @@ enum RuntimeTurnSettlementService {
         guard let event = TaskEventTypeLookup.first(
             ofType: TaskEventTypes.System.runtimeResultCaptured.rawValue, task: task, run: run
         ) else { return nil }
-        let value = try JSONDecoder().decode(Checkpoint.self, from: Data(event.payload.utf8))
+        var value = try JSONDecoder().decode(Checkpoint.self, from: Data(event.payload.utf8))
         guard value.version == 1 else { throw Failure.incompatibleCheckpoint }
+        // The task says whose project it is; older checkpoints do not.
+        value.verifierRuntime.project = .of(task)
         return value
     }
 

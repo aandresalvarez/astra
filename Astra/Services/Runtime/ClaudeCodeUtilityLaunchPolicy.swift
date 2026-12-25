@@ -52,6 +52,9 @@ enum ClaudeCodeUtilityLaunchPolicy {
             arguments += ContainerTaskProjectSettings.claudeArguments(workspacePath: workspacePath,
                 settingsJSON: ClaudeSettingsStore.launchSettingsJSON(workspacePath: workspacePath,
                     policy: .interactive, allowedTools: [], templateHooksJSON: ""))
+            // As the task's own run does: no tool server of the project, not
+            // even one the person's settings approve.
+            arguments += ["--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#]
             environment.merge(ContainerTaskProjectSettings.claudeEnvironment) { _, required in required }
         } else if !observation, configuration.project == .leftOut {
             // Claude Code keeps one history folder per working folder.

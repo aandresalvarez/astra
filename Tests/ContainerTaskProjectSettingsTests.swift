@@ -101,6 +101,21 @@ struct ContainerTaskProjectSettingsTests {
             == #"{"permissions":{"deny":["Read(./local)"]}}"#)
     }
 
+    @Test("A pipe left where a file is expected does not hold up the launch", .timeLimit(.minutes(1)))
+    func pipesAreNotOpened() throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write(#"{"permissions":{"deny":["Read(./local)"]}}"#, ".claude/settings.local.json", in: root)
+        for name in [".claude/settings.json", "CLAUDE.md", ".mcp.json"] {
+            #expect(mkfifo(root.appendingPathComponent(name).path, 0o600) == 0)
+        }
+        let permissions = try #require(settings(plan(.claudeCode, in: root, container: true))["permissions"] as? [String: Any])
+        #expect((permissions["deny"] as? [String])?.contains("Read(./local)") == true)
+        #expect(missing(.claudeCode, root).isEmpty)
+        #expect(ContainerTaskHostSettingsNotice.files(
+            runtime: .copilotCLI, workspacePath: root.path, environment: ["COPILOT_ALLOW_ALL": "true"]).isEmpty)
+    }
+
     @Test("Template hooks go along only in the phase that injects them")
     func claudeContainerResumeCarriesNoTemplateHooks() throws {
         let root = try directory()
@@ -189,6 +204,14 @@ struct ContainerTaskProjectSettingsTests {
         let folder = root.appendingPathComponent("app", isDirectory: true)
         try write("Run the tests.", "app/AGENTS.md", in: root)
         #expect(missing(.claudeCode, folder) == ["app/AGENTS.md"])
+        // Rules alone do not keep Claude from AGENTS.md; its other files do.
+        try write("Always.", "app/.claude/rules/always.md", in: root)
+        #expect(missing(.claudeCode, folder) == ["app/AGENTS.md"])
+        for name in ["app/CLAUDE.local.md", "app/.claude/CLAUDE.md"] {
+            try write("Mine.", name, in: root)
+            #expect(!missing(.claudeCode, folder).contains("app/AGENTS.md"))
+            try FileManager.default.removeItem(at: root.appendingPathComponent(name))
+        }
 
         // With a CLAUDE.md anywhere up to the repository's root, that one counts.
         try write("Use two spaces.", "CLAUDE.md", in: root)

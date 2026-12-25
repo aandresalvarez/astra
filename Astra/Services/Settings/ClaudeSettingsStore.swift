@@ -119,8 +119,11 @@ enum ClaudeSettingsStore {
         var permissions = policy.subAgentPermissions(allowedTools: allowedTools).first ?? [:]
         let project = ["settings.json", "settings.local.json"].compactMap { name in
             let path = (settingsDirectory(for: workspacePath) as NSString).appendingPathComponent(name)
-            return readSettingsData(at: path, workspacePath: workspacePath, fileManager: fileManager)
-                .flatMap(parseSettings)?["permissions"] as? [String: Any]
+            // A container can write these files, also while they are read.
+            let data = try? HostFileAccessBroker(fileManager: fileManager).readRegularFile(
+                at: URL(fileURLWithPath: path), upTo: 1024 * 1024,
+                intent: .astraManagedStorage(root: URL(fileURLWithPath: workspacePath, isDirectory: true)))
+            return data.flatMap(parseSettings)?["permissions"] as? [String: Any]
         }
         for key in ["deny", "ask"] {
             let rules = project.flatMap { $0[key] as? [String] ?? [] }

@@ -128,7 +128,7 @@ struct ContainerTaskHelperCallTests {
             #expect(result.exitCode == 0, "\(result.failureDetail)")
             #expect(try fixture.recorded("folder") == fixture.physicalCheckout)
             let arguments = try fixture.recorded("arguments")
-            for added in ["--setting-sources", "--settings", "--add-dir", "--no-session-persistence", "Local project note"] {
+            for added in ["--setting-sources", "--settings", "--add-dir", "--no-session-persistence", "--strict-mcp-config", "Local project note"] {
                 #expect(!arguments.contains(added))
             }
             #expect(try !fixture.recorded("environment").contains("OPENCODE_DISABLE_PROJECT_CONFIG"))
@@ -150,6 +150,7 @@ struct ContainerTaskHelperCallTests {
         #expect(!fixture.hookRan)
         let arguments = try fixture.recorded("arguments")
         #expect(arguments.contains("--setting-sources\nuser"))
+        #expect(arguments.contains("--strict-mcp-config\n--mcp-config\n{\"mcpServers\":{}}"))
         #expect(arguments.contains("--add-dir\n\(fixture.checkout.path)\n--"))
         #expect(arguments.contains(#"Read(.\/secret)"#) || arguments.contains("Read(./secret)"))
         #expect(arguments.contains("Local project note"))

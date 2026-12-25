@@ -59,13 +59,12 @@ enum ContainerTaskProjectSettings {
         case .claudeCode:
             let folders = [".claude/rules"]
             let names = ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"]
-            // Claude Code reads AGENTS.md only where there is no CLAUDE.md.
-            guard !files(workspacePath, names: names, folders: folders).isEmpty else {
-                return files(workspacePath, names: ["AGENTS.md"])
-            }
+            // Claude Code 2.1.358 reads AGENTS.md only where there is none of
+            // these three. Rules do not count: it reads AGENTS.md beside them.
+            let agents = files(workspacePath, names: names).isEmpty ? files(workspacePath, names: ["AGENTS.md"]) : []
             // From the added folder it reads all but the local file and the
             // rules for some paths only, and it reads no folder above.
-            return files(workspacePath, names: names, folders: folders) { inWorkspaceFolder, name, content in
+            return agents + files(workspacePath, names: names, folders: folders) { inWorkspaceFolder, name, content in
                 !inWorkspaceFolder || name == "CLAUDE.local.md" || (folders.contains(name) && isPathScopedRule(content))
             }
         case .openCodeCLI:

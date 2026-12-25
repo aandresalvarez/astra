@@ -105,6 +105,7 @@ struct CopilotRepositoryInstructions: Sendable {
                 candidates += modular.sorted { $0.path < $1.path }.map { ($0, inWorkspaceFolder, folder) }
             }
         }
+        let broker = HostFileAccessBroker()
         var seen: Set<String> = []
         var remaining = 48 * 1024
         var files: [File] = []
@@ -112,11 +113,9 @@ struct CopilotRepositoryInstructions: Sendable {
             let file = candidate.url.resolvingSymlinksInPath()
             guard remaining > 0, files.count < 40,
                   file.path.hasPrefix(root.path + "/"), seen.insert(file.path).inserted,
-                  (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-                  let handle = try? FileHandle(forReadingFrom: file) else { continue }
-            defer { try? handle.close() }
+                  (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
             let limit = min(16 * 1024, remaining)
-            guard let bytes = try? handle.read(upToCount: limit + 1), !bytes.isEmpty else { continue }
+            guard let bytes = try? broker.readRegularFile(at: file, upTo: limit + 1, intent: .astraManagedStorage(root: root)), !bytes.isEmpty else { continue }
             let content = String(decoding: bytes.prefix(limit), as: UTF8.self)
             guard includes(candidate.inWorkspaceFolder, candidate.name, content) else { continue }
             remaining -= min(bytes.count, limit)
