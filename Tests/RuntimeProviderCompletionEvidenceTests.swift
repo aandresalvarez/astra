@@ -82,6 +82,51 @@ struct RuntimeProviderCompletionEvidenceTests {
         #expect(evidence.providerTurnEnded)
     }
 
+    private func claude(_ lines: [String]) -> RuntimeExecutionProcessEvidence {
+        let evidence = RuntimeExecutionProcessEvidence(runtime: .claudeCode)
+        for line in lines { observe(line, runtime: .claudeCode, evidence: evidence) }
+        evidence.processExited(naturally: true, stdoutEOF: true)
+        return evidence
+    }
+
+    /// Host run with Bash of Claude Code 2.1.358: `task_summary`, with the new
+    /// `written_at`, is the last frame, after `result`.
+    @Test("A Claude 2.1.358 run with Bash ends its turn and leaves cleanup to the process table")
+    func claudeTaskSummaryAfterResult() throws {
+        let frames = try RuntimeManagedSSHHelperMetadataTests.captured("claude", fixture: "bash-2.1.358")
+        #expect(frames.suffix(2).map { $0["type"] as? String } == ["result", "system"])
+        #expect(frames.last?["subtype"] as? String == "task_summary" && frames.last?["written_at"] is String)
+        let evidence = claude(try frames.map(Self.line))
+        #expect(evidence.providerTurnEnded)
+        #expect(evidence.localObservationCanSettle)
+        #expect(!evidence.toolsStopped, "The run used Bash, so its result alone proves no cleanup")
+    }
+
+    @Test("A Claude 2.1.358 answer without tools still proves that nothing was left running")
+    func claudeToolFreeMetadata() throws {
+        let frames = try RuntimeManagedSSHHelperMetadataTests.captured("claude", fixture: "tool-free-2.1.358")
+        let evidence = claude(try frames.map(Self.line))
+        #expect(evidence.providerTurnEnded)
+        #expect(evidence.toolsStopped, "\(evidence.cleanupUncertainty)")
+    }
+
+    @Test("A task summary that could describe live work withdraws the turn's ending", arguments: [
+        #""detail":"Running the build""#, #""detail":null,"written_at":1"#, #""detail":null,"written_at":{"task":"build"}"#,
+        #""detail":null,"task_id":"child""#, #""detail":null,"agent_id":"child""#, #""detail":null,"status":"running""#,
+        #""detail":null,"tasks":[{"id":"child"}]"#, #""detail":null,"running":1"#, #""detail":null,"parent_tool_use_id":"child""#,
+        #""written_at":"2026-12-25T00:25:08.279Z""#
+    ])
+    func claudeTaskSummaryWithLiveWork(fields: String) {
+        let result = #"{"type":"result","is_error":false,"result":"done"}"#
+        let evidence = claude([result, #"{"type":"system","subtype":"task_summary","session_id":"s","uuid":"u",\#(fields)}"#])
+        #expect(!evidence.providerTurnEnded)
+        #expect(!evidence.toolsStopped)
+    }
+
+    private static func line(_ frame: [String: Any]) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: frame), as: UTF8.self)
+    }
+
     @Test("A native ending cannot attest to a turn after a truncated next frame", arguments: [
         (AgentRuntimeID.codexCLI, #"{"type":"turn.completed","usage":{"input_tokens":2,"output_tokens":1}}"#),
         (.openCodeCLI, #"{"type":"step_finish","sessionID":"s","part":{"type":"step-finish","sessionID":"s","id":"f","messageID":"m","reason":"stop"}}"#)
