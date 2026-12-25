@@ -103,7 +103,8 @@ struct LiveGitAuthoringUtilityRunner: GitAuthoringUtilityRunning {
             prompt,
             workspacePath: workspacePath,
             configuration: configuration,
-            toolMode: toolMode
+            toolMode: toolMode,
+            project: .unused
         )
     }
 }

@@ -140,6 +140,50 @@ struct TemplateHookInjectionPolicyTests {
         }
     }
 
+    @Test("A Container launch carries the hooks itself, so the checkout is neither read nor written", .timeLimit(.minutes(1)))
+    func containerLaunchLeavesTheCheckoutAlone() throws {
+        let checkout = try makeCheckout()
+        defer { try? FileManager.default.removeItem(atPath: checkout) }
+        try FileManager.default.createDirectory(
+            atPath: ClaudeSettingsStore.settingsDirectory(for: checkout), withIntermediateDirectories: true)
+        // A container can leave a pipe where the file is expected.
+        #expect(mkfifo(settingsPath(checkout), 0o600) == 0)
+        let task = task(.claudeCode, in: checkout, readOnly: false)
+        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(WorkspaceExecutionEnvironment(
+            id: "image:workspace", kind: .dockerImage, displayName: "Workspace Image", image: "astra/workspace:latest"))
+        let scope = RuntimeTemplateHookScope(task: task, path: checkout, runtime: .claudeCode, workspaceAccess: .exclusive)
+        scope.restore()
+        var info = stat()
+        #expect(lstat(settingsPath(checkout), &info) == 0 && info.st_mode & S_IFMT == S_IFIFO)
+        // Asked before every launch, in a Host task too.
+        _ = ClaudeSettingsStore.configOwnership(at: checkout)
+        _ = ClaudeSettingsStore.existingConfigSummary(at: checkout)
+    }
+
+    @Test("A Container task with hooks gets as far as Docker past a pipe left as its settings file", .timeLimit(.minutes(1)))
+    func containerWorkerPassesAPipe() async throws {
+        let h = try HeadlessChatHarness(persistentStore: true)
+        defer { h.cleanup() }
+        let checkout = h.workspaceURL.path
+        try FileManager.default.createDirectory(
+            atPath: ClaudeSettingsStore.settingsDirectory(for: checkout), withIntermediateDirectories: true)
+        #expect(mkfifo(settingsPath(checkout), 0o600) == 0)
+        let task = h.makeTask(runtime: .claudeCode, goal: "Run", model: "claude-sonnet-4-6")
+        task.templateHooksJSON = Self.hooks
+        var container = WorkspaceExecutionEnvironment(id: "test", kind: .dockerImage, displayName: "Test", image: "project:1")
+        container.mounts = [.init(hostPath: checkout, containerPath: "/workspace", access: .readWrite, role: .workspace)]
+        task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(container)
+        try h.context.save()
+        let worker = AgentRuntimeWorker.scenarioWorker(processRunner: AgentRuntimeProcessRunner(
+            sandboxSettingsProvider: { _ in .init(enforcement: .off) }, dockerRuntimeProvider: { nil }))
+        worker.claudePath = try h.writeExecutable(named: "claude", script: HeadlessChatScenarioTests.claudeScript(body: "exit 0"))
+        worker.liveApprovalsEnabled = false
+        _ = await h.execute(task: task, worker: worker)
+        #expect(task.runs.first?.stopReason == "docker_cli_missing")
+        var info = stat()
+        #expect(lstat(settingsPath(checkout), &info) == 0 && info.st_mode & S_IFMT == S_IFIFO)
+    }
+
     @Test("Hooks are written only into a folder the admitted lease holds as a writer")
     func hooksNeedTheLeaseToCoverTheirFolder() throws {
         let root = FileManager.default.temporaryDirectory

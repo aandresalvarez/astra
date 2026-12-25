@@ -50,4 +50,30 @@ private final class TypeProbeFileManager: FileManager {
         if deny { throw CocoaError(.fileReadNoPermission) }
         return [.type: FileAttributeType.typeDirectory]
     }
+
+    @Test("A regular-file read stops at its limit and refuses a pipe, a device and a link out of the root", .timeLimit(.minutes(1)))
+    func regularFileRead() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("astra-regular-read-\(UUID().uuidString)")
+        let root = base.appendingPathComponent("root")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try Data("inside".utf8).write(to: root.appendingPathComponent("file"))
+        try Data("outside".utf8).write(to: base.appendingPathComponent("secret"))
+        #expect(mkfifo(root.appendingPathComponent("pipe").path, 0o600) == 0)
+        for (name, target) in [("link", "file"), ("escape", "../secret"), ("device", "/dev/zero")] {
+            try FileManager.default.createSymbolicLink(
+                atPath: root.appendingPathComponent(name).path, withDestinationPath: target)
+        }
+        func read(_ name: String, _ intent: HostFileAccessIntent, upTo limit: Int = 100) -> String? {
+            (try? HostFileAccessBroker().readRegularFile(at: root.appendingPathComponent(name), upTo: limit, intent: intent))
+                .map { String(decoding: $0, as: UTF8.self) }
+        }
+        let managed = HostFileAccessIntent.astraManagedStorage(root: root)
+        #expect(read("file", managed) == "inside")
+        #expect(read("file", managed, upTo: 3) == "ins")
+        #expect(read("link", managed) == "inside")
+        #expect(read("escape", managed) == nil)
+        #expect(read("escape", .explicitUserSelection) == "outside")
+        for name in ["pipe", "device", "missing"] { #expect(read(name, .explicitUserSelection) == nil) }
+    }
 }

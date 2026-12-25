@@ -40,7 +40,7 @@ struct AgentUtilityRuntimeTests {
         """)
         let result = await AgentUtilityRuntimeRunner.runPrompt("hello", workspacePath: root.path,
             configuration: AgentUtilityRuntimeConfiguration(runtime: .copilotCLI, model: "gpt-5",
-                copilotPath: executable.path, timeoutSeconds: 0.1), toolMode: .readOnly)
+                copilotPath: executable.path, timeoutSeconds: 0.1), toolMode: .readOnly, project: .read)
         #expect(result.exitCode != 0)
         #expect(result.error.contains("timed out"))
         #expect(!FileManager.default.fileExists(atPath: launched.path))
@@ -125,7 +125,7 @@ struct AgentUtilityRuntimeTests {
                 model: "gpt-5",
                 providerSettings: settings
             ),
-            toolMode: .readOnly
+            toolMode: .readOnly, project: .read
         )
 
         #expect(result.exitCode == 0)
@@ -170,7 +170,7 @@ struct AgentUtilityRuntimeTests {
                 copilotPath: fakeCopilot.path,
                 copilotHome: copilotHome.path
             ),
-            toolMode: .readOnly
+            toolMode: .readOnly, project: .read
         )
 
         #expect(result.exitCode == 0)
@@ -210,7 +210,7 @@ struct AgentUtilityRuntimeTests {
                 copilotPath: fakeCopilot.path,
                 copilotHome: copilotHome.path
             ),
-            toolMode: .readOnly
+            toolMode: .readOnly, project: .read
         )
 
         #expect(result.exitCode == 0)
@@ -305,7 +305,7 @@ struct AgentUtilityRuntimeTests {
                 model: "gpt-5.5",
                 providerSettings: settings
             ),
-            toolMode: .readOnly
+            toolMode: .readOnly, project: .read
         )
 
         #expect(result.exitCode == 0)

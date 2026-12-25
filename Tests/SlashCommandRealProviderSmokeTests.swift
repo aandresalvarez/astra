@@ -161,7 +161,8 @@ private enum SlashCommandLiveProviderProbe {
             slashActionPrompt(for: probe, workspacePath: workspacePath),
             workspacePath: workspacePath,
             configuration: configuration,
-            toolMode: .readOnly
+            toolMode: .readOnly,
+            project: .read
         )
 
         guard result.exitCode == 0 else {
@@ -186,7 +187,8 @@ private enum SlashCommandLiveProviderProbe {
             recapPrompt(workspacePath: workspacePath),
             workspacePath: workspacePath,
             configuration: configuration,
-            toolMode: .readOnly
+            toolMode: .readOnly,
+            project: .read
         )
 
         guard result.exitCode == 0 else {

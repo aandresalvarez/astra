@@ -64,7 +64,8 @@ enum WorkspaceAppStudioGenerator {
             prompt,
             workspacePath: workspacePath,
             configuration: configuration,
-            toolMode: .readOnly
+            toolMode: .readOnly,
+            project: .unused
         )
     }
 
@@ -80,7 +81,7 @@ enum WorkspaceAppStudioGenerator {
         workspacePath: String,
         existingManifest: WorkspaceAppManifest? = nil,
         maxRepairAttempts: Int = 2,
-        configuration: AgentUtilityRuntimeConfiguration = .claude(),
+        configuration: AgentUtilityRuntimeConfiguration = .claude(project: .containerCanWrite),
         contractFamilies: [WorkspaceAppContractFamily] = WorkspaceAppContractRegistry().families,
         availableProviders: Set<String> = [],
         templateContext: WorkspaceAppStudioTemplateContext? = nil,
@@ -142,7 +143,7 @@ enum WorkspaceAppStudioGenerator {
         workspacePath: String,
         existingManifest: WorkspaceAppManifest? = nil,
         maxRepairAttempts: Int = 2,
-        configuration: AgentUtilityRuntimeConfiguration = .claude(),
+        configuration: AgentUtilityRuntimeConfiguration = .claude(project: .containerCanWrite),
         contractFamilies: [WorkspaceAppContractFamily] = WorkspaceAppContractRegistry().families,
         availableProviders: Set<String> = [],
         templateContext: WorkspaceAppStudioTemplateContext? = nil,

@@ -1397,7 +1397,9 @@ final class TaskLifecycleCoordinator {
         let utilityRuntime = AgentUtilityRuntimeConfiguration(
             runtime: runtime,
             model: RuntimeModelAvailability.normalizedModel(model, for: runtime),
-            providerSettings: resolvedSettings
+            providerSettings: resolvedSettings,
+            // Each task below sets its own.
+            project: .containerCanWrite
         )
         let executablePath = utilityRuntime.executablePath(for: runtime)
         guard FileManager.default.isExecutableFile(atPath: executablePath) else {
@@ -1429,8 +1431,10 @@ final class TaskLifecycleCoordinator {
                 let originalTitle = task.title
                 let originalUpdatedAt = task.updatedAt
 
+                var titleRuntime = utilityRuntime
+                titleRuntime.project = .of(task)
                 let outcome = await TaskTitleGenerationService.generate(goal: task.goal,
-                    workspacePath: workspace.primaryPath, configuration: utilityRuntime)
+                    workspacePath: workspace.primaryPath, configuration: titleRuntime)
                 if outcome.shouldStopBatch {
                     AppLogger.audit(.taskStats, category: "UI", fields: [
                         "operation": "thread_title_backfill", "result": "runtime_unavailable",

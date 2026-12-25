@@ -225,6 +225,10 @@ struct OpenCodeCLIRuntimeAdapter: AgentRuntimeAdapter {
             capabilityScope: context.capabilityResolutionSnapshot.providerLaunch,
             precomputedRuntimeRequirements: context.runtimeRequirements
         )
+        let ignoresProjectSettings = ContainerTaskProjectSettings.areIgnored(in: executionEnvironment)
+        if ignoresProjectSettings {
+            taskEnv.merge(ContainerTaskProjectSettings.openCodeEnvironment) { _, required in required }
+        }
         let plan = OpenCodeCLIRuntime.buildCommand(
             executablePath: executable,
             prompt: context.prompt,
@@ -258,6 +262,7 @@ struct OpenCodeCLIRuntimeAdapter: AgentRuntimeAdapter {
             "uses_dir": String(plan.arguments.contains("--dir")),
             "uses_model": String(plan.arguments.contains("--model")),
             "uses_native_continuation": String(plan.arguments.contains("--session")),
+            "project_settings_ignored": String(ignoresProjectSettings),
             "uses_dangerous_skip_permissions": String(plan.arguments.contains("--dangerously-skip-permissions"))
         ]
         commandPlannedFields.merge(
@@ -358,7 +363,8 @@ struct OpenCodeCLIRuntimeAdapter: AgentRuntimeAdapter {
             additionalPaths: [],
             permissionPolicy: permissionPolicy,
             timeoutSeconds: configuration.timeoutSeconds,
-            taskEnvironment: [:],
+            taskEnvironment: configuration.project == .containerCanWrite
+                ? ContainerTaskProjectSettings.openCodeEnvironment : [:],
             permissionArguments: ProviderPolicyRender.openCodeLaunchPermissionArguments(policy: permissionPolicy)
         )
 

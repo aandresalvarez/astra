@@ -113,6 +113,33 @@ struct RuntimeSettlementReviewRegressionTests {
         #expect(RuntimeTurnSettlementService.verdict(for: try #require(task.runs.first), task: task) != nil)
     }
 
+    @Test("A result captured before helper calls named their project is still settled", arguments: [true, false])
+    func checkpointWithoutProject(container: Bool) async throws {
+        let fixture = try Fixture(disk: true)
+        defer { fixture.cleanup() }
+        let (run, request) = try helper.runningTurn(fixture)
+        if container {
+            fixture.task.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(WorkspaceExecutionEnvironment(
+                id: "image:workspace", kind: .dockerImage, displayName: "Workspace Image", image: "astra/workspace:latest"))
+        }
+        try RuntimeTurnSettlementService.capture(helper.checkpoint(fixture, request: request),
+            task: fixture.task, run: run, modelContext: fixture.context)
+        let captured = TaskEventTypes.System.runtimeResultCaptured.rawValue
+        let event = try #require(fixture.task.events.first { $0.type == captured })
+        var saved = try #require(JSONSerialization.jsonObject(with: Data(event.payload.utf8)) as? [String: Any])
+        var verifier = try #require(saved["verifierRuntime"] as? [String: Any])
+        #expect(verifier.removeValue(forKey: "project") != nil)
+        saved["verifierRuntime"] = verifier
+        event.payload = String(decoding: try JSONSerialization.data(withJSONObject: saved), as: UTF8.self)
+        try fixture.context.save()
+
+        let checkpoint = try #require(try RuntimeTurnSettlementService.checkpoint(for: run, task: fixture.task))
+        #expect(checkpoint.verifierRuntime.project == (container ? .containerCanWrite : .asUsual))
+        #expect(await RuntimeTurnSettlementService.settle(checkpoint: checkpoint, task: fixture.task, run: run,
+            modelContext: fixture.context, autoExport: false))
+        #expect(RuntimeTurnSettlementService.verdict(for: run, task: fixture.task)?.requestState == .completed)
+    }
+
     @Test("Ordinary imports cannot run captured results or replay active requests", arguments: [false, true])
     func ordinaryImportIsQuarantined(preserveSchedules: Bool) async throws {
         let fixture = try Fixture()

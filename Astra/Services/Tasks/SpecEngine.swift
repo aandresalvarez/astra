@@ -364,11 +364,8 @@ enum SpecEngine {
         messages: [(role: String, content: String)],
         workspacePath: String,
         skillContext: String = "",
-        claudePath: String = SpecEngine.detectedClaudePath,
-        model: String = TaskExecutionDefaults.model,
-        utilityRuntime: AgentUtilityRuntimeConfiguration? = nil
+        utilityRuntime: AgentUtilityRuntimeConfiguration
     ) async -> Result<String, SpecEngineError> {
-        let utilityRuntime = utilityRuntime ?? .claude(path: claudePath, model: model)
         var systemContext = """
         You are helping the user define a task for an AI agent. The task could be anything — writing code, \
         analyzing data, reviewing documents, research, writing, or other work. \
@@ -409,7 +406,8 @@ enum SpecEngine {
             prompt,
             workspacePath: workspacePath,
             configuration: utilityRuntime,
-            toolMode: .readOnly
+            toolMode: .readOnly,
+            project: .read
         )
 
         guard result.exitCode == 0 else {
@@ -429,12 +427,10 @@ enum SpecEngine {
     static func generateTitle(
         goal: String,
         workspacePath: String,
-        claudePath: String = SpecEngine.detectedClaudePath,
-        model: String = "claude-haiku-4-5-20251001",
-        utilityRuntime: AgentUtilityRuntimeConfiguration? = nil
+        utilityRuntime: AgentUtilityRuntimeConfiguration
     ) async -> String? {
         await TaskTitleGenerationService.generate(goal: goal, workspacePath: workspacePath,
-            configuration: utilityRuntime ?? .claude(path: claudePath, model: model)).title
+            configuration: utilityRuntime).title
     }
 
 }
