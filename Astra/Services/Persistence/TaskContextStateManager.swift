@@ -1853,6 +1853,7 @@ public enum TaskContextStateManager {
     private static func isValidationEvent(_ event: TaskEvent) -> Bool {
         if event.type == TaskValidationEventTypes.contractPassed ||
             event.type == TaskValidationEventTypes.contractFailed ||
+            event.type == TaskValidationEventTypes.commandNotRun ||
             event.type == TaskValidationEventTypes.contractOverridden {
             return true
         }
@@ -1889,8 +1890,9 @@ public enum TaskContextStateManager {
         if event.type == TaskValidationEventTypes.contractPassed {
             return "passed"
         }
+        if event.type == TaskValidationEventTypes.commandNotRun { return "not_run" }
         if event.type == TaskValidationEventTypes.contractFailed {
-            return "failed"
+            return event.run?.typedStopReason == .validationNotRun ? "not_run" : "failed"
         }
         if event.type == TaskValidationEventTypes.contractOverridden {
             return "overridden"

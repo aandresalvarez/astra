@@ -578,15 +578,15 @@ struct TaskDecisionDockPresentationTests {
         mission.correction = nil
         mission.nextAction = nil
         mission.validationSummary = "failed: 0/1 required, 1 assertions"
-        mission.couldNotBeChecked = notChecked
         if notChecked {
             mission.statusTitle = "Could not be checked"
             mission.statusSummary = "A required check did not run"
         }
         let dock = try #require(TaskDecisionDockPresentation.build(context(
             status: .pendingUser, mission: mission,
-            verification: TaskVerificationPresentation(title: "Verification failed", summary: "Verification failed",
-                detail: "failed via validation_contract", systemImage: "exclamationmark.triangle.fill", tone: .failed)
+            verification: TaskPresentationState.verificationPresentation(for: .init(
+                status: notChecked ? "not_run" : "failed", strategy: "validation_contract", summary: "", evidence: []
+            ))
         )))
         #expect(dock.title == (notChecked ? "Could not be checked" : "Needs your review"))
         #expect(dock.tone == .attention)

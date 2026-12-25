@@ -181,6 +181,7 @@ struct AppSemanticFitnessTests {
             "validation.contract.created": .lifecycle,
             "validation.contract.failed": .lifecycle,
             "validation.contract.override": .lifecycle,
+            "validation.command.not_run": .lifecycle,
             "validation.contract.passed": .lifecycle,
             "validation.contract.updated": .lifecycle,
             "validation.evidence": .system,

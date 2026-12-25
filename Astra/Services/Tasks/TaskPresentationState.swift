@@ -16,6 +16,8 @@ struct TaskVerificationPresentation: Equatable {
     let detail: String?
     let systemImage: String
     let tone: TaskVerificationTone
+    /// The latest check did not run, which is not a failed one.
+    var didNotRun = false
 }
 
 enum TaskReviewTone: String, Equatable {
@@ -204,6 +206,17 @@ enum TaskPresentationState {
             )
         }
 
+        if status == "not_run" {
+            return TaskVerificationPresentation(
+                title: notCheckedRunLabel,
+                summary: notCheckedRunLabel,
+                detail: detail,
+                systemImage: "questionmark.circle",
+                tone: .attention,
+                didNotRun: true
+            )
+        }
+
         if ["failed", "budget_exceeded", "timeout", "error"].contains(status) {
             return TaskVerificationPresentation(
                 title: "Verification failed",
@@ -227,7 +240,7 @@ enum TaskPresentationState {
         var parts: [String] = []
         if verification.status.lowercased() == "manual_completion" {
             parts.append("ASTRA found the result, but no validation contract or automated check was available for this task.")
-        } else {
+        } else if verification.status.lowercased() != "not_run" {
             parts.append("\(verification.status) via \(verification.strategy)")
         }
         if let command = verification.command?.trimmingCharacters(in: .whitespacesAndNewlines),

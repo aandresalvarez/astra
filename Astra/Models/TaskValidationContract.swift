@@ -217,6 +217,7 @@ public enum TaskValidationEventTypes {
     public static let contractPassed = TaskEventTypes.Validation.contractPassed.rawValue
     public static let contractFailed = TaskEventTypes.Validation.contractFailed.rawValue
     public static let contractOverridden = TaskEventTypes.Validation.contractOverridden.rawValue
+    public static let commandNotRun = TaskEventTypes.Validation.commandNotRun.rawValue
     public static let evidence = TaskEventTypes.Validation.evidence.rawValue
 }
 

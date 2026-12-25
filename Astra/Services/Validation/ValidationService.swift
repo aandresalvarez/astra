@@ -8,6 +8,8 @@ enum ValidationResult {
     case passed(details: String)
     case failed(details: String)
     case error(String)
+    /// The check could not be run where it belongs. Not a failed check.
+    case notRun(String)
 }
 
 struct ValidationCommandResult: Equatable, Sendable {
@@ -341,7 +343,11 @@ enum ValidationService {
 
     /// Stops a run whose required checks could not be run. It is not accepted,
     /// but nothing says that its work is wrong either.
-    static let notCheckedStopReason: TaskRunStopReason = "validation_not_run"
+    static let notCheckedStopReason: TaskRunStopReason = .validationNotRun
+
+    static func notCheckedMessage(_ reason: String) -> String {
+        "The result could not be checked, so it needs your review. \(reason)"
+    }
 
     static let unverifiableWorktreeMessage =
         "This task's worktree is missing, replaced, or no longer verifiable, so the validation command didn't run."
@@ -423,7 +429,7 @@ enum ValidationService {
             AppLogger.audit(.validationFailed, category: "Validation", taskID: task.id, fields: [
                 "reason": containerUnavailableReason
             ], level: .error)
-            return .error(reason)
+            return .notRun(reason)
         }
         let output = [result.stdout, result.stderr].filter { !$0.isEmpty }.joined(separator: "\n")
 
@@ -609,7 +615,7 @@ enum ValidationService {
         let summary = if canComplete {
             "Validation contract passed: \(requiredPassed)/\(requiredResults.count) required assertions passed."
         } else if couldNotBeChecked {
-            "The result could not be checked, so it needs your review. \(whyNotRun)"
+            notCheckedMessage(whyNotRun)
         } else {
             "Validation contract failed: \(failed.count) required assertion\(failed.count == 1 ? "" : "s") did not pass."
                 + (notRun.isEmpty ? "" : " \(notRun.count) more could not be checked. \(whyNotRun)")

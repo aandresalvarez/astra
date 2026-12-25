@@ -194,8 +194,8 @@ final class TaskLifecycleCoordinator {
             return nil
         }
         let retryTurn = latestRetryableTurnRequest(for: task)
-        if let plan = planWaitingForItsCheck(of: task, retryTurn: retryTurn) {
-            return retryPlan(plan, task: task)
+        if let (plan, mode) = planWaitingForItsCheck(of: task, retryTurn: retryTurn) {
+            return retryPlan(plan, mode: mode, task: task)
         }
         let durableMessageEventIDs = Set(
             (try? TaskTurnRequestRepository.requests(for: task, in: modelContext))?.map(\.messageEventID) ?? []
@@ -262,25 +262,46 @@ final class TaskLifecycleCoordinator {
     /// The approved plan of a task whose required check could not run, while
     /// its plan run is still the turn to retry. Only a plan's own launch ends
     /// in its checks: any other Retry would finish the task without them.
-    private func planWaitingForItsCheck(of task: AgentTask, retryTurn: TaskTurnRequest?) -> TaskPlanPayload? {
-        guard retryTurn?.kind == .planStep,
+    /// It is launched as the person approved it last. With no step left there
+    /// is only the check to approve, and only a whole launch prepares for it.
+    private func planWaitingForItsCheck(
+        of task: AgentTask, retryTurn: TaskTurnRequest?
+    ) -> (plan: TaskPlanPayload, mode: TaskPlanExecutionMode)? {
+        guard let retryTurn, retryTurn.kind == .planStep,
               TaskApprovedPlanRunCommand.isEnabled(for: task, hasQueue: true),
               TaskForkPolicyService.readOnlyReason(for: task) == nil else { return nil }
-        let runs = task.runs.sorted { $0.startedAt < $1.startedAt }
-        guard runs.contains(where: { $0.typedStopReason == ValidationService.notCheckedStopReason }),
-              // That run resumes where its sign-in ended, as any other does.
-              runs.last?.typedStopReason != .capabilitySessionExpired else { return nil }
+        // That run resumes where its sign-in ended, as any other does.
+        guard task.runs.max(by: { $0.startedAt < $1.startedAt })?.typedStopReason != .capabilitySessionExpired else { return nil }
         let state = TaskPlanService.reconstruct(for: task)
-        guard [.approved, .executing, .failed].contains(state.lifecycleStatus) else { return nil }
-        return state.plan
+        guard [.approved, .executing, .failed].contains(state.lifecycleStatus), let plan = state.plan,
+              let approved = planSource(of: retryTurn, task: task)?.planExecutionMode,
+              isWaitingForItsCheck(plan, task: task) else { return nil }
+        return (plan, TaskPlanService.hasRemainingExecutableSteps(in: plan) ? approved : .fullPlan)
+    }
+
+    /// Whether this plan's check could not run and no later launch of the same
+    /// plan completed. What happened to another plan of the task says nothing.
+    private func isWaitingForItsCheck(_ plan: TaskPlanPayload, task: AgentTask) -> Bool {
+        let requests = (try? TaskTurnRequestRepository.requests(for: task, in: modelContext)) ?? []
+        for request in requests.reversed() where request.kind == .planStep {
+            guard planSource(of: request, task: task)?.planID == plan.planID else { return false }
+            if let run = task.runs.first(where: { $0.id == request.runID }),
+               run.typedStopReason == ValidationService.notCheckedStopReason { return true }
+            if request.state == .completed { return false }
+        }
+        return false
+    }
+
+    private func planSource(of request: TaskTurnRequest, task: AgentTask) -> TaskExecutionSourcePayloadV1? {
+        TaskHistoryRead.event(id: request.sourceEventID, in: task).flatMap(ExecutionRequestSubmissionService.decodeSourcePayload)
     }
 
     /// The agent is told not to redo finished steps. Its launch makes a
     /// missing container again, which a check alone never does.
-    private func retryPlan(_ plan: TaskPlanPayload, task: AgentTask) -> Task<Void, Never>? {
+    private func retryPlan(_ plan: TaskPlanPayload, mode: TaskPlanExecutionMode, task: AgentTask) -> Task<Void, Never>? {
         AppLogger.audit(.taskRetried, category: "UI", taskID: task.id, fields: ["retry_mode": "approved_plan"])
         let result = TaskApprovedPlanRunCommand.submit(
-            plan: plan, mode: .fullPlan, task: task, modelContext: modelContext, hasQueue: true,
+            plan: plan, mode: mode, task: task, modelContext: modelContext, hasQueue: true,
             recordReadOnlyBlock: { _ in },
             recordAdditionalPolicy: { [modelContext] in
                 modelContext.insert(TaskEvent(

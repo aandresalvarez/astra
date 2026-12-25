@@ -29,6 +29,7 @@ struct TaskContextEventIndex {
         TaskValidationEventTypes.contractPassed,
         TaskValidationEventTypes.contractFailed,
         TaskValidationEventTypes.contractOverridden,
+        TaskValidationEventTypes.commandNotRun,
         "task.completed",
         "error"
     ]

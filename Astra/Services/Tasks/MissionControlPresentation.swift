@@ -43,8 +43,6 @@ struct MissionControlPresentation: Equatable {
     var nextAction: String?
     var correction: MissionControlCorrection?
     var sourcePointerCount: Int
-    /// The required checks that are missing did not run; none of them failed.
-    var couldNotBeChecked = false
 
     var isSourceBacked: Bool { sourcePointerCount > 0 }
 
@@ -84,6 +82,7 @@ struct MissionControlPresentation: Equatable {
                 )
             }
         let missing = assertionRows.filter { $0.required && $0.status != "passed" }
+        // The required checks that are missing did not run; none of them failed.
         let couldNotBeChecked = state?.validationContract?.status == "failed"
             && !missing.isEmpty && missing.allSatisfy { $0.status == "skipped" }
         let status = couldNotBeChecked && correction == nil
@@ -116,8 +115,7 @@ struct MissionControlPresentation: Equatable {
             budgetSummary: budgetSummary(task: task),
             nextAction: state?.nextLikelyAction,
             correction: correction,
-            sourcePointerCount: state?.sourcePointers.count ?? 0,
-            couldNotBeChecked: couldNotBeChecked
+            sourcePointerCount: state?.sourcePointers.count ?? 0
         )
     }
 

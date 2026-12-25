@@ -126,7 +126,7 @@ struct WorkspaceContainerValidationTests {
     }
 
     private func notRunMessage(_ result: ValidationResult) -> String? {
-        guard case .error(let message) = result, message.contains("did not run") else { return nil }
+        guard case .notRun(let message) = result, message.contains("did not run") else { return nil }
         return message
     }
 
@@ -259,7 +259,7 @@ struct WorkspaceContainerValidationTests {
         #expect(!f.task.events.contains { $0.type == TaskValidationEventTypes.assertionFailed })
 
         let mission = try mission(f)
-        #expect(mission.couldNotBeChecked && mission.correction == nil)
+        #expect(mission.correction == nil)
         #expect(mission.statusTitle == "Could not be checked" && mission.tone == .attention)
     }
 
@@ -276,7 +276,7 @@ struct WorkspaceContainerValidationTests {
         ))
         #expect(TaskCompletionPolicy.decide(validationContract: contract).typedStopReason == .validationContractFailed)
         #expect(corrections(f) == ["report"])
-        #expect(try !mission(f).couldNotBeChecked)
+        #expect(try mission(f).statusTitle != "Could not be checked")
     }
 
     @Test("A finished plan whose check did not run is not accepted, waits for a review and is not labelled Failed")
