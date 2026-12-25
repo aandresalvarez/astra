@@ -109,12 +109,12 @@ struct CopilotRepositoryInstructionsTests {
             try write("Other", ".claude/rules/\(index).txt", in: root)
         }
         let folder = root.appendingPathComponent(".claude/rules")
-        func count(_ limit: Int) -> Int {
-            CopilotRepositoryInstructions.modularFiles(under: folder, suffix: ".md", entryLimit: limit).count
+        func count(_ suffix: String, _ limit: Int) -> Int {
+            CopilotRepositoryInstructions.modularFiles(under: folder, suffix: suffix, entryLimit: limit).count
         }
-        #expect(count(40) == 20)
-        // The names are in no set order, but not all 20 rules come first.
-        #expect(count(20) < 20)
+        #expect(count(".md", 40) == 20)
+        // Whatever their order, the first 20 entries are 20 of the two kinds.
+        #expect(count(".md", 20) + count(".txt", 20) == 20)
         try write("Conventions", "AGENTS.md", in: root)
         #expect(CopilotRepositoryInstructions.load(workspacePath: root.path, mode: .guidance).files.contains { $0.path == "AGENTS.md" })
     }
