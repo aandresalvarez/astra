@@ -100,17 +100,23 @@ struct CopilotRepositoryInstructionsTests {
         #expect(CopilotRepositoryInstructions.load(workspacePath: root.path, mode: .guidance).files.map(\.content) == ["Rule"])
     }
 
-    @Test("A rules folder filled with other files keeps no other instruction file out")
+    @Test("Files that are no rules count towards the limit, and keep no other instruction file out")
     func filledRulesFolder() throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let folder = root.appendingPathComponent(".claude/rules")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for index in 0..<2_500 {
-            #expect(FileManager.default.createFile(atPath: folder.appendingPathComponent("\(index).txt").path, contents: nil))
+        for index in 0..<20 {
+            try write("Rule", ".claude/rules/\(index).md", in: root)
+            try write("Other", ".claude/rules/\(index).txt", in: root)
         }
+        let folder = root.appendingPathComponent(".claude/rules")
+        func count(_ limit: Int) -> Int {
+            CopilotRepositoryInstructions.modularFiles(under: folder, suffix: ".md", entryLimit: limit).count
+        }
+        #expect(count(40) == 20)
+        // The names are in no set order, but not all 20 rules come first.
+        #expect(count(20) < 20)
         try write("Conventions", "AGENTS.md", in: root)
-        #expect(CopilotRepositoryInstructions.load(workspacePath: root.path, mode: .guidance).files.map(\.path) == ["AGENTS.md"])
+        #expect(CopilotRepositoryInstructions.load(workspacePath: root.path, mode: .guidance).files.contains { $0.path == "AGENTS.md" })
     }
 
     @Test("Runtime preference round-trips and invalidates provider settings")
