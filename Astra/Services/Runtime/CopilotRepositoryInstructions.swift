@@ -89,20 +89,9 @@ struct CopilotRepositoryInstructions: Sendable {
                 candidates.append((directory.appendingPathComponent(name), inWorkspaceFolder, name))
             }
             for folder in folders {
-                let base = directory.appendingPathComponent(folder)
-                guard let enumerator = manager.enumerator(at: base, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { continue }
-                var modular: [URL] = []
-                while let file = enumerator.nextObject() as? URL {
-                    guard modular.count < 32 else { break }
-                    if (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
-                        enumerator.skipDescendants()
-                        continue
-                    }
-                    if folder == ".github/instructions" ? file.lastPathComponent.hasSuffix(".instructions.md") : file.pathExtension == "md" {
-                        modular.append(file)
-                    }
-                }
-                candidates += modular.sorted { $0.path < $1.path }.map { ($0, inWorkspaceFolder, folder) }
+                let suffix = folder == ".github/instructions" ? ".instructions.md" : ".md"
+                candidates += modularFiles(under: directory.appendingPathComponent(folder), suffix: suffix)
+                    .map { ($0, inWorkspaceFolder, folder) }
             }
         }
         let broker = HostFileAccessBroker()
@@ -122,6 +111,26 @@ struct CopilotRepositoryInstructions: Sendable {
             files.append(File(path: String(file.path.dropFirst(root.path.count + 1)), content: content, truncated: bytes.count > limit))
         }
         return Self(mode: mode, root: root.path, files: files)
+    }
+
+    /// Up to 32 files, sorted. A container can fill these folders with anything,
+    /// so the search also ends after `entryLimit` entries of any kind, and when
+    /// its task is cancelled.
+    static func modularFiles(under folder: URL, suffix: String, entryLimit: Int = 2_000) -> [URL] {
+        guard let entries = FileManager.default.enumerator(
+            at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]
+        ) else { return [] }
+        var files: [URL] = []
+        var visited = 0
+        while visited < entryLimit, files.count < 32, !Task.isCancelled, let file = entries.nextObject() as? URL {
+            visited += 1
+            if (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+                entries.skipDescendants()
+            } else if file.lastPathComponent.hasSuffix(suffix) {
+                files.append(file)
+            }
+        }
+        return files.sorted { $0.path < $1.path }
     }
 
     static func launchBlock(for plan: AgentRuntimeProcessLaunchPlan) -> AgentProcessResult? {
