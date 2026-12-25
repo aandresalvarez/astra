@@ -191,6 +191,22 @@ and `~/Documents/Astra Dev/Workspaces`.
   Application Support after that is not seen until the next run. A
   `.runtime-bin` folder in a task folder is left from an earlier version; it
   is on no `PATH`, and the file listings still hide it.
+- `DOCKER_CONFIG` of a run is `DockerClients/<task>/<run>` in the same
+  Application Support folder, with the same mount refusal, the same denied
+  writes and the same removal (`TaskDockerClientDirectory`,
+  `TaskHostFolders`). Docker takes `cli-plugins/`
+  and the credential helper it starts from that folder. A sandboxed run may
+  write only the `<run>` folder its launch was given, and gets one only when
+  it starts the Docker client itself, not when ASTRA does so for it over the
+  command relay. ASTRA writes `config.json` each time, also over one that is
+  there, and never through a link. When it cannot, or no folder is named,
+  Docker does not start: there is no other folder to use, since a run can write
+  the task folder and the temporary one. A `.runtime/docker-client` folder in a
+  task folder is left from an earlier version and nothing reads it.
+- `.astra/ssh-connections.json` lies in the checkout, so a container or a commit
+  can change it. A connection whose host, user or config alias starts with `-`
+  is dropped when the file is read, and ASTRA passes `--` before the
+  destination each time it starts `ssh`.
 - Runtime adapters are a trust boundary for provider output. Provider-reported
   stream events, file paths, permission prompts, usage, diagnostics, and
   inferred file changes must still pass ASTRA recording, policy, validation,
