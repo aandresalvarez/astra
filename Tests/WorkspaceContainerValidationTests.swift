@@ -155,6 +155,29 @@ struct WorkspaceContainerValidationTests {
         #expect(await f.host.commands.isEmpty && f.madeNothing() && f.isAtRest())
     }
 
+    @Test("A check may name the project's folder as the container calls it, and only a container check may")
+    func pathsInTheContainer() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        let command = "swift test --package-path /workspace/core"
+        let also = TaskValidationAssertion(id: "core", description: "The core passes", method: .command, command: command)
+        f.task.testCommand = command
+        guard case .passed = await f.runTests() else { Issue.record("The check did not pass"); return }
+        #expect(await f.runContract(also: [also]).canComplete)
+        #expect(f.docker.commands().filter { $0 == command }.count == 2)
+        f.docker.forgetCalls()
+
+        // Another folder of the container is as little the project as on the Mac.
+        f.task.testCommand = "swift test --package-path /workspace/../etc"
+        guard case .error = await f.runTests() else { Issue.record("The path was allowed"); return }
+        // On the Mac the container's name for the folder means nothing.
+        f.task.testCommand = command
+        f.run.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(.host)
+        guard case .error = await f.runTests() else { Issue.record("The path was allowed"); return }
+        #expect(await f.runContract(also: [also]).failedRequiredAssertionIDs.contains("core"))
+        #expect(await !f.host.commands.contains(command))
+        #expect(f.docker.commands().isEmpty)
+    }
+
     @Test("A command that fails in the container is a failed check, with its output")
     func failureInTheContainer() async throws {
         let f = try await Fixture(); defer { f.end() }

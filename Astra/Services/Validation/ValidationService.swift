@@ -360,6 +360,21 @@ enum ValidationService {
         return true
     }
 
+    /// An absolute path in a check must be in the project's folder: on this Mac
+    /// or, for a check that runs in a container, where that folder is in there.
+    private static func isAllowed(
+        _ command: String,
+        workingDirectory: String,
+        place: WorkspaceContainerValidationRunner.Place,
+        by policy: (String, String?) -> Bool
+    ) -> Bool {
+        if policy(command, workingDirectory) { return true }
+        guard case .container(let environment) = place,
+              let folder = ExecutionEnvironmentPathMapper(mounts: environment.mounts)
+                  .containerPath(forHostPath: workingDirectory) else { return false }
+        return policy(command, folder)
+    }
+
     /// The only place a validation command starts. A task whose commands run
     /// in a container has its checks run there and never on this Mac, whichever
     /// `commandRunner` the caller brought.
@@ -367,11 +382,11 @@ enum ValidationService {
         _ command: String,
         workingDirectory: String,
         task: AgentTask,
-        run: TaskRun?,
+        place: WorkspaceContainerValidationRunner.Place,
         commandRunner: ValidationCommandRunning,
         containerRunner: WorkspaceContainerValidationRunner
     ) async -> ValidationCommandResult {
-        switch await WorkspaceContainerValidationRunner.place(task: task, run: run) {
+        switch place {
         case .container(let environment):
             return await containerRunner.run(
                 command: command, workingDirectory: workingDirectory, environment: environment, taskID: task.id
@@ -401,7 +416,9 @@ enum ValidationService {
             return .error("No test command configured")
         }
         let workingDirectory = TaskWorkspaceAccess(task: task).codeWorkingDirectory
-        guard ValidationCommandPolicy.isRunTestsCommandAllowed(command, workspacePath: workingDirectory) else {
+        let place = await WorkspaceContainerValidationRunner.place(task: task, run: run)
+        guard isAllowed(command, workingDirectory: workingDirectory, place: place,
+                        by: ValidationCommandPolicy.isRunTestsCommandAllowed) else {
             AppLogger.audit(.validationFailed, category: "Validation", taskID: task.id, fields: [
                 "reason": "command_not_allowed",
                 "command_length": String(command.count),
@@ -422,7 +439,7 @@ enum ValidationService {
         }
 
         let result = await runCommand(
-            command, workingDirectory: workingDirectory, task: task, run: run,
+            command, workingDirectory: workingDirectory, task: task, place: place,
             commandRunner: commandRunner, containerRunner: containerRunner
         )
         if let reason = result.couldNotRun {
@@ -852,7 +869,9 @@ enum ValidationService {
                 reason: "missing_command"
             )
         }
-        guard ValidationCommandPolicy.isAssertionCommandAllowed(command, workspacePath: workspacePath) else {
+        let place = await WorkspaceContainerValidationRunner.place(task: task, run: run)
+        guard isAllowed(command, workingDirectory: workspacePath, place: place,
+                        by: ValidationCommandPolicy.isAssertionCommandAllowed) else {
             return assertionPayload(
                 assertion: assertion,
                 planID: planID,
@@ -874,7 +893,7 @@ enum ValidationService {
         }
 
         let result = await runCommand(
-            command, workingDirectory: workspacePath, task: task, run: run,
+            command, workingDirectory: workspacePath, task: task, place: place,
             commandRunner: commandRunner, containerRunner: containerRunner
         )
         if let reason = result.couldNotRun {
