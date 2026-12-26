@@ -227,28 +227,6 @@ jobs:
           # suite names made of letters, digits and "_".
           script/swift_test.sh --no-parallel --skip-build $shard_arguments
 
-      # Temporary, for the crash in #732: a trap leaves no message in the log.
-      - name: Show the crash report
-        if: failure()
-        run: |
-          python3 - <<'PY'
-          import glob, json, os, time
-          pattern = os.path.expanduser("~/Library/Logs/DiagnosticReports/swiftpm-testing-helper*.ips")
-          for _ in range(30):  # macOS writes it some seconds after the crash.
-              if glob.glob(pattern): break
-              time.sleep(2)
-          for path in sorted(glob.glob(pattern))[-2:]:
-              report = json.loads(open(path).read().split("\n", 1)[1])
-              images = report["usedImages"]
-              print(os.path.basename(path), report.get("exception"), report.get("asi"))
-              for thread in report["threads"]:
-                  if not (thread.get("triggered") or thread.get("queue") == "com.apple.main-thread"): continue
-                  print("thread", thread.get("queue"), "crashed" if thread.get("triggered") else "")
-                  for frame in thread["frames"][:40]:
-                      print("  ", images[frame["imageIndex"]].get("name"), frame.get("symbol", hex(frame["imageOffset"])),
-                            frame.get("sourceFile", ""), frame.get("sourceLine", ""))
-          PY
-
       - name: Verify process progress with one cooperative worker
         if: matrix.shard == 1
         timeout-minutes: 5
