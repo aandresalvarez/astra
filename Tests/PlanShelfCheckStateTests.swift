@@ -23,7 +23,7 @@ struct PlanShelfCheckStateTests {
 
     @Test("Only a check that passed gets the check mark")
     func onlyAPassedCheckGetsTheCheckMark() {
-        let states: [PlanShelfCheckState] = [.notRun, .running, .passed, .failed, .couldNotRun, .inconclusive]
+        let states: [PlanShelfCheckState] = [.notRun, .passed, .failed, .couldNotRun, .inconclusive]
         #expect(states.filter { $0.systemImage.hasPrefix("checkmark") } == [.passed])
         #expect(states.filter { $0.color == Stanford.paloAltoGreen } == [.passed])
     }
@@ -31,14 +31,30 @@ struct PlanShelfCheckStateTests {
     @Test("Each recorded result has its own state")
     func eachRecordedResultHasItsOwnState() {
         #expect(PlanShelfCheckState(payload("defined")) == .notRun)
-        #expect(PlanShelfCheckState(payload("started")) == .running)
+        #expect(PlanShelfCheckState(payload("started")) == .notRun)
         #expect(PlanShelfCheckState(payload("passed")) == .passed)
         #expect(PlanShelfCheckState(payload("failed")) == .failed)
         #expect(PlanShelfCheckState(
             payload("skipped", reason: ValidationService.containerUnavailableReason)) == .couldNotRun)
-        #expect(PlanShelfCheckState(
-            payload("skipped", reason: "verifier_needs_manual_review")) == .inconclusive)
+        #expect(PlanShelfCheckState(payload("skipped", reason: "something newer")) == .inconclusive)
         #expect(PlanShelfCheckState(payload("something newer")) == .notRun)
+    }
+
+    /// Validation records an optional check that failed as skipped, and a
+    /// required one that waits for a person as failed.
+    @Test("The reason decides, whether or not the plan requires the check", arguments: [
+        ("expected_text_missing", PlanShelfCheckState.failed),
+        ("verifier_failed_assertion", .failed),
+        ("artifact_missing", .failed),
+        ("verifier_needs_manual_review", .inconclusive),
+        ("verifier_runtime_failed", .inconclusive),
+        ("manual_review_required", .inconclusive),
+        ("manual_review_optional", .notRun),
+        ("text_evidence_optional", .notRun)
+    ])
+    func theReasonDecides(reason: String, expected: PlanShelfCheckState) {
+        #expect(PlanShelfCheckState(payload("skipped", reason: reason)) == expected)
+        #expect(PlanShelfCheckState(payload("failed", reason: reason)) == expected)
     }
 
     @Test("The row names a result that needs attention, and only that")
@@ -77,7 +93,8 @@ struct PlanShelfCheckStateTests {
         try record(TaskValidationEventTypes.assertionDefined, payload("defined", planID: planID))
         #expect(state() == .notRun)
         try record(TaskValidationEventTypes.assertionStarted, payload("started", planID: planID))
-        #expect(state() == .running)
+        // Stopping the task here records no result, so the check has none.
+        #expect(state() == .notRun)
         try record(TaskValidationEventTypes.assertionSkipped, payload(
             "skipped", planID: planID, reason: ValidationService.containerUnavailableReason))
         #expect(state() == .couldNotRun)

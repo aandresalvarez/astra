@@ -2,25 +2,43 @@ import Foundation
 import SwiftUI
 import ASTRAModels
 
-/// What the task's history says about one check of a plan. A check that is only
-/// defined, or was defined again because the plan changed, has not run.
+/// What the task's history says about one check of a plan. A check without a
+/// result has not run: it is only defined, was defined again because the plan
+/// changed, or was started and stopped. The history cannot tell a check that is
+/// still going from one that was stopped, so neither is shown as running.
 enum PlanShelfCheckState: Equatable {
     case notRun
-    case running
     case passed
     case failed
     /// The check could not start, so nothing is known about the work.
     case couldNotRun
-    /// The check ran and gave no answer, and the plan does not require one.
+    /// There is no answer yet: a person has to look, or the reviewer did not run.
     case inconclusive
 
     init(_ payload: TaskValidationAssertionEventPayload) {
         self = switch TaskValidationAssertionOutcome(status: payload.status) {
         case .passed: .passed
-        case .failed: .failed
-        case .started: .running
-        case .skipped: payload.reason == ValidationService.containerUnavailableReason ? .couldNotRun : .inconclusive
-        case .defined, .reviewed, .unknown: .notRun
+        case .failed: Self.withoutPass(payload.reason) ?? .failed
+        case .skipped: Self.withoutPass(payload.reason) ?? .inconclusive
+        case .defined, .started, .reviewed, .unknown: .notRun
+        }
+    }
+
+    /// An optional check that failed is recorded as skipped, and a required one
+    /// that waits for a person as failed, so the reason decides before the status.
+    private static func withoutPass(_ reason: String?) -> PlanShelfCheckState? {
+        switch reason {
+        case ValidationService.containerUnavailableReason:
+            .couldNotRun
+        case "manual_review_required", "verifier_needs_manual_review", "verifier_runtime_failed":
+            .inconclusive
+        case "manual_review_optional", "text_evidence_optional":
+            .notRun
+        case "expected_text_missing", "verifier_failed_assertion", "missing_path", "path_outside_scope",
+             "artifact_directory_not_allowed", "artifact_missing":
+            .failed
+        default:
+            nil
         }
     }
 
@@ -47,7 +65,6 @@ enum PlanShelfCheckState: Equatable {
     var systemImage: String {
         switch self {
         case .notRun: "circle"
-        case .running: "circle.dotted"
         case .passed: "checkmark.circle.fill"
         case .failed: "xmark.circle.fill"
         case .couldNotRun, .inconclusive: "exclamationmark.circle.fill"
@@ -56,7 +73,7 @@ enum PlanShelfCheckState: Equatable {
 
     var color: Color {
         switch self {
-        case .notRun, .running: .secondary
+        case .notRun: .secondary
         case .passed: Stanford.paloAltoGreen
         case .failed: Stanford.failed
         case .couldNotRun, .inconclusive: Stanford.poppy
@@ -66,7 +83,6 @@ enum PlanShelfCheckState: Equatable {
     var label: String {
         switch self {
         case .notRun: "Not checked yet"
-        case .running: "Checking"
         case .passed: "Passed"
         case .failed: "Failed"
         case .couldNotRun: TaskPresentationState.notCheckedRunLabel
@@ -78,7 +94,7 @@ enum PlanShelfCheckState: Equatable {
     /// never the only sign of it.
     var exceptionLabel: String? {
         switch self {
-        case .notRun, .running, .passed: nil
+        case .notRun, .passed: nil
         case .failed, .couldNotRun, .inconclusive: label
         }
     }
