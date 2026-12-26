@@ -263,7 +263,8 @@ private struct Preparation: Sendable {
         let name = specification.containerName
         let digest = specification.planDigest(imageID: image.id)
         let existing = try await container(name)
-        guard !usesOnlyExisting || existing?.plan == digest else { throw Problem.containerMissing }
+        // The label alone is not proof: an image committed from the container has it too.
+        guard !usesOnlyExisting || (existing?.plan == digest && existing?.imageID == image.id) else { throw Problem.containerMissing }
         try await hold(name, true)
         // Before the task's own container: its setup may need the database.
         let companions = WorkspaceContainerCompanions(
@@ -421,10 +422,9 @@ private struct Preparation: Sendable {
 
     // MARK: - Container
 
-    private func container(_ name: String) async throws -> (plan: String, isRunning: Bool)? {
-        let result = try await run(
-            ["container", "inspect", "--format", "{{.State.Running}}\t{{index .Config.Labels \"\(Label.plan)\"}}", name], timeout: 10
-        )
+    private func container(_ name: String) async throws -> (plan: String, isRunning: Bool, imageID: String)? {
+        let format = "{{.State.Running}}\t{{index .Config.Labels \"\(Label.plan)\"}}\t{{.Image}}"
+        let result = try await run(["container", "inspect", "--format", format, name], timeout: 10)
         guard result.isSuccess else {
             let lower = result.stderr.lowercased()
             guard lower.contains("no such container") || lower.contains("no such object") else {
@@ -433,7 +433,7 @@ private struct Preparation: Sendable {
             return nil
         }
         let fields = result.stdout.trimmingCharacters(in: .newlines).components(separatedBy: "\t")
-        return (fields.count > 1 ? fields[1] : "", fields[0] == "true")
+        return (fields.count > 1 ? fields[1] : "", fields[0] == "true", fields.count > 2 ? fields[2] : "")
     }
 
     /// False when Docker cannot start it, for example because a folder it had

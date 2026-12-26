@@ -197,6 +197,19 @@ struct WorkspaceContainerValidationTests {
         #expect(await f.host.commands.isEmpty && f.docker.calls.isEmpty)
     }
 
+    @Test("A container made from a copy of the run's container is not the run's")
+    func committedReplacement() async throws {
+        let f = try await Fixture(); defer { f.end() }
+        // `docker commit` keeps the labels and the setup's mark, so only the image differs.
+        f.docker.images["copy:1"] = .init(id: "sha256:copy")
+        f.docker.containers[f.name]?.image = "sha256:copy"
+        #expect(notRunMessage(await f.runTests()) != nil)
+        let contract = await f.runContract()
+        #expect(!contract.canComplete && contract.couldNotBeChecked)
+        #expect(f.docker.count("start") == 0 && f.docker.count("exec") == 0 && f.madeNothing() && f.isAtRest())
+        #expect(await f.host.commands.isEmpty)
+    }
+
     @Test("A command that fails in the container is a failed check, with its output")
     func failureInTheContainer() async throws {
         let f = try await Fixture(); defer { f.end() }

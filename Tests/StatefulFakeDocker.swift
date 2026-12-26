@@ -154,7 +154,8 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
                 // As when Docker is too busy to answer.
                 return health == "no answer" ? Self.failed("Error: daemon is busy") : Self.ok("\(found.isRunning)\t\(health)\n")
             }
-            return Self.ok("\(found.isRunning)\t\(found.labels["com.coral.astra.plan"] ?? "")\n")
+            let image = args[3].hasSuffix("\t{{.Image}}") ? "\t\(found.image)" : ""
+            return Self.ok("\(found.isRunning)\t\(found.labels["com.coral.astra.plan"] ?? "")\(image)\n")
         case ("create", _):
             let name = args[(args.firstIndex(of: "--name") ?? 0) + 1]
             guard _containers[name] == nil else { return Self.failed("Conflict. The container name is already in use") }
