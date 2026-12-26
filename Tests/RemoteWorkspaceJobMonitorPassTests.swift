@@ -324,4 +324,27 @@ struct RemoteWorkspaceJobMonitorPassTests {
         #expect(source.contains("TaskTurnRequestOwnership.candidates(taskIDs: unboundIDs, in: context)"))
         #expect(!source.contains("unboundIDs.contains("))
     }
+
+    @Test("A pass that is still running when its queue is gone keeps the store it reads")
+    func passOutlivesItsQueue() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("monitor-lifetime-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var container: ModelContainer? = try ModelContainer(
+            for: ASTRASchema.current, migrationPlan: ASTRAMigrationPlan.self,
+            configurations: [ModelConfiguration(url: folder.appendingPathComponent("test.store"))]
+        )
+        weak var store = container
+        var session: RemoteWorkspaceJobMonitorSession? = try RemoteWorkspaceJobMonitorSession(context: #require(container).mainContext)
+        // The pass starts, and reads the journal away from the main actor.
+        await Task.yield()
+        withExtendedLifetime(session) {}
+        session = nil
+        container = nil
+        // Asking a context for a store that is gone ends the process.
+        #expect(store != nil)
+        // The cancelled pass lets go of it again.
+        for _ in 0..<500 where store != nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(store == nil)
+    }
 }
