@@ -178,6 +178,30 @@ struct WorkspaceContainerValidationTests {
         #expect(f.docker.commands().isEmpty)
     }
 
+    /// As a worktree with submodules is: worked on at its path on the Mac, and
+    /// also at the path the project's definition names.
+    @Test("A check may use each path the project's folder has in the container")
+    func folderMountedTwice() async throws {
+        let f = try await Fixture(environment: {
+            let folder = $0.mounts[0].hostPath
+            $0.mounts = [
+                .init(hostPath: folder, containerPath: folder, access: .readWrite, role: .workspace),
+                .init(hostPath: folder, containerPath: "/workspace", access: .readOnly, role: .additionalPath),
+                .init(hostPath: folder + "-other", containerPath: "/other", access: .readOnly, role: .additionalPath)
+            ]
+        }); defer { f.end() }
+        for command in ["swift test --package-path /workspace/core", "swift test --package-path \(f.harness.workspaceURL.path)/core"] {
+            f.task.testCommand = command
+            guard case .passed = await f.runTests() else { Issue.record("The check did not pass: \(command)"); continue }
+            #expect(await f.runContract(also: [.init(id: "core", description: "The core passes", method: .command, command: command)]).canComplete)
+            #expect(f.docker.commands().filter { $0 == command }.count == 2)
+        }
+        // A folder that is not the project's stays out.
+        f.task.testCommand = "swift test --package-path /other"
+        guard case .error = await f.runTests() else { Issue.record("The path was allowed"); return }
+        #expect(await f.host.commands.isEmpty)
+    }
+
     @Test("A container path in a check is no failure when the check cannot run", arguments: [true, false])
     func pathsWithoutTheContainer(recordIsReadable: Bool) async throws {
         let f = try await Fixture(); defer { f.end() }

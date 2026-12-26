@@ -374,8 +374,14 @@ enum ValidationService {
         case .thisMac: return false
         case .unreadable: return true
         case .container(let environment):
-            return ExecutionEnvironmentPathMapper(mounts: environment.mounts)
-                .containerPath(forHostPath: workingDirectory).map { policy(command, $0) } ?? true
+            let mapper = ExecutionEnvironmentPathMapper(mounts: environment.mounts)
+            guard let folder = mapper.containerPath(forHostPath: workingDirectory) else { return true }
+            // The folder can be in there twice: a worktree with submodules is at
+            // its path on this Mac and at the one the project's definition names.
+            let others = environment.mounts
+                .compactMap { ExecutionEnvironmentPathMapper(mounts: [$0]).containerPath(forHostPath: workingDirectory) }
+                .filter { mapper.hostPath(forContainerPath: $0) == WorkspacePathPresentation.standardizedPath(workingDirectory) }
+            return ([folder] + others).contains { policy(command, $0) }
         }
     }
 
