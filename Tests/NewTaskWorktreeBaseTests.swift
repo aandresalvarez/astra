@@ -1196,6 +1196,17 @@ struct NewTaskWorktreeBaseTests {
             task: task, plan: plan, run: run, modelContext: context, commandRunner: runner
         )
         #expect(contract.outcome == .failed)
+        // On the Mac that is a failed check. One for a container did not run.
+        var environment = WorkspaceExecutionEnvironment(id: "test", kind: .dockerImage, displayName: "Test", image: "project:1")
+        environment.mounts = [.init(hostPath: path, containerPath: "/workspace", access: .readWrite, role: .workspace)]
+        for (environment, didNotRun) in [(.host, false), (environment, true)] {
+            run.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
+            let contract = await ValidationService.runContract(
+                task: task, plan: plan, run: run, modelContext: context, commandRunner: runner
+            )
+            #expect(contract.outcome == .failed && contract.couldNotBeChecked == didNotRun)
+            #expect(!didNotRun || contract.summary.contains("worktree is missing"))
+        }
         #expect(await runner.count() == 0)
     }
 

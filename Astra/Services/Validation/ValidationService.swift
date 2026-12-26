@@ -362,6 +362,7 @@ enum ValidationService {
 
     /// An absolute path in a check must be in the project's folder: on this Mac
     /// or, for a check that runs in a container, where that folder is in there.
+    /// Where that is not known the command does not run, and `runCommand` says so.
     private static func isAllowed(
         _ command: String,
         workingDirectory: String,
@@ -369,10 +370,13 @@ enum ValidationService {
         by policy: (String, String?) -> Bool
     ) -> Bool {
         if policy(command, workingDirectory) { return true }
-        guard case .container(let environment) = place,
-              let folder = ExecutionEnvironmentPathMapper(mounts: environment.mounts)
-                  .containerPath(forHostPath: workingDirectory) else { return false }
-        return policy(command, folder)
+        switch place {
+        case .thisMac: return false
+        case .unreadable: return true
+        case .container(let environment):
+            return ExecutionEnvironmentPathMapper(mounts: environment.mounts)
+                .containerPath(forHostPath: workingDirectory).map { policy(command, $0) } ?? true
+        }
     }
 
     /// The only place a validation command starts. A task whose commands run
@@ -388,6 +392,9 @@ enum ValidationService {
     ) async -> ValidationCommandResult {
         switch place {
         case .container(let environment):
+            guard worktreeIsVerifiable(for: task) else {
+                return WorkspaceContainerValidationRunner.notRun("This task's worktree is missing, replaced, or no longer verifiable.")
+            }
             return await containerRunner.run(
                 command: command, workingDirectory: workingDirectory, environment: environment, taskID: task.id
             )
@@ -431,7 +438,7 @@ enum ValidationService {
             "command_length": String(command.count),
             "workspace_id": task.workspace?.id.uuidString ?? "none"
         ])
-        guard worktreeIsVerifiable(for: task) else {
+        guard place != .thisMac || worktreeIsVerifiable(for: task) else {
             AppLogger.audit(.validationFailed, category: "Validation", taskID: task.id, fields: [
                 "reason": "worktree_unverifiable"
             ], level: .error)
@@ -881,7 +888,7 @@ enum ValidationService {
                 reason: "command_not_allowed"
             )
         }
-        guard worktreeIsVerifiable(for: task) else {
+        guard place != .thisMac || worktreeIsVerifiable(for: task) else {
             return assertionPayload(
                 assertion: assertion,
                 planID: planID,

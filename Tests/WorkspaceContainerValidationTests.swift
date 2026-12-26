@@ -178,6 +178,25 @@ struct WorkspaceContainerValidationTests {
         #expect(f.docker.commands().isEmpty)
     }
 
+    @Test("A container path in a check is no failure when the check cannot run", arguments: [true, false])
+    func pathsWithoutTheContainer(recordIsReadable: Bool) async throws {
+        let f = try await Fixture(); defer { f.end() }
+        if recordIsReadable {
+            // The run worked in a folder that is not the one to check.
+            var environment = try #require(ExecutionEnvironmentStore.decode(f.run.executionEnvironmentSnapshotJSON))
+            environment.mounts[0].hostPath += "-copy"
+            f.run.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
+        } else {
+            f.run.executionEnvironmentSnapshotJSON = #"{"kind":"of a newer ASTRA"}"#
+        }
+        let command = "swift test --package-path /workspace/core"
+        f.task.testCommand = command
+        #expect(notRunMessage(await f.runTests()) != nil)
+        let contract = await f.runContract(also: [.init(id: "core", description: "The core passes", method: .command, command: command)])
+        #expect(!contract.canComplete && contract.couldNotBeChecked && corrections(f).isEmpty)
+        #expect(await f.host.commands.isEmpty && f.docker.calls.isEmpty)
+    }
+
     @Test("A command that fails in the container is a failed check, with its output")
     func failureInTheContainer() async throws {
         let f = try await Fixture(); defer { f.end() }
