@@ -186,6 +186,25 @@ struct RetryUncheckedPlanTests {
         #expect(newer.validationSummary.hasPrefix("failed: 0/1 required") && newer.assertionRows.map(\.status) == ["skipped"])
     }
 
+    @Test("A plan that passed is not shown as verified once a newer check did not run")
+    func newerCheckDidNotRun() async throws {
+        try await withQueue(try await uncheckedPlan()) { fixture, queue in
+            try await finish(try retry(fixture, queue: queue).0, fixture)
+            #expect(try mission(fixture).statusTitle == "Verified")
+            // The test command of a later message.
+            let event = TaskEvent(
+                task: fixture.task, eventType: TaskEventTypes.Validation.commandNotRun, payload: "The check did not run."
+            )
+            event.timestamp = Date().addingTimeInterval(1)
+            fixture.context.insert(event)
+            #expect(try verdict(fixture).didNotRun)
+            let shown = try mission(fixture)
+            #expect(shown.statusTitle == "Could not be checked" && shown.tone == .attention)
+            // What the plan proved stays in its details.
+            #expect(shown.validationSummary.hasPrefix("passed: 1/1 required") && shown.assertionRows.map(\.status) == ["passed"])
+        }
+    }
+
     @Test("A test command that could not run asks for a review and is not shown as a failure")
     func testCommandNotRun() async throws {
         let fixture = try Fixture(disk: true)

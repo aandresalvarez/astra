@@ -85,7 +85,10 @@ struct MissionControlPresentation: Equatable {
         // The required checks that are missing did not run; none of them failed.
         let couldNotBeChecked = state?.validationContract?.status == "failed"
             && !missing.isEmpty && missing.allSatisfy { $0.status == "skipped" }
-        let status = couldNotBeChecked && correction == nil
+        // The verdict on a plan is history once a newer check did not run.
+        let newestDidNotRun = state?.verification.status == "not_run"
+            && ["passed", "failed", "overridden"].contains(state?.validationContract?.status)
+        let status = (couldNotBeChecked || newestDidNotRun) && correction == nil
             ? uncheckedStatus(newest: state?.verification)
             : statusPresentation(task: task, state: state, correction: correction)
         let latestHandoffSummary = state?.latestHandoff.map { handoff in
@@ -184,8 +187,8 @@ struct MissionControlPresentation: Equatable {
         }
     }
 
-    /// The plan's checks did not run. A newer verdict, as of a follow-up,
-    /// counts instead: the Proof beside this shows that one too.
+    /// The plan's checks, or a newer one, did not run. A newer verdict, as of a
+    /// follow-up, counts instead: the Proof beside this shows that one too.
     private static func uncheckedStatus(
         newest: TaskContextState.Verification?
     ) -> (title: String, summary: String, tone: MissionControlTone) {
