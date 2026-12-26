@@ -602,15 +602,19 @@ struct TaskDecisionDockPresentation: Equatable {
         let dismissalReason = context.pendingReviewState.dismissalReason
         let isBlocked = dismissalReason == .policyBlocked
         let isMissingArtifact = dismissalReason == .noUsableResult || dismissalReason == .missingRequiredArtifact
+        let couldNotBeChecked = context.verification?.didNotRun == true
         let title = isMissingArtifact
             ? "No usable result"
-            : (isBlocked ? (context.launchBlock?.title ?? "Policy blocked") : "Needs your review")
+            : (isBlocked ? (context.launchBlock?.title ?? "Policy blocked")
+                : (couldNotBeChecked ? TaskPresentationState.notCheckedRunLabel : "Needs your review"))
         let summary: String
         if isBlocked {
             summary = context.launchBlock?.remediation.map { "The run stopped before completion. \($0) Dismissing will not mark it completed." }
                 ?? "The run stopped before completion. Retry with broader policy permissions; dismissing will not mark it completed."
         } else if isMissingArtifact {
             summary = "The task did not create the expected artifact. Retry or dismiss without marking it completed."
+        } else if couldNotBeChecked {
+            summary = "A required check did not run. Review the result yourself and approve it, or retry to run the check again."
         } else {
             summary = "Review the latest output, then approve it or retry the task."
         }
@@ -1016,7 +1020,8 @@ struct TaskDecisionDockPresentation: Equatable {
                 }
                 return firstNonEmpty(verifiedProofSummary(artifactSentence), verificationSummary(verification))
             case .attention, .neutral:
-                if context.mission?.validationSummary == "No validation contract" {
+                // A test command that could not run says why, also without a plan.
+                if !verification.didNotRun, context.mission?.validationSummary == "No validation contract" {
                     return firstNonEmpty(
                         ["No validation contract.", artifactSentence].compactMap { $0 }.joined(separator: " "),
                         "No validation contract."

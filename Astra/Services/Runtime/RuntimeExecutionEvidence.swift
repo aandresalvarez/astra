@@ -138,6 +138,13 @@ struct RuntimePreparationContainer: Codable, Equatable, Sendable {
     var endpoint: String?
 }
 
+/// Where a run's own container is, and what it was made from. The Docker in
+/// use and the image a name stands for can both change during the run.
+struct RuntimeRunContainer: Codable, Equatable, Sendable {
+    var endpoint: String?
+    var imageID: String
+}
+
 struct RuntimeExecutionOwnerRecord: Codable, Equatable, Sendable {
     enum State: String, Codable, Sendable {
         case notStarted, preparing, launching, working, waitingForInput, finished, stopped, unverified
@@ -173,6 +180,8 @@ struct RuntimeExecutionOwnerRecord: Codable, Equatable, Sendable {
     /// confirms that container is stopped or gone, and all of them when a
     /// provider starts, whose stop proof answers from then on.
     var preparationContainers: [RuntimePreparationContainer]? = nil
+    /// The container the bound run's commands ran in, for its checks.
+    var runContainer: RuntimeRunContainer? = nil
     /// Successful launches in the bound run, retained when a fallback clears its current process.
     var providerLaunchCount: Int? = nil
     var resourcesReleased: Bool? = nil

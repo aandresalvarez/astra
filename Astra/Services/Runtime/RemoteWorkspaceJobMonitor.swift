@@ -265,7 +265,11 @@ final class RemoteWorkspaceJobMonitorSession {
     private var loop: Task<Void, Never>?
     init(context: ModelContext) {
         guard context.container.configurations.allSatisfy({ !$0.isStoredInMemoryOnly }) else { return }
+        // A context does not keep its container. A pass that is still reading
+        // when the session is gone would ask it for one that no longer exists.
+        let container = context.container
         loop = Task { @MainActor in
+            defer { withExtendedLifetime(container) {} }
             while !Task.isCancelled {
                 do {
                     let tasks = try Self.registeredTasks(journal: try await Self.journal(context: context), context: context)

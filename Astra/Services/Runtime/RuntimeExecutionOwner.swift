@@ -329,7 +329,7 @@ final class RuntimeExecutionOwner {
     }
 
     func bind(run: TaskRun) throws {
-        if record.runID != run.id { record.providerLaunchCount = 0 }
+        if record.runID != run.id { record.providerLaunchCount = 0; record.runContainer = nil }
         self.run = run; record.runID = run.id
         let runtime = run.runtimeID ?? task.resolvedRuntimeID.rawValue
         if record.runtime != runtime { record.sessionID = nil }
@@ -707,6 +707,21 @@ final class RuntimeExecutionOwner {
     /// A folder that would let this run's container write the person's answers.
     func writableAnswersFolder(in environment: WorkspaceExecutionEnvironment) -> String? {
         ContainerCredentialLaunchGate.writableAnswersFolder(in: environment, modelContext: context)
+    }
+
+    /// Why nothing may run in this container now, for either reason above.
+    func containerRefusal(for environment: WorkspaceExecutionEnvironment) -> String? {
+        writableAnswersFolder(in: environment).map(ContainerCredentialLaunchGate.answersFolderRefusal)
+            ?? containerCredentialRefusal(for: environment)
+    }
+
+    /// The run records what its container was really made from and the Docker
+    /// it is in, so that a later check finds that container and no other.
+    func recordContainer(_ container: RuntimeRunContainer, environment: WorkspaceExecutionEnvironment) {
+        guard isActive, let run, run.isLive else { return }
+        run.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encodeSnapshot(environment)
+        record.runContainer = container
+        try? save(nil)
     }
 
     private var containerCheckout: String { launchCheckout ?? TaskWorkspaceAccess(task: task).codeWorkingDirectory }

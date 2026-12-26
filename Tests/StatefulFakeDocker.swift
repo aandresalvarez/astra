@@ -147,12 +147,15 @@ final class StatefulFakeDocker: BinaryRunner, @unchecked Sendable {
         case ("run", _): return onProbe(args)
         case ("container", "inspect"):
             guard let found = _containers[last] else { return Self.failed("Error: No such container: \(last)") }
+            // ASTRA names an image by its ID when it creates a container.
+            if args[3] == "{{.Config.Image}}" { return Self.ok(found.image + "\n") }
             if args[3].contains(".State.Health") {
                 let health = health(last)
                 // As when Docker is too busy to answer.
                 return health == "no answer" ? Self.failed("Error: daemon is busy") : Self.ok("\(found.isRunning)\t\(health)\n")
             }
-            return Self.ok("\(found.isRunning)\t\(found.labels["com.coral.astra.plan"] ?? "")\n")
+            let image = args[3].hasSuffix("\t{{.Image}}") ? "\t\(found.image)" : ""
+            return Self.ok("\(found.isRunning)\t\(found.labels["com.coral.astra.plan"] ?? "")\(image)\n")
         case ("create", _):
             let name = args[(args.firstIndex(of: "--name") ?? 0) + 1]
             guard _containers[name] == nil else { return Self.failed("Conflict. The container name is already in use") }

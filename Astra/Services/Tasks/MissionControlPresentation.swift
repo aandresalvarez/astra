@@ -81,7 +81,16 @@ struct MissionControlPresentation: Equatable {
                     suggestedRepair: $0.suggestedRepair
                 )
             }
-        let status = statusPresentation(task: task, state: state, correction: correction)
+        let missing = assertionRows.filter { $0.required && $0.status != "passed" }
+        // The required checks that are missing did not run; none of them failed.
+        let couldNotBeChecked = state?.validationContract?.status == "failed"
+            && !missing.isEmpty && missing.allSatisfy { $0.status == "skipped" }
+        // The verdict on a plan is history once a newer check did not run.
+        let newestDidNotRun = state?.verification.status == "not_run"
+            && ["passed", "failed", "overridden"].contains(state?.validationContract?.status)
+        let status = (couldNotBeChecked || newestDidNotRun) && correction == nil
+            ? uncheckedStatus(newest: state?.verification)
+            : statusPresentation(task: task, state: state, correction: correction)
         let latestHandoffSummary = state?.latestHandoff.map { handoff in
             let next = handoff.suggestedNextAction?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let next, !next.isEmpty {
@@ -176,6 +185,23 @@ struct MissionControlPresentation: Equatable {
         default:
             return ("Mission ready", task.status.rawValue, .neutral)
         }
+    }
+
+    /// The plan's checks, or a newer one, did not run. A newer verdict, as of a
+    /// follow-up, counts instead: the Proof beside this shows that one too.
+    private static func uncheckedStatus(
+        newest: TaskContextState.Verification?
+    ) -> (title: String, summary: String, tone: MissionControlTone) {
+        guard let newest = newest.map(TaskPresentationState.verificationPresentation), !newest.didNotRun else {
+            return (TaskPresentationState.notCheckedRunLabel, "A required check did not run", .attention)
+        }
+        let tone: MissionControlTone = switch newest.tone {
+        case .verified: .verified
+        case .failed: .failed
+        case .attention: .attention
+        case .neutral: .neutral
+        }
+        return (newest.title, "Newer than the plan's own check, which did not run", tone)
     }
 
     private static func validationSummary(for contract: TaskContextState.ValidationContractSummary?) -> String {

@@ -216,7 +216,8 @@ extension AgentRuntimeProcessRunner {
             "volume_count": String(specification.volumes.count), "run_id": context.runID?.uuidString ?? ""
         ]
         switch result {
-        case .success:
+        case .success(let imageID):
+            executionOwner?.recordContainer(.init(endpoint: endpoint, imageID: imageID), environment: environment)
             if announced { record(.init(stage: .ready, image: image, seconds: seconds)) }
             fields["result"] = "container_ready"
             AppLogger.audit(.executionEnvironmentChanged, category: "Worker", taskID: taskID, fields: fields)
@@ -252,14 +253,24 @@ extension AgentRuntimeProcessRunner {
     @MainActor
     private func stopWorkspaceContainer(_ name: String, localEndpoint: String?) async {
         guard let runtime = dockerRuntimeProvider(), !runtime.usesEnvironmentLookup else { return }
-        let runner = workspaceContainerService.runner
+        await Self.stopWorkspaceContainer(
+            name, localEndpoint: localEndpoint, runtime: runtime, runner: workspaceContainerService.runner, owner: executionOwner
+        )
+    }
+
+    /// Stops a container that project code may still run in. The owner's hold
+    /// on it ends only with Docker's answer; without one, recovery asks again.
+    @MainActor
+    static func stopWorkspaceContainer(
+        _ name: String, localEndpoint: String?, runtime: DockerRuntimeResolution, runner: any BinaryRunner, owner: RuntimeExecutionOwner?
+    ) async {
         let outcome = await DockerWorkspaceContainerStop(runner: runner)
             .stop(containerName: name, dockerRuntime: runtime, localEndpoint: localEndpoint)
-        if outcome != .unconfirmed { try? executionOwner?.holdPreparation(container: name, endpoint: localEndpoint, mayRun: false) }
+        if outcome != .unconfirmed { try? owner?.holdPreparation(container: name, endpoint: localEndpoint, mayRun: false) }
         var cleanup = WorkspaceContainerCleanup(runner: runner)
         let docker = DockerContextSnapshot(name: "", endpoint: localEndpoint).pinning(runtime)
         cleanup.localDocker = { docker }
         cleanup.runtime = { runtime }
-        executionOwner?.confirmPreparationLater(cleanup)
+        owner?.confirmPreparationLater(cleanup)
     }
 }

@@ -151,6 +151,8 @@ public enum TaskEventTypes {
         public static let assertionFailed: TaskEventType = "validation.assertion.failed"
         public static let assertionSkipped: TaskEventType = "validation.assertion.skipped"
         public static let assertionReviewed: TaskEventType = "validation.assertion.reviewed"
+        /// The task's test command could not be run. Not a failed test.
+        public static let commandNotRun: TaskEventType = "validation.command.not_run"
         public static let evidence: TaskEventType = "validation.evidence"
         public static let behaviorStarted: TaskEventType = "validation.behavior.started"
         public static let behaviorPassed: TaskEventType = "validation.behavior.passed"
@@ -293,6 +295,7 @@ public enum TaskEventTypes {
         Validation.contractPassed,
         Validation.contractFailed,
         Validation.contractOverridden,
+        Validation.commandNotRun,
         Validation.behaviorStarted,
         Validation.behaviorPassed,
         Validation.behaviorFailed,

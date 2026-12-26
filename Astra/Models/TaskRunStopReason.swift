@@ -87,6 +87,9 @@ public struct TaskRunStopReason: RawRepresentable, Codable, Sendable, Hashable, 
     public static let superseded: TaskRunStopReason = "superseded"
     public static let timeout: TaskRunStopReason = "timeout"
     public static let validationContractFailed: TaskRunStopReason = "validation_contract_failed"
+    /// A required check could not be run. The run is not accepted, but nothing
+    /// says that its work is wrong either.
+    public static let validationNotRun: TaskRunStopReason = "validation_not_run"
     public static let workspaceNotFound: TaskRunStopReason = "workspace_not_found"
 
     /// True for stop reasons where the run was blocked before completing —

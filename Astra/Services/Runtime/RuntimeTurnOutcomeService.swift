@@ -158,6 +158,7 @@ enum RuntimeTurnOutcomeService {
                         // run actually used, so tests execute where it ran.
                         let testResult = await ValidationService.runTests(
                             task: validationProjection!.task,
+                            run: run,
                             commandRunner: ShellValidationCommandRunner(
                                 sandboxEnforcementSnapshot: checkpoint.sandboxEnforcement
                             )
@@ -180,6 +181,17 @@ enum RuntimeTurnOutcomeService {
                             TaskStateMachine.pauseForValidationReview(task, modelContext: modelContext)
                             let event = TaskEvent(task: task, eventType: TaskEventTypes.System.error, payload: "\(ValidationOutcomeMarker.validationError.rawValue): \(msg). Needs manual review.", run: run)
                             modelContext.insert(event)
+                        case .notRun(let reason):
+                            // A plan's own checks come after this command, so they
+                            // are still to run too. Retry finds them by the failed run.
+                            if checkpoint.approvedPlan != nil {
+                                run.status = .failed
+                                run.typedStopReason = ValidationService.notCheckedStopReason
+                            }
+                            TaskStateMachine.pauseForValidationReview(task, modelContext: modelContext)
+                            modelContext.insert(TaskEvent(task: task, eventType: TaskEventTypes.Validation.commandNotRun, payload: reason, run: run))
+                            modelContext.insert(TaskEvent(task: task, eventType: TaskEventTypes.System.info,
+                                payload: ValidationService.notCheckedMessage(reason), run: run))
                         }
                     case .aiCheck:
                         let checkEvent = TaskEvent(task: task, eventType: TaskEventTypes.Tool.use, payload: "Running AI self-check...", run: run)
@@ -205,7 +217,7 @@ enum RuntimeTurnOutcomeService {
                             TaskStateMachine.pauseForValidationReview(task, modelContext: modelContext)
                             let event = TaskEvent(task: task, eventType: TaskEventTypes.System.error, payload: "\(ValidationOutcomeMarker.aiCheckFlagged.rawValue) issues:\n\(String(details.prefix(500)))", run: run)
                             modelContext.insert(event)
-                        case .error(let msg):
+                        case .error(let msg), .notRun(let msg):
                             TaskStateMachine.pauseForValidationReview(task, modelContext: modelContext)
                             let event = TaskEvent(task: task, eventType: TaskEventTypes.System.error, payload: "\(ValidationOutcomeMarker.aiCheckError.rawValue): \(msg). Needs manual review.", run: run)
                             modelContext.insert(event)

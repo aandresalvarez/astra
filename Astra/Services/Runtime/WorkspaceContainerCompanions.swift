@@ -131,6 +131,12 @@ struct WorkspaceContainerCompanions: Sendable {
     let runner: any BinaryRunner
     let docker: DockerRuntimeResolution
     var healthWait = WorkspaceContainerService.HealthWait()
+    /// For a check. It says something about the run's work only beside the
+    /// services that run had, with their data: none is made, replaced,
+    /// removed or downloaded, whatever the name of its image means by now.
+    /// It also runs its command at once, where an agent takes minutes before
+    /// its first one. So it gives every service time to become healthy.
+    var usesOnlyExisting = false
     let report: @Sendable (WorkspaceContainerService.Step) async -> Void
 
     /// Puts a container that was there before on the network this
@@ -147,7 +153,7 @@ struct WorkspaceContainerCompanions: Sendable {
     func prepare() async throws -> Made {
         guard let network = specification.networkName else {
             // A project whose file no longer names a service beside its own.
-            if specification.environment.composeService != nil {
+            if specification.environment.composeService != nil, !usesOnlyExisting {
                 await Self.remove(of: specification.containerName, force: true) { [self] arguments, timeout in
                     await runner.run(path: docker.executablePath, args: arguments, timeout: timeout, environment: docker.environment)
                 }
@@ -158,8 +164,10 @@ struct WorkspaceContainerCompanions: Sendable {
         do {
             let wanted = Set(specification.companions.map { specification.companionName($0.name) })
             // Services an earlier version of the project had.
-            for name in try await Self.containers(of: specification.containerName, all: true, run: run) where !wanted.contains(name) {
-                try await remove(name)
+            if !usesOnlyExisting {
+                for name in try await Self.containers(of: specification.containerName, all: true, run: run) where !wanted.contains(name) {
+                    try await remove(name)
+                }
             }
             if try await !hasNetwork(network) {
                 // Noted before Docker is asked, as for a container below.
@@ -177,7 +185,9 @@ struct WorkspaceContainerCompanions: Sendable {
                         made.containers.append(name)
                         try await create(arguments, name: name, service: service)
                     }
-                    if let detail = try await unhealthy(name, waits: service.waitsUntilHealthy == true) {
+                    let mustBeHealthy = service.waitsUntilHealthy == true
+                    if usesOnlyExisting, !mustBeHealthy { _ = try await unhealthy(name, waits: true) }
+                    if let detail = try await unhealthy(name, waits: mustBeHealthy) {
                         await report(.serviceFailed(service: service.name, detail: detail))
                     }
                 } catch let problem as Problem where problem != .cancelled {
@@ -260,7 +270,7 @@ struct WorkspaceContainerCompanions: Sendable {
     private func argumentsToCreate(
         _ service: ExecutionEnvironmentCompanionService, name: String, made: inout Made
     ) async throws -> [String]? {
-        let imageID = try await image(service.image)
+        let imageID = if usesOnlyExisting { try await imageOfContainer(name) } else { try await image(service.image) }
         let labels = specification.companionLabels(service, imageID: imageID)
         if let existing = try await container(name) {
             // One that is still running kept its data and its warm caches.
@@ -275,10 +285,15 @@ struct WorkspaceContainerCompanions: Sendable {
                 // It keeps its data unless it can never start again: Docker
                 // lost the network it was made on and could not give it this one.
                 let words = started.stderr.lowercased()
-                guard words.contains("network"), words.contains("not found") else { throw Problem.docker(Self.lastLine(started)) }
+                guard !usesOnlyExisting, words.contains("network"), words.contains("not found") else {
+                    throw Problem.docker(Self.lastLine(started))
+                }
             }
+            guard !usesOnlyExisting else { throw Problem.docker("Its container is not the one this run used.") }
             try await remove(name)
         }
+        // Also one that went away since its image was read.
+        guard !usesOnlyExisting else { throw Self.containerGone }
         return specification.companionCreateArguments(service, imageID: imageID, labels: labels)
     }
 
@@ -363,6 +378,19 @@ struct WorkspaceContainerCompanions: Sendable {
         }
         let fields = result.stdout.trimmingCharacters(in: .newlines).components(separatedBy: "\t")
         return (fields.count > 1 ? fields[1] : "", fields[0] == "true")
+    }
+
+    private static let containerGone = Problem.docker("The container this run used is gone.")
+
+    /// The image a service's container was made from, as `docker create` was given it.
+    private func imageOfContainer(_ name: String) async throws -> String {
+        let result = try await run(["container", "inspect", "--format", "{{.Config.Image}}", name], timeout: 10)
+        guard result.isSuccess else {
+            let lower = result.stderr.lowercased()
+            let isGone = lower.contains("no such container") || lower.contains("no such object")
+            throw isGone ? Self.containerGone : Problem.docker(Self.lastLine(result))
+        }
+        return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func remove(_ name: String) async throws {

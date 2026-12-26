@@ -11,6 +11,10 @@ enum WorkspaceContainerProblem: LocalizedError, Equatable, Sendable {
     case docker(String)
     /// The project has no yes for the credential this container would hold.
     case credentialRefused(String)
+    /// The container the run used is gone, or is not the one it used.
+    case containerMissing
+    /// A service beside the container did not come up for a check.
+    case serviceUnavailable(String)
 
     var errorDescription: String? {
         switch self {
@@ -20,6 +24,10 @@ enum WorkspaceContainerProblem: LocalizedError, Equatable, Sendable {
         case .setupFailed(let command, let output):
             let reason = output.isEmpty ? "It printed nothing." : output
             return "The project's container setup did not finish. The command was:\n\n\(command)\n\n\(reason)"
+        case .containerMissing:
+            return "The container this run used is no longer in Docker, or does not match what the run recorded."
+        case .serviceUnavailable(let service):
+            return "A service this project needs did not start. \(service)"
         case .docker(let detail):
             return "Docker could not start the project's container. \(detail.isEmpty ? "It gave no reason." : detail)"
         }
@@ -34,6 +42,8 @@ enum WorkspaceContainerProblem: LocalizedError, Equatable, Sendable {
         case .noShell: return "docker_image_without_shell"
         case .setupFailed: return "docker_container_setup_failed"
         case .docker: return "docker_container_start_failed"
+        case .containerMissing: return "docker_container_missing"
+        case .serviceUnavailable: return "docker_service_unavailable"
         case .credentialRefused: return ContainerCredentialTrustEvent.refusedStopReason
         }
     }
@@ -98,13 +108,13 @@ struct WorkspaceContainerService: Sendable {
 
     /// `docker` must already name the local Docker the launch checked. `hold`
     /// is told of a container before anything in it can run, and again once
-    /// Docker confirmed that it is gone.
+    /// Docker confirmed that it is gone. Gives the ID of the container's image.
     func prepare(
         _ specification: WorkspaceContainerSpecification,
         docker: DockerRuntimeResolution,
         hold: @escaping @Sendable (_ container: String, _ mayRun: Bool) async throws -> Void = { _, _ in },
         report: @escaping @Sendable (Step) async -> Void
-    ) async -> Result<Void, WorkspaceContainerProblem> {
+    ) async -> Result<String, WorkspaceContainerProblem> {
         let preparation = Preparation(
             specification: specification, runner: runner, docker: docker, featureTool: featureTool,
             hold: hold, report: report, healthWait: healthWait
@@ -112,11 +122,67 @@ struct WorkspaceContainerService: Sendable {
         // The cleanup takes the same turn, so it never removes a container
         // between the look at it and its start.
         return await DockerImageBuildLock.shared.withLock(image: Self.containerLock(specification.containerName)) {
-            () -> Result<Void, WorkspaceContainerProblem> in
+            () -> Result<String, WorkspaceContainerProblem> in
             do { return .success(try await preparation.run()) }
             catch let problem as WorkspaceContainerProblem { return .failure(problem) }
             catch { return .failure(.docker(error.localizedDescription)) }
         } ?? .failure(.cancelled)
+    }
+}
+
+// MARK: - After the run
+
+extension WorkspaceContainerService {
+    /// Runs one command in the container a run already used, which is stopped
+    /// by then. It is started as for the task's next message, and never made:
+    /// one that is gone, or that was made from something else, is a failure.
+    ///
+    /// The command runs in the container's turn, so a cleanup cannot stop the
+    /// container under it. The caller stops it afterwards.
+    ///
+    /// Services beside it are started again too, and like it never made or
+    /// replaced: they hold the data the run worked with. The agent was told
+    /// of one that did not come up; here the command would fail for it and
+    /// look like a fault of the work, so it does not run.
+    func runInExistingContainer(
+        _ command: String,
+        of specification: WorkspaceContainerSpecification,
+        imageID: String,
+        docker: DockerRuntimeResolution,
+        timeout: TimeInterval,
+        hold: @escaping @Sendable (_ container: String, _ mayRun: Bool) async throws -> Void
+    ) async -> Result<RunResult, WorkspaceContainerProblem> {
+        let troubles = PreparationTroubles()
+        let preparation = Preparation(
+            specification: specification, runner: runner, docker: docker, featureTool: featureTool,
+            hold: hold, report: { await troubles.note($0) }, healthWait: healthWait, existingImageID: imageID
+        )
+        return await DockerImageBuildLock.shared.withLock(image: Self.containerLock(specification.containerName)) {
+            await Self.outcome {
+                try await preparation.run()
+                if let service = await troubles.service { throw WorkspaceContainerProblem.serviceUnavailable(service) }
+                var result = try await preparation.runCommand(command, timeout: timeout)
+                if !result.isSuccess, let start = await troubles.startCommand {
+                    result = RunResult(outcome: result.outcome, stdout: result.stdout, stderr: result.stderr + "\n" + start)
+                }
+                return result
+            }
+        } ?? .failure(.cancelled)
+    }
+}
+
+/// What did not come up while a container was made ready for a check.
+private actor PreparationTroubles {
+    private(set) var service: String?
+    private(set) var startCommand: String?
+
+    func note(_ step: WorkspaceContainerService.Step) {
+        switch step {
+        case .serviceFailed(let name, let detail): service = service ?? "\(name): \(detail)"
+        case .startFailed(let command, let output, _):
+            startCommand = startCommand ?? "Before this check, the project's start command failed: \(command)\n\(output)"
+        default: break
+        }
     }
 }
 
@@ -178,6 +244,10 @@ private struct Preparation: Sendable {
     let hold: @Sendable (_ container: String, _ mayRun: Bool) async throws -> Void
     let report: @Sendable (WorkspaceContainerService.Step) async -> Void
     var healthWait = WorkspaceContainerService.HealthWait()
+    /// Nothing is built, downloaded or made, for the task's own container or beside it.
+    /// The image is the one the container has, whatever its name means now.
+    var existingImageID: String?
+    var usesOnlyExisting: Bool { existingImageID != nil }
 
     struct Image {
         var id: String
@@ -186,16 +256,20 @@ private struct Preparation: Sendable {
         var needs: [ExecutionEnvironmentLeftOutItem] = []
     }
 
-    func run() async throws {
-        let image = try await image()
+    @discardableResult
+    func run() async throws -> String {
+        let image = if let existingImageID { try await existingImage(existingImageID) } else { try await image() }
         if !image.needs.isEmpty { await report(.featureNeeds(image.needs)) }
         let name = specification.containerName
         let digest = specification.planDigest(imageID: image.id)
         let existing = try await container(name)
+        // The label alone is not proof: an image committed from the container has it too.
+        guard !usesOnlyExisting || (existing?.plan == digest && existing?.imageID == image.id) else { throw Problem.containerMissing }
         try await hold(name, true)
         // Before the task's own container: its setup may need the database.
         let companions = WorkspaceContainerCompanions(
-            specification: specification, runner: runner, docker: docker, healthWait: healthWait, report: report
+            specification: specification, runner: runner, docker: docker, healthWait: healthWait,
+            usesOnlyExisting: usesOnlyExisting, report: report
         )
         let made = try await companions.prepare()
         var isNew = true
@@ -209,6 +283,7 @@ private struct Preparation: Sendable {
                 if try await start(name, isRunning: existing.isRunning), try await isSetUp(name) { isNew = false }
             }
             if isNew {
+                guard !usesOnlyExisting else { throw Problem.docker("The container this run used did not start again.") }
                 if existing != nil { try await remove(name) }
                 try await create(image: image, digest: digest)
             }
@@ -218,6 +293,7 @@ private struct Preparation: Sendable {
             throw error
         }
         try await runStartCommands(image: image, isNew: isNew)
+        return image.id
     }
 
     /// Dev container tools go on when a start command fails, and so does this:
@@ -240,7 +316,34 @@ private struct Preparation: Sendable {
         }
     }
 
+    /// The command's own answer, whatever it is. Docker's client also ends with
+    /// an error when the container stopped, so Docker is asked which it was.
+    func runCommand(_ command: String, timeout: TimeInterval) async throws -> RunResult {
+        let name = specification.containerName
+        let result = await runner.run(
+            path: docker.executablePath,
+            args: ["exec", "--workdir", specification.configuration.workdir, name, "sh", "-c", command],
+            timeout: timeout, environment: docker.environment
+        )
+        switch result.outcome {
+        case .cancelled: throw Problem.cancelled
+        case .launchFailed(let reason): throw Problem.docker(reason)
+        case .timedOut: return result
+        case .exited where result.isSuccess: return result
+        case .exited:
+            guard try await container(name)?.isRunning == true else {
+                throw Problem.docker("The container stopped before the command finished.")
+            }
+            return result
+        }
+    }
+
     // MARK: - Image
+
+    private func existingImage(_ id: String) async throws -> Image {
+        guard let image = try await inspectImage(id) else { throw Problem.containerMissing }
+        return image
+    }
 
     func image(rebuilding: Bool = false) async throws -> Image {
         let name = specification.configuration.image
@@ -319,10 +422,9 @@ private struct Preparation: Sendable {
 
     // MARK: - Container
 
-    private func container(_ name: String) async throws -> (plan: String, isRunning: Bool)? {
-        let result = try await run(
-            ["container", "inspect", "--format", "{{.State.Running}}\t{{index .Config.Labels \"\(Label.plan)\"}}", name], timeout: 10
-        )
+    private func container(_ name: String) async throws -> (plan: String, isRunning: Bool, imageID: String)? {
+        let format = "{{.State.Running}}\t{{index .Config.Labels \"\(Label.plan)\"}}\t{{.Image}}"
+        let result = try await run(["container", "inspect", "--format", format, name], timeout: 10)
         guard result.isSuccess else {
             let lower = result.stderr.lowercased()
             guard lower.contains("no such container") || lower.contains("no such object") else {
@@ -331,7 +433,7 @@ private struct Preparation: Sendable {
             return nil
         }
         let fields = result.stdout.trimmingCharacters(in: .newlines).components(separatedBy: "\t")
-        return (fields.count > 1 ? fields[1] : "", fields[0] == "true")
+        return (fields.count > 1 ? fields[1] : "", fields[0] == "true", fields.count > 2 ? fields[2] : "")
     }
 
     /// False when Docker cannot start it, for example because a folder it had

@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import ASTRACore
 import ASTRAModels
+import ASTRAPersistence
 @testable import ASTRA
 
 @Suite("Task decision dock presentation")
@@ -572,6 +573,31 @@ struct TaskDecisionDockPresentationTests {
         })
     }
 
+    @Test("A result that could not be checked asks for a review and nowhere reads as a failed check", arguments: [true, false])
+    func couldNotBeCheckedAsksForReview(notChecked: Bool) throws {
+        var mission = missionNeedingCorrection()
+        mission.correction = nil
+        mission.nextAction = nil
+        mission.validationSummary = "failed: 0/1 required, 1 assertions"
+        if notChecked {
+            mission.statusTitle = "Could not be checked"
+            mission.statusSummary = "A required check did not run"
+        }
+        let dock = try #require(TaskDecisionDockPresentation.build(context(
+            status: .pendingUser, mission: mission,
+            verification: TaskPresentationState.verificationPresentation(for: .init(
+                status: notChecked ? "not_run" : "failed", strategy: "validation_contract", summary: "", evidence: []
+            ))
+        )))
+        #expect(dock.title == (notChecked ? "Could not be checked" : "Needs your review"))
+        #expect(dock.tone == .attention)
+        #expect(dock.primaryAction?.kind == .approveResult && dock.secondaryActions.contains { $0.kind == .retry })
+        #expect(dock.primaryAction?.kind != .approveCorrection)
+        let shown = [dock.title, dock.summary] + dock.details.map(\.summary)
+        #expect(shown.contains { $0.localizedCaseInsensitiveContains("failed") } != notChecked)
+        #expect(!dock.details.contains { $0.tone == .failed } == notChecked)
+    }
+
     @Test("policy-blocked pending review shows the real diagnostic remediation, not generic broader-permissions copy")
     func policyBlockedPendingReviewShowsRealRemediation() throws {
         let presentation = TaskDecisionDockPresentation.build(context(
@@ -923,6 +949,27 @@ struct TaskDecisionDockPresentationTests {
                 modelContext: fixture.context) else { Issue.record("Primary offered approval did not save"); return }
             #expect(!TaskRuntimePermissionOpenRequestStore.hasOpenRequest(for: fixture.task))
         }
+    }
+
+    @Test("The Proof says why a task's own test command did not run, also without a plan")
+    func proofOfATestCommandThatDidNotRun() throws {
+        let reason = "The check did not run, because this run's container is gone."
+        let mission = MissionControlPresentation(
+            objective: "Fix the parser", statusTitle: "Needs attention", statusSummary: "pending_user", tone: .failed,
+            activeStepTitle: nil, validationSummary: "No validation contract", assertionRows: [],
+            latestHandoffSummary: nil, blockerCount: 0, artifactCount: 0, changedFileCount: 0, budgetSummary: nil,
+            nextAction: nil, correction: nil, sourcePointerCount: 0
+        )
+        let dock = try #require(TaskDecisionDockPresentation.build(context(
+            status: .pendingUser,
+            mission: mission,
+            verification: TaskPresentationState.verificationPresentation(for: TaskContextState.Verification(
+                status: "not_run", strategy: "run_tests", command: "make test", summary: reason,
+                evidence: [], updatedAt: nil, completionVerified: false, artifactStatus: "none recorded"
+            ))
+        )))
+        let proof = try #require(dock.details.first { $0.id == "proof" })
+        #expect(proof.summary.contains(reason) && !proof.summary.contains("No validation contract"))
     }
 
     private func context(

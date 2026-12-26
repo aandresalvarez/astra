@@ -84,7 +84,7 @@ final class AgentRuntimeProcessRunner {
     private var activeRecovery: RuntimeRecoverySession?
     var providerStateWaitTimeoutSeconds: TimeInterval = 120
     private var supervisionPreparation: Task<RuntimeSupervisionFiles, Never>?
-    var workspaceContainerPreparation: Task<Result<Void, WorkspaceContainerProblem>, Never>?
+    var workspaceContainerPreparation: Task<Result<String, WorkspaceContainerProblem>, Never>?
     var workspaceContainerService = WorkspaceContainerService()
     @MainActor func configureSupervision(_ context: RuntimeSupervisionContext?) { supervisionContext = context }
     let homeAccessCancellation = RuntimeHomeAccessCancellationGate()

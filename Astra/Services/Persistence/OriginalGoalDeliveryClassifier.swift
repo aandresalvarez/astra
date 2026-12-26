@@ -110,6 +110,7 @@ private func originalGoalHasManualApproval(task: AgentTask) -> Bool {
 private func deliveryIsValidationEvent(_ event: TaskEvent) -> Bool {
     if event.type == TaskValidationEventTypes.contractPassed ||
         event.type == TaskValidationEventTypes.contractFailed ||
+        event.type == TaskValidationEventTypes.commandNotRun ||
         event.type == TaskValidationEventTypes.contractOverridden {
         return true
     }
@@ -128,7 +129,7 @@ private func deliveryVerificationStatus(for event: TaskEvent) -> String {
     if event.type == TaskValidationEventTypes.contractPassed {
         return "passed"
     }
-    if event.type == TaskValidationEventTypes.contractFailed {
+    if event.type == TaskValidationEventTypes.contractFailed || event.type == TaskValidationEventTypes.commandNotRun {
         return "failed"
     }
     if event.type == TaskValidationEventTypes.contractOverridden {

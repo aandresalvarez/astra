@@ -16,6 +16,8 @@ struct TaskVerificationPresentation: Equatable {
     let detail: String?
     let systemImage: String
     let tone: TaskVerificationTone
+    /// The latest check did not run, which is not a failed one.
+    var didNotRun = false
 }
 
 enum TaskReviewTone: String, Equatable {
@@ -44,6 +46,7 @@ enum TaskPresentationState {
     static let reopenTaskActionTitle = "Reopen task"
     static let pausedForPermissionRunLabel = "Paused for permission"
     static let pausedForAnswerRunLabel = "Paused for your answer"
+    static let notCheckedRunLabel = "Could not be checked"
 
     /// What to call a run recorded as failed. A run that stopped to ask for
     /// permission is recorded that way too (`permission_approval_required`), but
@@ -53,6 +56,7 @@ enum TaskPresentationState {
     static func failedRunLabel(stopReason: String) -> String {
         if stopReason == TaskRunStopReason.runtimeConnectionLost.rawValue { return "Connection lost" }
         if stopReason == ContainerCredentialTrustEvent.stopReason { return pausedForAnswerRunLabel }
+        if stopReason == ValidationService.notCheckedStopReason.rawValue { return notCheckedRunLabel }
         return stopReason == TaskRunStopReason.permissionApprovalRequired.rawValue ? pausedForPermissionRunLabel : "Failed"
     }
 
@@ -202,6 +206,17 @@ enum TaskPresentationState {
             )
         }
 
+        if status == "not_run" {
+            return TaskVerificationPresentation(
+                title: notCheckedRunLabel,
+                summary: notCheckedRunLabel,
+                detail: detail,
+                systemImage: "questionmark.circle",
+                tone: .attention,
+                didNotRun: true
+            )
+        }
+
         if ["failed", "budget_exceeded", "timeout", "error"].contains(status) {
             return TaskVerificationPresentation(
                 title: "Verification failed",
@@ -225,7 +240,7 @@ enum TaskPresentationState {
         var parts: [String] = []
         if verification.status.lowercased() == "manual_completion" {
             parts.append("ASTRA found the result, but no validation contract or automated check was available for this task.")
-        } else {
+        } else if verification.status.lowercased() != "not_run" {
             parts.append("\(verification.status) via \(verification.strategy)")
         }
         if let command = verification.command?.trimmingCharacters(in: .whitespacesAndNewlines),
