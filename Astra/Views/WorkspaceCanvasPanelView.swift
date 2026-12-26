@@ -29,6 +29,25 @@ enum PlanShelfPresentation {
         let optionalSuffix = optionalCount > 0 ? ", \(optionalCount) optional" : ""
         return "\(requiredCount) required proof\(requiredCount == 1 ? "" : "s")\(optionalSuffix)"
     }
+
+    static func checkSummary(_ assertion: TaskValidationAssertion, state: PlanShelfCheckState) -> String {
+        var parts = [state.exceptionLabel].compactMap { $0 }
+        parts += [
+            assertion.required ? "Required" : "Optional",
+            assertion.method.displayName
+        ]
+        if assertion.scope == .step, let stepID = assertion.stepID {
+            parts.append("Step \(stepID)")
+        } else {
+            parts.append("Plan")
+        }
+        if let command = assertion.command, !command.isEmpty {
+            parts.append(command)
+        } else if let path = assertion.path, !path.isEmpty {
+            parts.append(path)
+        }
+        return parts.joined(separator: " · ")
+    }
 }
 
 enum PlanShelfStepGroupKind: String, CaseIterable, Identifiable, Equatable {
@@ -92,6 +111,7 @@ struct WorkspaceCanvasPanelView: View {
     @State private var lastPlanSignature = ""
     @State private var cachedPlanState = TaskPlanState.empty
     @State private var cachedPlanInputSignature = ""
+    @State private var cachedCheckStates: [String: PlanShelfCheckState] = [:]
     @State private var pendingPlanRefreshTask: Task<Void, Never>?
     @State private var expandedStepID: String?
 
@@ -443,19 +463,22 @@ struct WorkspaceCanvasPanelView: View {
                     .foregroundStyle(.secondary)
 
                 ForEach(contract.assertions.prefix(6)) { assertion in
+                    let checkState = cachedCheckStates[assertion.id] ?? .notRun
                     HStack(alignment: .top, spacing: 7) {
-                        Image(systemName: assertion.required ? "checkmark.circle.fill" : "circle")
+                        Image(systemName: checkState.systemImage)
                             .font(Stanford.ui(10, weight: .semibold))
-                            .foregroundStyle(assertion.required ? Stanford.paloAltoGreen : .secondary)
+                            .foregroundStyle(checkState.color)
                             .frame(width: 14, height: 14)
                             .padding(.top, 1)
+                            .help(checkState.label)
+                            .accessibilityLabel(checkState.label)
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(assertion.description)
                                 .font(Stanford.caption(12).weight(.semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(2)
-                            Text(validationAssertionMeta(assertion))
+                            Text(PlanShelfPresentation.checkSummary(assertion, state: checkState))
                                 .font(Stanford.caption(11))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -472,24 +495,6 @@ struct WorkspaceCanvasPanelView: View {
             }
             .padding(.vertical, 2)
         }
-    }
-
-    private func validationAssertionMeta(_ assertion: TaskValidationAssertion) -> String {
-        var parts = [
-            assertion.required ? "Required" : "Optional",
-            assertion.method.displayName
-        ]
-        if assertion.scope == .step, let stepID = assertion.stepID {
-            parts.append("Step \(stepID)")
-        } else {
-            parts.append("Plan")
-        }
-        if let command = assertion.command, !command.isEmpty {
-            parts.append(command)
-        } else if let path = assertion.path, !path.isEmpty {
-            parts.append(path)
-        }
-        return parts.joined(separator: " · ")
     }
 
     private var stepList: some View {
@@ -1127,9 +1132,13 @@ struct WorkspaceCanvasPanelView: View {
             guard !Task.isCancelled else { return }
 
             let refreshedState = selectedTask.map { TaskPlanService.reconstruct(for: $0) } ?? .empty
+            let checkStates = selectedTask.flatMap { task in
+                refreshedState.plan.map { PlanShelfCheckState.latest(for: task, planID: $0.planID) }
+            } ?? [:]
             guard !Task.isCancelled, requestedSignature == planInputSignature else { return }
 
             cachedPlanState = refreshedState
+            cachedCheckStates = checkStates
             cachedPlanInputSignature = requestedSignature
             syncDraftIfNeeded(force: true)
         }
