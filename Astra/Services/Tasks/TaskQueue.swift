@@ -23,8 +23,8 @@ final class TaskQueue {
         let worker: AgentRuntimeWorker
         var ownerID: PersistentIdentifier { task.persistentModelID }
     }
-    private(set) var taskWorkerMap: [UUID: WorkerAssignment] = [:]
-
+    private(set) var taskWorkerMap: [UUID: WorkerAssignment] = [:] { didSet { appNapHold.update(isNeeded: !taskWorkerMap.isEmpty) } }
+    @ObservationIgnored var appNapHold = AppNapHold(reason: "Running a task") // Held from a worker's assignment until it returns.
     var activeTasks: Set<UUID> = [] { didSet { admissionInputsGeneration &+= 1 } }
     /// Track exclusive/shared resource ownership so write-capable work cannot
     /// mutate the same checkout concurrently.

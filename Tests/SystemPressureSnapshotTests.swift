@@ -48,7 +48,8 @@ struct SystemPressureSnapshotTests {
             memoryFreePercent: 12,
             swapUsedMegabytes: 10_882,
             swapTotalMegabytes: 12_288,
-            processPageIns: 48_213
+            processPageIns: 48_213,
+            mainThreadPriority: 4
         )
         let fields = snapshot.telemetryFields
 
@@ -61,6 +62,7 @@ struct SystemPressureSnapshotTests {
         #expect(fields["swap_used_mb"] == "10882")
         #expect(fields["swap_total_mb"] == "12288")
         #expect(fields["pageins"] == "48213")
+        #expect(fields["main_thread_priority"] == "4")
     }
 
     @Test("A reading the kernel refused is absent, not zero")
@@ -77,6 +79,7 @@ struct SystemPressureSnapshotTests {
         #expect(fields["swap_used_mb"] == nil)
         #expect(fields["swap_total_mb"] == nil)
         #expect(fields["pageins"] == nil)
+        #expect(fields["main_thread_priority"] == nil)
         #expect(fields["cpu_count"] == nil)
         #expect(SystemPressureSnapshot().telemetryFields.isEmpty)
     }

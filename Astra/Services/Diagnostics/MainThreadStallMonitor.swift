@@ -40,7 +40,8 @@ import ASTRACore
 /// is paged back in, or starved of a core by a build on the same machine,
 /// stalls in exactly the same way and names no code of ours. The report also
 /// carries `SystemPressureSnapshot` — load, memory pressure, swap, this
-/// process's page-ins — so that case can be read off the line.
+/// process's page-ins, the main thread's priority — so that case can be read
+/// off the line.
 ///
 /// **The stack, for the stalls no phase names.** `phase` can only name code
 /// somebody marked. Over eight days of production logs 1,834 of 1,884 reports

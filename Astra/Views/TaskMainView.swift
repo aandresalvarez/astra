@@ -755,7 +755,9 @@ struct TaskMainView: View {
             task: task,
             scope: taskOpenResponsivenessScope
         )
-        let refresh = Task { await refreshTaskContextState(phase: phase) }
+        // Covering the window while a large task opens let App Nap start in the
+        // middle of this: the refresh took 14 to 24 s instead of 2.
+        let refresh = Task { await AppNapHold.during("Opening a task") { await refreshTaskContextState(phase: phase) } }
         pendingContextStateRefreshTask = refresh
         return refresh
     }

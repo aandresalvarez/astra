@@ -67,6 +67,10 @@ struct SystemPressureSnapshot: Equatable {
     /// Pages this process has faulted in from disk or the compressor since it
     /// launched. Cumulative — read it as a difference between two lines.
     var processPageIns: Int?
+    /// The main thread's scheduling priority: 46 or 47 in a normal app, 4 in
+    /// App Nap. A stall at 4 is macOS slowing a hidden ASTRA down, and the code
+    /// in its stack is not the cause. See `AppNapHold`.
+    var mainThreadPriority: Int?
 
     /// Log fields for whatever could be read. Keys follow the stall line's
     /// existing `_mb` / `_s` suffix style.
@@ -81,6 +85,7 @@ struct SystemPressureSnapshot: Equatable {
         if let swapUsedMegabytes { fields["swap_used_mb"] = String(swapUsedMegabytes) }
         if let swapTotalMegabytes { fields["swap_total_mb"] = String(swapTotalMegabytes) }
         if let processPageIns { fields["pageins"] = String(processPageIns) }
+        if let mainThreadPriority { fields["main_thread_priority"] = String(mainThreadPriority) }
         return fields
     }
 
@@ -104,6 +109,7 @@ struct SystemPressureSnapshot: Equatable {
             snapshot.swapTotalMegabytes = swap.totalMegabytes
         }
         snapshot.processPageIns = processPageIns()
+        snapshot.mainThreadPriority = MainThreadStackSampler.mainThreadPriority()
         return snapshot
     }
 

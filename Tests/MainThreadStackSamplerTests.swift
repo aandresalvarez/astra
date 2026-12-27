@@ -166,6 +166,14 @@ struct MainThreadStackSamplerTests {
         #expect(MainThreadStackSampler.chunks([], count: 2).isEmpty)
     }
 
+    @Test("A live thread's priority is read, and no thread reads as absent")
+    func priorityIsReadOrAbsent() {
+        let priority = MainThreadStackSampler.priority(thread: AstraCurrentThreadPort())
+        #expect(priority.map { (0...127).contains($0) } == true)
+        // Zero is a priority; "not installed yet" must not be logged as one.
+        #expect(MainThreadStackSampler.priority(thread: 0) == nil)
+    }
+
     @Test("A stack line reaches the log intact")
     func stackFieldsSurviveSanitizing() {
         // The deepest stack the sampler reports, in the longest images.

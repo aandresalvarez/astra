@@ -102,6 +102,23 @@ struct TaskQueueWaitingPassTests {
         #expect(await f.queue.cancelAllAndWait())
     }
 
+    @Test("A task that only waits for a folder leaves App Nap alone")
+    func waitingDoesNotHoldAppNap() async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let f = try blockedRequest(root: root)
+        let recorder = AppNapHoldRecorder()
+        f.queue.appNapHold = AppNapHold(reason: "Test", system: recorder.system)
+        #expect(f.queue.processQueueIfIdle(modelContext: f.context))
+        #expect(await passes(f.queue, reach: 3))
+        // The dispatch loop is running, and can be for hours: another task may
+        // hold the folder all night. Only a worker with a run holds.
+        #expect(f.request.state == .waitingForResource && f.queue.hasProcessingLoop)
+        #expect(recorder.beginCount == 0)
+        #expect(await f.queue.cancelAllAndWait())
+        #expect(recorder.beginCount == 0)
+    }
+
     @Test("A wake, a lock that changes in memory, and a request saved without a wake are each asked about at once")
     func everyChangeIsAskedAbout() async throws {
         let root = try temporaryRoot()
