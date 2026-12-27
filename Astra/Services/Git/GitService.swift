@@ -523,6 +523,7 @@ class GitService: GitRepositoryOperating {
         label: String,
         currentDirectory: String? = nil,
         failureLogLevel: LogLevel = .error,
+        isExpectedAnswer: (@Sendable (String) -> Bool)? = nil,
         standardInput: Data? = nil
     ) async throws -> String {
         let command = label
@@ -547,7 +548,7 @@ class GitService: GitRepositoryOperating {
         }
         process.environment = environment
 
-        let state = GitProcessState(failureLogLevel: failureLogLevel)
+        let state = GitProcessState(failureLogLevel: failureLogLevel, isExpectedAnswer: isExpectedAnswer)
 
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
             let finalize: () -> Void = { [outPipe, errPipe] in
@@ -961,6 +962,7 @@ class GitService: GitRepositoryOperating {
             "--json", "number,url,title,isDraft,state",
             "--limit", "1"
         ]
+        let lookupKey = "\(repoPath)|\(trimmedHead)"
         do {
             let output = try await runProcess(
                 executableURL: URL(fileURLWithPath: ghPath),
@@ -968,7 +970,8 @@ class GitService: GitRepositoryOperating {
                 environment: await HostGitSafety.environment(checkout: repoPath, base: RuntimeProcessEnvironment.enriched()),
                 timeout: Self.networkGitTimeout,
                 label: "gh pr list",
-                currentDirectory: repoPath
+                currentDirectory: repoPath,
+                isExpectedAnswer: GitHubCLIError.saysNoKnownGitHubHost
             )
             let decodeResult = GitService.decodeOpenPullRequestsResult(from: output)
             guard let decoded = decodeResult.value else {
@@ -980,7 +983,6 @@ class GitService: GitRepositoryOperating {
                 ], diagnostic: decodeResult.diagnostic), level: .warning, fieldMaxLength: 240)
                 return .unavailable("GitHub CLI returned PR data ASTRA could not read.")
             }
-            let lookupKey = "\(repoPath)|\(trimmedHead)"
             if let pr = decoded.first(where: { $0.state.uppercased() == "OPEN" }) ?? decoded.first {
                 if Self.lookupOutcomes.recordChanged(key: lookupKey, outcome: "found:\(pr.number)") {
                     AppLogger.audit(.gitPullRequestLookup, category: "Git", fields: [
@@ -999,12 +1001,22 @@ class GitService: GitRepositoryOperating {
             }
             return .none
         } catch {
+            let detail = error.localizedDescription
+            if GitHubCLIError.saysNoKnownGitHubHost(detail) {
+                if Self.lookupOutcomes.recordChanged(key: lookupKey, outcome: "no_known_github_host") {
+                    AppLogger.audit(.gitPullRequestLookup, category: "Git", fields: [
+                        "head": trimmedHead,
+                        "result": "no_known_github_host"
+                    ], level: .debug)
+                }
+                return .unavailable(detail)
+            }
             AppLogger.audit(.gitPullRequestLookup, category: "Git", fields: [
                 "head": trimmedHead,
                 "result": "unavailable",
-                "reason": error.localizedDescription
+                "reason": detail
             ], level: .warning, fieldMaxLength: 240)
-            return .unavailable(error.localizedDescription)
+            return .unavailable(detail)
         }
     }
 
