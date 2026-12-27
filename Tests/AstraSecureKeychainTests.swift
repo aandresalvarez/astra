@@ -161,19 +161,23 @@ struct AstraSecureKeychainTests {
     }
 
     /// A test that set the overrides and installed no password left one item in
-    /// the developer's login keychain on every run, and passed.
-    @Test("A temporary keychain without its test password is refused before anything reaches the login keychain")
-    func uninstalledTestPasswordNeverReachesTheLoginKeychain() {
+    /// the developer's login keychain on every run, and passed. A damaged file
+    /// is the same case: a save replaces it with a new keychain.
+    @Test("A temporary keychain without its test password is refused before anything reaches the login keychain",
+          arguments: [false, true])
+    func uninstalledTestPasswordNeverReachesTheLoginKeychain(damagedFile: Bool) throws {
         let path = AstraSecureKeychainTestSupport.tempKeychainPath()
         let bootstrap = "astra-test-bootstrap-\(UUID().uuidString)"
         // Removes what a failure of this test would leave.
         defer { AstraSecureKeychainTestSupport.cleanup(keychainPath: path, bootstrapService: bootstrap, services: []) }
+        let damage = damagedFile ? Data("not a keychain".utf8) : nil
+        try damage?.write(to: URL(fileURLWithPath: path))
         AstraSecureKeychainStore.$keychainPathOverride.withValue(path) {
             AstraSecureKeychainStore.$bootstrapServiceOverride.withValue(bootstrap) {
                 #expect(!AstraSecureKeychainStore.save(service: "astra-uninstalled", account: "token", value: "v", label: nil))
             }
         }
-        #expect(!FileManager.default.fileExists(atPath: path))
+        #expect(FileManager.default.contents(atPath: path) == damage)
         #expect(!AstraSecureKeychain.loginKeychainContainsService(bootstrap, account: nil))
     }
 

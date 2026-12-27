@@ -118,15 +118,24 @@ public enum AstraSecureKeychainStore {
     /// The overrides alone are not enough. Creating a keychain whose bootstrap
     /// password no test installed stores a new one in the developer's login
     /// keychain, and nothing removes it. A keychain file that exists is only
-    /// opened, so it stores nothing.
+    /// opened, so a read of one is allowed.
     static var isUsingExplicitTestKeychain: Bool {
-        guard let path = keychainPathOverride, let service = bootstrapServiceOverride else { return false }
-        return AstraSecureKeychain.hasTestBootstrapPasswordOverride(forService: service)
-            || FileManager.default.fileExists(atPath: path)
+        guard let path = keychainPathOverride, bootstrapServiceOverride != nil else { return false }
+        return hasInstalledTestPassword || FileManager.default.fileExists(atPath: path)
     }
 
     static var shouldBlockUnscopedTestKeychainAccess: Bool {
         isRunningTests && !isUsingExplicitTestKeychain
+    }
+
+    /// Stricter than a read: a save repairs a damaged file by creating a new one.
+    private static var shouldBlockTestKeychainWrite: Bool {
+        isRunningTests && !hasInstalledTestPassword
+    }
+
+    private static var hasInstalledTestPassword: Bool {
+        guard keychainPathOverride != nil, let service = bootstrapServiceOverride else { return false }
+        return AstraSecureKeychain.hasTestBootstrapPasswordOverride(forService: service)
     }
 
     private static let isRunningTests: Bool = {
@@ -177,7 +186,7 @@ public enum AstraSecureKeychainStore {
         label: String?,
         allowUserInteraction: Bool = false
     ) -> KeychainWriteOutcome {
-        guard !shouldBlockUnscopedTestKeychainAccess else { return .failed(diagnosis: nil) }
+        guard !shouldBlockTestKeychainWrite else { return .failed(diagnosis: nil) }
         guard !mainThreadSeesClosedKeychain else { return .failed(diagnosis: nil) }
         writeLock.lock()
         defer { writeLock.unlock() }
@@ -224,7 +233,7 @@ public enum AstraSecureKeychainStore {
     /// credential saves intentionally replace ACLs through delete/add.
     public static func saveAtomically(service: String, account: String, value: String,
                                       label: String?, allowUserInteraction: Bool = false) -> Bool {
-        guard !shouldBlockUnscopedTestKeychainAccess else { return false }
+        guard !shouldBlockTestKeychainWrite else { return false }
         guard !mainThreadSeesClosedKeychain else { return false }
         writeLock.lock()
         defer { writeLock.unlock() }
@@ -450,7 +459,7 @@ public enum AstraSecureKeychainStore {
     /// waiting for and leave it with nothing to explain.
     @discardableResult
     public static func migrateServiceFromLoginKeychain(service: String) -> Int {
-        guard !shouldBlockUnscopedTestKeychainAccess else { return -1 }
+        guard !shouldBlockTestKeychainWrite else { return -1 }
         guard !mainThreadSeesClosedKeychain else { return -1 }
         writeLock.lock()
         defer { writeLock.unlock() }
