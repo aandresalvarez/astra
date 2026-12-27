@@ -7,9 +7,9 @@ enum GitPullRequestLookupFailureKind: Equatable, Sendable {
     /// signed-out `gh`. No amount of retrying succeeds until the user
     /// re-authorizes, so polling must stop.
     case authorization(String)
-    /// The checkout has no remote on GitHub, so it has no pull request to find
-    /// and nothing for the user to repair.
-    case notOnGitHub
+    /// `gh` knows none of the checkout's remotes. Usually it is simply not on
+    /// GitHub; it can also be an Enterprise server the user never signed in to.
+    case noKnownGitHubHost
     /// Everything else: connection resets, DNS/TCP timeouts, unreadable output.
     /// The next poll may well succeed, so polling must continue.
     case transient
@@ -19,7 +19,7 @@ enum GitPullRequestLookupFailureKind: Equatable, Sendable {
     /// `GitHubCLIError` matchers so the panel, the capability probe and the
     /// repair coordinator all agree on what "auth failure" means.
     static func classify(_ detail: String) -> GitPullRequestLookupFailureKind {
-        if GitHubCLIError.saysNoGitHubRemote(detail) { return .notOnGitHub }
+        if GitHubCLIError.saysNoKnownGitHubHost(detail) { return .noKnownGitHubHost }
         let error = GitHubCLIError.classify(detail)
         switch error {
         case .authorizationRequired, .notAuthenticated:
@@ -59,6 +59,8 @@ struct GitPullRequestLookupBreaker: Equatable, Sendable {
     private(set) var repoPath: String?
     /// Lookups in a row that did not reach GitHub and may still do so later.
     private(set) var consecutiveTransientFailures = 0
+    /// What the latest lookup failed on; nil once one succeeds.
+    private(set) var lastFailure: GitPullRequestLookupFailureKind?
 
     /// Minimum gap before the next polled lookup. A network failure keeps
     /// polling alive, but backs off: one offline laptop ran `gh pr list` every
@@ -98,13 +100,14 @@ struct GitPullRequestLookupBreaker: Equatable, Sendable {
             reason = message
             self.branch = branch
             self.repoPath = repoPath
-        case .transient, .notOnGitHub:
-            // A remote can still be added, so a checkout outside GitHub is
+        case .transient, .noKnownGitHubHost:
+            // A remote or a sign-in can still be added, so this checkout is
             // asked about again too, at the same widening gap.
             let failures = consecutiveTransientFailures + 1
             reset()
             consecutiveTransientFailures = failures
         }
+        lastFailure = kind
         return kind
     }
 
@@ -144,6 +147,7 @@ struct GitPullRequestLookupBreaker: Equatable, Sendable {
         branch = nil
         repoPath = nil
         consecutiveTransientFailures = 0
+        lastFailure = nil
     }
 
     #if DEBUG

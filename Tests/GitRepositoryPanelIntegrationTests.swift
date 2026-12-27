@@ -770,10 +770,10 @@ struct GitRepositoryPanelIntegrationTests {
     }
 
     @MainActor
-    @Test("A repository outside GitHub shows no pull request issue")
-    func repositoryOutsideGitHubShowsNoLookupIssue() async throws {
+    @Test("A repository with no known GitHub host says so instead of reporting a failed check")
+    func repositoryWithoutKnownHostIsNotAFailedCheck() async throws {
         let (viewModel, fakeGit, repo, _) = try makePullRequestLookupPanel(
-            "pr-breaker-not-on-github",
+            "pr-breaker-no-known-host",
             result: .unavailable("none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`")
         )
         defer { try? FileManager.default.removeItem(atPath: repo) }
@@ -782,8 +782,18 @@ struct GitRepositoryPanelIntegrationTests {
         await awaitLookups(viewModel, fakeGit, count: 1)
 
         #expect(viewModel.openPullRequest == nil)
-        #expect(viewModel.pullRequestLookupIssue == nil)
         #expect(!viewModel.pullRequestLookupAuthBlocked)
+        // `gh` answers the same for an Enterprise server the user never signed
+        // in to, so the tooltip has to keep that repair reachable.
+        let notice = try #require(viewModel.pullRequestLookupNotice)
+        #expect(notice.caption == "No remote on a known GitHub host")
+        #expect(notice.help.contains("gh auth login --hostname"))
+
+        fakeGit.pullRequestLookupResult = .unavailable("error connecting to api.github.com")
+        viewModel.refreshOpenPullRequest(force: true)
+        await awaitLookups(viewModel, fakeGit, count: 2)
+        #expect(viewModel.pullRequestLookupNotice?.caption == "Could not check for an existing pull request")
+        #expect(viewModel.pullRequestLookupNotice?.help.contains("error connecting to api.github.com") == true)
     }
 
     @MainActor

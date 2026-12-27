@@ -971,7 +971,7 @@ class GitService: GitRepositoryOperating {
                 timeout: Self.networkGitTimeout,
                 label: "gh pr list",
                 currentDirectory: repoPath,
-                isExpectedAnswer: GitHubCLIError.saysNoGitHubRemote
+                isExpectedAnswer: GitHubCLIError.saysNoKnownGitHubHost
             )
             let decodeResult = GitService.decodeOpenPullRequestsResult(from: output)
             guard let decoded = decodeResult.value else {
@@ -1002,11 +1002,11 @@ class GitService: GitRepositoryOperating {
             return .none
         } catch {
             let detail = error.localizedDescription
-            if GitHubCLIError.saysNoGitHubRemote(detail) {
-                if Self.lookupOutcomes.recordChanged(key: lookupKey, outcome: "not_on_github") {
+            if GitHubCLIError.saysNoKnownGitHubHost(detail) {
+                if Self.lookupOutcomes.recordChanged(key: lookupKey, outcome: "no_known_github_host") {
                     AppLogger.audit(.gitPullRequestLookup, category: "Git", fields: [
                         "head": trimmedHead,
-                        "result": "not_on_github"
+                        "result": "no_known_github_host"
                     ], level: .debug)
                 }
                 return .unavailable(detail)

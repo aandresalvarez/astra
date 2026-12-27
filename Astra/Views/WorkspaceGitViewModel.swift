@@ -85,6 +85,19 @@ final class WorkspaceGitViewModel: ObservableObject {
     /// True while polled lookups are paused because GitHub rejected the
     /// credential. The panel swaps the caption for an actionable retry.
     var pullRequestLookupAuthBlocked: Bool { prLookupBreaker.isOpen }
+    /// The line under the Create-pull-request button, and its tooltip, for a
+    /// lookup that gave no answer. Only a failed check is worded as one.
+    var pullRequestLookupNotice: (caption: String, help: String)? {
+        guard let issue = pullRequestLookupIssue else { return nil }
+        // These two messages already say what to do, so they stand alone.
+        if pullRequestLookupAuthBlocked {
+            return ("Pull request check paused — GitHub authorization needed", issue)
+        }
+        if prLookupBreaker.lastFailure == .noKnownGitHubHost {
+            return ("No remote on a known GitHub host", issue)
+        }
+        return ("Could not check for an existing pull request", "Could not check for an existing pull request: \(issue)")
+    }
     @Published var pullRequestComments: GitHubPullRequestCommentSummary? = nil
     @Published var pullRequestCommentsIssue: String? = nil
     @Published var isRefreshingPullRequestComments: Bool = false
@@ -686,10 +699,9 @@ final class WorkspaceGitViewModel: ObservableObject {
                     self.openPullRequest = nil
                     // Auth failures surface the actionable GitHubCLIError text
                     // instead of the raw multi-line gh stderr and its SSO URL.
-                    // A repository that is not on GitHub has no issue to show.
                     switch kind {
                     case let .authorization(message): self.pullRequestLookupIssue = message
-                    case .notOnGitHub: self.pullRequestLookupIssue = nil
+                    case .noKnownGitHubHost: self.pullRequestLookupIssue = GitHubCLIError.noKnownGitHubHostMessage
                     case .transient: self.pullRequestLookupIssue = detail
                     }
                     self.clearPullRequestComments()

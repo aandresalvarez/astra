@@ -40,11 +40,14 @@ enum GitHubCLIError: LocalizedError {
         return .commandFailed(message)
     }
 
-    /// True for `gh`'s answer in a checkout whose remotes are all elsewhere: a
-    /// local path, another forge. That is an ordinary repository, not a failed
-    /// command. Only `gh` can tell, because it alone knows the Enterprise hosts
-    /// the user signed in to and resolves SSH host aliases.
-    static func saysNoGitHubRemote(_ message: String) -> Bool {
+    /// True for `gh`'s answer when it knows none of the checkout's remotes: a
+    /// local path, another forge, or an Enterprise server the user has not
+    /// signed in to. `gh` cannot tell those apart, so neither can ASTRA. It is
+    /// an answer about the checkout, not a failed command.
+    static func saysNoKnownGitHubHost(_ message: String) -> Bool {
         message.contains("none of the git remotes configured for this repository point to a known GitHub host")
     }
+
+    /// Names the one case of that answer the user can repair.
+    static let noKnownGitHubHostMessage = "GitHub CLI does not recognize any of this repository's remotes as GitHub. If one is a GitHub Enterprise server, sign in to it with `gh auth login --hostname <server>`."
 }

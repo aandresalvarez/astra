@@ -513,7 +513,7 @@ struct GitPullRequestTests {
 
     /// The panel asks on every poll, so an ERROR for a repository that simply
     /// lives elsewhere buries the failures that need someone to act.
-    @Test("A checkout with no GitHub remote is not logged as a failed command", arguments: [
+    @Test("A checkout with no known GitHub host is not logged as a failed command", arguments: [
         (stderr: "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`", isFailure: false),
         (stderr: "error connecting to api.github.com", isFailure: true),
         (stderr: "HTTP 401: Bad credentials (https://api.github.com/graphql)", isFailure: true)
