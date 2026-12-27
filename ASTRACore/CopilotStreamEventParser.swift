@@ -206,6 +206,13 @@ public enum CopilotStreamEventParser {
             return [.control(type: normalized)]
         }
 
+        // Prompt-cache telemetry (CLI 1.0.98 and later): token counts and the
+        // reason the provider re-read a prompt it had cached. Its schema marks
+        // it ephemeral and it holds nothing the agent said or did.
+        if normalized == "prompt_cache_break" {
+            return [.control(type: normalized)]
+        }
+
         // `assistant.idle` is Copilot lifecycle metadata emitted after a turn,
         // including after an aborted process. The process exit path owns the
         // actual success/failure outcome; keep this marker transient so it

@@ -238,7 +238,10 @@ public enum StreamEventParser {
         "post_turn_summary",
         "status",
         "thinking_tokens",
-        "commands_changed"
+        "commands_changed",
+        // The session's stored goal (`"metadata":{"goal":null}`), seen since
+        // Claude Code 2.1.358 after the first message of a turn.
+        "session_metadata"
     ]
 
     public static func parse(line: String) -> ParsedEvent? {

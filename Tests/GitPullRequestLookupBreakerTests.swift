@@ -54,6 +54,18 @@ struct GitPullRequestLookupBreakerTests {
         }
     }
 
+    /// The text names `gh auth login`, but there is nothing to sign in to.
+    @Test("A checkout outside GitHub is neither an authorization nor a network failure, and is polled less and less")
+    func checkoutOutsideGitHubBacksOffWithoutPausing() {
+        let stderr = "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`"
+        var breaker = GitPullRequestLookupBreaker()
+        for _ in 1...5 {
+            #expect(breaker.recordFailure(detail: stderr, branch: Self.branch, repoPath: Self.repoPath) == .notOnGitHub)
+        }
+        #expect(!breaker.isOpen)
+        #expect(breaker.pollInterval == GitPullRequestLookupBreaker.maxTransientPollInterval)
+    }
+
     @Test("Repeated network failures back off the poll, and an answer restores it")
     func repeatedNetworkFailuresBackOff() {
         // Verbatim from an offline session that failed 528 times in 12.5 hours.

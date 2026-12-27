@@ -7,6 +7,9 @@ enum GitPullRequestLookupFailureKind: Equatable, Sendable {
     /// signed-out `gh`. No amount of retrying succeeds until the user
     /// re-authorizes, so polling must stop.
     case authorization(String)
+    /// The checkout has no remote on GitHub, so it has no pull request to find
+    /// and nothing for the user to repair.
+    case notOnGitHub
     /// Everything else: connection resets, DNS/TCP timeouts, unreadable output.
     /// The next poll may well succeed, so polling must continue.
     case transient
@@ -16,6 +19,7 @@ enum GitPullRequestLookupFailureKind: Equatable, Sendable {
     /// `GitHubCLIError` matchers so the panel, the capability probe and the
     /// repair coordinator all agree on what "auth failure" means.
     static func classify(_ detail: String) -> GitPullRequestLookupFailureKind {
+        if GitHubCLIError.saysNoGitHubRemote(detail) { return .notOnGitHub }
         let error = GitHubCLIError.classify(detail)
         switch error {
         case .authorizationRequired, .notAuthenticated:
@@ -53,7 +57,7 @@ struct GitPullRequestLookupBreaker: Equatable, Sendable {
     private(set) var reason: String?
     private(set) var branch: String?
     private(set) var repoPath: String?
-    /// Network-class failures in a row since the last answer from GitHub.
+    /// Lookups in a row that did not reach GitHub and may still do so later.
     private(set) var consecutiveTransientFailures = 0
 
     /// Minimum gap before the next polled lookup. A network failure keeps
@@ -94,7 +98,9 @@ struct GitPullRequestLookupBreaker: Equatable, Sendable {
             reason = message
             self.branch = branch
             self.repoPath = repoPath
-        case .transient:
+        case .transient, .notOnGitHub:
+            // A remote can still be added, so a checkout outside GitHub is
+            // asked about again too, at the same widening gap.
             let failures = consecutiveTransientFailures + 1
             reset()
             consecutiveTransientFailures = failures

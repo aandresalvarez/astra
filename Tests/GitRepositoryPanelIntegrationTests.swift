@@ -770,6 +770,23 @@ struct GitRepositoryPanelIntegrationTests {
     }
 
     @MainActor
+    @Test("A repository outside GitHub shows no pull request issue")
+    func repositoryOutsideGitHubShowsNoLookupIssue() async throws {
+        let (viewModel, fakeGit, repo, _) = try makePullRequestLookupPanel(
+            "pr-breaker-not-on-github",
+            result: .unavailable("none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`")
+        )
+        defer { try? FileManager.default.removeItem(atPath: repo) }
+
+        viewModel.refreshOpenPullRequest(force: true)
+        await awaitLookups(viewModel, fakeGit, count: 1)
+
+        #expect(viewModel.openPullRequest == nil)
+        #expect(viewModel.pullRequestLookupIssue == nil)
+        #expect(!viewModel.pullRequestLookupAuthBlocked)
+    }
+
+    @MainActor
     @Test("Manual retry re-attempts a blocked pull request lookup")
     func manualRetryReattemptsBlockedLookup() async throws {
         let (viewModel, fakeGit, repo, _) = try makePullRequestLookupPanel(

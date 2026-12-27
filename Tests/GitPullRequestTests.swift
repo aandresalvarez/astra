@@ -511,6 +511,42 @@ struct GitPullRequestTests {
         #expect(message.contains("Repair access"))
     }
 
+    /// The panel asks on every poll, so an ERROR for a repository that simply
+    /// lives elsewhere buries the failures that need someone to act.
+    @Test("A checkout with no GitHub remote is not logged as a failed command", arguments: [
+        (stderr: "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`", isFailure: false),
+        (stderr: "error connecting to api.github.com", isFailure: true),
+        (stderr: "HTTP 401: Bad credentials (https://api.github.com/graphql)", isFailure: true)
+    ])
+    func lookupLogsOnlyRealFailuresAsErrors(stderr: String, isFailure: Bool) async throws {
+        let repo = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: repo) }
+
+        // The log file is shared by the whole test process; the marker rides on
+        // both lines this lookup writes.
+        let marker = "lookup-level-\(UUID().uuidString.prefix(8))"
+        let fakeGH = URL(fileURLWithPath: repo).appendingPathComponent("gh")
+        try writeExecutable(at: fakeGH, contents: """
+        #!/bin/sh
+        printf '%s' '\(stderr) \(marker)' 1>&2
+        exit 1
+        """)
+
+        let result = await GitService.shared.lookupOpenPullRequest(
+            repoPath: repo,
+            head: marker,
+            ghPathOverride: fakeGH.path
+        )
+        #expect(result == .unavailable("\(stderr) \(marker)"))
+
+        AppLogger.flushForTesting()
+        let lines = try String(contentsOf: AppLogger.mainLogFile, encoding: .utf8)
+            .split(separator: "\n").filter { $0.contains(marker) }
+        #expect(lines.contains { $0.contains("git.pull_request_lookup") })
+        #expect(lines.contains { $0.contains("[ERROR]") && $0.contains("git command failed: gh pr list") } == isFailure)
+        #expect(lines.contains { $0.contains("[WARNING]") } == isFailure)
+    }
+
     @Test("lookupPullRequestComments invokes gh GraphQL and returns actionable comments")
     func lookupPullRequestCommentsUsesGraphQL() async throws {
         let repo = try makeTempDir()

@@ -39,4 +39,12 @@ enum GitHubCLIError: LocalizedError {
         }
         return .commandFailed(message)
     }
+
+    /// True for `gh`'s answer in a checkout whose remotes are all elsewhere: a
+    /// local path, another forge. That is an ordinary repository, not a failed
+    /// command. Only `gh` can tell, because it alone knows the Enterprise hosts
+    /// the user signed in to and resolves SSH host aliases.
+    static func saysNoGitHubRemote(_ message: String) -> Bool {
+        message.contains("none of the git remotes configured for this repository point to a known GitHub host")
+    }
 }

@@ -686,10 +686,11 @@ final class WorkspaceGitViewModel: ObservableObject {
                     self.openPullRequest = nil
                     // Auth failures surface the actionable GitHubCLIError text
                     // instead of the raw multi-line gh stderr and its SSO URL.
-                    if case let .authorization(message) = kind {
-                        self.pullRequestLookupIssue = message
-                    } else {
-                        self.pullRequestLookupIssue = detail
+                    // A repository that is not on GitHub has no issue to show.
+                    switch kind {
+                    case let .authorization(message): self.pullRequestLookupIssue = message
+                    case .notOnGitHub: self.pullRequestLookupIssue = nil
+                    case .transient: self.pullRequestLookupIssue = detail
                     }
                     self.clearPullRequestComments()
                     self.clearPullRequestChecks()
