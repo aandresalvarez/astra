@@ -227,6 +227,32 @@ struct TaskQueueWedgedWorkerReleaseTests {
         fixture.queue.cancelAll()
     }
 
+    @Test("A run that fails lets App Nap back in, and the next run is held again")
+    func failedRunEndsItsAppNapHold() async throws {
+        let fixture = try Fixture(grace: .seconds(600))
+        defer { fixture.runner.drain(); fixture.cleanup() }
+        let recorder = AppNapHoldRecorder()
+        fixture.queue.appNapHold = AppNapHold(reason: "Test", system: recorder.system)
+        let first = try fixture.submitTurn(fixture.wedged)
+        #expect(await eventually { fixture.runner.launchedTaskIDs.contains(fixture.wedged.id) })
+        #expect(recorder.beginCount == 1 && recorder.endCount == 0)
+
+        // Nobody cancelled it: the provider process ends with an error.
+        fixture.runner.finish(fixture.wedged.id)
+        _ = await first.admission.value
+        #expect(fixture.wedged.runs.map(\.status) == [.failed])
+        #expect(fixture.queue.taskWorkerMap.isEmpty)
+        #expect(recorder.beginCount == 1 && recorder.isBalanced)
+
+        let second = try fixture.submitTurn(fixture.next)
+        #expect(await eventually { fixture.runner.launchedTaskIDs.contains(fixture.next.id) })
+        #expect(recorder.beginCount == 2 && recorder.endCount == 1)
+        fixture.runner.finish(fixture.next.id)
+        _ = await second.admission.value
+        #expect(recorder.beginCount == 2 && recorder.isBalanced)
+        fixture.queue.cancelAll()
+    }
+
     @Test("Cancel on a worker that never returns admits the next task waiting on the same workspace")
     func cancelReleasesWedgedLeaseAndAdmitsWaiter() async throws {
         let fixture = try Fixture()
