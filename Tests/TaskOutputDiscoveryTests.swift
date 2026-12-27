@@ -285,6 +285,33 @@ struct TaskOutputDiscoveryTests {
         #expect(files.map(\.relativePath) == ["Sources/file.txt"])
     }
 
+    @Test("A task restored from the workspace mirror, which keeps whole seconds, does not claim its checkout")
+    func restoredTaskDoesNotClaimItsCheckout() async throws {
+        let prepared = try await makePreparedWorktree()
+        defer { prepared.fixture.cleanUp() }
+        let (task, worktree) = (prepared.task, prepared.worktree)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        func restored(_ date: Date) throws -> Date {
+            try #require(try decoder.decode([Date].self, from: encoder.encode([date])).first)
+        }
+        let second = Date(timeIntervalSinceReferenceDate: prepared.preparedAt.timeIntervalSinceReferenceDate.rounded(.down) - 10)
+        let checkedOut = worktree.appendingPathComponent("Sources/file.txt")
+        try setModified(checkedOut, to: second.addingTimeInterval(0.65))
+        let record = try #require(TaskWorktreeBinding.eventForInheritance(from: task))
+        record.timestamp = try restored(second.addingTimeInterval(0.9))
+        #expect(record.timestamp == second, "the mirror drops the fraction")
+        let run = try addRun(to: task, startedAt: restored(second.addingTimeInterval(2.1)))
+
+        #expect(TaskOutputDiscovery.files(for: task, run: run, workspacePath: worktree.path).isEmpty)
+
+        try setModified(checkedOut, to: run.startedAt.addingTimeInterval(3))
+        let files = TaskOutputDiscovery.files(for: task, run: run, workspacePath: worktree.path)
+        #expect(files.map(\.relativePath) == ["Sources/file.txt"])
+    }
+
     /// A task with a worktree ASTRA really prepared, and when that was
     /// recorded.
     private func makePreparedWorktree() async throws -> (

@@ -165,14 +165,20 @@ public enum TaskWorktreeBinding {
     /// When ASTRA last recorded, no later than `date`, that the worktree
     /// holding `path` was ready for the task. Git has written every file of
     /// the checkout by then. Nil when the task had no such worktree.
+    ///
+    /// The workspace mirror keeps whole seconds, so a record restored from it
+    /// is dated up to a second early: its whole second counts as preparation.
     public static func preparationDate(ofWorktreeHolding path: String, for task: AgentTask, by date: Date) -> Date? {
         guard let folder = resolvedPath(path) else { return nil }
-        return preparedRecords(for: task).first { record in
+        let recorded = preparedRecords(for: task).first { record in
             guard record.timestamp <= date,
                   case .success(let payload) = record.decodePayload(as: TaskWorktreePayload.self),
                   let worktree = resolvedPath(payload.worktreePath) else { return false }
             return folder == worktree || folder.hasPrefix(worktree + "/")
         }?.timestamp
+        guard let recorded else { return nil }
+        let isWholeSecond = recorded.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) == 0
+        return isWholeSecond ? recorded.addingTimeInterval(1) : recorded
     }
 
     private static func state(of task: AgentTask, pinned candidate: String?) -> State {
