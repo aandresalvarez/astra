@@ -63,25 +63,32 @@ static NSString *const kAstraSecretAccessLabel = @"ASTRA secure credential";
     return overrides;
 }
 
+/// Guarded by its own lock, never by `self`: that one is held for as long as
+/// macOS's access dialog is up, and the main thread asks this before it knows.
++ (nullable NSData *)testBootstrapPasswordForService:(NSString *)bootstrapService {
+    NSMutableDictionary<NSString *, NSData *> *overrides = [self testBootstrapPasswordOverrides];
+    @synchronized (overrides) { return overrides[bootstrapService]; }
+}
+
 + (BOOL)hasTestBootstrapPasswordOverrideForService:(NSString *)bootstrapService {
-    @synchronized (self) {
-        return [self testBootstrapPasswordOverrides][bootstrapService] != nil;
-    }
+    return [self testBootstrapPasswordForService:bootstrapService] != nil;
 }
 
 + (void)setTestBootstrapPassword:(NSString *)password
              forBootstrapService:(NSString *)bootstrapService {
     NSData *data = [password dataUsingEncoding:NSUTF8StringEncoding];
     if (data == nil) { return; }
+    NSMutableDictionary<NSString *, NSData *> *overrides = [self testBootstrapPasswordOverrides];
     @synchronized (self) {
-        [self testBootstrapPasswordOverrides][bootstrapService] = data;
+        @synchronized (overrides) { overrides[bootstrapService] = data; }
         [self clearRetryFloorsForBootstrapService:bootstrapService];
     }
 }
 
 + (void)clearTestBootstrapPasswordForBootstrapService:(NSString *)bootstrapService {
+    NSMutableDictionary<NSString *, NSData *> *overrides = [self testBootstrapPasswordOverrides];
     @synchronized (self) {
-        [[self testBootstrapPasswordOverrides] removeObjectForKey:bootstrapService];
+        @synchronized (overrides) { [overrides removeObjectForKey:bootstrapService]; }
         [self clearRetryFloorsForBootstrapService:bootstrapService];
     }
 }
@@ -704,10 +711,8 @@ static NSUInteger sAstraFailuresSinceLastReport = 0;
                                  status:(OSStatus *)outStatus {
     if (outStatus != NULL) { *outStatus = errSecSuccess; }
 
-    @synchronized (self) {
-        NSData *override = [self testBootstrapPasswordOverrides][service];
-        if (override != nil) { return override; }
-    }
+    NSData *override = [self testBootstrapPasswordForService:service];
+    if (override != nil) { return override; }
 
     SecKeychainRef login = NULL;
     OSStatus defaultStatus = SecKeychainCopyDefault(&login);
