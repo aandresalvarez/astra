@@ -27,9 +27,13 @@ final class GitProcessState: @unchecked Sendable {
     /// Severity for a non-zero exit, chosen by the caller. See
     /// `GitService.runGit(at:arguments:timeout:failureLogLevel:)`.
     private let failureLogLevel: LogLevel
+    /// True for standard error the caller expects as an answer: one exit code
+    /// can mean both "no" and a real failure. Such an exit is logged at DEBUG.
+    private let isExpectedAnswer: (@Sendable (String) -> Bool)?
 
-    init(failureLogLevel: LogLevel) {
+    init(failureLogLevel: LogLevel, isExpectedAnswer: (@Sendable (String) -> Bool)?) {
         self.failureLogLevel = failureLogLevel
+        self.isExpectedAnswer = isExpectedAnswer
     }
 
     func append(_ chunk: Data, to stream: Stream) {
@@ -97,7 +101,7 @@ final class GitProcessState: @unchecked Sendable {
             let message = String(data: errData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             AppLogger.log(
-                failureLogLevel,
+                isExpectedAnswer?(message) == true ? .debug : failureLogLevel,
                 "git command failed: \(command) — \(message)",
                 category: "Git"
             )

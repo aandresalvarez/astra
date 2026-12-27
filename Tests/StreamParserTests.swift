@@ -355,6 +355,19 @@ struct StreamParserTests {
         #expect(type == "system.post_turn_summary")
     }
 
+    /// The line Claude Code 2.1.358 sent, from `ProviderStreams/claude/bash-2.1.358.jsonl`.
+    @Test("Claude session metadata is a control, not an unknown frame")
+    func sessionMetadataIsControl() throws {
+        let json = #"{"type":"system","subtype":"session_metadata","metadata":{"goal":null},"session_id":"22a5f9db-c88a-406e-8aae-b39b567efc68","uuid":"457d0448-7b05-4407-8304-23c043b6537e","written_at":"2026-12-25T00:40:04.417Z"}"#
+        let events = StreamEventParser.parseAll(line: json)
+        #expect(events.count == 1)
+        guard case .control(let type) = events.first else {
+            Issue.record("Expected .control, got \(events)")
+            return
+        }
+        #expect(type == "system.session_metadata")
+    }
+
     @Test("Unknown Claude system subtypes remain observable")
     func unknownSystemSubtypeIsUnknown() throws {
         let json = #"{"type":"system","subtype":"future_lifecycle","session_id":"s1"}"#

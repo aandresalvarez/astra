@@ -189,6 +189,39 @@ struct CopilotStreamRegressionTests {
         })
     }
 
+    /// The fields Copilot CLI 1.0.129 sends, with the two opaque request
+    /// states cut to one key each. The next frame of its family has no case.
+    @Test("Prompt-cache telemetry is a control and an unlisted sibling stays unknown")
+    func promptCacheBreakIsControl() throws {
+        let data: [String: Any] = [
+            "primaryReason": "model_changed",
+            "contributingReasons": ["model_changed"],
+            "beforeRequest": ["model": "claude-sonnet-5"],
+            "afterRequest": ["model": "claude-haiku-5-5"],
+            "survivedTokens": 0,
+            "frontierTokens": 21_504,
+            "shortfallTokens": 21_504,
+            "retentionRatio": 0,
+            "excessTokens": 21_504,
+            "cacheConfigChangedFields": [String](),
+            "mcpToolChangeCount": 0
+        ]
+        let line = try jsonLine(["type": "prompt_cache_break", "ephemeral": true, "data": data])
+        for agentEvents in [
+            CopilotStreamEventParser.parseAgentEvents(line: line),
+            CopilotStreamEventParser.parseIdentifiedAgentEvents(line: line)
+        ] {
+            #expect(agentEvents == [.control(type: "prompt_cache_break")])
+        }
+        let telemetry = AgentRuntimeStreamTelemetry()
+        telemetry.recordParsed(CopilotStreamEventParser.parseIdentifiedAgentEvents(line: line))
+        #expect(telemetry.snapshot().unknownEventCount == 0)
+
+        let unlisted = try jsonLine(["type": "prompt_cache_future", "ephemeral": true, "data": data])
+        telemetry.recordParsed(CopilotStreamEventParser.parseIdentifiedAgentEvents(line: unlisted))
+        #expect(telemetry.snapshot().unknownEventCount == 1)
+    }
+
     @Test("Assistant idle remains transient", arguments: [false, true])
     func assistantIdleRemainsTransient(aborted: Bool) throws {
         let line = try jsonLine([

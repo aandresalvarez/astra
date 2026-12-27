@@ -567,26 +567,13 @@ struct WorkspaceGitSectionView: View {
         if let issue = viewModel.pullRequestReadinessIssue {
             return "Pull request — \(shortPullRequestIssue(issue).lowercased())"
         }
-        if viewModel.pullRequestLookupAuthBlocked {
-            return "Pull request check paused — GitHub authorization needed"
-        }
-        if viewModel.pullRequestLookupIssue != nil {
-            return "Could not check for an existing pull request"
-        }
-        return nil
+        return viewModel.pullRequestLookupNotice?.caption
     }
 
-    /// Full-text tooltip for the readiness caption. The lookup failure keeps its
-    /// explanatory prefix so the raw error never appears without context.
+    /// Full-text tooltip for the readiness caption.
     private var pullRequestReadinessHelp: String? {
         if let issue = viewModel.pullRequestReadinessIssue { return issue }
-        // The auth-blocked message already names the repair path, so it stands
-        // alone instead of being buried behind the generic prefix.
-        if viewModel.pullRequestLookupAuthBlocked { return viewModel.pullRequestLookupIssue }
-        if let issue = viewModel.pullRequestLookupIssue {
-            return "Could not check for an existing pull request: \(issue)"
-        }
-        return nil
+        return viewModel.pullRequestLookupNotice?.help
     }
 
     // MARK: - Changes row + drawer
