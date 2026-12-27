@@ -39,6 +39,7 @@ public enum TaskOutputWorkspaceDiscovery {
             return []
         }
 
+        let window = changeWindow(for: run, workspacePath: workspacePath)
         var scannedEntries = 0
         var files: [TaskOutputDiscoveredFile] = []
         while let url = enumerator.nextObject() as? URL {
@@ -74,7 +75,7 @@ public enum TaskOutputWorkspaceDiscovery {
                     relative,
                     context: .workspace
                   ) != nil,
-                  wasChangedDuringRun(values, run: run) else {
+                  wasChanged(values, during: window) else {
                 continue
             }
 
@@ -136,13 +137,24 @@ public enum TaskOutputWorkspaceDiscovery {
         return !claims.contains { $0.kind == .workspace && $0.readConsistency == .live }
     }
 
-    private static func wasChangedDuringRun(_ values: URLResourceValues, run: TaskRun) -> Bool {
-        let lowerBound = run.startedAt.addingTimeInterval(-2)
-        let upperBound = (run.completedAt ?? Date()).addingTimeInterval(2)
-        return [values.creationDate, values.contentModificationDate].contains { date in
-            guard let date, date >= lowerBound else { return false }
-            return date <= upperBound
+    /// The dates that make a file the run's work. The margins allow for
+    /// volumes that keep coarse dates. A task's new worktree is filled only a
+    /// second or two before its first run starts, so there the margin would
+    /// claim the checkout's own files; the window then opens when ASTRA
+    /// recorded the worktree as ready, which is after Git wrote the last one.
+    @MainActor
+    private static func changeWindow(for run: TaskRun, workspacePath: String) -> ClosedRange<Date> {
+        let start = run.startedAt
+        var lowerBound = start.addingTimeInterval(-2)
+        if let task = run.task, task.executionRootPath?.isEmpty == false,
+           let prepared = TaskWorktreeBinding.preparationDate(ofWorktreeHolding: workspacePath, for: task, by: start) {
+            lowerBound = max(lowerBound, prepared)
         }
+        return lowerBound...max(lowerBound, (run.completedAt ?? Date()).addingTimeInterval(2))
+    }
+
+    private static func wasChanged(_ values: URLResourceValues, during window: ClosedRange<Date>) -> Bool {
+        [values.creationDate, values.contentModificationDate].contains { $0.map(window.contains) ?? false }
     }
 }
 
