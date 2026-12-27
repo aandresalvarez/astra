@@ -162,6 +162,19 @@ public enum TaskWorktreeBinding {
         TaskHistoryRead.records(for: task, ofTypes: [TaskEventTypes.Task.worktreePrepared.rawValue]).reversed()
     }
 
+    /// When ASTRA last recorded, no later than `date`, that the worktree
+    /// holding `path` was ready for the task. Git has written every file of
+    /// the checkout by then. Nil when the task had no such worktree.
+    public static func preparationDate(ofWorktreeHolding path: String, for task: AgentTask, by date: Date) -> Date? {
+        guard let folder = resolvedPath(path) else { return nil }
+        return preparedRecords(for: task).first { record in
+            guard record.timestamp <= date,
+                  case .success(let payload) = record.decodePayload(as: TaskWorktreePayload.self),
+                  let worktree = resolvedPath(payload.worktreePath) else { return false }
+            return folder == worktree || folder.hasPrefix(worktree + "/")
+        }?.timestamp
+    }
+
     private static func state(of task: AgentTask, pinned candidate: String?) -> State {
         let events = preparedRecords(for: task)
         guard let pinned = candidate, !pinned.isEmpty else {

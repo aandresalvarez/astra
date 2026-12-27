@@ -220,6 +220,106 @@ struct TaskOutputDiscoveryTests {
         #expect(result.evidencePaths.contains { $0.hasSuffix("test_results.txt") })
     }
 
+    @Test("Files Git wrote while preparing a task's worktree are not the run's artifacts")
+    func preparedWorktreeCheckoutIsNotTheRunsOutput() async throws {
+        let prepared = try await makePreparedWorktree()
+        defer { prepared.fixture.cleanUp() }
+        let (task, worktree, preparedAt) = (prepared.task, prepared.worktree, prepared.preparedAt)
+        // As measured in real tasks: Git writes the last file moments before
+        // the preparation is recorded, and the run starts about a second later.
+        let checkedOut = worktree.appendingPathComponent("Sources/file.txt")
+        try setModified(checkedOut, to: preparedAt.addingTimeInterval(-0.25))
+        let run = try addRun(to: task, startedAt: preparedAt.addingTimeInterval(1.2))
+
+        #expect(TaskOutputDiscovery.files(for: task, run: run, workspacePath: worktree.path).isEmpty)
+        #expect(TaskInferredValidationService.suggestion(for: task, workspacePath: worktree.path) == nil,
+                "a run that wrote nothing has nothing to verify")
+        // The same worktree through a linked parent, as `/var` is.
+        let link = prepared.fixture.root.appendingPathComponent("Link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: worktree.deletingLastPathComponent())
+        let alias = link.appendingPathComponent(worktree.lastPathComponent).path
+        #expect(TaskOutputDiscovery.files(for: task, run: run, workspacePath: alias).isEmpty)
+
+        // The agent's own work in that worktree still counts, new or edited.
+        let created = worktree.appendingPathComponent("report.md")
+        try "# Report\n".write(to: created, atomically: true, encoding: .utf8)
+        try setModified(created, to: run.startedAt.addingTimeInterval(3))
+        try setModified(checkedOut, to: run.startedAt.addingTimeInterval(4))
+
+        for path in [worktree.path, alias] {
+            let files = TaskOutputDiscovery.files(for: task, run: run, workspacePath: path)
+            #expect(Set(files.map(\.relativePath)) == ["report.md", "Sources/file.txt"], "through \(path)")
+        }
+    }
+
+    @Test("A worktree recorded after a run started does not hide what that run wrote")
+    func laterWorktreeRecordKeepsEarlierRunOutput() async throws {
+        let prepared = try await makePreparedWorktree()
+        defer { prepared.fixture.cleanUp() }
+        let (task, worktree, preparedAt) = (prepared.task, prepared.worktree, prepared.preparedAt)
+        let run = try addRun(to: task, startedAt: preparedAt.addingTimeInterval(10))
+        // A task that inherits a worktree gets a copy of the record, dated
+        // when it was copied.
+        let record = try #require(TaskWorktreeBinding.eventForInheritance(from: task))
+        let copy = TaskWorktreeBinding.copy(record, to: task)
+        copy.timestamp = run.startedAt.addingTimeInterval(20)
+        task.modelContext?.insert(copy)
+        let report = worktree.appendingPathComponent("report.md")
+        try "# Report\n".write(to: report, atomically: true, encoding: .utf8)
+        try setModified(report, to: run.startedAt.addingTimeInterval(5))
+
+        let files = TaskOutputDiscovery.files(for: task, run: run, workspacePath: worktree.path)
+        #expect(files.contains { $0.relativePath == "report.md" })
+    }
+
+    @Test("A later turn in a prepared worktree keeps the margin for coarse file dates")
+    func laterTurnKeepsTheDateMargin() async throws {
+        let prepared = try await makePreparedWorktree()
+        defer { prepared.fixture.cleanUp() }
+        let (task, worktree, preparedAt) = (prepared.task, prepared.worktree, prepared.preparedAt)
+        let run = try addRun(to: task, startedAt: preparedAt.addingTimeInterval(60))
+        let file = worktree.appendingPathComponent("Sources/file.txt")
+        try setModified(file, to: run.startedAt.addingTimeInterval(-1))
+
+        let files = TaskOutputDiscovery.files(for: task, run: run, workspacePath: worktree.path)
+        #expect(files.map(\.relativePath) == ["Sources/file.txt"])
+    }
+
+    /// A task with a worktree ASTRA really prepared, and when that was
+    /// recorded.
+    private func makePreparedWorktree() async throws -> (
+        fixture: NewTaskWorktreeFixture, container: ModelContainer, task: AgentTask, worktree: URL, preparedAt: Date
+    ) {
+        let fixture = try NewTaskWorktreeFixture()
+        let repository = try fixture.repository("App")
+        let container = try NewTaskWorktreeFixture.container()
+        let context = container.mainContext
+        let workspace = Workspace(name: "App", primaryPath: repository.path)
+        context.insert(workspace)
+        let task = AgentTask(title: "Look", goal: "Look at the project", workspace: workspace)
+        try await TaskWorktreeService.prepare(
+            task: task, request: TaskWorktreeRequest(repositoryPath: repository.path, base: .currentBranch),
+            modelContext: context, resourceQueue: fixture.resourceQueue,
+            worktreesRoot: fixture.worktrees.path, ownership: fixture.ownership
+        )
+        let worktree = URL(fileURLWithPath: try #require(task.executionRootPath), isDirectory: true)
+        let record = try #require(TaskWorktreeBinding.eventForInheritance(from: task))
+        return (fixture, container, task, worktree, record.timestamp)
+    }
+
+    private func addRun(to task: AgentTask, startedAt: Date) throws -> TaskRun {
+        let run = TaskRun(task: task)
+        run.startedAt = startedAt
+        run.completedAt = startedAt.addingTimeInterval(30)
+        run.status = .completed
+        try #require(task.modelContext).insert(run)
+        return run
+    }
+
+    private func setModified(_ url: URL, to date: Date) throws {
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+    }
+
     private func writeWorkspaceFile(
         _ name: String,
         contents: String,
