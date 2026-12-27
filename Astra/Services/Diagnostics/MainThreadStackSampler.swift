@@ -43,6 +43,24 @@ enum MainThreadStackSampler {
         mainThreadPort.withLock { $0 = port }
     }
 
+    /// The main thread's scheduling priority, or nil until `install()` has run.
+    static func mainThreadPriority() -> Int? {
+        priority(thread: mainThreadPort.withLock { $0 })
+    }
+
+    static func priority(thread: UInt32) -> Int? {
+        guard thread != 0 else { return nil }
+        var info = thread_extended_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_extended_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                thread_info(thread, thread_flavor_t(THREAD_EXTENDED_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return nil }
+        return Int(info.pth_priority)
+    }
+
     /// The main thread's return addresses, innermost first. Empty until
     /// `install()` has run, and when called on the main thread itself.
     static func captureMainThread() -> [UInt] {
