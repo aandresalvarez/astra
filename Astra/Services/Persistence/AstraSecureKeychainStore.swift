@@ -115,8 +115,14 @@ public enum AstraSecureKeychainStore {
         bootstrapServiceOverride ?? channelBootstrapService
     }
 
+    /// The overrides alone are not enough. Creating a keychain whose bootstrap
+    /// password no test installed stores a new one in the developer's login
+    /// keychain, and nothing removes it. A keychain file that exists is only
+    /// opened, so it stores nothing.
     static var isUsingExplicitTestKeychain: Bool {
-        keychainPathOverride != nil && bootstrapServiceOverride != nil
+        guard let path = keychainPathOverride, let service = bootstrapServiceOverride else { return false }
+        return AstraSecureKeychain.hasTestBootstrapPasswordOverride(forService: service)
+            || FileManager.default.fileExists(atPath: path)
     }
 
     static var shouldBlockUnscopedTestKeychainAccess: Bool {

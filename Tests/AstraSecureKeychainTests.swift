@@ -152,18 +152,29 @@ struct AstraSecureKeychainTests {
     }
 
     @Test("Tests must opt into a temporary keychain before using the store")
+    @MainActor
     func testsRequireExplicitTemporaryKeychainOverride() {
         #expect(AstraSecureKeychainStore.shouldBlockUnscopedTestKeychainAccess)
+        AstraSecureKeychainTestSupport.withPrivateVault {
+            #expect(!AstraSecureKeychainStore.shouldBlockUnscopedTestKeychainAccess)
+        }
+    }
 
-        AstraSecureKeychainStore.$keychainPathOverride.withValue(
-            AstraSecureKeychainTestSupport.tempKeychainPath()
-        ) {
-            AstraSecureKeychainStore.$bootstrapServiceOverride.withValue(
-                "astra-test-bootstrap-\(UUID().uuidString)"
-            ) {
-                #expect(!AstraSecureKeychainStore.shouldBlockUnscopedTestKeychainAccess)
+    /// A test that set the overrides and installed no password left one item in
+    /// the developer's login keychain on every run, and passed.
+    @Test("A temporary keychain without its test password is refused before anything reaches the login keychain")
+    func uninstalledTestPasswordNeverReachesTheLoginKeychain() {
+        let path = AstraSecureKeychainTestSupport.tempKeychainPath()
+        let bootstrap = "astra-test-bootstrap-\(UUID().uuidString)"
+        // Removes what a failure of this test would leave.
+        defer { AstraSecureKeychainTestSupport.cleanup(keychainPath: path, bootstrapService: bootstrap, services: []) }
+        AstraSecureKeychainStore.$keychainPathOverride.withValue(path) {
+            AstraSecureKeychainStore.$bootstrapServiceOverride.withValue(bootstrap) {
+                #expect(!AstraSecureKeychainStore.save(service: "astra-uninstalled", account: "token", value: "v", label: nil))
             }
         }
+        #expect(!FileManager.default.fileExists(atPath: path))
+        #expect(!AstraSecureKeychain.loginKeychainContainsService(bootstrap, account: nil))
     }
 
     @Test("Dedicated keychain background operations disable UI and use file-keychain lookup")

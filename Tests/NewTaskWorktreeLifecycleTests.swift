@@ -1411,37 +1411,22 @@ struct NewTaskWorktreeLifecycleTests {
         let alias = fixture.root.appendingPathComponent("Alias", isDirectory: true)
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
         let skill = Skill(name: "Dropped")
-        let tempKeychain = AstraSecureKeychainTestSupport.tempKeychainPath()
-        let bootstrap = "astra-test-bootstrap-\(UUID().uuidString)"
-        let keychainAvailable = AstraSecureKeychainTestSupport.isAvailable
-        if keychainAvailable { AstraSecureKeychainTestSupport.installTestBootstrapPassword(service: bootstrap) }
-        defer {
-            if keychainAvailable {
-                AstraSecureKeychainTestSupport.cleanup(
-                    keychainPath: tempKeychain, bootstrapService: bootstrap,
-                    services: [KeychainSecretStore.skillEntityID(for: skill.id)]
-                )
-            }
-        }
-        try AstraSecureKeychainStore.$keychainPathOverride.withValue(tempKeychain) {
-            try AstraSecureKeychainStore.$bootstrapServiceOverride.withValue(bootstrap) {
-                skill.environmentVariables = ["TOKEN": "secret"]
-                let owed = try #require(store.pending().first)
-                try store.write(owed.merging(WorkspaceDeletionCleanupRecord(
-                    workspaceID: id, primaryPath: folder.path, connectors: [], skills: [skill.keychainCleanup]
-                )))
-                let reimported = Workspace(name: "Reused", primaryPath: alias.path)
-                reimported.id = id
-                context.insert(reimported)
-                try context.save()
+        try AstraSecureKeychainTestSupport.withPrivateVault {
+            skill.environmentVariables = ["TOKEN": "secret"]
+            #expect(SkillSecretSeam.required.secretExists(key: "TOKEN", skillID: skill.id))
+            let owed = try #require(store.pending().first)
+            try store.write(owed.merging(WorkspaceDeletionCleanupRecord(
+                workspaceID: id, primaryPath: folder.path, connectors: [], skills: [skill.keychainCleanup]
+            )))
+            let reimported = Workspace(name: "Reused", primaryPath: alias.path)
+            reimported.id = id
+            context.insert(reimported)
+            try context.save()
 
-                #expect(WorkspaceDeletionCleanupService.resumePending(modelContext: context, store: store) == 1)
-                #expect(store.pending().isEmpty)
-                #expect(FileManager.default.fileExists(atPath: mirror))
-                if keychainAvailable {
-                    #expect(!SkillSecretSeam.required.secretExists(key: "TOKEN", skillID: skill.id))
-                }
-            }
+            #expect(WorkspaceDeletionCleanupService.resumePending(modelContext: context, store: store) == 1)
+            #expect(store.pending().isEmpty)
+            #expect(FileManager.default.fileExists(atPath: mirror))
+            #expect(!SkillSecretSeam.required.secretExists(key: "TOKEN", skillID: skill.id))
         }
     }
 

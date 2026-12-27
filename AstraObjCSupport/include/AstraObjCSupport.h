@@ -123,6 +123,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)setTestBootstrapPassword:(NSString *)password
              forBootstrapService:(NSString *)bootstrapService;
 
+/// Whether a test-only bootstrap password is installed for `bootstrapService`.
+/// Without one, creating a dedicated keychain stores its password in the login keychain.
++ (BOOL)hasTestBootstrapPasswordOverrideForService:(NSString *)bootstrapService;
+
 /// Clears a test-only bootstrap password override.
 + (void)clearTestBootstrapPasswordForBootstrapService:(NSString *)bootstrapService;
 
