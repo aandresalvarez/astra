@@ -1,0 +1,101 @@
+name: macOS 15
+
+# ASTRA runs on macOS 14 and later, while ci.yml tests on macOS 26. The same
+# binary can behave differently on an older system: from 0.1.31 to 0.1.39 no
+# sent task started on macOS 15, and every check was green.
+#
+# So this builds the tests where ASTRA is built and runs them on macOS 15, as
+# a person's Mac runs the ASTRA it downloads. Building there instead would
+# test an older compiler that no release uses.
+#
+# It runs after a merge, not on every pull request: the suite takes about 50
+# minutes on one runner, and GitHub is often short of macOS runners. Start it
+# by hand for a change that depends on the system:
+#   gh workflow run macos-15.yml --ref <branch>
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+    paths:
+      - .github/workflows/macos-15.yml
+      - script/portable_tests.sh
+
+permissions:
+  contents: read
+
+# On main a run in progress goes on, and the newest merge waits for it: with
+# merges closer together than one run takes, none would ever finish.
+concurrency:
+  group: macos-15-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    name: Build the tests
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Identify the Swift toolchain
+        id: toolchain
+        run: |
+          swift --version
+          id="$(swift --version 2>&1 | shasum -a 256 | cut -c 1-16)"
+          echo "prefix=$RUNNER_OS-ci-build-$id-" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the newest build of ci.yml
+        # Read only: ci.yml saves one for every commit it builds.
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            .build
+            ~/.swiftpm
+          key: ${{ steps.toolchain.outputs.prefix }}${{ github.sha }}
+          restore-keys: |
+            ${{ steps.toolchain.outputs.prefix }}
+
+      - name: Reuse source file times from the restored build
+        run: python3 script/ci_source_mtimes.py sync .build/ci-source-mtimes.json
+
+      - name: Build the app and tests
+        run: swift build --build-tests
+
+      - name: Pack the tests
+        run: script/portable_tests.sh pack "$RUNNER_TEMP/tests.tar.gz"
+
+      - name: Hand the tests over
+        uses: actions/upload-artifact@v6
+        with:
+          name: tests
+          path: ${{ runner.temp }}/tests.tar.gz
+          retention-days: 1
+          compression-level: 0
+
+  test:
+    name: Every suite on macOS 15
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Take the tests over
+        uses: actions/download-artifact@v7
+        with:
+          name: tests
+          path: ${{ runner.temp }}
+
+      - name: Run every suite
+        # Serial for the reason ci.yml gives.
+        run: |
+          sw_vers
+          script/portable_tests.sh run "$RUNNER_TEMP/tests.tar.gz" --no-parallel
