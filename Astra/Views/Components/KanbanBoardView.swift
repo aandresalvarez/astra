@@ -299,7 +299,7 @@ private struct KanbanTaskFingerprint: Equatable {
 /// Reference-held drag geometry avoids invalidating and remeasuring the board.
 /// Drop targeting reads it imperatively; see `WorkspaceSidebarAnchorTracker`.
 @MainActor
-private final class KanbanDropGeometry {
+final class KanbanDropGeometry {
     var columnFrames: [KanbanCategory: CGRect] = [:]
     var taskFrames: [UUID: CGRect] = [:]
     var utilityDropFrame: CGRect = .null
@@ -393,7 +393,8 @@ struct KanbanBoardView: View {
     @AppStorage("kanbanBoardDensity") private var densityRaw = KanbanBoardDensity.spacious.rawValue
     @AppStorage("kanbanShowCardDetails") private var showCardDetails = true
     @State private var expandedEmptyCategories: Set<KanbanCategory> = []
-    @State private var dropGeometry = KanbanDropGeometry()
+    /// Not private so a hosted test can read the frames the board recorded.
+    @State var dropGeometry = KanbanDropGeometry()
     @State private var dragState: KanbanDragState?
     @State private var taskPendingDiscard: AgentTask?
     @State private var showClearAllDoneConfirm = false
@@ -863,21 +864,25 @@ struct KanbanBoardView: View {
                     .padding(.trailing, 8)
                     .padding(.bottom, 6)
                 }
-                .coordinateSpace(name: kanbanBoardCoordinateSpace)
-                // Reference writes avoid re-entering layout from these preferences.
-                .onPreferenceChange(KanbanColumnFramePreferenceKey.self) { frames in
-                    dropGeometry.columnFrames = frames
-                }
-                .onPreferenceChange(KanbanTaskFramePreferenceKey.self) { frames in
-                    dropGeometry.taskFrames = frames
-                }
-                .onPreferenceChange(KanbanUtilityDropFramePreferenceKey.self) { frame in
-                    dropGeometry.utilityDropFrame = frame
-                }
-                .overlay(alignment: .topLeading) {
-                    dragPreviewOverlay
-                }
             }
+        }
+        // The toolbar trash and the columns are drop targets of the same drag,
+        // so the space, the frame readers and the preview belong on the stack
+        // that holds both. On the scroll view alone, the trash's frame never
+        // arrived and every drop on it was cancelled.
+        .coordinateSpace(name: kanbanBoardCoordinateSpace)
+        // Reference writes avoid re-entering layout from these preferences.
+        .onPreferenceChange(KanbanColumnFramePreferenceKey.self) { frames in
+            dropGeometry.columnFrames = frames
+        }
+        .onPreferenceChange(KanbanTaskFramePreferenceKey.self) { frames in
+            dropGeometry.taskFrames = frames
+        }
+        .onPreferenceChange(KanbanUtilityDropFramePreferenceKey.self) { frame in
+            dropGeometry.utilityDropFrame = frame
+        }
+        .overlay(alignment: .topLeading) {
+            dragPreviewOverlay
         }
         .padding(12)
         .background(Color.clear)
