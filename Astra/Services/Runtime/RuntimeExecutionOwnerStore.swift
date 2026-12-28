@@ -289,7 +289,7 @@ final class RuntimeExecutionOwnerStore {
     }
     private func recordURL(_ id: UUID, owner: StoredModelID?) throws -> URL {
         guard let owner else { return root.appendingPathComponent(id.uuidString + ".json") }
-        guard owner.modelID.storeIdentifier != nil else { throw Failure.unreadable }
+        guard owner.lookupID.storeIdentifier != nil else { throw Failure.unreadable }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let digest = SHA256.hash(data: try encoder.encode(owner)).map { String(format: "%02x", $0) }.joined()
         return root.appendingPathComponent(id.uuidString + "-" + digest + ".json")

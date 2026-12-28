@@ -273,11 +273,6 @@ final class TaskQueue {
             return Task {}
         }
         guard let request = requestToLaunch(id: requestID, for: task, in: modelContext) else { return Task {} }
-        guard case .success(let source) = Result(catching: { try TaskHistoryRead.checkedRecord(id: request.sourceEventID, in: task) }) else { return Task {} }
-        guard source != nil else {
-            failPersistedTurn(request, reason: "source_event_missing", modelContext: modelContext)
-            return Task {}
-        }
 
         _ = startProcessing(storeSession: storeSession)
         // `startProcessing` starts a loop only when none is running. A loop

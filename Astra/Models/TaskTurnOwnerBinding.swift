@@ -18,7 +18,7 @@ public enum TaskTurnOwnerBinding: Equatable {
         guard !(value is NSNull),
               let encoded = try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed),
               let owner = try? JSONDecoder().decode(StoredModelID.self, from: encoded),
-              owner.modelID.storeIdentifier != nil else { self = .invalid; return }
+              owner.lookupID.storeIdentifier != nil else { self = .invalid; return }
         self = .owner(owner)
     }
 

@@ -398,7 +398,11 @@ final class RemoteWorkspaceJobMonitorSession {
             // its ID. Those are the rows just fetched, so attribution reuses
             // them instead of walking the table again for each candidate.
             let sharingID: [AgentTask]?
-            if let row = owner.taskOwnerID?.modelID {
+            if let stored = owner.taskOwnerID {
+                // The live identifier of that row, whether or not it still
+                // exists. A task with unsaved changes is matched in memory,
+                // where macOS 15 finds no task for the stored one.
+                let row = context.model(for: stored.lookupID).persistentModelID
                 candidates = try context.fetch(FetchDescriptor<AgentTask>(predicate: #Predicate { $0.persistentModelID == row }))
                     .filter { $0.id == taskID }
                 sharingID = nil

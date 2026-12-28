@@ -62,7 +62,7 @@ struct StoredModelIDTests {
         #expect(read == task.storedModelID)
         #expect(read != other.storedModelID)
         #expect(Set([read, task.storedModelID, other.storedModelID]).count == 2)
-        #expect(fixture.context.model(for: read.modelID) === task)
+        #expect(fixture.context.model(for: read.lookupID) === task)
 
         // Files written before this type existed hold the bare identifier.
         let encoder = JSONEncoder()
@@ -136,6 +136,11 @@ struct StoredModelIDTests {
         #expect(request.terminalReason == "task_owner_unresolved")
         let notices = TaskHistoryRead.events(for: task, ofTypes: [TaskEventTypes.System.error.rawValue]).map(\.payload)
         #expect(notices == [TaskQueue.unresolvedOwnerNotice])
+        // Saved, not only shown: another context reads both.
+        let saved = ModelContext(fixture.container)
+        #expect(try TaskTurnRequestRepository.request(id: request.id, in: saved)?.state == .failed)
+        let type = TaskEventTypes.System.error.rawValue
+        #expect(try saved.fetchCount(FetchDescriptor<TaskEvent>(predicate: #Predicate { $0.type == type })) == 1)
         #expect(await queue.cancelAllAndWait())
     }
 
@@ -157,5 +162,38 @@ struct StoredModelIDTests {
         #expect(pressed.map(\.state) == [.cancelled, .cancelled, .cancelled, .waitingForWorker])
         #expect(pressed.dropLast().allSatisfy { $0.terminalReason == "repeated_first_turn" })
         #expect(single.state == .waitingForWorker)
+    }
+
+    @Test("Another copy's first turn does not replace this copy's")
+    func copiesKeepTheirOwnFirstTurn() throws {
+        let fixture = try Fixture()
+        let task = try fixture.task("Original"), copy = try fixture.task("Imported copy")
+        copy.id = task.id
+        try fixture.context.save()
+        let requests = [try fixture.send(task), try fixture.send(copy)]
+
+        TaskTurnRequestRecoveryService.recoverInterruptedRequests(
+            modelContext: fixture.context, autoExportWorkspaces: false)
+
+        #expect(requests.map(\.state) == [.waitingForWorker, .waitingForWorker])
+    }
+
+    @Test("A first turn saved beside another kind of launch", arguments: [
+        (TaskExecutionRequestKind.scheduled, TaskTurnRequestState.cancelled), (.retry, .cancelled), (.followUp, .waitingForWorker)
+    ])
+    func firstTurnBesideAnotherLaunch(kind: TaskExecutionRequestKind, expected: TaskTurnRequestState) throws {
+        let fixture = try Fixture()
+        let task = try fixture.task("Sent")
+        let earlier = try fixture.send(task), first = try fixture.send(task)
+        earlier.kind = kind
+        earlier.submittedAt = Date(timeIntervalSince1970: 1_000)
+        first.submittedAt = Date(timeIntervalSince1970: 1_001)
+        try fixture.context.save()
+
+        TaskTurnRequestRecoveryService.recoverInterruptedRequests(
+            modelContext: fixture.context, autoExportWorkspaces: false)
+
+        #expect(first.state == expected)
+        #expect(earlier.state == .waitingForWorker)
     }
 }

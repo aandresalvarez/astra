@@ -48,7 +48,13 @@ struct StoredModelIDFitnessTests {
             }
             """) == ["Header.owners"])
         #expect(Self.violations(in: "let id = try JSONDecoder().decode(PersistentIdentifier.self, from: data)")
-            == ["decode(PersistentIdentifier.self"])
+            == ["decodes a bare identifier"])
+        #expect(Self.violations(in: "let ids = try? values.decodeIfPresent([PersistentIdentifier].self, forKey: .ids)")
+            == ["decodes a bare identifier"])
+        #expect(Self.violations(in: "enum Owner: Codable { case task(PersistentIdentifier) }") == ["Owner.task"])
+        #expect(Self.violations(in: "guard record.owner?.lookupID == task.persistentModelID else { return }")
+            == ["compares lookupID"])
+        #expect(Self.violations(in: "tasks.first { $0.persistentModelID == owner.lookupID }") == ["compares lookupID"])
         // Never read back, and a plain type nested in a decodable one.
         #expect(Self.violations(in: """
             struct Key: Hashable, Encodable { let owner: PersistentIdentifier }
@@ -61,19 +67,22 @@ struct StoredModelIDFitnessTests {
     }
 
     static func violations(in source: String) -> [String] {
-        guard source.contains("PersistentIdentifier") else { return [] }
+        guard source.contains("PersistentIdentifier") || source.contains("lookupID") else { return [] }
         var found: [String] = []
-        if source.contains("decode(PersistentIdentifier.self") { found.append("decode(PersistentIdentifier.self") }
+        func matches(_ pattern: String) -> Bool { source.range(of: pattern, options: .regularExpression) != nil }
+        if matches(#"\bdecode(IfPresent)?\(\s*\[?PersistentIdentifier\]?\.self"#) { found.append("decodes a bare identifier") }
+        if matches(#"\blookupID\s*[=!]=|[=!]=\s*[\w.?!$]*\blookupID\b"#) { found.append("compares lookupID") }
         let header = try! NSRegularExpression(
             pattern: #"\b(?:struct|class|enum|actor)\s+(\w+)[^{}]*?:[^{}]*?\b(?:Codable|Decodable)\b[^{}]*\{"#)
         let property = try! NSRegularExpression(
-            pattern: #"\b(?:let|var)\s+(\w+)\s*:\s*[^=\n{]*\bPersistentIdentifier\b"#)
+            pattern: #"\b(?:(?:let|var)\s+(\w+)\s*:|case\s+(\w+)\()\s*[^=\n{]*\bPersistentIdentifier\b"#)
         let text = source as NSString
         for match in header.matches(in: source, range: NSRange(location: 0, length: text.length)) {
             let name = text.substring(with: match.range(at: 1))
             let members = ownMembers(of: text.substring(from: match.range.upperBound))
             for field in property.matches(in: members, range: NSRange(location: 0, length: (members as NSString).length)) {
-                found.append("\(name).\((members as NSString).substring(with: field.range(at: 1)))")
+                let member = field.range(at: 1).location == NSNotFound ? field.range(at: 2) : field.range(at: 1)
+                found.append("\(name).\((members as NSString).substring(with: member))")
             }
         }
         return found

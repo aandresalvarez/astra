@@ -92,6 +92,40 @@ struct RemoteWorkspaceJobMonitorPassTests {
         // The synchronous entry point, which reads the journal itself, agrees.
         let direct = try RemoteWorkspaceJobMonitorSession.registeredTasks(context: h.context)
         #expect(Set(direct.map(\.persistentModelID)) == Set(found.map(\.persistentModelID)))
+
+        // A change not yet saved does not hide its task, and a deletion does.
+        first.task.title = "Renamed, not saved"
+        h.context.delete(second.task)
+        let dirty = try RemoteWorkspaceJobMonitorSession.registeredTasks(journal: journal, context: h.context)
+        #expect(dirty.map(\.persistentModelID) == [first.task.persistentModelID])
+        #expect(first.task.title == "Renamed, not saved")
+        try h.context.save()
+        let settled = try RemoteWorkspaceJobMonitorSession.registeredTasks(journal: journal, context: h.context)
+        #expect(settled.map(\.persistentModelID) == [first.task.persistentModelID])
+        // Asking about the deleted row left nothing behind to save.
+        #expect(!h.context.hasChanges)
+    }
+
+    @Test("A receipt that names a row of another store finds no task")
+    func receiptFromAnotherStoreFindsNothing() async throws {
+        let h = try HeadlessChatHarness(persistentStore: true)
+        defer { h.cleanup() }
+        _ = try registeredTask(h, goal: "Here")
+        let elsewhere = try ModelContainer(
+            for: ASTRASchema.current, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let foreign = AgentTask(title: "Elsewhere", goal: "Elsewhere")
+        elsewhere.mainContext.insert(foreign)
+        try elsewhere.mainContext.save()
+
+        let read = try await RemoteWorkspaceJobMonitorSession.journal(context: h.context)
+        let moved = RemoteWorkspaceJobMonitorSession.Journal(owners: read.owners.map { owner in
+            var record = owner.record
+            record.taskOwnerID = foreign.storedModelID
+            return .init(record: record, executions: owner.executions, isRegistered: owner.isRegistered)
+        })
+        #expect(try RemoteWorkspaceJobMonitorSession.registeredTasks(journal: moved, context: h.context).isEmpty)
+        #expect(!h.context.hasChanges)
+        withExtendedLifetime(elsewhere) {}
     }
 
     @Test("A receipt that names no row is matched by the task's ID, once for all such receipts, and still only to its own task")

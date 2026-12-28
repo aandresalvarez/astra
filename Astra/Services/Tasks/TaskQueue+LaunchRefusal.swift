@@ -44,6 +44,16 @@ extension TaskQueue {
             auditRefusedLaunch(requestID, of: task, reason: "request_owned_by_another_task")
             return nil
         }
+        do {
+            guard try TaskHistoryRead.checkedRecord(id: request.sourceEventID, in: task) != nil else {
+                auditRefusedLaunch(requestID, of: task, reason: "source_event_missing")
+                failPersistedTurn(request, reason: "source_event_missing", modelContext: modelContext)
+                return nil
+            }
+        } catch {
+            auditRefusedLaunch(requestID, of: task, reason: "source_event_unreadable")
+            return nil
+        }
         return request
     }
 

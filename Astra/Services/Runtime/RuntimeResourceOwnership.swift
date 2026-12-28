@@ -62,7 +62,8 @@ enum RuntimeResourceOwnership {
             func owns(_ task: AgentTask?, _ owner: StoredModelID) -> Bool {
                 guard let task else { return false }
                 let live = task.persistentModelID
-                let stored = storedOwners[live] ?? StoredModelID(live)
+                if let known = storedOwners[live] { return known == owner }
+                let stored = StoredModelID(live)
                 storedOwners[live] = stored
                 return stored == owner
             }
@@ -77,9 +78,9 @@ enum RuntimeResourceOwnership {
                           // With no verified source journal the fallback stays.
                           return eventTask.id != audit.taskID && eventTask.forkedFromID == audit.taskID
                               && (audit.taskOwnerID == nil || audit.taskOwnerID == owner)
-                              && (context.model(for: owner.modelID) as? AgentTask)?.id == audit.taskID
+                              && (context.model(for: owner.lookupID) as? AgentTask)?.id == audit.taskID
                               && audits.contains { native, receipt in
-                                  owns(native.task, owner) && receipt == audit
+                                  receipt == audit && owns(native.task, owner)
                               }
                       }),
                       !(audit.taskID == taskID && event.task?.persistentModelID == excludingOwner) else { continue }

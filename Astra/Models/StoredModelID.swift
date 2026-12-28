@@ -15,26 +15,26 @@ import SwiftData
 /// type so that comparing it with a live identifier does not compile. It
 /// encodes exactly as the identifier does: saved files are unchanged.
 public struct StoredModelID: Codable, Hashable, Sendable {
-    /// The read-back form. For a lookup that takes an identifier, never to be
-    /// compared with a live one.
-    public let modelID: PersistentIdentifier
+    /// The read-back form, for a lookup that takes an identifier. Never
+    /// compare it: compare the `StoredModelID`s.
+    public let lookupID: PersistentIdentifier
 
     public init(_ modelID: PersistentIdentifier) {
         guard let data = try? JSONEncoder().encode(modelID),
               let readBack = try? JSONDecoder().decode(PersistentIdentifier.self, from: data) else {
-            self.modelID = modelID
+            lookupID = modelID
             return
         }
-        self.modelID = readBack
+        lookupID = readBack
     }
 
     public init(from decoder: any Decoder) throws {
-        modelID = try decoder.singleValueContainer().decode(PersistentIdentifier.self)
+        lookupID = try decoder.singleValueContainer().decode(PersistentIdentifier.self)
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
-        try container.encode(modelID)
+        try container.encode(lookupID)
     }
 }
 

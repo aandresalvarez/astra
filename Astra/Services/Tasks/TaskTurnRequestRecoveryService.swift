@@ -203,19 +203,24 @@ enum TaskTurnRequestRecoveryService {
     }
 
     /// A task has one first turn. On macOS 15, ASTRA 0.1.31 to 0.1.39 did not
-    /// recognise the one it had saved (`StoredModelID`), so each press of
-    /// "Run task" saved another and none started. Only the last, which holds
-    /// the settings last chosen, goes back to waiting.
+    /// recognise the request it had saved (`StoredModelID`), so each press of
+    /// "Run task" saved a first turn beside it and none started. Of several,
+    /// only the last, which holds the settings last chosen, goes back to
+    /// waiting. One saved after a scheduled run, a retry or a plan step goes
+    /// too: "Run task" starts or respects those, never adds to them. A message
+    /// sent while the first turn waits comes after it and changes nothing.
     private static func isRepeatedFirstTurn(
         _ request: TaskTurnRequest, of task: AgentTask, among requests: [TaskTurnRequest],
         resolver: inout TaskTurnRequestOwnership.Resolver
     ) -> Bool {
         guard request.kind == .initial, request.runID == nil else { return false }
-        for other in requests where other.taskID == request.taskID && other.id != request.id
-            && other.kind == .initial && other.state.isActive {
-            guard (other.submittedAt, other.id.uuidString) > (request.submittedAt, request.id.uuidString),
-                  resolver.resolve(other)?.persistentModelID == task.persistentModelID else { continue }
-            return true
+        for other in requests where other.taskID == request.taskID && other.id != request.id && other.state.isActive {
+            let replaces = switch other.kind {
+            case .initial: (other.submittedAt, other.id.uuidString) > (request.submittedAt, request.id.uuidString)
+            case .scheduled, .retry, .planStep: other.submittedAt <= request.submittedAt
+            case .followUp: false
+            }
+            if replaces, resolver.resolve(other)?.persistentModelID == task.persistentModelID { return true }
         }
         return false
     }
