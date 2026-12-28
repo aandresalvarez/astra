@@ -74,7 +74,7 @@ struct RuntimeRecoveryJournalProjectionTests {
         let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
         let (task, _) = try install(.settledHistory, h: h)
         let snapshot = RuntimeExecutionOwnerJournalSnapshot.read(task: task, context: h.context)
-        let record = try #require(try snapshot.receipt(taskID: task.id, taskOwnerID: task.persistentModelID))
+        let record = try #require(try snapshot.receipt(taskID: task.id, taskOwnerID: task.storedModelID))
         #expect(try snapshot.retainedReceipts(of: record).count == 4)
         // The state is not part of a receipt's history: a reconciled copy is found.
         var reconciled = record
@@ -84,7 +84,7 @@ struct RuntimeRecoveryJournalProjectionTests {
         other.executionID = UUID()
         #expect(throws: RuntimeExecutionOwnerStore.Failure.self) { try snapshot.retainedReceipts(of: other) }
         #expect(throws: RuntimeExecutionOwnerStore.Failure.self) {
-            try snapshot.receipt(taskID: UUID(), taskOwnerID: task.persistentModelID)
+            try snapshot.receipt(taskID: UUID(), taskOwnerID: task.storedModelID)
         }
     }
 
@@ -162,7 +162,7 @@ struct RuntimeRecoveryJournalProjectionTests {
             var record = RuntimeExecutionOwnerRecord(taskID: task.id, ownerID: UUID(), executionID: UUID(), runID: run.id,
                 appProcess: app, providerProcess: provider, runtime: task.resolvedRuntimeID.rawValue, sessionID: nil,
                 state: state, limits: Self.limits, stopProof: nil, resourceClaims: [], updatedAt: Date())
-            record.taskOwnerID = task.persistentModelID
+            record.taskOwnerID = task.storedModelID
             try lease.save(record)
             let snapshot = RuntimeExecutionOwnerJournalSnapshot.read(task: task, context: h.context)
             return (snapshot.awaitsForeignProcessExit,
@@ -294,7 +294,7 @@ struct RuntimeRecoveryJournalProjectionTests {
                 appProcess: Self.dead, providerProcess: nil, runtime: AgentRuntimeID.antigravityCLI.rawValue, sessionID: nil,
                 state: .notStarted, limits: Self.limits, stopProof: nil, resourceClaims: [], updatedAt: Date())
             receipt.providerLaunchCount = 0
-            receipt.taskOwnerID = task.persistentModelID
+            receipt.taskOwnerID = task.storedModelID
             try RuntimeExecutionOwner.store(in: h.context)
                 .acquire(taskID: task.id, taskOwnerID: task.persistentModelID).save(receipt)
             return (task, .init(blockedMessage: { $0 == "Another task holds the provider." }, retryableBlockedRun: true))
@@ -333,7 +333,7 @@ struct RuntimeRecoveryJournalProjectionTests {
                 stopProof: .init(executionID: executionID, process: Self.dead, reaped: true, processGroupEmpty: true,
                                  toolsStopped: false, remoteWorkExcluded: true, capturedAt: Date()),
                 resourceClaims: [], updatedAt: Date())
-            receipt.taskOwnerID = task.persistentModelID
+            receipt.taskOwnerID = task.storedModelID
             receipt.settlementInProgress = false
             receipt.settlementLocalWorkStopped = true
             receipt.settlementToolsStopped = true

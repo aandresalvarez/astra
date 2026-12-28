@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import SwiftData
+import ASTRAModels
 
 /// A protected pointer to the journal, never a second termination receipt.
 /// The stable per-key kernel lock covers every read and replacement here.
@@ -8,7 +9,7 @@ struct RuntimeProviderOwnershipReference: Codable, Equatable, Sendable {
     let journalRoot: String
     let taskID: UUID
     let ownerID: UUID
-    var taskOwnerID: PersistentIdentifier? = nil
+    var taskOwnerID: StoredModelID? = nil
 
     /// The journal's own record for this pointer. Reading it never changes the journal.
     func journalRecord() throws -> RuntimeExecutionOwnerRecord { try record() }

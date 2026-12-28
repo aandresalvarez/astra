@@ -36,7 +36,7 @@ enum RuntimeHostRestartRelease {
     static func released(_ saved: RuntimeExecutionOwnerRecord, task: AgentTask, journal: URL,
                          store: RuntimeExecutionOwnerStore, bootedAt: Date?) throws -> RuntimeExecutionOwnerRecord? {
         guard let bootedAt, awaits(saved, bootedAt: bootedAt), saved.taskID == task.id,
-              saved.taskOwnerID == task.persistentModelID, saved.resourceClaims != nil,
+              saved.taskOwnerID == task.storedModelID, saved.resourceClaims != nil,
               saved.cancellationRequested != true, saved.stopProof?.managedSSHOnly != true,
               let proof = saved.stopProof, let runID = saved.runID,
               let latest = task.runs.max(by: { $0.startedAt < $1.startedAt }), latest.id == runID,
@@ -47,7 +47,7 @@ enum RuntimeHostRestartRelease {
         let runs = Dictionary(grouping: task.runs, by: \.id)
         var bound = Set<UUID>()
         for execution in try store.retainedExecutions(of: saved) + [saved] {
-            guard execution.taskOwnerID == task.persistentModelID, execution.sessionVerificationPending != true,
+            guard execution.taskOwnerID == task.storedModelID, execution.sessionVerificationPending != true,
                   execution.pendingSSHJobSetDigest == nil, execution.resourceClaims != nil,
                   let id = execution.runID, bound.insert(id).inserted,
                   let matches = runs[id], matches.count == 1, let run = matches.first, run.runtimeID == execution.runtime,

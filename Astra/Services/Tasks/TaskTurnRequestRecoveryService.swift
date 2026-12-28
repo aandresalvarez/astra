@@ -152,6 +152,14 @@ enum TaskTurnRequestRecoveryService {
                     at: recoveredAt
                 )
                 if transition.changed { summary.terminalized += 1 }
+            } else if isRepeatedFirstTurn(request, of: task, among: requests, resolver: &resolver) {
+                let transition = TaskTurnRequestStateMachine.transition(
+                    request,
+                    to: .cancelled,
+                    terminalReason: "repeated_first_turn",
+                    at: recoveredAt
+                )
+                if transition.changed { summary.terminalized += 1 }
             } else {
                 let transition = TaskTurnRequestStateMachine.transition(
                     request,
@@ -192,5 +200,23 @@ enum TaskTurnRequestRecoveryService {
             "terminalized": String(summary.terminalized)
         ], level: .warning)
         return summary
+    }
+
+    /// A task has one first turn. On macOS 15, ASTRA 0.1.31 to 0.1.39 did not
+    /// recognise the one it had saved (`StoredModelID`), so each press of
+    /// "Run task" saved another and none started. Only the last, which holds
+    /// the settings last chosen, goes back to waiting.
+    private static func isRepeatedFirstTurn(
+        _ request: TaskTurnRequest, of task: AgentTask, among requests: [TaskTurnRequest],
+        resolver: inout TaskTurnRequestOwnership.Resolver
+    ) -> Bool {
+        guard request.kind == .initial, request.runID == nil else { return false }
+        for other in requests where other.taskID == request.taskID && other.id != request.id
+            && other.kind == .initial && other.state.isActive {
+            guard (other.submittedAt, other.id.uuidString) > (request.submittedAt, request.id.uuidString),
+                  resolver.resolve(other)?.persistentModelID == task.persistentModelID else { continue }
+            return true
+        }
+        return false
     }
 }

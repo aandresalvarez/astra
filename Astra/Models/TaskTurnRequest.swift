@@ -18,7 +18,7 @@ public struct TaskExecutionPolicySnapshotV1: Codable, Equatable, Sendable {
     public let version: Int
     /// Local row identity, never portable authority when importing a snapshot.
     /// Older requests omit it and require unambiguous task resolution.
-    public let taskOwnerID: PersistentIdentifier?
+    public let taskOwnerID: StoredModelID?
     public let reasoningEffort: String?
     public let runtimeExplicitlySelected: Bool
     public let maxTurns: Int
@@ -79,8 +79,8 @@ public struct TaskExecutionPolicySnapshotV1: Codable, Equatable, Sendable {
         accountInventory: TaskAccountInventorySnapshot? = nil
     ) {
         version = 1
-        taskOwnerID = task.launchSourceTaskOwnerID
-            ?? (task.persistentModelID.storeIdentifier == nil ? nil : task.persistentModelID)
+        taskOwnerID = (task.launchSourceTaskOwnerID
+            ?? (task.persistentModelID.storeIdentifier == nil ? nil : task.persistentModelID)).map(StoredModelID.init)
         reasoningEffort = task.reasoningEffort
         runtimeExplicitlySelected = task.runtimeExplicitlySelected
         maxTurns = task.maxTurns

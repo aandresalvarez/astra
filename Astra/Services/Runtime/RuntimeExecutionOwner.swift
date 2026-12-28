@@ -252,7 +252,7 @@ final class RuntimeExecutionOwner {
             // Keep the source/run binding if preparation is interrupted again
             // before the worker binds its new attempt. No launch has occurred.
             if resumesPreparation { record.runID = previous?.runID }
-            record.taskOwnerID = task.persistentModelID
+            record.taskOwnerID = task.storedModelID
             record.legacyReferenceOwnerID = previous?.legacyReferenceOwnerID ?? previous?.ownerID
             record.inheritedToolUncertainty = workspaceAdmission != nil || previous?.hasUnverifiedTools == true
                 || previous?.stoppedGroupMayEmptyLater == true

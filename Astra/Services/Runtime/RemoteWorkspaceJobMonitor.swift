@@ -398,7 +398,7 @@ final class RemoteWorkspaceJobMonitorSession {
             // its ID. Those are the rows just fetched, so attribution reuses
             // them instead of walking the table again for each candidate.
             let sharingID: [AgentTask]?
-            if let row = owner.taskOwnerID {
+            if let row = owner.taskOwnerID?.modelID {
                 candidates = try context.fetch(FetchDescriptor<AgentTask>(predicate: #Predicate { $0.persistentModelID == row }))
                     .filter { $0.id == taskID }
                 sharingID = nil

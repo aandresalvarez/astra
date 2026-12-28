@@ -67,7 +67,7 @@ struct ProviderSharedStateIsolationTests {
         let store = RuntimeExecutionOwner.store(in: h.context)
         do { let journal = try store.acquire(taskID: task.id, taskOwnerID: task.persistentModelID); try journal.save(record) }
         let reference = RuntimeProviderOwnershipReference(journalRoot: store.root.path, taskID: task.id,
-            ownerID: record.ownerID, taskOwnerID: task.persistentModelID)
+            ownerID: record.ownerID, taskOwnerID: task.storedModelID)
         let root = h.providerLockRoot
         let before = Set((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
         do {
@@ -141,7 +141,7 @@ struct ProviderSharedStateIsolationTests {
         record.providerSharedStateReleased = false
         record.resourcesReleased = false
         let ref = RuntimeProviderOwnershipReference(journalRoot: store.root.path, taskID: task.id, ownerID: record.ownerID,
-            taskOwnerID: task.persistentModelID)
+            taskOwnerID: task.storedModelID)
         do {
             let journal = try store.acquire(taskID: task.id, taskOwnerID: task.persistentModelID)
             try journal.save(record)

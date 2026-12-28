@@ -272,11 +272,7 @@ final class TaskQueue {
               storeSession.matches(modelContext) else {
             return Task {}
         }
-        guard let request = try? TaskTurnRequestRepository.request(id: requestID, in: modelContext),
-              (try? TaskTurnRequestOwnership.resolve(request, in: modelContext))?.persistentModelID == task.persistentModelID,
-              request.state.isActive else {
-            return Task {}
-        }
+        guard let request = requestToLaunch(id: requestID, for: task, in: modelContext) else { return Task {} }
         guard case .success(let source) = Result(catching: { try TaskHistoryRead.checkedRecord(id: request.sourceEventID, in: task) }) else { return Task {} }
         guard source != nil else {
             failPersistedTurn(request, reason: "source_event_missing", modelContext: modelContext)
@@ -856,7 +852,7 @@ final class TaskQueue {
     }
 
     @MainActor
-    private func failPersistedTurn(
+    func failPersistedTurn(
         _ request: TaskTurnRequest,
         reason: String,
         modelContext: ModelContext
@@ -1881,7 +1877,8 @@ final class TaskQueue {
         }
         var cancellationVerified = false
         if let task, let store = resourceOwnershipStore, let records = try? store.records() {
-            let matches = records.filter { $0.taskOwnerID == task.persistentModelID }
+            let owner = task.storedModelID
+            let matches = records.filter { $0.taskOwnerID == owner }
             if matches.count == 1, let record = matches.first {
                 cancellationVerified = record.cancellationRequested == true && record.resourcesReleased == true
             }

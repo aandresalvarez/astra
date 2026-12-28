@@ -12,7 +12,7 @@ import WorkspaceToolSupport
 /// for a whole workspace (`workspaceScope`) no longer resolves anything.
 struct RuntimeWorkspaceContinuationAuthorization: Codable, Equatable {
     struct Source: Codable, Equatable {
-        let taskOwnerID: PersistentIdentifier
+        let taskOwnerID: StoredModelID
         let receipt: RuntimeExecutionOwnerRecord
         var reviewedSSHJobs: [ReviewedWorkspaceSSHJob]? = nil
         /// This holder's claims that the request named when the person
@@ -20,7 +20,7 @@ struct RuntimeWorkspaceContinuationAuthorization: Codable, Equatable {
         var reviewedClaims: [TaskResourceLockClaim]? = nil
     }
     let taskID: UUID
-    let taskOwnerID: PersistentIdentifier
+    let taskOwnerID: StoredModelID
     let requestID: UUID
     let sourceEventID: UUID
     let approvedAt: Date
@@ -31,7 +31,7 @@ struct RuntimeWorkspaceContinuationAuthorization: Codable, Equatable {
 
     struct WorkspaceScope: Codable, Equatable {
         let workspaceID: UUID
-        let workspaceOwnerID: PersistentIdentifier
+        let workspaceOwnerID: StoredModelID
         let claims: [TaskResourceLockClaim]
     }
 
@@ -106,7 +106,7 @@ enum RuntimeWorkspaceContinuation {
         guard !standing.isEmpty || resumes else { return nil }
         authorization = authorization.covering(standing)
         if authorization.requestID != request.id, authorization.sources.contains(where: { $0.reviewedSSHJobs != nil }) { return nil }
-        guard authorization.taskID == task.id, authorization.taskOwnerID == task.persistentModelID,
+        guard authorization.taskID == task.id, authorization.taskOwnerID == task.storedModelID,
               authorization.requestID == authorizationID, request.state.isActive,
               let original = try TaskTurnRequestRepository.request(id: authorizationID, in: context),
               original.sourceEventID == authorization.sourceEventID,
@@ -153,7 +153,7 @@ enum RuntimeWorkspaceContinuation {
                                          context: ModelContext) throws -> Bool {
         let id = source.receipt.taskID
         let candidates = try context.fetch(FetchDescriptor<AgentTask>(predicate: #Predicate { $0.id == id }))
-        guard let owner = candidates.first(where: { $0.persistentModelID == source.taskOwnerID }),
+        guard let owner = candidates.first(where: { $0.storedModelID == source.taskOwnerID }),
               let current = try RuntimeTaskOwnerJournal.read(task: owner, context: context) else { return true }
         return RuntimeResourceOwnership.retainsResources(current)
     }
@@ -162,7 +162,7 @@ enum RuntimeWorkspaceContinuation {
                                    request: TaskTurnRequest?, context: ModelContext) -> Bool {
         guard let request, saved.workspaceContinuationRequestID == request.id,
               saved.continuingUserRequestID == request.id, request.state.isActive,
-              saved.taskOwnerID == task.persistentModelID, saved.taskID == task.id,
+              saved.taskOwnerID == task.storedModelID, saved.taskID == task.id,
               saved.state == .preparing || saved.state == .notStarted,
               saved.providerProcess == nil, saved.stopProof == nil, saved.cancellationRequested != true,
               saved.settlementInProgress != true, saved.settlementLocalWorkStopped != false,
@@ -212,7 +212,7 @@ enum RuntimeWorkspaceContinuation {
     static func followsUnlaunchedAttempt(_ request: TaskTurnRequest, task: AgentTask,
                                          previous: RuntimeExecutionOwnerRecord, context: ModelContext) -> Bool {
         guard previous.endedBeforeLaunch, previous.canReplace, previous.cancellationRequested != true,
-              previous.taskID == task.id, previous.taskOwnerID == task.persistentModelID,
+              previous.taskID == task.id, previous.taskOwnerID == task.storedModelID,
               request.startedAt == nil, request.runID == nil,
               let run = task.runs.max(by: { $0.startedAt < $1.startedAt }), run.status == .failed,
               previous.provesNoProviderLaunch(for: run),
@@ -249,7 +249,7 @@ enum RuntimeWorkspaceContinuation {
             let lease = try store.acquire(taskID: saved.taskID, taskOwnerID: saved.taskOwnerID)
             let id = saved.taskID
             let candidates = try context.fetch(FetchDescriptor<AgentTask>(predicate: #Predicate { $0.id == id }))
-            guard let owner = candidates.first(where: { $0.persistentModelID == source.taskOwnerID }),
+            guard let owner = candidates.first(where: { $0.storedModelID == source.taskOwnerID }),
                   let current = try RuntimeTaskOwnerJournal.read(task: owner, context: context),
                   current.ownerID == saved.ownerID, current.executionID == saved.executionID, current.runID == saved.runID,
                   RuntimeCompletedUserTurnContinuation.hasEndedTurn(current, task: owner, context: context) else { throw RuntimeExecutionOwnerStore.Failure.busy }

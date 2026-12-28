@@ -10,14 +10,14 @@ import ASTRAModels
 protocol RuntimeExecutionOwnerJournalSource {
     /// The receipt saved for `taskID`: under `taskOwnerID`'s scoped name, or
     /// the legacy unscoped one when `taskOwnerID` is nil.
-    func receipt(taskID: UUID, taskOwnerID: PersistentIdentifier?) throws -> RuntimeExecutionOwnerRecord?
+    func receipt(taskID: UUID, taskOwnerID: StoredModelID?) throws -> RuntimeExecutionOwnerRecord?
     /// Every receipt `record` retains, newest first, each with its verified
     /// release projected. Throws when any of them cannot be read.
     func retainedReceipts(of record: RuntimeExecutionOwnerRecord) throws -> [RuntimeExecutionOwnerRecord]
 }
 
 extension RuntimeExecutionOwnerStore: RuntimeExecutionOwnerJournalSource {
-    func receipt(taskID: UUID, taskOwnerID: PersistentIdentifier?) throws -> RuntimeExecutionOwnerRecord? {
+    func receipt(taskID: UUID, taskOwnerID: StoredModelID?) throws -> RuntimeExecutionOwnerRecord? {
         try read(taskID: taskID, taskOwnerID: taskOwnerID)
     }
 
@@ -45,13 +45,13 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
     struct Request: Sendable {
         let root: URL
         let taskID: UUID
-        let taskOwnerID: PersistentIdentifier
+        let taskOwnerID: StoredModelID
 
         @MainActor
         init(task: AgentTask, context: ModelContext) {
             root = RuntimeExecutionOwner.store(in: context).root
             taskID = task.id
-            taskOwnerID = task.persistentModelID
+            taskOwnerID = task.storedModelID
         }
 
         func read() -> RuntimeExecutionOwnerJournalSnapshot {
@@ -70,7 +70,7 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
     }
 
     private struct Receipt: Sendable {
-        let taskOwnerID: PersistentIdentifier?
+        let taskOwnerID: StoredModelID?
         let result: Result<RuntimeExecutionOwnerRecord?, any Error>
     }
 
@@ -96,9 +96,9 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
         Request(task: task, context: context).read()
     }
 
-    init(store: RuntimeExecutionOwnerStore, taskID: UUID, taskOwnerID: PersistentIdentifier) {
+    init(store: RuntimeExecutionOwnerStore, taskID: UUID, taskOwnerID: StoredModelID) {
         // The same two reads, in the same order, as `RuntimeTaskOwnerJournal.read`.
-        let owners: [PersistentIdentifier?] = [taskOwnerID, nil]
+        let owners: [StoredModelID?] = [taskOwnerID, nil]
         let receipts = owners.map { owner in
             Receipt(taskOwnerID: owner, result: Result { try store.read(taskID: taskID, taskOwnerID: owner) })
         }
@@ -151,7 +151,7 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
         return !proof.process.processAndGroupAreAbsent
     }
 
-    func receipt(taskID: UUID, taskOwnerID: PersistentIdentifier?) throws -> RuntimeExecutionOwnerRecord? {
+    func receipt(taskID: UUID, taskOwnerID: StoredModelID?) throws -> RuntimeExecutionOwnerRecord? {
         guard taskID == self.taskID,
               let entry = receipts.first(where: { $0.taskOwnerID == taskOwnerID }) else {
             throw RuntimeExecutionOwnerStore.Failure.unreadable
@@ -169,8 +169,6 @@ struct RuntimeExecutionOwnerJournalSnapshot: RuntimeExecutionOwnerJournalSource,
     /// `RuntimeExecutionOwnerStore.retainedExecutions(of:)` reads only these
     /// fields of the receipt it is given. The policy asks about a receipt
     /// whose `state` it may have reconciled, so the rest must not matter.
-    /// Compared with `==`, never hashed: a decoded `PersistentIdentifier`
-    /// equals the live one without hashing the same.
     private static func sameHistory(_ lhs: RuntimeExecutionOwnerRecord, _ rhs: RuntimeExecutionOwnerRecord) -> Bool {
         lhs.taskID == rhs.taskID && lhs.ownerID == rhs.ownerID && lhs.taskOwnerID == rhs.taskOwnerID
             && lhs.executionID == rhs.executionID && lhs.retainedExecutionHead == rhs.retainedExecutionHead

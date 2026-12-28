@@ -41,7 +41,7 @@ public enum TaskTurnRequestOwnership {
         private mutating func checkedResolve(taskID: UUID, policy: String?) throws -> AgentTask? {
             let tasks = candidates[taskID] ?? []
             switch TaskTurnOwnerBinding(json: policy) {
-            case .owner(let owner): return tasks.first { $0.persistentModelID == owner }
+            case .owner(let owner): return tasks.first { $0.storedModelID == owner }
             case .legacy:
                 if !checkedLegacy.contains(taskID) {
                     if tasks.count == 1, let task = tasks.first, try TaskHistoryRead.checkedRecords(

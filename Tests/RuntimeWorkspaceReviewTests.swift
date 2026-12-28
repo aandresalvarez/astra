@@ -413,7 +413,7 @@ struct RuntimeWorkspaceReviewTests {
         }
         copy.id = b.id; try h.context.save()
         var moved = held
-        moved = RuntimeExecutionOwnerRecord(taskID: b.id, taskOwnerID: copy.persistentModelID, ownerID: held.ownerID,
+        moved = RuntimeExecutionOwnerRecord(taskID: b.id, taskOwnerID: copy.storedModelID, ownerID: held.ownerID,
             executionID: held.executionID, runID: held.runID, appProcess: held.appProcess, providerProcess: held.providerProcess,
             runtime: held.runtime, sessionID: nil, state: .finished, limits: held.limits, stopProof: held.stopProof,
             settlementInProgress: false, settlementLocalWorkStopped: true, settlementToolsStopped: true,
@@ -685,7 +685,7 @@ struct RuntimeWorkspaceReviewTests {
             try FileManager.default.removeItem(at: lease.recordURL)
         }
         copy.id = a.id; try h.context.save()
-        let moved = RuntimeExecutionOwnerRecord(taskID: a.id, taskOwnerID: copy.persistentModelID, ownerID: held.ownerID,
+        let moved = RuntimeExecutionOwnerRecord(taskID: a.id, taskOwnerID: copy.storedModelID, ownerID: held.ownerID,
             executionID: held.executionID, runID: held.runID, appProcess: held.appProcess, providerProcess: held.providerProcess,
             runtime: held.runtime, sessionID: nil, state: .finished, limits: held.limits, stopProof: held.stopProof,
             settlementInProgress: false, settlementLocalWorkStopped: true, settlementToolsStopped: true,
@@ -832,7 +832,7 @@ struct RuntimeWorkspaceReviewTests {
             try FileManager.default.removeItem(at: lease.recordURL)
         }
         copy.id = a.id; try h.context.save()
-        let moved = RuntimeExecutionOwnerRecord(taskID: a.id, taskOwnerID: copy.persistentModelID, ownerID: held.ownerID,
+        let moved = RuntimeExecutionOwnerRecord(taskID: a.id, taskOwnerID: copy.storedModelID, ownerID: held.ownerID,
             executionID: held.executionID, runID: held.runID, appProcess: held.appProcess, providerProcess: held.providerProcess,
             runtime: held.runtime, sessionID: nil, state: .finished, limits: held.limits, stopProof: held.stopProof,
             settlementInProgress: false, settlementLocalWorkStopped: true, settlementToolsStopped: true,
@@ -890,7 +890,7 @@ struct RuntimeWorkspaceReviewTests {
         }
         copy.id = a.id; try h.context.save()
         // The copy holds another folder under the same task ID.
-        let moved = RuntimeExecutionOwnerRecord(taskID: a.id, taskOwnerID: copy.persistentModelID, ownerID: held.ownerID,
+        let moved = RuntimeExecutionOwnerRecord(taskID: a.id, taskOwnerID: copy.storedModelID, ownerID: held.ownerID,
             executionID: held.executionID, runID: held.runID, appProcess: held.appProcess, providerProcess: held.providerProcess,
             runtime: held.runtime, sessionID: nil, state: .finished, limits: held.limits, stopProof: held.stopProof,
             settlementInProgress: false, settlementLocalWorkStopped: true, settlementToolsStopped: true,
@@ -1088,7 +1088,7 @@ struct RuntimeWorkspaceReviewTests {
             resourceClaims: original.resourceClaims, providerLaunchCount: 1, resourcesReleased: false, updatedAt: original.updatedAt)
         do { let lease = try store.acquire(taskID: a.id); try lease.save(old) }
         copy.id = a.id; try h.context.save()
-        let moved = RuntimeExecutionOwnerRecord(taskID: a.id, taskOwnerID: copy.persistentModelID, ownerID: held.ownerID,
+        let moved = RuntimeExecutionOwnerRecord(taskID: a.id, taskOwnerID: copy.storedModelID, ownerID: held.ownerID,
             executionID: held.executionID, runID: held.runID, appProcess: held.appProcess, providerProcess: held.providerProcess,
             runtime: held.runtime, sessionID: nil, state: .finished, limits: held.limits, stopProof: held.stopProof,
             settlementInProgress: false, settlementLocalWorkStopped: true, settlementToolsStopped: true,
@@ -1114,7 +1114,7 @@ struct RuntimeWorkspaceReviewTests {
             try FileManager.default.removeItem(at: lease.recordURL)
         }
         copy.id = a.id; try h.context.save()
-        let moved = RuntimeExecutionOwnerRecord(taskID: a.id, taskOwnerID: copy.persistentModelID, ownerID: held.ownerID,
+        let moved = RuntimeExecutionOwnerRecord(taskID: a.id, taskOwnerID: copy.storedModelID, ownerID: held.ownerID,
             executionID: held.executionID, runID: held.runID, appProcess: held.appProcess, providerProcess: held.providerProcess,
             runtime: held.runtime, sessionID: nil, state: .finished, limits: held.limits, stopProof: held.stopProof,
             settlementInProgress: false, settlementLocalWorkStopped: true, settlementToolsStopped: true,

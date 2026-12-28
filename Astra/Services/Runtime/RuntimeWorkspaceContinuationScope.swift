@@ -23,7 +23,7 @@ enum RuntimeWorkspaceContinuationScope {
               root.inheritedAuthorizationID == nil, let scope = root.workspaceScope,
               matches(scope, task: task, request: request, claims: claims),
               let originalOwner = try owner(of: root, context: context),
-              originalOwner.workspace?.persistentModelID == scope.workspaceOwnerID,
+              originalOwner.workspace?.storedModelID == scope.workspaceOwnerID,
               originalOwner.workspace?.id == scope.workspaceID,
               let original = try TaskTurnRequestRepository.request(id: root.requestID, in: context),
               original.state == .completed else { return false }
@@ -31,7 +31,7 @@ enum RuntimeWorkspaceContinuationScope {
         // reserves something. Once its reservation ended there is nothing of
         // its own left for the decision to cover.
         let receiver = previous.flatMap { RuntimeResourceOwnership.retainsResources($0)
-            ? RuntimeWorkspaceContinuationAuthorization.Source(taskOwnerID: task.persistentModelID, receipt: $0) : nil }
+            ? RuntimeWorkspaceContinuationAuthorization.Source(taskOwnerID: task.storedModelID, receipt: $0) : nil }
         for source in authorization.sources + [receiver].compactMap({ $0 }) {
             let receipt = source.receipt
             // Exact acknowledged receipts remain valid, including legacy owners.
@@ -51,13 +51,13 @@ enum RuntimeWorkspaceContinuationScope {
                   grant.taskID == receipt.taskID, grant.taskOwnerID == source.taskOwnerID,
                   receipt.taskOwnerID == source.taskOwnerID,
                   let sourceOwner = try owner(of: grant, context: context),
-                  sourceOwner.workspace?.persistentModelID == scope.workspaceOwnerID,
+                  sourceOwner.workspace?.storedModelID == scope.workspaceOwnerID,
                   sourceOwner.workspace?.id == scope.workspaceID else { return false }
             // The person saw the receipts they acknowledged, failed turns
             // included. A holder that failed afterwards is new uncertainty
             // and needs their own decision. The receiving task's receipt is
             // judged by `isNewManualInstruction`, not here.
-            guard source.taskOwnerID == task.persistentModelID
+            guard source.taskOwnerID == task.storedModelID
                 || RuntimeCompletedUserTurnContinuation.hasCompletedTurn(receipt, task: sourceOwner, context: context) else { return false }
         }
         return true
@@ -67,7 +67,7 @@ enum RuntimeWorkspaceContinuationScope {
                                 task: AgentTask, request: TaskTurnRequest,
                                 claims: [TaskResourceLockClaim]?) -> Bool {
         guard let workspace = task.workspace, workspace.id == scope.workspaceID,
-              workspace.persistentModelID == scope.workspaceOwnerID else { return false }
+              workspace.storedModelID == scope.workspaceOwnerID else { return false }
         let requested = claims ?? TaskExecutionResourceAdmissionPolicy.lockClaims(for: request, task: task,
             runMode: "workspace_continuation", sandboxEnforcement: .off)
         func equalResource(_ a: TaskResourceLockClaim, _ b: TaskResourceLockClaim) -> Bool {
@@ -81,7 +81,7 @@ enum RuntimeWorkspaceContinuationScope {
     private static func owner(of grant: RuntimeWorkspaceContinuationAuthorization, context: ModelContext) throws -> AgentTask? {
         let id = grant.taskID
         let candidates = try context.fetch(FetchDescriptor<AgentTask>(predicate: #Predicate { $0.id == id }))
-        guard let owner = candidates.first(where: { $0.persistentModelID == grant.taskOwnerID }),
+        guard let owner = candidates.first(where: { $0.storedModelID == grant.taskOwnerID }),
               let request = try TaskTurnRequestRepository.request(id: grant.requestID, in: context),
               request.sourceEventID == grant.sourceEventID,
               (try? TaskTurnRequestOwnership.resolve(request, in: context))?.persistentModelID == owner.persistentModelID,

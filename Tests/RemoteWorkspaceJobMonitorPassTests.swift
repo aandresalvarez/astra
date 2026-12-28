@@ -154,7 +154,7 @@ struct RemoteWorkspaceJobMonitorPassTests {
 
         // Attribution over supplied tasks is attribution over its own fetch.
         let own = try RuntimeTaskOwnerJournal.legacyOwner(legacy, context: h.context)
-        #expect(own == task.persistentModelID)
+        #expect(own == task.storedModelID)
         #expect(try RuntimeTaskOwnerJournal.legacyOwner(legacy, context: h.context, sharingID: [twin, task]) == own)
         #expect(try RuntimeExecutionOwner.existing(task: task, context: h.context, sharingID: [task, twin])?.executionID == legacy.executionID)
         #expect(try RuntimeExecutionOwner.existing(task: twin, context: h.context, sharingID: [task, twin]) == nil)
@@ -193,7 +193,7 @@ struct RemoteWorkspaceJobMonitorPassTests {
         try h.context.save()
         let misbound = RemoteWorkspaceJobMonitorSession.Journal(owners: journal.owners.map { owner in
             var record = owner.record
-            record.taskOwnerID = other.persistentModelID
+            record.taskOwnerID = other.storedModelID
             return .init(record: record, executions: owner.executions, isRegistered: owner.isRegistered)
         })
         #expect(try RemoteWorkspaceJobMonitorSession.registeredTasks(journal: misbound, context: h.context).isEmpty)

@@ -81,7 +81,7 @@ extension RuntimeNativeSessionOwnershipTests {
         #expect(try store.retainedExecutions(of: root, read: read) == [protected])
         let other = h.makeTask(runtime: .copilotCLI, goal: "Different owner", model: "gpt-5")
         var wrongOwner = root
-        wrongOwner.taskOwnerID = other.persistentModelID
+        wrongOwner.taskOwnerID = other.storedModelID
         #expect(throws: (any Error).self) { try store.retainedExecutions(of: wrongOwner, read: read) }
         var cycle = root
         cycle.executionID = protected.executionID

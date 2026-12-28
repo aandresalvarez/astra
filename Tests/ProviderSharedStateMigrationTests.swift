@@ -99,7 +99,7 @@ struct ProviderSharedStateMigrationTests {
             try lease.save(writer)
             let lock = try await ProviderSharedStateProcessLock.acquire(oldKey, root: h.providerLockRoot)
             try lock.handoff(oldKey, reference: .init(journalRoot: store.root.path, taskID: holder.id,
-                ownerID: writer.ownerID, taskOwnerID: holder.persistentModelID)) {}
+                ownerID: writer.ownerID, taskOwnerID: holder.storedModelID)) {}
             if fixture != "missingHistory" { for execution in history { try store.retain(execution) } }
             try lease.save(current)
             if fixture == "settled" { try store.retain(current) }
@@ -346,7 +346,7 @@ struct ProviderSharedStateMigrationTests {
         do {
             let lock = try await ProviderSharedStateProcessLock.acquire(key, root: h.providerLockRoot)
             try lock.handoff(key, reference: .init(journalRoot: store.root.path, taskID: task.id, ownerID: writer.ownerID,
-                taskOwnerID: task.persistentModelID)) {}
+                taskOwnerID: task.storedModelID)) {}
         }
         if evidence == "unknown-origin" { writer.providerSharedStateKey = nil }
         if evidence != "missing-history" { try store.retain(writer) }
@@ -405,7 +405,7 @@ struct ProviderSharedStateMigrationTests {
         do {
             let lock = try await ProviderSharedStateProcessLock.acquire(key, root: h.providerLockRoot)
             try lock.handoff(key, reference: .init(journalRoot: store.root.path, taskID: task.id, ownerID: writer.ownerID,
-                taskOwnerID: task.persistentModelID)) {}
+                taskOwnerID: task.storedModelID)) {}
         }
         let pointer = try #require(try FileManager.default.contentsOfDirectory(at: h.providerLockRoot, includingPropertiesForKeys: nil)
             .first { $0.pathExtension == "json" })
@@ -442,7 +442,7 @@ struct ProviderSharedStateMigrationTests {
         do {
             let old = try await ProviderSharedStateProcessLock.acquire(key, root: root)
             try old.handoff(key, reference: .init(journalRoot: store.root.path, taskID: task.id, ownerID: previous.ownerID,
-                taskOwnerID: scopedPointer ? task.persistentModelID : nil)) {}
+                taskOwnerID: scopedPointer ? task.storedModelID : nil)) {}
         }
         let pointer = try #require(try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .first { $0.pathExtension == "json" })

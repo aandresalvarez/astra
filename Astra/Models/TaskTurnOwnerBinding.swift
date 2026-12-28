@@ -5,7 +5,7 @@ import SwiftData
 /// the SwiftData schema or manufacturing policy for a V15 request.
 public enum TaskTurnOwnerBinding: Equatable {
     case legacy
-    case owner(PersistentIdentifier)
+    case owner(StoredModelID)
     case invalid
 
     public init(json: String?) {
@@ -17,8 +17,8 @@ public enum TaskTurnOwnerBinding: Equatable {
         guard let value = object["taskOwnerID"] else { self = .legacy; return }
         guard !(value is NSNull),
               let encoded = try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed),
-              let owner = try? JSONDecoder().decode(PersistentIdentifier.self, from: encoded),
-              owner.storeIdentifier != nil else { self = .invalid; return }
+              let owner = try? JSONDecoder().decode(StoredModelID.self, from: encoded),
+              owner.modelID.storeIdentifier != nil else { self = .invalid; return }
         self = .owner(owner)
     }
 

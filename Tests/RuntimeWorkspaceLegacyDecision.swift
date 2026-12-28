@@ -32,10 +32,10 @@ enum RuntimeWorkspaceLegacyDecision {
             let reviewed = claims.filter { claim in requested.contains { TaskExecutionResourceBroker.names($0, resourceOf: claim) } }
             let jobs = reviewSSHJobs
                 ? try RuntimeWorkspaceRemoteJobs.inventory(task: owner, owner: record, context: context).filter { !$0.status.isTerminal } : []
-            sources.append(.init(taskOwnerID: owner.persistentModelID, receipt: record,
+            sources.append(.init(taskOwnerID: owner.storedModelID, receipt: record,
                 reviewedSSHJobs: jobs.isEmpty ? nil : jobs, reviewedClaims: reviewed))
         }
-        return .init(taskID: task.id, taskOwnerID: task.persistentModelID, requestID: request.id, sourceEventID: request.sourceEventID,
+        return .init(taskID: task.id, taskOwnerID: task.storedModelID, requestID: request.id, sourceEventID: request.sourceEventID,
             approvedAt: Date(), sources: sources.sorted { $0.receipt.taskID.uuidString < $1.receipt.taskID.uuidString },
             beneficiaryReceiptDigest: try previous.map(RuntimeExecutionOwnerStore.receiptDigest))
     }
@@ -61,7 +61,7 @@ enum RuntimeWorkspaceLegacyDecision {
         var decision = try compose(task: task, request: request, context: context, previous: previous, reviewSSHJobs: reviewSSHJobs)
         if rememberWorkspace {
             let workspace = try #require(task.workspace)
-            decision.workspaceScope = .init(workspaceID: workspace.id, workspaceOwnerID: workspace.persistentModelID,
+            decision.workspaceScope = .init(workspaceID: workspace.id, workspaceOwnerID: workspace.storedModelID,
                 claims: TaskExecutionResourceAdmissionPolicy.lockClaims(for: request, task: task,
                     runMode: "workspace_continuation", sandboxEnforcement: .off))
         }

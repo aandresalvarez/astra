@@ -15,7 +15,7 @@ import ASTRAModels
 @MainActor
 struct RuntimeRecoveryEndedBeforeLaunchTests {
     private func receipt(_ task: AgentTask, path: String) throws -> RuntimeExecutionOwnerRecord {
-        RuntimeExecutionOwnerRecord(taskID: task.id, taskOwnerID: task.persistentModelID, ownerID: UUID(), executionID: UUID(),
+        RuntimeExecutionOwnerRecord(taskID: task.id, taskOwnerID: task.storedModelID, ownerID: UUID(), executionID: UUID(),
             runID: UUID(), appProcess: try #require(RuntimeProcessIdentity.read(ProcessInfo.processInfo.processIdentifier)),
             runtime: "copilot_cli", state: .notStarted,
             limits: .init(tokenCeiling: 1000, turnsRemaining: 3, secondsRemaining: 60, tokensSpent: 0, costSpent: 0),
@@ -82,7 +82,7 @@ struct RuntimeRecoveryEndedBeforeLaunchTests {
         let dead = RuntimeProcessIdentity(pid: Int32.max, startedSeconds: 1, startedMicroseconds: 1)
         let executionID = UUID()
         // An earlier task whose tools are unverified, written before any observation existed.
-        let holder = RuntimeExecutionOwnerRecord(taskID: earlier.id, taskOwnerID: earlier.persistentModelID, ownerID: UUID(),
+        let holder = RuntimeExecutionOwnerRecord(taskID: earlier.id, taskOwnerID: earlier.storedModelID, ownerID: UUID(),
             executionID: executionID, runID: UUID(),
             appProcess: try #require(RuntimeProcessIdentity.read(ProcessInfo.processInfo.processIdentifier)),
             providerProcess: dead, runtime: "copilot_cli", state: .finished,

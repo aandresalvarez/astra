@@ -70,7 +70,7 @@ struct ProviderSharedStateReadObservation: Codable, Equatable, Sendable {
         let tasks = try context.fetch(FetchDescriptor<AgentTask>(predicate: #Predicate { $0.id == taskID }))
         let candidates = try store.records().filter { $0.taskID == taskID && $0.ownerID == block.ownerID }
         guard candidates.count == 1, let candidate = candidates.first,
-              let owner = tasks.first(where: { $0.persistentModelID == candidate.taskOwnerID }) else { return false }
+              let owner = tasks.first(where: { $0.storedModelID == candidate.taskOwnerID }) else { return false }
         let lease = try RuntimeTaskOwnerJournal.acquire(task: owner, context: context)
         defer { withExtendedLifetime(lease) {} }
         guard var record = try lease.read(), record == candidate, record.resourcesReleased == false,
@@ -90,7 +90,7 @@ struct ProviderSharedStateReadObservation: Codable, Equatable, Sendable {
         var boundRuns = Set<UUID>()
         for execution in history {
             // A missing directory does not discharge a saved remote-work inventory.
-            guard execution.taskOwnerID == owner.persistentModelID, execution.sessionVerificationPending != true,
+            guard execution.taskOwnerID == owner.storedModelID, execution.sessionVerificationPending != true,
                   execution.pendingSSHJobSetDigest == nil,
                   execution.resourceClaims != nil, let id = execution.runID, boundRuns.insert(id).inserted,
                   let matches = runs[id], matches.count == 1, let run = matches.first, run.runtimeID == execution.runtime,
