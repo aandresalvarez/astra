@@ -636,7 +636,7 @@ struct WorkspaceCapabilityActivationTests {
 
     /// The plugin pages and the runtime preview watch these lists. Before
     /// macOS 26 a link made from the child's side alone reaches none of them.
-    @Test("Turning a plugin on and binding an account tell whoever watches the lists")
+    @Test("Turning a plugin on, binding an account and removing the plugin tell whoever watches the lists")
     @MainActor
     func newLinksNotifyWatchers() throws {
         let (container, workspace) = try makeManagedWorkspace()
@@ -654,6 +654,14 @@ struct WorkspaceCapabilityActivationTests {
         })
         #expect(jira.bindings.count == 1)
         #expect(jira.bindings.first?.activation === jira)
+
+        #expect(isTold(watching: { _ = workspace.enabledCapabilityIDs }) {
+            WorkspaceCapabilityActivation.mutate(workspace) {
+                $0.capabilityIDs = []
+                $0.removeInstalledPlugin(id: "jira-workflow")
+            }
+        })
+        #expect(workspace.enabledCapabilityIDs.isEmpty)
         withExtendedLifetime(container) {}
     }
 

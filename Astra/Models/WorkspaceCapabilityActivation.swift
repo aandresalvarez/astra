@@ -847,8 +847,9 @@ public enum WorkspaceCapabilityActivation {
     }
 
     /// Links from the owner's side. Set from the child's side alone, the
-    /// owner's list grows and, before macOS 26, nobody who watches the list
-    /// is told: views and the runtime preview keep showing the old one.
+    /// owner's list grows and, before macOS 26, nobody who watches it is
+    /// told (`Workspace.noteListChanged`), so views and the runtime preview
+    /// keep the old one.
     fileprivate static func link(_ binding: AccountBinding, to activation: PluginActivation) {
         activation.bindings.append(binding)
         if binding.activation !== activation { binding.activation = activation }
@@ -866,6 +867,7 @@ public enum WorkspaceCapabilityActivation {
             // on rollback. The cascade owns the saved unlink; live readers
             // already exclude deleted activations.
             context.delete(activation)
+            workspace.noteListChanged(\.pluginActivations)
             let remaining = activations(of: workspace).flatMap(\.bindings).filter { !$0.isDeleted }
             for service in services {
                 electDefault(among: remaining.filter { normalizedService($0.account?.serviceType) == service })
