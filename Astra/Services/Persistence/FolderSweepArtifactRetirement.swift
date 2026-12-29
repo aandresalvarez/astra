@@ -396,7 +396,8 @@ public enum FolderSweepArtifactRetirement {
         guard !trimmed.isEmpty, !trimmed.hasPrefix("/") else { return nil }
         let standardized = URL(fileURLWithPath: "/" + trimmed, isDirectory: false).standardizedFileURL.path
         let tail = String(standardized.dropFirst())
-        return tail.isEmpty ? nil : tail
+        // `./` alone comes out as `/.` before macOS 26, and as `/` since.
+        return tail.isEmpty || tail == "." ? nil : tail
     }
 
     /// Every relative path that names `key` from a folder above it:

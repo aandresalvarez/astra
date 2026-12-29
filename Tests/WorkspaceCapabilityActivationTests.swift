@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SwiftData
 import Testing
 import ASTRAModels
@@ -632,6 +633,38 @@ struct WorkspaceCapabilityActivationTests {
         #expect(bound.serviceType == "github")
         withExtendedLifetime(container) {}
     }
+
+    /// The plugin pages and the runtime preview watch these lists. Before
+    /// macOS 26 a link made from the child's side alone reaches none of them.
+    @Test("Turning a plugin on and binding an account tell whoever watches the lists")
+    @MainActor
+    func newLinksNotifyWatchers() throws {
+        let (container, workspace) = try makeManagedWorkspace()
+        func isTold(watching read: () -> Void, of change: () -> Void) -> Bool {
+            let told = Told()
+            withObservationTracking(read) { told.value = true }
+            change()
+            return told.value
+        }
+
+        #expect(isTold(watching: { _ = workspace.enabledCapabilityIDs }) {
+            WorkspaceCapabilityActivation.mutate(workspace) { $0.enableCapability("jira-workflow") }
+        })
+        #expect(workspace.pluginActivations.count == 1)
+        let jira = try #require(workspace.pluginActivations.first)
+        #expect(jira.workspace === workspace)
+
+        let account = Connector(name: "Jira main", serviceType: "jira")
+        container.mainContext.insert(account)
+        #expect(isTold(watching: { _ = jira.bindings }) {
+            WorkspaceCapabilityActivation.bind(account, toComponent: "connector:jira:jira", of: jira)
+        })
+        #expect(jira.bindings.count == 1)
+        #expect(jira.bindings.first?.activation === jira)
+        withExtendedLifetime(container) {}
+    }
+
+    private final class Told: @unchecked Sendable { var value = false }
 
     @MainActor
     private func makeManagedWorkspace() throws -> (ModelContainer, Workspace) {
