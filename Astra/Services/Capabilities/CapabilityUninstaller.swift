@@ -257,6 +257,7 @@ struct CapabilityUninstaller {
                     }
                     result.removedTemplateIDs.append(template.id)
                     modelContext.delete(template)
+                    workspace.noteListChanged(\.templates)
                 }
                 WorkspaceCapabilityActivation.retainTemplateIDs(deletedTemplateIDs, pluginID: package.id, in: workspace, source: removedSource)
 
