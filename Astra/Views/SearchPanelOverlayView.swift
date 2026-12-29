@@ -98,6 +98,13 @@ struct SearchPanelOverlay: View {
                         .textFieldStyle(.plain)
                         .font(Stanford.ui(16))
                         .takesKeyboardWhenPresented(keyboard)
+                        // The panel's `onExitCommand` misses an Escape pressed
+                        // just after opening on macOS 15.
+                        .onKeyPress(.escape) {
+                            guard !keyboard.isComposing else { return .ignored }
+                            dismiss()
+                            return .handled
+                        }
                         .onSubmit {
                             if let task = filteredTasks.first {
                                 selectedTask = task

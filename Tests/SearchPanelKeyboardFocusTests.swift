@@ -117,6 +117,24 @@ struct SearchPanelKeyboardFocusTests {
         #expect(fixture.model.draft.contains("!"))
     }
 
+    @Test("Escape is left to an input method that is still composing")
+    func composingKeepsEscape() throws {
+        let fixture = SearchPanelFixture()
+        defer { fixture.tearDown() }
+        fixture.model.isSearchActive = true
+        fixture.settle { fixture.searchFieldHoldsKeyboard }
+        let holder = try fixture.holder()
+        fixture.type("abc")
+        #expect(!holder.isComposing)
+
+        let editor = try #require(fixture.window.firstResponder as? NSTextView)
+        let anywhere = NSRange(location: NSNotFound, length: 0)
+        editor.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: anywhere)
+        #expect(holder.isComposing)
+        editor.unmarkText()
+        #expect(!holder.isComposing)
+    }
+
     @Test("The panel's field takes the keyboard through the holder, not a focus state")
     func panelWiresTheHolder() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
