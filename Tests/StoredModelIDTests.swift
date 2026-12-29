@@ -164,6 +164,49 @@ struct StoredModelIDTests {
         #expect(single.state == .waitingForWorker)
     }
 
+    @Test("A message sent between two first turns still runs after the one that stays", arguments: [false, true])
+    func followUpKeepsItsPlace(sameSequence: Bool) throws {
+        let fixture = try Fixture()
+        let task = try fixture.task("Pressed, wrote, pressed")
+        let requests = try (0..<3).map { index in
+            let request = try fixture.send(task)
+            request.submittedAt = Date(timeIntervalSince1970: 1_000 + Double(index))
+            // What the affected versions saved on macOS 15.
+            if sameSequence { request.sequence = 1 }
+            return request
+        }
+        requests[1].kind = .followUp
+        try fixture.context.save()
+
+        TaskTurnRequestRecoveryService.recoverInterruptedRequests(
+            modelContext: fixture.context, autoExportWorkspaces: false)
+
+        #expect(requests.map(\.state) == [.cancelled, .waitingForWorker, .waitingForWorker])
+        let next = try ExecutionRequestAdmissionScheduler.projection(in: fixture.context).ordered.map(\.request.id)
+        #expect(next == [requests[2].id])
+    }
+
+    @Test("Which first turns are repeated does not depend on the order they are read in", arguments: [
+        [0, 1, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]
+    ])
+    func repeatedFirstTurnsIgnoreReadingOrder(times: [Int]) throws {
+        let fixture = try Fixture()
+        let task = try fixture.task("Pressed around a scheduled run")
+        // Saved in this order; pressed at 0 and 2, scheduled at 1.
+        let requests = try times.map { time in
+            let request = try fixture.send(task)
+            request.submittedAt = Date(timeIntervalSince1970: 1_000 + Double(time))
+            if time == 1 { request.kind = .scheduled }
+            return request
+        }
+        try fixture.context.save()
+
+        TaskTurnRequestRecoveryService.recoverInterruptedRequests(
+            modelContext: fixture.context, autoExportWorkspaces: false)
+
+        #expect(requests.map(\.state) == times.map { $0 == 1 ? .waitingForWorker : .cancelled })
+    }
+
     @Test("Another copy's first turn does not replace this copy's")
     func copiesKeepTheirOwnFirstTurn() throws {
         let fixture = try Fixture()

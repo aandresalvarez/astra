@@ -53,6 +53,7 @@ enum TaskTurnRequestRecoveryService {
             FetchDescriptor<AgentTask>(predicate: #Predicate { taskIDs.contains($0.id) })
         )) ?? []), by: \.id)
         var resolver = TaskTurnRequestOwnership.Resolver(candidates: tasksByID.values.flatMap { $0 })
+        var repeatedFirstTurns: [(request: TaskTurnRequest, task: AgentTask)] = []
         for request in requests {
             guard ownership.claim(request.taskID) else { continue }
             // An unreadable history is not a missing owner: leave the request
@@ -159,7 +160,10 @@ enum TaskTurnRequestRecoveryService {
                     terminalReason: "repeated_first_turn",
                     at: recoveredAt
                 )
-                if transition.changed { summary.terminalized += 1 }
+                if transition.changed {
+                    summary.terminalized += 1
+                    repeatedFirstTurns.append((request, task))
+                }
             } else {
                 let transition = TaskTurnRequestStateMachine.transition(
                     request,
@@ -172,6 +176,11 @@ enum TaskTurnRequestRecoveryService {
             if let workspace = task.workspace {
                 affectedWorkspaces[workspace.id] = workspace
             }
+        }
+
+        // Afterwards: which request replaces which is read from these times.
+        for repeated in repeatedFirstTurns {
+            keepPlace(of: repeated.request, for: repeated.task, among: requests, resolver: &resolver)
         }
 
         guard summary.hasChanges else { return summary }
@@ -209,12 +218,16 @@ enum TaskTurnRequestRecoveryService {
     /// waiting. One saved after a scheduled run, a retry or a plan step goes
     /// too: "Run task" starts or respects those, never adds to them. A message
     /// sent while the first turn waits comes after it and changes nothing.
+    ///
+    /// `requests` are the ones that were active when recovery began. Their
+    /// states are not asked again: recovery is changing them, and the answer
+    /// would depend on which of them it reached first.
     private static func isRepeatedFirstTurn(
         _ request: TaskTurnRequest, of task: AgentTask, among requests: [TaskTurnRequest],
         resolver: inout TaskTurnRequestOwnership.Resolver
     ) -> Bool {
         guard request.kind == .initial, request.runID == nil else { return false }
-        for other in requests where other.taskID == request.taskID && other.id != request.id && other.state.isActive {
+        for other in requests where other.taskID == request.taskID && other.id != request.id {
             let replaces = switch other.kind {
             case .initial: (other.submittedAt, other.id.uuidString) > (request.submittedAt, request.id.uuidString)
             case .scheduled, .retry, .planStep: other.submittedAt <= request.submittedAt
@@ -223,5 +236,20 @@ enum TaskTurnRequestRecoveryService {
             if replaces, resolver.resolve(other)?.persistentModelID == task.persistentModelID { return true }
         }
         return false
+    }
+
+    /// The first turn that stays takes the place in line of the one it
+    /// replaces. A message sent between the two would otherwise run before the
+    /// turn it follows.
+    private static func keepPlace(
+        of repeated: TaskTurnRequest, for task: AgentTask, among requests: [TaskTurnRequest],
+        resolver: inout TaskTurnRequestOwnership.Resolver
+    ) {
+        for kept in requests where kept.taskID == repeated.taskID && kept.kind == .initial
+            && kept.runID == nil && kept.state == .waitingForWorker {
+            guard resolver.resolve(kept)?.persistentModelID == task.persistentModelID else { continue }
+            kept.sequence = min(kept.sequence, repeated.sequence)
+            kept.submittedAt = min(kept.submittedAt, repeated.submittedAt)
+        }
     }
 }
