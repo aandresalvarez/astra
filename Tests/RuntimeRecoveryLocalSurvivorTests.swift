@@ -145,18 +145,21 @@ struct RuntimeRecoveryLocalSurvivorTests {
           arguments: ["scopeElsewhere", "orphanInFolder", "orphanElsewhere"])
     func eachTie(shape: String) async throws {
         let folder = try Self.folder()
-        // A re-signed copy is not a system binary, so its environment is readable.
-        let copy = folder + "/survivor"
-        try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: copy)
+        // Not a system binary, so its environment is readable. Compiled rather
+        // than copied from /bin/sleep: macOS 15 on Apple silicon kills a
+        // re-signed copy of an arm64e system program as it starts.
+        let survivor = folder + "/survivor"
         if shape == "scopeElsewhere" {
-            let signing = try await Self.finished("/usr/bin/codesign", ["--force", "--sign", "-", copy])
-            try #require(signing.terminationStatus == 0)
+            try "#include <unistd.h>\nint main(void) { sleep(120); return 0; }\n"
+                .write(toFile: survivor + ".c", atomically: true, encoding: .utf8)
+            let compiling = try await Self.finished("/usr/bin/cc", ["-o", survivor, survivor + ".c"])
+            try #require(compiling.terminationStatus == 0)
         }
         // The shell leaves the group, moves or stays, and backgrounds one sleeper before it exits.
         let leave = "use POSIX; exit 0 if fork; POSIX::setsid(); close STDIN; close STDOUT; close STDERR;"
         let script: String
         switch shape {
-        case "scopeElsewhere": script = leave + " chdir '/'; exec '\(copy)', '120'"
+        case "scopeElsewhere": script = leave + " chdir '/'; exec '\(survivor)'"
         case "orphanInFolder": script = leave + " exec '/bin/sleep', '120'"
         default: script = leave + " chdir '/'; exec '/bin/sleep', '120'"
         }
