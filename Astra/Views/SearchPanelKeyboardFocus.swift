@@ -40,6 +40,12 @@ final class SearchPanelKeyboard {
     func release() {
         holder?.release()
     }
+
+    /// Whether an input method is still composing what the user types. Escape
+    /// then belongs to the composition, not to the panel.
+    var isComposing: Bool {
+        holder?.isComposing ?? false
+    }
 }
 
 extension View {
@@ -106,6 +112,10 @@ final class SearchPanelKeyboardHolder: NSView {
     /// closing: from here on a focus that moves is meant to.
     func release() {
         isReleased = true
+    }
+
+    var isComposing: Bool {
+        (window?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
     }
 
     private func checkSoon() {

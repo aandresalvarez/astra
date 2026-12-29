@@ -1845,6 +1845,7 @@ struct TemplatesTabContent: View {
             selectedTemplate = nil
         }
         modelContext.delete(template)
+        workspace.noteListChanged(\.templates)
         WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: workspace, modelContext: modelContext)
         AppLogger.audit(.templateDeleted, category: "UI", fields: [
             "template_id": template.id.uuidString,

@@ -251,7 +251,7 @@ struct SkillEditorView: View {
                                             message: "Detach \u{201C}\(conn.name)\u{201D} from \u{201C}\(skill.name.isEmpty ? "this skill" : skill.name)\u{201D}? Its credentials will no longer be inherited by the skill.",
                                             confirmTitle: "Detach",
                                             perform: {
-                                                conn.skill = nil
+                                                skill.connectors.removeAll { $0 === conn }
                                                 skill.updatedAt = Date()
                                             }
                                         )
@@ -282,7 +282,9 @@ struct SkillEditorView: View {
                             Menu {
                                 ForEach(availableConnectors) { conn in
                                     Button {
-                                        conn.skill = skill
+                                        // From the skill's side, which this view watches: before
+                                        // macOS 26 a change to `conn.skill` alone does not reach it.
+                                        skill.connectors.append(conn)
                                         skill.updatedAt = Date()
                                     } label: {
                                         Label(conn.name, systemImage: conn.icon)
@@ -348,7 +350,7 @@ struct SkillEditorView: View {
                                             message: "Detach \u{201C}\(tool.name)\u{201D} from \u{201C}\(skill.name.isEmpty ? "this skill" : skill.name)\u{201D}? It will no longer be available to the skill.",
                                             confirmTitle: "Detach",
                                             perform: {
-                                                tool.skill = nil
+                                                skill.localTools.removeAll { $0 === tool }
                                                 skill.updatedAt = Date()
                                             }
                                         )
@@ -417,7 +419,7 @@ struct SkillEditorView: View {
                             Menu {
                                 ForEach(availableLocalTools) { tool in
                                     Button {
-                                        tool.skill = skill
+                                        skill.localTools.append(tool)
                                         skill.updatedAt = Date()
                                     } label: {
                                         Label(tool.name, systemImage: LocalTool.iconForType(tool.toolType))

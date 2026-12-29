@@ -753,6 +753,7 @@ struct ScheduleEditorView: View {
     private func deleteSchedule() {
         guard let s = schedule else { return }
         modelContext.delete(s)
+        workspace.noteListChanged(\.schedules)
         WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: workspace, modelContext: modelContext)
         dismiss()
     }

@@ -378,10 +378,7 @@ public enum WorkspaceCapabilityActivation {
             context.insert(binding)
         }
         binding.account = account
-        binding.activation = activation
-        if !activation.bindings.contains(where: { $0 === binding }) {
-            activation.bindings.append(binding)
-        }
+        link(binding, to: activation)
         if binding.isDefault, isDefault || !hasDefault {
             makeDefault(binding, among: sameService + [binding])
         }
@@ -843,11 +840,19 @@ public enum WorkspaceCapabilityActivation {
         if let context = workspace.modelContext {
             context.insert(activation)
         }
-        activation.workspace = workspace
-        if !workspace.pluginActivations.contains(where: { $0 === activation }) {
-            workspace.pluginActivations.append(activation)
-        }
+        // From the workspace's side: see `link(_:to:)`.
+        workspace.pluginActivations.append(activation)
+        if activation.workspace !== workspace { activation.workspace = workspace }
         return activation
+    }
+
+    /// Links from the owner's side. Set from the child's side alone, the
+    /// owner's list grows and, before macOS 26, nobody who watches it is
+    /// told (`Workspace.noteListChanged`), so views and the runtime preview
+    /// keep the old one.
+    fileprivate static func link(_ binding: AccountBinding, to activation: PluginActivation) {
+        activation.bindings.append(binding)
+        if binding.activation !== activation { binding.activation = activation }
     }
 
     private static func remove(_ activation: PluginActivation, from workspace: Workspace) {
@@ -862,6 +867,7 @@ public enum WorkspaceCapabilityActivation {
             // on rollback. The cascade owns the saved unlink; live readers
             // already exclude deleted activations.
             context.delete(activation)
+            workspace.noteListChanged(\.pluginActivations)
             let remaining = activations(of: workspace).flatMap(\.bindings).filter { !$0.isDeleted }
             for service in services {
                 electDefault(among: remaining.filter { normalizedService($0.account?.serviceType) == service })
@@ -1178,8 +1184,7 @@ public struct PluginActivationRecord: Codable, Equatable, Sendable {
                 binding = AccountBinding(id: record.id, componentID: record.componentID,
                     isDefault: record.isDefault, createdAt: record.createdAt, alias: record.alias ?? "")
                 activation.modelContext?.insert(binding)
-                binding.activation = activation
-                if !activation.bindings.contains(where: { $0 === binding }) { activation.bindings.append(binding) }
+                WorkspaceCapabilityActivation.link(binding, to: activation)
             }
             if binding.componentID != record.componentID { binding.componentID = record.componentID }
             if binding.isDefault != record.isDefault { binding.isDefault = record.isDefault }

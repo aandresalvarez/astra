@@ -165,6 +165,30 @@ struct SwiftPMValidationArchitectureTests {
         #expect(!ciWorkflow.contains("write-all"))
     }
 
+    @Test("Every merge runs the suite on macOS 15, in the build a release would ship")
+    func macOS15RunsTheReleaseToolchainsBuild() throws {
+        let root = try repositoryRoot()
+        let workflow = try fileText(".github/workflows/macos-15.yml", root: root)
+        let release = try fileText(".github/workflows/release.yml", root: root)
+        let portableTests = "script/portable_tests.sh"
+
+        #expect(workflow.contains("  push:\n    branches:\n      - main\n"))
+        // Built where releases are, not on macOS 15: its newest compiler is
+        // older, and so is what it makes.
+        let jobs = workflow.components(separatedBy: "\n  test:\n")
+        try #require(jobs.count == 2)
+        #expect(release.contains("    runs-on: macos-26\n"))
+        #expect(jobs[0].contains("    runs-on: macos-26\n"))
+        #expect(jobs[0].contains("run: \(portableTests) pack "))
+        #expect(jobs[1].contains("    needs: build\n    runs-on: macos-15\n"))
+        // The whole suite: no filter, and a failure fails the run.
+        #expect(jobs[1].contains("\(portableTests) run \"$RUNNER_TEMP/tests.tar.gz\" --no-parallel\n"))
+        #expect(!workflow.contains("continue-on-error"))
+        #expect(workflow.contains("\npermissions:\n  contents: read\n"))
+        #expect(!workflow.contains(": write"))
+        #expect(FileManager.default.isExecutableFile(atPath: root.appendingPathComponent(portableTests).path))
+    }
+
     private func repositoryRoot() throws -> URL {
         var candidate = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         while true {

@@ -194,6 +194,13 @@ public final class Workspace: Identifiable {
         return folderName.isEmpty ? "Workspace" : folderName.capitalized
     }
 
+    /// Tells views that one of the lists above changed. Before macOS 26
+    /// SwiftData tells them when the list itself is written, but not when a
+    /// child is linked from its own side or deleted. Changes no data.
+    public func noteListChanged<Child>(_ list: KeyPath<Workspace, [Child]>) {
+        withMutation(keyPath: list) {}
+    }
+
     public var totalCost: Double {
         tasks.reduce(0) { $0 + $1.costUSD }
     }

@@ -252,6 +252,8 @@ struct PluginOperationsReviewTests {
         #expect(try !journal.begin(package.id))
     }
 
+    private final class Told: @unchecked Sendable { var value = false }
+
     @Test("Remove keeps a plugin template the person edited, as their own, and deletes the unedited one")
     func removeKeepsEditedTemplates() throws {
         let env = try Fixtures.Environment()
@@ -267,7 +269,11 @@ struct PluginOperationsReviewTests {
         try env.context.save()
 
         let journal = PluginRemoveJournal(fileURL: env.root.appendingPathComponent("PluginRemoveIntents.json"))
+        // Before macOS 26 the deletion alone tells nobody who shows the list.
+        let told = Told()
+        withObservationTracking { _ = env.workspace.templates } onChange: { told.value = true }
         let result = try CapabilityUninstaller(library: env.library).remove(package, modelContext: env.context, removeJournal: journal)
+        #expect(told.value)
         #expect(result.removedTemplateIDs == [daily.id])
         #expect(env.workspace.templates.filter { !$0.isDeleted }.map(\.id) == [weekly.id])
         #expect(weekly.mainGoal == "Write it my way")

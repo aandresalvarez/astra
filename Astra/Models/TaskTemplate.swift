@@ -81,6 +81,7 @@ public final class TaskTemplate {
         self.originSourceKind = nil
         self.createdAt = Date()
         self.updatedAt = Date()
+        workspace?.noteListChanged(\.templates)
     }
 
     // MARK: - Variable helpers

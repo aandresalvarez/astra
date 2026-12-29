@@ -348,14 +348,6 @@ private struct KanbanDragState: Equatable {
     var translation: CGSize
 }
 
-private struct KanbanColumnFramePreferenceKey: PreferenceKey {
-    static var defaultValue: [KanbanCategory: CGRect] = [:]
-
-    static func reduce(value: inout [KanbanCategory: CGRect], nextValue: () -> [KanbanCategory: CGRect]) {
-        value.merge(nextValue()) { _, new in new }
-    }
-}
-
 private struct KanbanTaskFramePreferenceKey: PreferenceKey {
     static var defaultValue: [UUID: CGRect] = [:]
 
@@ -837,6 +829,7 @@ struct KanbanBoardView: View {
                                         handleDrop(category: category, providers: providers)
                                     },
                                     acceptedDropTypes: acceptedDropTypes,
+                                    onFrameChange: { dropGeometry.columnFrames[category] = $0 },
                                     onDragChanged: { task, sourceCategory, value in
                                         handleGestureDragChanged(
                                             task: task,
@@ -872,9 +865,6 @@ struct KanbanBoardView: View {
         // arrived and every drop on it was cancelled.
         .coordinateSpace(name: kanbanBoardCoordinateSpace)
         // Reference writes avoid re-entering layout from these preferences.
-        .onPreferenceChange(KanbanColumnFramePreferenceKey.self) { frames in
-            dropGeometry.columnFrames = frames
-        }
         .onPreferenceChange(KanbanTaskFramePreferenceKey.self) { frames in
             dropGeometry.taskFrames = frames
         }
@@ -1050,6 +1040,7 @@ struct KanbanColumnView: View {
     let onDiscardTask: (AgentTask) -> Void
     let onDrop: ([NSItemProvider]) -> Bool
     let acceptedDropTypes: [UTType]
+    let onFrameChange: (CGRect) -> Void
     let onDragChanged: (AgentTask, KanbanCategory, DragGesture.Value) -> Void
     let onDragEnded: (AgentTask, DragGesture.Value) -> Void
     let onCollapseEmptyState: () -> Void
@@ -1245,13 +1236,12 @@ struct KanbanColumnView: View {
             }
         }
         .frame(width: density.columnWidth(for: category))
-        .background {
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: KanbanColumnFramePreferenceKey.self,
-                    value: [category: proxy.frame(in: .named(kanbanBoardCoordinateSpace))]
-                )
-            }
+        // Not a preference: on macOS 15 one can keep the frame from before a
+        // short scroll, and a card is then dropped on the wrong column.
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(kanbanBoardCoordinateSpace))
+        } action: { frame in
+            onFrameChange(frame)
         }
         .background(columnSurface)
         .overlay {

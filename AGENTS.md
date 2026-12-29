@@ -105,6 +105,17 @@ Real repair tests fail explicitly without it; they are never silently skipped.
 This isolates their process launches from Swift Testing after reproducible local
 kernel panics in `Process.run()`. It mitigates that trigger, not the OS defect.
 
+ASTRA runs on macOS 14 and later, and pull requests are tested on macOS 26
+only. After each merge, `.github/workflows/macos-15.yml` runs the full suite on
+macOS 15 with the build a release would ship. It is not a required check, so
+look at it before a release. To run it on a branch first, for a change that
+depends on how the system behaves (SwiftData identity or observation, focus and
+keys, paths, processes):
+
+```bash
+gh workflow run macos-15.yml --ref <branch>
+```
+
 Install the repo hooks once per clone so local commits run the same lightweight
 guardrails that agents are expected to respect:
 

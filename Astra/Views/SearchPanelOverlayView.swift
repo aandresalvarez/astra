@@ -57,6 +57,15 @@ struct SearchPanelOverlay: View {
         }
     }
 
+    /// Escape ends a composition before it closes the panel. An Escape the
+    /// field leaves alone still reaches the panel, so both ask here.
+    @discardableResult
+    private func dismissOnEscape() -> Bool {
+        guard !keyboard.isComposing else { return false }
+        dismiss()
+        return true
+    }
+
     private var filteredTasks: [AgentTask] {
         SearchPanelOverlayResults.filteredTasks(searchText: searchText, tasks: tasks, workspaces: workspaces)
     }
@@ -98,6 +107,9 @@ struct SearchPanelOverlay: View {
                         .textFieldStyle(.plain)
                         .font(Stanford.ui(16))
                         .takesKeyboardWhenPresented(keyboard)
+                        // The panel's `onExitCommand` misses an Escape pressed
+                        // just after opening on macOS 15.
+                        .onKeyPress(.escape) { dismissOnEscape() ? .handled : .ignored }
                         .onSubmit {
                             if let task = filteredTasks.first {
                                 selectedTask = task
@@ -241,7 +253,7 @@ struct SearchPanelOverlay: View {
             .shadow(color: .black.opacity(0.2), radius: 20, y: 8)
             .padding(.top, 60)
             .frame(maxHeight: .infinity, alignment: .top)
-            .onExitCommand { dismiss() }
+            .onExitCommand { dismissOnEscape() }
             .onChange(of: searchText) { _, _ in selectedIndex = 0 }
         }
         .transition(.opacity)
