@@ -23,7 +23,7 @@ enum RuntimeTimeoutRecoveryCheck {
         // the person's next message is admitted on that release.
         if let saved, saved.runID == runID,
            RuntimeCompletedUserTurnContinuation.hasEndedReservation(saved, task: task, context: context) { return }
-        guard var record = saved, record.taskOwnerID == task.persistentModelID,
+        guard var record = saved, record.taskOwnerID == task.storedModelID,
               record.runID == runID, record.state == .unverified, record.resourcesReleased == false,
               record.cancellationRequested != true,
               var proof = record.stopProof, proof.executionID == record.executionID,

@@ -24,7 +24,7 @@ struct RuntimeOwnershipReadCostTests {
                 appProcess: Self.dead, providerProcess: nil, runtime: task.resolvedRuntimeID.rawValue, sessionID: nil,
                 state: .finished, limits: .init(tokenCeiling: 1_000, turnsRemaining: 4, secondsRemaining: 60, tokensSpent: 0, costSpent: 0),
                 stopProof: nil, updatedAt: Date())
-            record.taskOwnerID = task.persistentModelID
+            record.taskOwnerID = task.storedModelID
             record.resourceClaims = []
             record.resourcesReleased = true
             let event = TaskEvent(task: task, eventType: TaskEventTypes.System.runtimeExecutionOwnership,

@@ -267,12 +267,12 @@ struct RuntimeCompletedUserTurnContinuationTests {
         let owner = try #require(RuntimeExecutionOwner.acquire(task: task, context: h.context,
             maxRunSeconds: 60, userRequest: request))
         defer { owner.finish() }
-        #expect(owner.record.taskOwnerID == task.persistentModelID)
+        #expect(owner.record.taskOwnerID == task.storedModelID)
         #expect(owner.record.ownerID == previous.ownerID)
         #expect(try store.retainedExecutions(of: owner.record) == [previous])
         #expect(try Data(contentsOf: retainedURL) == before)
         var changed = previous
-        changed.taskOwnerID = task.persistentModelID
+        changed.taskOwnerID = task.storedModelID
         changed.limits.tokensSpent += 1
         #expect(throws: (any Error).self) { try store.retain(changed) }
     }

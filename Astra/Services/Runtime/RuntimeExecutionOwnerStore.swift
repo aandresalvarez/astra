@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import SwiftData
+import ASTRAModels
 import CryptoKit
 
 /// Protected, local launch authority. Task events are its audit projection,
@@ -27,17 +28,17 @@ final class RuntimeExecutionOwnerStore {
         private var descriptor: Int32 { lock.descriptor }
         private(set) var recordURL: URL
         private let taskID: UUID
-        private let taskOwnerID: PersistentIdentifier?
-        convenience init(descriptor: Int32, recordURL: URL, taskID: UUID, taskOwnerID: PersistentIdentifier?) {
+        private let taskOwnerID: StoredModelID?
+        convenience init(descriptor: Int32, recordURL: URL, taskID: UUID, taskOwnerID: StoredModelID?) {
             self.init(lock: HeldLock(descriptor), recordURL: recordURL, taskID: taskID, taskOwnerID: taskOwnerID)
         }
-        private init(lock: HeldLock, recordURL: URL, taskID: UUID, taskOwnerID: PersistentIdentifier?) {
+        private init(lock: HeldLock, recordURL: URL, taskID: UUID, taskOwnerID: StoredModelID?) {
             self.taskID = taskID; self.lock = lock; self.recordURL = recordURL; self.taskOwnerID = taskOwnerID
         }
         /// Another scoped copy of the same portable task ID, under this same
         /// lock. Copies share one lock file, so a second `acquire` would be
         /// refused by this lease. The lock is held until both are gone.
-        func sibling(taskOwnerID owner: PersistentIdentifier?, in store: RuntimeExecutionOwnerStore) throws -> Lease {
+        func sibling(taskOwnerID owner: StoredModelID?, in store: RuntimeExecutionOwnerStore) throws -> Lease {
             let url = try store.recordURL(taskID, owner: owner)
             return Lease(lock: lock, recordURL: url, taskID: taskID, taskOwnerID: owner)
         }
@@ -159,7 +160,7 @@ final class RuntimeExecutionOwnerStore {
 
     }
 
-    func acquire(taskID: UUID, taskOwnerID: PersistentIdentifier? = nil, createIfMissing: Bool = true) throws -> Lease {
+    func acquire(taskID: UUID, taskOwnerID: StoredModelID? = nil, createIfMissing: Bool = true) throws -> Lease {
         let targetURL = try recordURL(taskID, owner: taskOwnerID)
         if createIfMissing {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -176,6 +177,11 @@ final class RuntimeExecutionOwnerStore {
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); throw Failure.busy }
         // Keep the portable-ID lock across scoped copies, including old apps.
         return Lease(descriptor: fd, recordURL: targetURL, taskID: taskID, taskOwnerID: taskOwnerID)
+    }
+
+    /// `acquire` for a live row's identifier.
+    func acquire(taskID: UUID, taskOwnerID: PersistentIdentifier, createIfMissing: Bool = true) throws -> Lease {
+        try acquire(taskID: taskID, taskOwnerID: StoredModelID(taskOwnerID), createIfMissing: createIfMissing)
     }
 
     /// Serializes conflict inspection and journal publication across app instances.
@@ -270,16 +276,20 @@ final class RuntimeExecutionOwnerStore {
             .appendingPathComponent(ownerID.uuidString)
     }
 
-    func read(taskID: UUID, taskOwnerID: PersistentIdentifier? = nil) throws -> RuntimeExecutionOwnerRecord? {
+    func read(taskID: UUID, taskOwnerID: StoredModelID? = nil) throws -> RuntimeExecutionOwnerRecord? {
         let record = try Self.read(recordURL(taskID, owner: taskOwnerID))
         guard record == nil || (record?.taskID == taskID && (taskOwnerID == nil || record?.taskOwnerID == taskOwnerID)) else {
             throw Failure.unreadable
         }
         return record
     }
-    private func recordURL(_ id: UUID, owner: PersistentIdentifier?) throws -> URL {
+    /// `read` for a live row's identifier.
+    func read(taskID: UUID, taskOwnerID: PersistentIdentifier) throws -> RuntimeExecutionOwnerRecord? {
+        try read(taskID: taskID, taskOwnerID: StoredModelID(taskOwnerID))
+    }
+    private func recordURL(_ id: UUID, owner: StoredModelID?) throws -> URL {
         guard let owner else { return root.appendingPathComponent(id.uuidString + ".json") }
-        guard owner.storeIdentifier != nil else { throw Failure.unreadable }
+        guard owner.lookupID.storeIdentifier != nil else { throw Failure.unreadable }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let digest = SHA256.hash(data: try encoder.encode(owner)).map { String(format: "%02x", $0) }.joined()
         return root.appendingPathComponent(id.uuidString + "-" + digest + ".json")
@@ -334,7 +344,7 @@ final class RuntimeExecutionOwnerStore {
 
     private struct WorkspaceContinuationHeader: Codable {
         let taskID: UUID
-        let taskOwnerID: PersistentIdentifier
+        let taskOwnerID: StoredModelID
         let requestID: UUID
         let sourceEventID: UUID
         let approvedAt: Date

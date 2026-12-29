@@ -24,7 +24,7 @@ enum RemoteWorkspaceJobRegistration {
     static func prepare(task: AgentTask, runID: UUID, owner: RuntimeExecutionOwner,
                         context: ModelContext, connections: [RemoteWorkspaceJobConnection]) throws -> RemoteWorkspaceJobConfiguration {
         let receipt = owner.record
-        guard receipt.taskID == task.id, receipt.taskOwnerID == (task.launchSourceTaskOwnerID ?? task.persistentModelID),
+        guard receipt.taskID == task.id, receipt.taskOwnerID == StoredModelID(task.launchSourceTaskOwnerID ?? task.persistentModelID),
               let receiptURL = owner.receiptURL, receipt.runID == runID, owner.isActive,
               receipt.cancellationRequested != true, receipt.limits.secondsRemaining > 0,
               receipt.limits.turnsRemaining > 0, receipt.limits.tokensRemaining > 0 else {

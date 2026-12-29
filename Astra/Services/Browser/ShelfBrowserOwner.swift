@@ -4,7 +4,7 @@ import ASTRAModels
 
 /// Derived identity of the model that owns Browser access. The portable UUID
 /// alone is not an authority: imported copies can legitimately retain it.
-struct ShelfBrowserOwner: Hashable, Sendable, Codable {
+struct ShelfBrowserOwner: Hashable, Sendable, Encodable {
     let taskID: UUID
     let modelID: PersistentIdentifier?
 

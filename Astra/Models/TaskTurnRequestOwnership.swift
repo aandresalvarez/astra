@@ -10,6 +10,7 @@ public enum TaskTurnRequestOwnership {
         private let candidates: [UUID: [AgentTask]]
         private var checkedLegacy = Set<UUID>()
         private var legacyOwners: [UUID: AgentTask] = [:]
+        private var storedIDs: [PersistentIdentifier: StoredModelID] = [:]
 
         public init(candidates: [AgentTask]) {
             self.candidates = Dictionary(grouping: candidates.filter { !$0.isDeleted }, by: \.id)
@@ -41,7 +42,9 @@ public enum TaskTurnRequestOwnership {
         private mutating func checkedResolve(taskID: UUID, policy: String?) throws -> AgentTask? {
             let tasks = candidates[taskID] ?? []
             switch TaskTurnOwnerBinding(json: policy) {
-            case .owner(let owner): return tasks.first { $0.persistentModelID == owner }
+            case .owner(let owner):
+                for task in tasks where storedID(of: task) == owner { return task }
+                return nil
             case .legacy:
                 if !checkedLegacy.contains(taskID) {
                     if tasks.count == 1, let task = tasks.first, try TaskHistoryRead.checkedRecords(
@@ -54,6 +57,15 @@ public enum TaskTurnRequestOwnership {
                 return legacyOwners[taskID]
             case .invalid: return nil
             }
+        }
+
+        /// Worked out once per task, however many requests name it.
+        private mutating func storedID(of task: AgentTask) -> StoredModelID {
+            let live = task.persistentModelID
+            if let known = storedIDs[live] { return known }
+            let stored = StoredModelID(live)
+            storedIDs[live] = stored
+            return stored
         }
     }
 

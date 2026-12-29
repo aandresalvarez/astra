@@ -73,7 +73,7 @@ enum RuntimeCompletedUserTurnContinuation {
     static func hasEndedReservation(_ saved: RuntimeExecutionOwnerRecord, task: AgentTask,
                                     context: ModelContext) -> Bool {
         saved.resourcesReleased == true && saved.reservationRelease != nil
-            && saved.taskID == task.id && saved.taskOwnerID == task.persistentModelID
+            && saved.taskID == task.id && saved.taskOwnerID == task.storedModelID
             && !task.runs.contains(where: { $0.status == .running })
             && (try? RuntimeExecutionOwner.store(in: context).retainedExecutions(of: saved)) != nil
     }

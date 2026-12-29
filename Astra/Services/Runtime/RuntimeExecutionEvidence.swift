@@ -150,7 +150,7 @@ struct RuntimeExecutionOwnerRecord: Codable, Equatable, Sendable {
         case notStarted, preparing, launching, working, waitingForInput, finished, stopped, unverified
     }
     let taskID: UUID
-    var taskOwnerID: PersistentIdentifier? = nil
+    var taskOwnerID: StoredModelID? = nil
     var legacyReferenceOwnerID: UUID? = nil
     let ownerID: UUID
     var executionID: UUID

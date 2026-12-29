@@ -23,7 +23,7 @@ enum RuntimeRecoveryTestReceipt {
                 turnsRemaining: 4, secondsRemaining: 60, tokensSpent: max(400, task.tokensUsed), costSpent: 0.1),
             stopProof: .init(executionID: executionID, process: dead, reaped: true, processGroupEmpty: true,
                 toolsStopped: toolsStopped, remoteWorkExcluded: true, capturedAt: Date()), resourceClaims: [], updatedAt: Date())
-        value.taskOwnerID = task.persistentModelID
+        value.taskOwnerID = task.storedModelID
         let lease = try RuntimeExecutionOwner.store(in: context).acquire(taskID: task.id, taskOwnerID: task.persistentModelID)
         try lease.save(value)
         return value

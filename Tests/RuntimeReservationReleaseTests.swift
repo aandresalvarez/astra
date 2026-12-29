@@ -39,7 +39,7 @@ struct RuntimeReservationReleaseTests {
             stopProof: .init(executionID: execution, process: Self.dead, reaped: true, processGroupEmpty: true,
                 toolsStopped: false, remoteWorkExcluded: true, capturedAt: Date().addingTimeInterval(-20)),
             updatedAt: Date())
-        value.taskOwnerID = task.persistentModelID
+        value.taskOwnerID = task.storedModelID
         value.providerLaunchCount = 1
         value.settlementInProgress = false; value.settlementLocalWorkStopped = true; value.settlementToolsStopped = true
         value.resourceClaims = TaskExecutionResourceAdmissionPolicy.lockClaims(for: nil, task: task, runMode: "previous", sandboxEnforcement: .off)

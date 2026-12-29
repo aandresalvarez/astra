@@ -64,7 +64,7 @@ enum RuntimeProviderResourceRegistry {
         guard let run = task.runs.max(by: { $0.startedAt < $1.startedAt }), run.status == .failed,
               run.stopReason == RuntimeProviderResourceRegistry.Block.stopReason,
               let receipt = try? RuntimeTaskOwnerJournal.read(task: task, context: context, journal: journal),
-              receipt.taskOwnerID == task.persistentModelID, receipt.runID == run.id, receipt.runtime == run.runtimeID,
+              receipt.taskOwnerID == task.storedModelID, receipt.runID == run.id, receipt.runtime == run.runtimeID,
               receipt.canReplace, receipt.cancellationRequested != true else { return nil }
         return (run, receipt)
     }

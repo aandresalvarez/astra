@@ -209,7 +209,7 @@ struct WorkspaceContainerPreparationHoldTests {
     func interruptedByAQuit() throws {
         let h = try HeadlessChatHarness(persistentStore: true); defer { h.cleanup() }
         let task = h.makeTask(runtime: .claudeCode, goal: "Run", model: "test")
-        var record = RuntimeExecutionOwnerRecord(taskID: task.id, taskOwnerID: task.persistentModelID, ownerID: UUID(), executionID: UUID(),
+        var record = RuntimeExecutionOwnerRecord(taskID: task.id, taskOwnerID: task.storedModelID, ownerID: UUID(), executionID: UUID(),
             runID: UUID(), appProcess: .init(pid: 999_999, startedSeconds: 1, startedMicroseconds: 0), runtime: "claude_code", state: .preparing,
             limits: .init(tokenCeiling: 1000, turnsRemaining: 3, secondsRemaining: 60, tokensSpent: 0, costSpent: 0),
             providerLaunchCount: 0, updatedAt: Date(timeIntervalSinceNow: -60))

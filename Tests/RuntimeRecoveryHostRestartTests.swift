@@ -34,7 +34,7 @@ struct RuntimeRecoveryHostRestartTests {
             stopProof: .init(executionID: execution, process: Self.dead, reaped: true, processGroupEmpty: true,
                 toolsStopped: false, remoteWorkExcluded: true, capturedAt: Date().addingTimeInterval(-ended)),
             updatedAt: Date())
-        value.taskOwnerID = task.persistentModelID
+        value.taskOwnerID = task.storedModelID
         value.inheritedToolUncertainty = true
         value.settlementInProgress = false; value.settlementLocalWorkStopped = true; value.settlementToolsStopped = true
         value.resourceClaims = TaskExecutionResourceAdmissionPolicy.lockClaims(for: nil, task: task, runMode: "previous", sandboxEnforcement: .off)
@@ -116,7 +116,7 @@ struct RuntimeRecoveryHostRestartTests {
         if shape == "spentAndCancelled" { failedRun.tokensUsed = 5; failedRun.inputTokens = 5 }
         try h.context.save()
         var last = record(task, run: lastRun)
-        var attempt = RuntimeExecutionOwnerRecord(taskID: task.id, taskOwnerID: task.persistentModelID, ownerID: last.ownerID,
+        var attempt = RuntimeExecutionOwnerRecord(taskID: task.id, taskOwnerID: task.storedModelID, ownerID: last.ownerID,
             executionID: UUID(), runID: failedRun.id, appProcess: Self.dead, providerProcess: nil, runtime: last.runtime, sessionID: nil,
             state: .notStarted, limits: last.limits, stopProof: nil, resourceClaims: last.resourceClaims, updatedAt: Date())
         switch shape {

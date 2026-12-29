@@ -30,14 +30,15 @@ enum RuntimeResourceOwnership {
         }
         // Resolve legacy attribution without mutating it, including during queue
         // projection before the receiver acquires its real execution lease.
-        var legacyOwners: [UUID: PersistentIdentifier] = [:]
+        var legacyOwners: [UUID: StoredModelID] = [:]
         if let context {
             for record in records where record.taskOwnerID == nil {
                 legacyOwners[record.taskID] = try? RuntimeTaskOwnerJournal.legacyOwner(record, context: context)
             }
         }
         var claims: [TaskResourceLockClaim] = []
-        for record in records where !(record.taskID == taskID && (record.taskOwnerID ?? legacyOwners[record.taskID]) == excludingOwner) && retainsResources(record) {
+        let excluded = excludingOwner.map(StoredModelID.init)
+        for record in records where !(record.taskID == taskID && (record.taskOwnerID ?? legacyOwners[record.taskID]) == excluded) && retainsResources(record) {
             claims += try RuntimeNativeSessionOwnership.claims(record, store: store, readRetained: readOnce)
             if let captured = record.resourceClaims { claims += captured; continue }
             // Pre-upgrade receipts have no captured resource identity. Only a
@@ -55,20 +56,31 @@ enum RuntimeResourceOwnership {
             let type = "runtime.execution_ownership"
             let events = try context.fetch(FetchDescriptor<TaskEvent>(predicate: #Predicate { $0.type == type }))
             let audits = (decodes ?? RuntimeOwnershipAuditDecodes()).records(of: events)
+            // A year of history has far more events than tasks: each task's
+            // stored identity is worked out once for the whole scan.
+            var storedOwners: [PersistentIdentifier: StoredModelID] = [:]
+            func owns(_ task: AgentTask?, _ owner: StoredModelID) -> Bool {
+                guard let task else { return false }
+                let live = task.persistentModelID
+                if let known = storedOwners[live] { return known == owner }
+                let stored = StoredModelID(live)
+                storedOwners[live] = stored
+                return stored == owner
+            }
             for (event, audit) in audits {
                 guard !records.contains(where: { record in
                           guard record.taskID == audit.taskID, let eventTask = event.task,
                                 let owner = record.taskOwnerID ?? legacyOwners[record.taskID] else { return false }
-                          if owner == eventTask.persistentModelID { return true }
+                          if owns(eventTask, owner) { return true }
                           // A fork preserves its source's history verbatim. It
                           // cannot recreate old source reservations alongside
                           // that source's still-authoritative current journal.
                           // With no verified source journal the fallback stays.
                           return eventTask.id != audit.taskID && eventTask.forkedFromID == audit.taskID
                               && (audit.taskOwnerID == nil || audit.taskOwnerID == owner)
-                              && (context.model(for: owner) as? AgentTask)?.id == audit.taskID
+                              && (context.model(for: owner.lookupID) as? AgentTask)?.id == audit.taskID
                               && audits.contains { native, receipt in
-                                  native.task?.persistentModelID == owner && receipt == audit
+                                  receipt == audit && owns(native.task, owner)
                               }
                       }),
                       !(audit.taskID == taskID && event.task?.persistentModelID == excludingOwner) else { continue }

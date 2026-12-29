@@ -15,10 +15,10 @@ enum RuntimeTaskOwnerJournal {
         journal: (any RuntimeExecutionOwnerJournalSource)? = nil
     ) throws -> RuntimeExecutionOwnerRecord? {
         let journal = journal ?? RuntimeExecutionOwner.store(in: context)
-        let scoped = try journal.receipt(taskID: task.id, taskOwnerID: task.persistentModelID)
+        let scoped = try journal.receipt(taskID: task.id, taskOwnerID: task.storedModelID)
         guard let legacy = try journal.receipt(taskID: task.id, taskOwnerID: nil) else { return scoped }
         let owner = try legacyOwner(legacy, context: context, sharingID: sharingID)
-        guard owner == task.persistentModelID else { return scoped }
+        guard owner == task.storedModelID else { return scoped }
         guard scoped == nil else { throw RuntimeExecutionOwnerStore.Failure.unreadable }
         return legacy
     }
@@ -32,7 +32,7 @@ enum RuntimeTaskOwnerJournal {
         let lease = try store.acquire(taskID: task.id, taskOwnerID: task.persistentModelID)
         guard let legacy = try store.read(taskID: task.id) else { return lease }
         let owner = try legacyOwner(legacy, context: context)
-        if owner == task.persistentModelID { try lease.bindLegacy(legacy) }
+        if owner == task.storedModelID { try lease.bindLegacy(legacy) }
         return lease
     }
 
@@ -47,7 +47,7 @@ enum RuntimeTaskOwnerJournal {
     /// left out: it must be complete.
     static func legacyOwner(
         _ record: RuntimeExecutionOwnerRecord, context: ModelContext, sharingID: [AgentTask]? = nil
-    ) throws -> PersistentIdentifier {
+    ) throws -> StoredModelID {
         if let owner = record.taskOwnerID { return owner }
         let taskID = record.taskID
         let tasks: [AgentTask]
@@ -62,10 +62,10 @@ enum RuntimeTaskOwnerJournal {
                       let audit = try? JSONDecoder().decode(RuntimeExecutionOwnerRecord.self, from: Data(event.payload.utf8)) else { return false }
                 return audit.taskID == record.taskID && audit.ownerID == record.ownerID
                     && audit.executionID == record.executionID
-                    && (audit.taskOwnerID == nil || audit.taskOwnerID == task.persistentModelID)
+                    && (audit.taskOwnerID == nil || audit.taskOwnerID == task.storedModelID)
             }
         }
         guard owners.count == 1, let owner = owners.first else { throw RuntimeExecutionOwnerStore.Failure.unreadable }
-        return owner.persistentModelID
+        return owner.storedModelID
     }
 }

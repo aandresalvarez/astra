@@ -85,10 +85,10 @@ struct ImportedTaskExecutionOwnershipTests {
         try context.save()
         do {
             let lease = try RuntimeTaskOwnerJournal.acquire(task: a, context: context)
-            #expect(try lease.read()?.taskOwnerID == a.persistentModelID)
+            #expect(try lease.read()?.taskOwnerID == a.storedModelID)
             #expect(try lease.read()?.limits == saved.limits)
         }
-        #expect(try store.read(taskID: a.id)?.taskOwnerID == a.persistentModelID)
+        #expect(try store.read(taskID: a.id)?.taskOwnerID == a.storedModelID)
         #expect(try RuntimeExecutionOwner.existing(task: b, context: context) == nil)
         #expect(try store.records().count == 1)
     }
@@ -99,7 +99,7 @@ struct ImportedTaskExecutionOwnershipTests {
         let store = RuntimeExecutionOwner.store(in: container.mainContext)
         defer { try? FileManager.default.removeItem(at: store.root) }
         var previous = try receipt(a, spent: 700)
-        previous.taskOwnerID = a.persistentModelID
+        previous.taskOwnerID = a.storedModelID
         do {
             let lease = try store.acquire(taskID: a.id, taskOwnerID: a.persistentModelID)
             try lease.save(previous)
@@ -107,10 +107,10 @@ struct ImportedTaskExecutionOwnershipTests {
         }
         var successor = previous
         successor.executionID = UUID(); successor.retainedExecutionHead = previous.executionID
-        successor.taskOwnerID = b.persistentModelID
+        successor.taskOwnerID = b.storedModelID
         #expect(throws: (any Error).self) { try store.retainedExecutions(of: successor) }
         #expect(throws: (any Error).self) {
-            var foreign = previous; foreign.taskOwnerID = b.persistentModelID
+            var foreign = previous; foreign.taskOwnerID = b.storedModelID
             try store.retain(foreign)
         }
     }
@@ -168,18 +168,18 @@ struct ImportedTaskExecutionOwnershipTests {
         let key = AgentRuntimeSharedStateKey(runtime: .antigravityCLI, identifier: store.root.path)
         var value = try receipt(a, spent: 700)
         let legacyOwner = value.ownerID
-        value.taskOwnerID = a.persistentModelID
+        value.taskOwnerID = a.storedModelID
         value.providerSharedStateKey = key.rawValue
         do { let receipt = try store.acquire(taskID: a.id); try receipt.save(value) }
         let gate = try await ProviderSharedStateProcessLock.acquire(key, root: try ProviderCoordinationFixture().coordination)
         try gate.handoff(key, reference: .init(journalRoot: store.root.path, taskID: a.id, ownerID: legacyOwner), prepare: {})
         for _ in 0..<3 {
             var next = try receipt(a, spent: 700)
-            next.taskOwnerID = a.persistentModelID; next.legacyReferenceOwnerID = legacyOwner
+            next.taskOwnerID = a.storedModelID; next.legacyReferenceOwnerID = legacyOwner
             next.providerSharedStateKey = key.rawValue; next.resourcesReleased = false
             do { let receipt = try store.acquire(taskID: a.id); try receipt.save(next) }
             try gate.handoff(key, reference: .init(journalRoot: store.root.path, taskID: a.id,
-                ownerID: next.ownerID, taskOwnerID: a.persistentModelID), prepare: {})
+                ownerID: next.ownerID, taskOwnerID: a.storedModelID), prepare: {})
         }
         withExtendedLifetime(gate) {}
     }

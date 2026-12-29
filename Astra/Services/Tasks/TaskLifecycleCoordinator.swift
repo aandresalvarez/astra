@@ -91,6 +91,7 @@ final class TaskLifecycleCoordinator {
         do {
             activeRequests = try TaskTurnRequestRepository.activeRequests(for: task, in: modelContext)
         } catch {
+            Self.auditRunNotStarted(task, reason: "active_requests_unreadable")
             return Task {}
         }
         let request: TaskTurnRequest
@@ -108,6 +109,7 @@ final class TaskLifecycleCoordinator {
                 for: task,
                 into: modelContext
             ), let saved = try? TaskTurnRequestRepository.request(id: submission.requestID, in: modelContext) else {
+                Self.auditRunNotStarted(task, reason: "request_not_saved")
                 return Task {}
             }
             request = saved
@@ -131,6 +133,13 @@ final class TaskLifecycleCoordinator {
             // B2-live: resume any Workspace App workflow awaiting this agent task.
             await WorkspaceAppRunResumptionService().resumeCompletedRuns(modelContext: modelContext)
         }
+    }
+
+    private static func auditRunNotStarted(_ task: AgentTask, reason: String) {
+        AppLogger.audit(.workerBlocked, category: "UI", taskID: task.id, fields: [
+            "reason": reason,
+            "operation": "manual_run"
+        ], level: .error)
     }
 
     func cancelTask(_ task: AgentTask) {
