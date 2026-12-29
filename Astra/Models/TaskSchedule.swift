@@ -119,6 +119,7 @@ public final class TaskSchedule {
         self.workspace = workspace
         self.createdAt = Date()
         self.updatedAt = Date()
+        workspace?.noteListChanged(\.schedules)
     }
 
     public var resolvedRuntimeID: AgentRuntimeID {
