@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+@testable import HostControlToolSupport
 import Testing
 
 /// Budget for the two waits below. Both are waiting on a *separate process* to
@@ -89,6 +90,47 @@ struct HostControlParentDeathSupervisorTests {
             supervisedProcessWasReaped,
             "Supervised process \(supervisedPID) outlived the harness that was killed above."
         )
+    }
+
+    @Test(
+        "The supervising shell never adds its own line to the command's stderr",
+        arguments: ["command_pid=", "kill -KILL \"$watchdog_pid\""]
+    )
+    func supervisingShellStaysSilent(lineBeforePause: String) throws {
+        // Between two of its commands a shell reports a child that a signal
+        // killed ("Killed: 9"). A busy machine opens that gap now and then, so a
+        // pause is put where a child can already be dead: before the shell waits
+        // for the command, and before it waits for the watchdog.
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("astra-host-silent-shell-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let plan = HostControlParentDeathSupervisor.launchPlan(
+            executablePath: "/bin/sh",
+            arguments: ["-c", "echo own-error >&2; kill -KILL $$"],
+            lifetimeDescriptor: 3
+        )
+        var script = plan.arguments[1].components(separatedBy: "\n")
+        let line = try #require(script.firstIndex { $0.hasPrefix(lineBeforePause) })
+        script.insert("/bin/sleep 0.2", at: line + 1)
+
+        // A FIFO opened for reading and writing never reaches EOF, which is what
+        // the watchdog sees while the host is alive.
+        let openLifetime = "mkfifo \"$1\" && exec 3<>\"$1\" && shift && exec \"$@\""
+        let result = HostControlProcessRunner(
+            limits: HostControlProcessLimits(maximumTimeoutSeconds: 30, outputByteLimit: 4_096)
+        ).run(
+            executablePath: "/bin/sh",
+            arguments: ["-c", openLifetime, "sh", root.appendingPathComponent("lifetime").path]
+                + [plan.executablePath, plan.arguments[0], script.joined(separator: "\n")]
+                + plan.arguments.dropFirst(2),
+            timeoutSeconds: 30,
+            environment: ["PATH": "/usr/bin:/bin"]
+        )
+
+        #expect(result.stderr == "own-error\n")
+        #expect(result.exitCode == 137)
     }
 
     private func customExecutable(named name: String, root: URL, body: String) throws -> URL {
