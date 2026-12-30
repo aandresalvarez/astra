@@ -89,9 +89,17 @@ struct WorkspaceContextEditorTests {
         #expect(try page.font(of: "file_name_v2") == plain)
         #expect(page.attribute(.obliqueness, of: "name") == nil)
         #expect(try page.font(of: "bold") != plain)
+        #expect(!hasOneWidth(plain))
         for code in ["code", "block", "| a"] {
-            #expect(try page.font(of: code).isFixedPitch, "\(code)")
+            #expect(hasOneWidth(try page.font(of: code)), "\(code)")
         }
+    }
+
+    /// Measured, because the Roboto Mono in the app does not declare that it is
+    /// fixed: `isFixedPitch` was false for it on macOS 26 and is true on 27.
+    private func hasOneWidth(_ font: NSFont) -> Bool {
+        let widths = ["i", "W", "."].map { ($0 as NSString).size(withAttributes: [.font: font]).width }
+        return widths.allSatisfy { abs($0 - widths[0]) < 0.01 }
     }
 
     // MARK: Undo
