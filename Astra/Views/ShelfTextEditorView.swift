@@ -1,6 +1,19 @@
 import AppKit
 import SwiftUI
 
+/// Under a shelf that has the whole window the keyboard must not come here:
+/// Tab would lead to a text that the person does not see, and typing would
+/// change it.
+final class ShelfDocumentTextView: NSTextView {
+    var isCovered = false {
+        didSet {
+            if isCovered, window?.firstResponder === self { window?.makeFirstResponder(nil) }
+        }
+    }
+
+    override var acceptsFirstResponder: Bool { !isCovered && super.acceptsFirstResponder }
+}
+
 /// The plain-text source editor of the Files shelf.
 struct ShelfTextEditorView: NSViewRepresentable {
     @Binding var text: String
@@ -18,7 +31,7 @@ struct ShelfTextEditorView: NSViewRepresentable {
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
 
-        let textView = NSTextView()
+        let textView = ShelfDocumentTextView()
         textView.selectedTextAttributes = Stanford.textSelectionAttributes
         textView.delegate = context.coordinator
         textView.isRichText = false
@@ -78,6 +91,7 @@ struct ShelfTextEditorView: NSViewRepresentable {
         ]
         configureWrapping(for: textView, in: scrollView)
         context.coordinator.isApplyingExternalChange = false
+        (textView as? ShelfDocumentTextView)?.isCovered = context.environment.isCoveredByShelf
     }
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: PlainTextEditorCoordinator) {

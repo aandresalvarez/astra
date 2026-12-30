@@ -12,22 +12,22 @@ struct WorkspaceHeaderModelTests {
     @Test("Apps is a page only when the workspace has one")
     func visiblePages() {
         #expect(WorkspaceSection.visible(hasApps: false).map(\.title)
-            == ["Overview", "Tasks", "Folders", "Context", "Capabilities", "Routines"])
+            == ["Overview", "Tasks", "Files", "Context", "Capabilities", "Routines"])
         #expect(WorkspaceSection.visible(hasApps: true).map(\.title)
-            == ["Overview", "Tasks", "Apps", "Folders", "Context", "Capabilities", "Routines"])
+            == ["Overview", "Tasks", "Apps", "Files", "Context", "Capabilities", "Routines"])
     }
 
     @Test("A page shows its number only when there is something to count")
     func counts() {
         var model = makeModel()
         model.sections = WorkspaceSection.visible(hasApps: true)
-        model.counts = [.tasks: 30, .apps: 2, .capabilities: 0, .folders: 4, .context: 1, .overview: 9]
+        model.counts = [.tasks: 30, .apps: 2, .capabilities: 0, .files: 4, .context: 1, .overview: 9]
         #expect(model.count(for: .tasks) == 30)
         #expect(model.count(for: .apps) == 2)
         #expect(model.count(for: .capabilities) == nil)
         #expect(model.count(for: .routines) == nil)
         // Pages that are not lists of one kind of thing never show a number.
-        #expect(model.count(for: .folders) == nil)
+        #expect(model.count(for: .files) == nil)
         #expect(model.count(for: .context) == nil)
         #expect(model.count(for: .overview) == nil)
     }
@@ -63,7 +63,7 @@ struct WorkspaceHeaderModelTests {
     @Test("Arrows in the list of pages stop at both ends")
     func pageListMovement() {
         let items = makeModel().pickerItems
-        #expect(WorkspaceSectionPickerItem.moved(from: .tasks, by: 1, in: items) == .folders)
+        #expect(WorkspaceSectionPickerItem.moved(from: .tasks, by: 1, in: items) == .files)
         #expect(WorkspaceSectionPickerItem.moved(from: .tasks, by: -1, in: items) == .overview)
         #expect(WorkspaceSectionPickerItem.moved(from: .overview, by: -1, in: items) == .overview)
         #expect(WorkspaceSectionPickerItem.moved(from: .routines, by: 1, in: items) == .routines)

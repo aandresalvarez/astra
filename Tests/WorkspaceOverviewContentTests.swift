@@ -26,7 +26,7 @@ struct WorkspaceOverviewContentTests {
     @Test("An empty workspace says what each page is for, and does not count what is missing")
     func emptyWorkspace() {
         let cards = cards()
-        #expect(cards.map(\.section) == [.context, .capabilities, .folders])
+        #expect(cards.map(\.section) == [.context, .capabilities, .files])
         #expect(cards.map(\.verb) == ["Write", "Add", "Open"])
         #expect(cards.map(\.isInvitation) == [true, true, false])
         #expect(cards.allSatisfy { !$0.lines.isEmpty })
@@ -46,7 +46,7 @@ struct WorkspaceOverviewContentTests {
             folders: ["sample-data-lake", "docs"],
             apps: ["Release checklist"]
         )
-        #expect(cards.map(\.section) == [.context, .capabilities, .folders, .apps])
+        #expect(cards.map(\.section) == [.context, .capabilities, .files, .apps])
         #expect(cards.map(\.verb) == ["Edit", "See all", "Open", "See all"])
         #expect(cards.map(\.lines) == [
             ["Run the tests before opening a pull request."],

@@ -2,7 +2,7 @@ import SwiftData
 import SwiftUI
 import ASTRAModels
 
-/// The Capabilities, Folders, Apps or Routines page of a workspace.
+/// The Capabilities, Apps or Routines page of a workspace.
 ///
 /// Each page is its own view with its own state, so only the one on screen
 /// loads anything. What they do comes from the workspace home
@@ -17,8 +17,6 @@ struct WorkspaceSectionPage: View {
     var onOpenWorkspaceApp: ((WorkspaceApp) -> Void)?
     var onNewSchedule: (() -> Void)?
     var onEditSchedule: ((TaskSchedule) -> Void)?
-    var onAddSSHConnection: (() -> Void)?
-    var sshReloadTrigger: Int = 0
     /// Rows that the window already loads for the header's count. Without them
     /// the Capabilities page loads its own.
     var capabilityRows: WorkspaceShellCapabilityRows?
@@ -27,8 +25,8 @@ struct WorkspaceSectionPage: View {
         // A deleted workspace re-runs this body before the parent unmounts it.
         if workspace.isLive {
             page
-                // Another workspace starts clean: no open question about a
-                // folder of the previous one, and none of its rows.
+                // Another workspace starts clean, with none of the rows of the
+                // previous one.
                 .id(workspace.id)
                 .background(Stanford.panelBackground)
         } else {
@@ -45,15 +43,11 @@ struct WorkspaceSectionPage: View {
             } else {
                 WorkspaceCapabilitiesLoadingPage(workspace: workspace, onManage: manage)
             }
-        case .folders:
-            WorkspaceFoldersPage(
-                workspace: workspace, serversReloadTrigger: sshReloadTrigger, onAddServer: onAddSSHConnection
-            )
         case .apps:
             WorkspaceAppsQueryPage(workspace: workspace, onNewApp: onNewApp, onOpen: onOpenWorkspaceApp)
         case .routines:
             WorkspaceRoutinesPage(workspace: workspace, onNew: onNewSchedule, onEdit: onEditSchedule)
-        case .overview, .tasks, .context:
+        case .overview, .tasks, .files, .context:
             // These have views of their own.
             Color.clear
         }
@@ -77,10 +71,9 @@ struct WorkspaceSectionPageCopy: Equatable {
     init?(_ section: WorkspaceSection) {
         switch section {
         case .capabilities: self = .capabilities
-        case .folders: self = .folders
         case .apps: self = .apps
         case .routines: self = .routines
-        case .overview, .tasks, .context: return nil
+        case .overview, .tasks, .files, .context: return nil
         }
     }
 
@@ -99,12 +92,6 @@ struct WorkspaceSectionPageCopy: Equatable {
         emptyDetail: "Add a skill, an account or a tool, and the tasks here can use it.",
         addTitle: "Add or manage"
     )
-    static let folders = WorkspaceSectionPageCopy(
-        title: "Where ASTRA can work",
-        detail: "Tasks work in the main folder, and can also use the folders and servers you add.",
-        emptyDetail: "Add a folder, and the tasks here can read files and run commands in it.",
-        addTitle: WorkspaceFolderPresentation.addFolderActionTitle
-    )
     static let apps = WorkspaceSectionPageCopy(
         title: "Small tools built for this workspace",
         detail: "Open an app to use it, or build another one with ASTRA.",
@@ -117,9 +104,6 @@ struct WorkspaceSectionPageCopy: Equatable {
         emptyDetail: "Describe work that repeats, and ASTRA starts it on a schedule.",
         addTitle: "New routine"
     )
-
-    static let serversTitle = "Remote servers"
-    static let serversEmptyDetail = "Connect a server over SSH, and the tasks here can run commands on it."
 
     /// Plugins that are on but have no row: their package left the library, or
     /// a policy hides it. They count, so the page says where they are.

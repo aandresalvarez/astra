@@ -6,6 +6,8 @@ struct WorkspaceShellDetail<Header: View & Equatable, Trailing: View, Content: V
     let header: Header
     /// The buttons at the end of the row.
     let trailing: Trailing
+    /// The row ends where the shelf starts, which has its tabs on the same line.
+    var headerTrailingInset: CGFloat = 0
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -17,6 +19,7 @@ struct WorkspaceShellDetail<Header: View & Equatable, Trailing: View, Content: V
                     .environment(\.workspaceShellSlots, WorkspaceShellSlots(
                         taskControls: controls?.view, trailing: AnyView(trailing)
                     ))
+                    .padding(.trailing, headerTrailingInset)
             }
             .ignoresSafeArea(.container, edges: .top)
     }

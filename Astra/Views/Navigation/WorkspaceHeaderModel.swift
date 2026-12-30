@@ -28,7 +28,7 @@ struct WorkspaceHeaderModel: Equatable {
         case .tasks, .capabilities, .routines, .apps:
             guard let count = counts[section], count > 0 else { return nil }
             return count
-        case .overview, .folders, .context:
+        case .overview, .files, .context:
             return nil
         }
     }

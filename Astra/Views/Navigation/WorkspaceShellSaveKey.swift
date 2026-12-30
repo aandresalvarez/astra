@@ -10,12 +10,22 @@ enum WorkspaceShellSaveTarget: Equatable {
     case page
     case shelf
 
-    /// The shelf only while the keyboard is in it. `focus` is the frame of the
-    /// view that has the keyboard, in the same coordinates as `shelf`.
-    static func resolve(focus: CGRect?, shelf: CGRect) -> WorkspaceShellSaveTarget {
+    /// The shelf while the keyboard is in it or it covers the page, and when
+    /// the page has nothing to save. `focus` is the frame of the view that has
+    /// the keyboard, in the same coordinates as `shelf`.
+    static func resolve(
+        focus: CGRect?, shelf: CGRect, coversPage: Bool, pageHasDraft: Bool
+    ) -> WorkspaceShellSaveTarget {
+        if coversPage || !pageHasDraft { return .shelf }
         guard let focus, !focus.isNull, shelf.contains(CGPoint(x: focus.midX, y: focus.midY)) else { return .page }
         return .shelf
     }
+}
+
+extension WorkspaceContextDraft {
+    /// Whether `saveForKey` has something to do. An open fact counts without a
+    /// change too: the key closes it.
+    var hasWorkForSaveKey: Bool { hasChangedInstructions || fact != nil }
 }
 
 extension WorkspaceContextSaver {
@@ -36,18 +46,24 @@ struct WorkspaceShellSaveKey: View {
     let workspace: Workspace
     let contextDrafts: WorkspaceContextDraftStore
     let shelf: ShelfMarkdownSession
+    let documentID: String
+    let coversPage: Bool
     @Environment(\.modelContext) private var modelContext
 
     var body: some View {
-        WorkspaceShellSaveKeyReader { target in
+        WorkspaceShellSaveKeyReader(
+            coversPage: coversPage,
+            pageHasDraft: { workspace.isLive && contextDrafts.draft(for: workspace).hasWorkForSaveKey }
+        ) { target in
             switch target {
             case .page:
                 guard workspace.isLive else { return }
                 WorkspaceContextSaver(workspace: workspace, modelContext: modelContext)
                     .saveForKey(contextDrafts.draft(for: workspace))
             case .shelf:
-                guard shelf.canSaveSelectedDocument, shelf.isSelectedDocumentDirty else { return }
-                shelf.saveSelectedDocument()
+                guard let document = shelf.document(withID: documentID),
+                      document.canBeSaved, document.isDirty else { return }
+                shelf.saveDocument(documentID)
             }
         }
         .accessibilityHidden(true)
@@ -55,15 +71,23 @@ struct WorkspaceShellSaveKey: View {
 }
 
 private struct WorkspaceShellSaveKeyReader: NSViewRepresentable {
+    let coversPage: Bool
+    let pageHasDraft: () -> Bool
     let onSave: (WorkspaceShellSaveTarget) -> Void
 
     func makeNSView(context: Context) -> WorkspaceShellSaveKeyView { WorkspaceShellSaveKeyView() }
-    func updateNSView(_ nsView: WorkspaceShellSaveKeyView, context: Context) { nsView.onSave = onSave }
+    func updateNSView(_ nsView: WorkspaceShellSaveKeyView, context: Context) {
+        nsView.coversPage = coversPage
+        nsView.pageHasDraft = pageHasDraft
+        nsView.onSave = onSave
+    }
     static func dismantleNSView(_ nsView: WorkspaceShellSaveKeyView, coordinator: ()) { nsView.stop() }
 }
 
 @MainActor
 final class WorkspaceShellSaveKeyView: NSView {
+    var coversPage = false
+    var pageHasDraft: () -> Bool = { false }
     var onSave: ((WorkspaceShellSaveTarget) -> Void)?
     private var monitor: Any?
 
@@ -99,7 +123,9 @@ final class WorkspaceShellSaveKeyView: NSView {
         let focused = window.firstResponder as? NSView
         onSave?(.resolve(
             focus: focused.map { $0.convert($0.visibleRect, to: nil) },
-            shelf: convert(bounds, to: nil)
+            shelf: convert(bounds, to: nil),
+            coversPage: coversPage,
+            pageHasDraft: pageHasDraft()
         ))
         return true
     }

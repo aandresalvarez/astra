@@ -95,6 +95,10 @@ final class ShelfBrowserSessionStore: ObservableObject {
         _sharedSession = created
         return created
     }
+    /// With workspace navigation the shared session shows the page of one
+    /// workspace while no task is open. The pages of the others wait here.
+    private var sharedWorkspace: ShelfFilesOwner?
+    private var waitingSessions: BoundedSessionRegistry<ShelfFilesOwner, ShelfBrowserSession>
     private var taskSessions: BoundedSessionRegistry<ShelfBrowserOwner, ShelfBrowserSession>
     /// Soft cap on live per-task WebKit sessions. Each session holds a
     /// WKWebView (its own WebContent process) plus a localhost bridge listener,
@@ -102,24 +106,33 @@ final class ShelfBrowserSessionStore: ObservableObject {
     /// window closes. Idle, non-active sessions over this cap are torn down.
     private let sessionFactory: @MainActor () -> ShelfBrowserSession
     private let evictionEligibility: @MainActor (ShelfBrowserSession) -> Bool
+    private let hasPage: @MainActor (ShelfBrowserSession) -> Bool
 
     init(
         maxLiveTaskSessions: Int = 6,
         sessionFactory: @escaping @MainActor () -> ShelfBrowserSession = ShelfBrowserSession.init,
-        evictionEligibility: @escaping @MainActor (ShelfBrowserSession) -> Bool = { $0.isEvictable }
+        evictionEligibility: @escaping @MainActor (ShelfBrowserSession) -> Bool = { $0.isEvictable },
+        hasPage: @escaping @MainActor (ShelfBrowserSession) -> Bool = { $0.hasDisplayablePage || $0.isLoading }
     ) {
+        self.waitingSessions = BoundedSessionRegistry(capacity: maxLiveTaskSessions)
         self.taskSessions = BoundedSessionRegistry(capacity: maxLiveTaskSessions)
         self.sessionFactory = sessionFactory
         self.evictionEligibility = evictionEligibility
+        self.hasPage = hasPage
     }
 
+    /// `workspace` gives each workspace a page of its own while no task is open.
+    /// Without it, and with a browser that is not pinned to its task, there is
+    /// one page for the window.
     func session(
         for taskID: UUID?,
         pinnedToTask: Bool,
         enabledBrowserAdapters: [String],
         githubReadOnlyMode: Bool = false,
-        taskOwnerID: PersistentIdentifier? = nil
+        taskOwnerID: PersistentIdentifier? = nil,
+        workspace: ShelfFilesOwner? = nil
     ) -> ShelfBrowserSession {
+        if taskID == nil, pinnedToTask, let workspace { shareSession(with: workspace) }
         let owner = taskID.map { ShelfBrowserOwner(taskID: $0, modelID: taskOwnerID) }
         guard pinnedToTask, let taskID, let owner else {
             if !sharedSession.bindToTask(taskID, ownerID: taskOwnerID) {
@@ -164,6 +177,35 @@ final class ShelfBrowserSessionStore: ObservableObject {
         }
     }
 
+    /// Drop the page of a workspace that was deleted.
+    func releaseSession(of workspace: ShelfFilesOwner) {
+        waitingSessions.removeValue(forKey: workspace)?.teardown()
+        guard sharedWorkspace == workspace else { return }
+        sharedWorkspace = nil
+        // A task that uses the one page of the window keeps it.
+        guard _sharedSession?.boundOwner == nil else { return }
+        _sharedSession?.teardown()
+        _sharedSession = nil
+    }
+
+    /// Only a session with a page is kept for its workspace. An empty one goes
+    /// to the next workspace, because each session is a web process.
+    private func shareSession(with workspace: ShelfFilesOwner) {
+        guard workspace != sharedWorkspace else { return }
+        let waiting = waitingSessions.removeValue(forKey: workspace)
+        if let shared = _sharedSession {
+            if let sharedWorkspace, hasPage(shared) {
+                waitingSessions.insert(shared, for: sharedWorkspace)
+                _sharedSession = nil
+            } else if waiting != nil {
+                shared.teardown()
+            }
+        }
+        if let waiting { _sharedSession = waiting }
+        sharedWorkspace = workspace
+        evictIdleSessionsIfNeeded(keeping: nil)
+    }
+
     private func selectForLaunch(_ selected: ShelfBrowserSession, owner: ShelfBrowserOwner?) {
         for session in taskSessions.values where session.boundOwner == owner {
             session.setLaunchSelected(session === selected)
@@ -184,6 +226,7 @@ final class ShelfBrowserSessionStore: ObservableObject {
             canEvict: evictionEligibility,
             onEvict: { $0.teardown() }
         )
+        waitingSessions.evictIfNeeded(keeping: nil, canEvict: evictionEligibility, onEvict: { $0.teardown() })
     }
 
     func promoteSharedSession(
@@ -192,8 +235,11 @@ final class ShelfBrowserSessionStore: ObservableObject {
         isPresented: Bool,
         enabledBrowserAdapters: [String] = [],
         githubReadOnlyMode: Bool = false,
-        taskOwnerID: PersistentIdentifier? = nil
+        taskOwnerID: PersistentIdentifier? = nil,
+        workspace: ShelfFilesOwner? = nil
     ) -> Bool {
+        // The page of another workspace is not the draft of this task.
+        if let workspace, let sharedWorkspace, workspace != sharedWorkspace { return false }
         let owner = ShelfBrowserOwner(taskID: taskID, modelID: taskOwnerID)
         // Don't force-create a shared session just to inspect it: if one was
         // never made, there is no draft page to promote. Short-circuit on the
@@ -201,7 +247,7 @@ final class ShelfBrowserSessionStore: ObservableObject {
         guard pinnedToTask,
               !taskSessions.contains(owner),
               let existingShared = _sharedSession,
-              existingShared.hasDisplayablePage || existingShared.isLoading else {
+              hasPage(existingShared) else {
             return false
         }
 
@@ -224,12 +270,16 @@ final class ShelfBrowserSessionStore: ObservableObject {
         pinnedToTask: Bool,
         enabledBrowserAdapters: [String] = [],
         githubReadOnlyMode: Bool = false,
-        taskOwnerID: PersistentIdentifier? = nil
+        taskOwnerID: PersistentIdentifier? = nil,
+        workspace: ShelfFilesOwner? = nil
     ) {
         // Touch the backing, not the lazy accessor — hiding sessions must never
         // force-create a shared WebView that was never opened.
         _sharedSession?.setPresented(false)
         for session in taskSessions.values {
+            session.setPresented(false)
+        }
+        for session in waitingSessions.values {
             session.setPresented(false)
         }
 
@@ -243,7 +293,8 @@ final class ShelfBrowserSessionStore: ObservableObject {
             pinnedToTask: pinnedToTask,
             enabledBrowserAdapters: enabledBrowserAdapters,
             githubReadOnlyMode: githubReadOnlyMode,
-            taskOwnerID: taskOwnerID
+            taskOwnerID: taskOwnerID,
+            workspace: workspace
         ).setPresented(true)
     }
 
@@ -303,7 +354,20 @@ final class ShelfMarkdownSessionStore: ObservableObject {
     }
 
     func releaseSession(forWorkspaceID workspaceID: UUID, ownerID: PersistentIdentifier? = nil) {
-        workspaceSessions.removeValue(forKey: ShelfFilesOwner(id: workspaceID, ownerID: ownerID))?.cancelPendingDocumentLoad()
+        let session = workspaceSessions.removeValue(forKey: ShelfFilesOwner(id: workspaceID, ownerID: ownerID))
+        session?.cancelPendingDocumentLoad()
+        // Quitting must not ask about a workspace that is gone.
+        session?.discardUnsavedText()
+    }
+
+    /// Every session of the window, for the question before it closes.
+    var openSessions: [ShelfMarkdownSession] {
+        [unscopedSession] + workspaceSessions.values + taskSessions.values
+    }
+
+    /// Nil when nothing was opened there. Unlike `session(for:)` it makes none.
+    func openSession(forWorkspaceID workspaceID: UUID, ownerID: PersistentIdentifier?) -> ShelfMarkdownSession? {
+        workspaceSessions[ShelfFilesOwner(id: workspaceID, ownerID: ownerID)]
     }
 
     var taskSessionCountForTesting: Int { taskSessions.count }

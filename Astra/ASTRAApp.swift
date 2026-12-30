@@ -273,6 +273,9 @@ final class ASTRAAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Not again while the tasks of a quit that was allowed are stopped.
+        guard isDrainingForTermination || WorkspaceUnsavedWork.allowsQuitting(modelContext: modelContainer?.mainContext)
+        else { return .terminateCancel }
         let needsRuntimeDrain = runtimeController.map { Self.requiresTerminationDrain(for: $0.taskQueue) } ?? false
         guard needsRuntimeDrain || TaskForkCreationCoordinator.hasActiveForks else {
             prepareForImmediateTermination()

@@ -5,8 +5,8 @@ enum WorkspaceSection: String, CaseIterable, Identifiable, Sendable {
     case overview
     case tasks
     case apps
-    /// Folders and remote servers. A later step replaces it with a Files page.
-    case folders
+    /// The folders of the workspace with their files, and its servers.
+    case files
     case context
     case capabilities
     case routines
@@ -18,7 +18,7 @@ enum WorkspaceSection: String, CaseIterable, Identifiable, Sendable {
         case .overview: "Overview"
         case .tasks: "Tasks"
         case .apps: "Apps"
-        case .folders: "Folders"
+        case .files: "Files"
         case .context: "Context"
         case .capabilities: "Capabilities"
         case .routines: "Routines"
@@ -30,7 +30,7 @@ enum WorkspaceSection: String, CaseIterable, Identifiable, Sendable {
         case .overview: "house"
         case .tasks: "rectangle.split.3x1"
         case .apps: "square.grid.2x2"
-        case .folders: "folder"
+        case .files: "folder"
         case .context: "text.alignleft"
         case .capabilities: "puzzlepiece.extension"
         case .routines: "arrow.triangle.2.circlepath"

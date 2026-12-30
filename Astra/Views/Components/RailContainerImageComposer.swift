@@ -7,12 +7,19 @@ import ASTRAModels
 struct RailContainerImageComposer: View {
     @ObservedObject var viewModel: WorkspaceDockerViewModel
     let workspace: Workspace
+    /// Which work will run in the image. Beside an open task it stays above the
+    /// field, also during a download, because that task may not be part of it.
+    var scope: String?
 
     @State private var imageName = ""
     @FocusState private var isFieldFocused: Bool
 
     static let prompt = "Image, for example python:3.12"
     static let idleHint = "ASTRA downloads it if needed and runs this workspace's commands inside it."
+
+    /// Beside a task the field is too narrow for the long prompt.
+    static let shortPrompt = "python:3.12"
+    static let downloadHint = "Name an image. ASTRA downloads it if this Mac does not have it."
 
     static func preparingHint(for image: String) -> String {
         "Getting \(image) ready. A first download can take a few minutes."
@@ -28,8 +35,14 @@ struct RailContainerImageComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if let scope {
+                Text(scope)
+                    .font(Stanford.ui(12))
+                    .foregroundStyle(Stanford.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 6) {
-                TextField(Self.prompt, text: $imageName)
+                TextField(scope == nil ? Self.prompt : Self.shortPrompt, text: $imageName)
                     .font(Stanford.caption(12))
                     .textFieldStyle(.roundedBorder)
                     .disabled(isPreparing)
@@ -66,13 +79,15 @@ struct RailContainerImageComposer: View {
         }
         .onAppear {
             if let request { imageName = request.image }
-            isFieldFocused = true
+            // Beside a task it can come back by itself, to say how a download
+            // went, and then the person is typing somewhere else.
+            isFieldFocused = scope == nil || request == nil
         }
     }
 
     private var hint: String {
         if let request, request.isPreparing { return Self.preparingHint(for: request.image) }
-        return failure ?? Self.idleHint
+        return failure ?? (scope == nil ? Self.idleHint : Self.downloadHint)
     }
 
     private func submit() {
