@@ -1249,7 +1249,8 @@ struct ContentView: View {
             }
     }
 
-    var body: some View {
+    /// What follows the open task and the shelf, in its own layer for the compiler.
+    private var rootLayoutWithTaskObservers: some View {
         rootLayoutWithNewTaskSwitcher
         .modifier(ScreenTransitionReadinessObserver(coordinator: screenTransitionCoordinator))
         .onChange(of: selectedTaskCanvasSignature) {
@@ -1289,6 +1290,11 @@ struct ContentView: View {
         .onReceive(currentBrowserSession.$engine) { engine in
             browserToolbarEngine = engine
         }
+    }
+
+    /// The sheets and alerts of the window, in their own layer for the compiler.
+    private var rootLayoutWithSheets: some View {
+        rootLayoutWithTaskObservers
         .sheet(isPresented: $showingConfigure) {
             if let ws = effectiveWorkspace {
                 ConfigureView(
@@ -1411,6 +1417,11 @@ struct ContentView: View {
                 secondaryButton: .cancel()
             )
         }
+    }
+
+    /// What starts, stops and follows the window, in its own layer for the compiler.
+    private var rootLayoutWithLifecycle: some View {
+        rootLayoutWithSheets
         .id(uiScale)
         .onAppear {
             applyWorkspaceNavigation()
@@ -1445,9 +1456,18 @@ struct ContentView: View {
         .onChange(of: selectedTaskUnreadSignature) {
             markSelectedTaskReadIfNeeded()
         }
-        // Nil with today's sidebar: it never asked about unsaved text.
-        .environment(\.workspaceDocumentStore, usesWorkspaceShell ? markdownSessionStore : nil)
         .background { if usesWorkspaceShell { WorkspaceWindowCloseQuestion(documents: markdownSessionStore) } }
+    }
+
+    /// Nil with today's sidebar: it never asked about unsaved text.
+    private var documentsThatAskBeforeClosing: ShelfMarkdownSessionStore? {
+        guard usesWorkspaceShell else { return nil }
+        return markdownSessionStore
+    }
+
+    var body: some View {
+        rootLayoutWithLifecycle
+        .environment(\.workspaceDocumentStore, documentsThatAskBeforeClosing)
         .environment(\.preflightCache, runtime.preflightCache)
         // Publish window-scoped actions so File menu commands (New /
         // Import Workspace) can invoke them. See ASTRAApp.swift
