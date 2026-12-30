@@ -1264,6 +1264,8 @@ struct WorkspaceCapabilityRowsLoader: ViewModifier {
     /// The home lists the built-in plugins until the catalog is read. Everyone
     /// else keeps `rows` nil, so a count never changes right after it shows.
     var listsBuiltInsWhileLoading = false
+    /// Reads the catalog for the packs of a workspace, off the main actor.
+    var readCatalog: @Sendable ([String]) -> ApprovedCapabilitiesSnapshot = Self.readInstalledCatalog
     @Binding var rows: [WorkspaceHomeCapabilityRow]?
 
     @Query(filter: #Predicate<Skill> { $0.isGlobal == true })
@@ -1272,8 +1274,19 @@ struct WorkspaceCapabilityRowsLoader: ViewModifier {
     private var globalConnectors: [Connector]
     @Query(filter: #Predicate<LocalTool> { $0.isGlobal == true })
     private var globalTools: [LocalTool]
-    @State private var loadedCatalog: ApprovedCapabilitiesSnapshot?
+    @State private var loadedCatalog: LoadedCatalog?
     @State private var catalogReloads = 0
+    @State private var lastBuild = LastBuild()
+
+    private struct LoadedCatalog {
+        let workspaceID: UUID
+        let snapshot: ApprovedCapabilitiesSnapshot
+    }
+
+    /// What `rows` was built from. A class: writing it must not run `body`.
+    private final class LastBuild {
+        var signature: CapabilityRailSnapshotSignature?
+    }
 
     /// When the catalog is read again: another workspace, a pack change, or an
     /// approval written anywhere.
@@ -1288,11 +1301,10 @@ struct WorkspaceCapabilityRowsLoader: ViewModifier {
             .onChange(of: catalogLoadKey?.workspaceID) {
                 // Show the loading state, not the previous workspace's rows.
                 rows = nil
-                if !listsBuiltInsWhileLoading { loadedCatalog = nil }
             }
             .task(id: catalogLoadKey) {
-                guard let packIDs = catalogLoadKey?.packIDs else { return }
-                await loadCatalog(packIDs: packIDs)
+                guard let key = catalogLoadKey else { return }
+                await loadCatalog(key)
             }
             .task(id: rowsSignature) {
                 rebuildRows()
@@ -1316,7 +1328,11 @@ struct WorkspaceCapabilityRowsLoader: ViewModifier {
     }
 
     private var catalog: ApprovedCapabilitiesSnapshot? {
-        Self.catalogToList(loaded: loadedCatalog, listsBuiltInsWhileLoading: listsBuiltInsWhileLoading)
+        // The policy in a catalog is the one of the workspace it was read for.
+        let loaded = loadedCatalog.flatMap {
+            listsBuiltInsWhileLoading || $0.workspaceID == workspace.id ? $0.snapshot : nil
+        }
+        return Self.catalogToList(loaded: loaded, listsBuiltInsWhileLoading: listsBuiltInsWhileLoading)
     }
 
     /// Nil for a deleted workspace: this body can run once more before its
@@ -1345,7 +1361,9 @@ struct WorkspaceCapabilityRowsLoader: ViewModifier {
     }
 
     private func rebuildRows() {
-        guard workspace.isLive, let catalog else { return }
+        guard workspace.isLive, let catalog, let signature = rowsSignature,
+              rows == nil || signature != lastBuild.signature else { return }
+        lastBuild.signature = signature
         rows = PerformanceTelemetry.measure("workspace_home_capability_rows", thresholdMilliseconds: 20) {
             WorkspaceHomeCapabilityRow.rows(
                 workspace: workspace,
@@ -1358,16 +1376,24 @@ struct WorkspaceCapabilityRowsLoader: ViewModifier {
     }
 
     /// The catalog the rail loads (`refreshApprovedCapabilities`).
-    private func loadCatalog(packIDs: [String]) async {
-        let snapshot = await Task.detached(priority: .userInitiated) {
-            ApprovedCapabilitiesSnapshot(
-                packages: CapabilityLibrary().installedPackages(),
-                records: CapabilityApprovalStore().records(),
-                packPolicy: PackWorkspacePolicyProvider.resolvedPolicy(enabledPackIDs: packIDs)
-            )
-        }.value
+    @Sendable
+    private nonisolated static func readInstalledCatalog(packIDs: [String]) -> ApprovedCapabilitiesSnapshot {
+        ApprovedCapabilitiesSnapshot(
+            packages: CapabilityLibrary().installedPackages(),
+            records: CapabilityApprovalStore().records(),
+            packPolicy: PackWorkspacePolicyProvider.resolvedPolicy(enabledPackIDs: packIDs)
+        )
+    }
+
+    private func loadCatalog(_ key: CatalogLoadKey) async {
+        let read = readCatalog
+        let snapshot = await Task.detached(priority: .userInitiated) { read(key.packIDs) }.value
         guard !Task.isCancelled else { return }
-        loadedCatalog = snapshot
+        loadedCatalog = LoadedCatalog(workspaceID: key.workspaceID, snapshot: snapshot)
+        // Not left to `.task(id: rowsSignature)`: SwiftUI drops a change of an
+        // id that already changed twice in the same frame, and the rows would
+        // stay empty for good.
+        rebuildRows()
     }
 }
 

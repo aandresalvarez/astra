@@ -91,6 +91,23 @@ struct WorkspaceShellNavigationTests {
         #expect(model.workspaceSection == .tasks)
     }
 
+    @Test("A workspace made while a task is open starts on Overview")
+    func newWorkspaceWithAnOpenTask() {
+        let workspace = makeWorkspace()
+        let task = AgentTask(title: "Example task", goal: "example", workspace: workspace)
+        let model = makeSelection()
+        model.openTask(task)
+        #expect(model.workspaceSection == .tasks)
+
+        // The window hands the open task on, and lets go of it one step later.
+        let created = makeWorkspace("Created")
+        _ = model.apply(ContentWorkspaceSelectionCoordinator(
+            selectedTask: task, selectedWorkspace: workspace, isComposingTask: false
+        ).create(workspace: created))
+        #expect(model.selectedWorkspace === created)
+        #expect(model.workspaceSection == .overview)
+    }
+
     @Test("Configuration opens Overview, whose pages are the configuration; without sections it is a screen")
     func configuration() {
         let workspace = makeWorkspace()

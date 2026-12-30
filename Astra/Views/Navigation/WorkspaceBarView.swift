@@ -274,17 +274,19 @@ private struct WorkspaceBarOthersRow: View {
     @ViewBuilder
     private var label: some View {
         if isNarrow {
-            HStack(spacing: 4) {
-                Text(others.isOpen ? "Fewer" : "\(others.hiddenCount) more")
-                    .font(Stanford.ui(12))
-                    .foregroundStyle(Stanford.textSecondary)
-                if !others.hiddenActivity.isEmpty {
+            // The mark stands on the corner, as on a tile: beside the words it
+            // cuts them.
+            Text(others.isOpen ? "Fewer" : "\(others.hiddenCount) more")
+                .font(Stanford.ui(12))
+                .foregroundStyle(Stanford.textSecondary)
+                .fixedSize()
+                .overlay(alignment: .topTrailing) {
                     WorkspaceBarTileMark(activity: others.hiddenActivity, isSelected: false)
+                        .offset(x: 12, y: -12)
                 }
-            }
-            .padding(.trailing, WorkspaceBarLayout.leadingInset)
-            .frame(maxWidth: .infinity)
-            .frame(height: WorkspaceBarLayout.narrowIconRowHeight)
+                .padding(.trailing, WorkspaceBarLayout.leadingInset)
+                .frame(maxWidth: .infinity)
+                .frame(height: WorkspaceBarLayout.narrowIconRowHeight)
         } else {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.right")

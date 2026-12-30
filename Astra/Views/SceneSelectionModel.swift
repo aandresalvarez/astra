@@ -270,9 +270,14 @@ final class SceneSelectionModel: ObservableObject {
         if changesWorkspace || update.selectedTask != nil || update.isComposingTask {
             isShowingWorkspaceConfiguration = false
         }
+        // A new or imported workspace arrives with the task that was open in the
+        // old one. The window lets go of it next, so it does not choose the page.
+        let leavesTask = changesWorkspace && update.selectedTask.map {
+            !$0.isLive || $0.workspace?.id != update.selectedWorkspace?.id
+        } ?? false
         selectedWorkspace = update.selectedWorkspace
         selectedTask = update.selectedTask
-        if update.selectedTask != nil {
+        if update.selectedTask != nil, !leavesTask {
             workspaceSection = .tasks
         } else if changesWorkspace || opensWorkspace {
             workspaceSection = .overview

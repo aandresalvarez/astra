@@ -1121,6 +1121,7 @@ struct ContentView: View {
     /// Shortcuts of buttons that only today's sidebar and toolbar have.
     @ViewBuilder
     private var workspaceShellHotkeys: some View {
+        if usesWorkspaceShell { hiddenHotkey("s", modifiers: [.command, .option]) { presentation.toggle() } }
         if usesWorkspaceShell, effectiveWorkspace != nil {
             hiddenHotkey("n", modifiers: .command) { startComposingTask() }
             if selectedTask != nil {
