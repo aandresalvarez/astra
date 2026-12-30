@@ -8,19 +8,26 @@ struct WorkspaceTasksPageBoard: View {
     let onOpenTask: (AgentTask) -> Void
     let onDeleteTask: (AgentTask) -> Void
     var onSetDoneState: ((AgentTask, Bool) -> Void)?
+    /// Closes or reopens many tasks at once and returns the ones it changed.
+    /// Without it the board does not offer "Close all".
+    var onSetManyDone: (([AgentTask], Bool) -> [AgentTask])?
 
     @Query private var tasks: [AgentTask]
+    @Query private var turnRequests: [TaskTurnRequest]
 
     init(
         workspace: Workspace,
         onOpenTask: @escaping (AgentTask) -> Void,
         onDeleteTask: @escaping (AgentTask) -> Void,
-        onSetDoneState: ((AgentTask, Bool) -> Void)?
+        onSetDoneState: ((AgentTask, Bool) -> Void)?,
+        onSetManyDone: (([AgentTask], Bool) -> [AgentTask])? = nil
     ) {
         self.onOpenTask = onOpenTask
         self.onDeleteTask = onDeleteTask
         self.onSetDoneState = onSetDoneState
+        self.onSetManyDone = onSetManyDone
         _tasks = WorkspacePageQueries.tasks(of: workspace)
+        _turnRequests = WorkspaceBarActivityFeed.liveRequests()
     }
 
     var body: some View {
@@ -29,6 +36,8 @@ struct WorkspaceTasksPageBoard: View {
             onOpenTask: onOpenTask,
             onDeleteTask: onDeleteTask,
             onSetDoneState: onSetDoneState,
+            onSetManyDone: onSetManyDone,
+            activities: WorkspaceTasksPageContent.activities(of: tasks, requests: turnRequests),
             fillsPage: true
         )
         // The board has its own scroll views, one per column and one across. It
@@ -46,5 +55,14 @@ enum WorkspaceTasksPageContent {
     /// A card is delegated work, so a draft gets one when it is sent.
     static func boardTasks(_ tasks: [AgentTask]) -> [AgentTask] {
         tasks.filter { !TaskHygiene.isHiddenFromBoard($0) }
+    }
+
+    /// Messages that wait to run, or run now. A finished task with one is about
+    /// to work again, so the board neither folds nor closes it.
+    static func activities(
+        of tasks: [AgentTask], requests: [TaskTurnRequest]
+    ) -> [PersistentIdentifier: TaskActivityPresentation] {
+        guard !requests.isEmpty else { return [:] }
+        return TaskActivityPresentation.resolveByOwner(tasks: tasks, requests: requests)
     }
 }

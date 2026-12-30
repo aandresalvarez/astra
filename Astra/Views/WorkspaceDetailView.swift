@@ -24,6 +24,10 @@ struct WorkspaceDetailView: View {
         "shield.fill", "leaf.fill", "flask.fill", "chart.bar.fill"
     ]
 
+    private var removalQuestion: WorkspaceRemovalQuestion? {
+        showDeleteConfirm && workspace.isLive ? WorkspaceRemovalQuestion(workspace) : nil
+    }
+
     var body: some View {
         // Its own Delete button deletes the workspace before dismissing, so
         // this sheet re-runs once against the dead model.
@@ -273,14 +277,14 @@ struct WorkspaceDetailView: View {
         }
         .frame(width: 520, height: 700)
         .workspaceFolderRefusalAlert($folderRefusal)
-        .alert("Delete Workspace?", isPresented: $showDeleteConfirm) {
+        .alert(removalQuestion?.title ?? "", isPresented: $showDeleteConfirm) {
             Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) {
+            Button(WorkspaceRemovalQuestion.verb, role: .destructive) {
                 onDelete()
                 dismiss()
             }
         } message: {
-            Text("This will delete the workspace and all \(workspace.tasks.count) associated tasks. This cannot be undone.")
+            Text(removalQuestion?.message ?? "")
         }
         .confirmationDialog(
             pendingRemoval?.title ?? "",

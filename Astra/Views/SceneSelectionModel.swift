@@ -9,6 +9,13 @@ enum SceneSelectionSurface: Equatable {
     case workspaceApp(UUID)
     case taskComposer(UUID?)
     case appComposer(UUID?)
+    case globalPage(WorkspaceGlobalPage)
+}
+
+/// A page that belongs to no workspace. Only workspace navigation has them.
+enum WorkspaceGlobalPage: Hashable, Sendable {
+    /// The tasks of every workspace.
+    case allTasks
 }
 
 struct SceneSelectionApplyResult: Equatable {
@@ -50,17 +57,30 @@ final class SceneSelectionModel: ObservableObject {
     /// Goes up each time a person asks for a page, also for the one they are on:
     /// a page that shows a conversation goes back to its own content.
     @Published private(set) var sectionRequest = 0
+    /// The page over all workspaces, while one is open. It takes the place of
+    /// everything else in the detail pane, and every intent that shows
+    /// something there ends it. `selectedWorkspace` stays: it is where the
+    /// person was.
+    @Published private(set) var globalPage: WorkspaceGlobalPage?
+    /// `selectedWorkspace?.id` while a page over all workspaces is open. The id
+    /// cannot be read from a workspace that was deleted.
+    private var workspaceIDBehindGlobalPage: UUID?
     /// Goes up when an intent wants the cursor in the new-task composer.
     @Published private(set) var composerFocusRequest = 0
     /// Whether the window shows workspace sections. They hold the new-task
     /// composer, which is otherwise a screen of its own.
-    @Published var usesWorkspaceSections = false
+    @Published var usesWorkspaceSections = false {
+        didSet { if !usesWorkspaceSections { leaveGlobalPage() } }
+    }
     private var didOpenLaunchComposer = false
     private var keepsComposerThroughWorkspaceFlow = false
 
     var activeSurface: SceneSelectionSurface {
         if let selectedTask {
             return .task(selectedTask.id)
+        }
+        if let globalPage {
+            return .globalPage(globalPage)
         }
         if isComposingWorkspaceApp {
             return .appComposer(selectedWorkspace?.id)
@@ -81,6 +101,7 @@ final class SceneSelectionModel: ObservableObject {
     /// new-task composer: the explicit one, or the one a workspace with no tasks
     /// shows on its own. `isComposingTask` alone misses the second.
     var newTaskComposerWorkspaceID: UUID? {
+        guard globalPage == nil else { return nil }
         let workspace = selectedTask?.workspace ?? selectedWorkspace
         let presentation = ContentDetailPresentation.resolve(
             selectedTask: selectedTask,
@@ -140,6 +161,18 @@ final class SceneSelectionModel: ObservableObject {
         isShowingWorkspaceConfiguration = !usesWorkspaceSections
     }
 
+    /// Shows the tasks of every workspace, in place of the open task, app or
+    /// composer. The selected workspace and its page stay for the way back.
+    func openAllTasks() {
+        guard usesWorkspaceSections else { return }
+        selectedTask = nil
+        clearTransientSurfaces()
+        globalPage = .allTasks
+        workspaceIDBehindGlobalPage = selectedWorkspace?.isLive == true ? selectedWorkspace?.id : nil
+    }
+
+    /// With nil it only lets go of the open task. That shows nothing by itself,
+    /// so a page over all workspaces stays.
     func openTask(_ task: AgentTask?) {
         isShowingWorkspaceConfiguration = false
         guard let task, task.isLive else {
@@ -147,6 +180,7 @@ final class SceneSelectionModel: ObservableObject {
             isComposingTask = false
             return
         }
+        leaveGlobalPage()
         if let taskWorkspace = task.workspace {
             selectedWorkspace = taskWorkspace
         }
@@ -158,6 +192,7 @@ final class SceneSelectionModel: ObservableObject {
     }
 
     func openApp(_ app: WorkspaceApp?, workspace: Workspace? = nil) {
+        leaveGlobalPage()
         isShowingWorkspaceConfiguration = false
         if let workspace {
             selectedWorkspace = workspace
@@ -170,6 +205,7 @@ final class SceneSelectionModel: ObservableObject {
     }
 
     func composeTask(workspace: Workspace? = nil) {
+        leaveGlobalPage()
         isShowingWorkspaceConfiguration = false
         if let workspace {
             selectedWorkspace = workspace
@@ -225,6 +261,7 @@ final class SceneSelectionModel: ObservableObject {
     }
 
     func composeApp(workspace: Workspace? = nil) {
+        leaveGlobalPage()
         isShowingWorkspaceConfiguration = false
         if let workspace {
             selectedWorkspace = workspace
@@ -270,12 +307,22 @@ final class SceneSelectionModel: ObservableObject {
         if changesWorkspace || update.selectedTask != nil || update.isComposingTask {
             isShowingWorkspaceConfiguration = false
         }
+        // A workspace that was deleted takes the selection with it. That is not
+        // a wish to see the next one, so the page over all of them stays. A new
+        // or imported workspace is, also an import that replaces the selected
+        // one: that comes back with the same id.
+        let losesWorkspace = update.selectedWorkspace == nil
+            || (selectedWorkspace?.isLive == false && update.selectedWorkspace?.id != workspaceIDBehindGlobalPage)
+        if opensWorkspace || update.selectedTask != nil || (changesWorkspace && !losesWorkspace) {
+            leaveGlobalPage()
+        }
         // A new or imported workspace arrives with the task that was open in the
         // old one. The window lets go of it next, so it does not choose the page.
         let leavesTask = changesWorkspace && update.selectedTask.map {
             !$0.isLive || $0.workspace?.id != update.selectedWorkspace?.id
         } ?? false
         selectedWorkspace = update.selectedWorkspace
+        if globalPage != nil { workspaceIDBehindGlobalPage = update.selectedWorkspace?.id }
         selectedTask = update.selectedTask
         if update.selectedTask != nil, !leavesTask {
             workspaceSection = .tasks
@@ -303,7 +350,12 @@ final class SceneSelectionModel: ObservableObject {
         )
     }
 
+    private func leaveGlobalPage() {
+        if globalPage != nil { globalPage = nil }
+    }
+
     private func clearTransientSurfaces() {
+        leaveGlobalPage()
         isShowingWorkspaceConfiguration = false
         selectedWorkspaceApp = nil
         isComposingTask = false

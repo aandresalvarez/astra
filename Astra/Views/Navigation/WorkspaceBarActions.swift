@@ -6,6 +6,7 @@ import ASTRAModels
 /// the owner of the selection, the order or the workspace.
 struct WorkspaceBarActions {
     var search: () -> Void = {}
+    var openAllTasks: () -> Void = {}
     var newWorkspace: () -> Void = {}
     var importWorkspace: () -> Void = {}
     /// Makes a narrow bar wide again. Without it the narrow bar has no button

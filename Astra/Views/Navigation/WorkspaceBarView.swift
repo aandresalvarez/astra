@@ -8,7 +8,12 @@ import ASTRAModels
 struct WorkspaceBarView<Footer: View>: View {
     let list: WorkspaceBarList
     let activity: [UUID: WorkspaceBarActivity]
+    /// The selected workspace. While All tasks is open it keeps its place in
+    /// the list, and no row looks selected.
     let selectedID: UUID?
+    /// The counts of all workspaces.
+    var total = WorkspaceBarActivity()
+    var isAllTasksOpen = false
     var isNarrow = false
     let sortMode: WorkspaceSidebarSortMode
     let actions: WorkspaceBarActions
@@ -49,6 +54,8 @@ struct WorkspaceBarView<Footer: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             WorkspaceBarSearchRow(action: actions.search)
                 .padding(.top, 6)
+            allTasksRow
+                .padding(.top, 2)
             HStack {
                 Text("Workspaces")
                     .font(Stanford.ui(14, weight: .semibold))
@@ -73,6 +80,7 @@ struct WorkspaceBarView<Footer: View>: View {
             }
             WorkspaceBarIconButton(symbolName: "magnifyingglass", title: "Search (⌘F)", action: actions.search)
                 .frame(height: WorkspaceBarLayout.narrowIconRowHeight)
+            allTasksRow
             addMenu
                 .frame(height: WorkspaceBarLayout.narrowIconRowHeight)
             WorkspaceBarDivider()
@@ -81,6 +89,12 @@ struct WorkspaceBarView<Footer: View>: View {
         }
         .padding(.top, 6)
         .frame(maxWidth: .infinity)
+    }
+
+    private var allTasksRow: some View {
+        WorkspaceBarAllTasksRow(
+            activity: total, isSelected: isAllTasksOpen, isNarrow: isNarrow, action: actions.openAllTasks
+        )
     }
 
     private var addMenu: some View {
@@ -116,7 +130,7 @@ struct WorkspaceBarView<Footer: View>: View {
             .onKeyPress(.downArrow) { moveCursor(by: 1) }
             .onKeyPress(.upArrow) { moveCursor(by: -1) }
             .onKeyPress(.return) { activateCursor() }
-            .onKeyPress(keys: [.tab, Self.backTab], action: leaveList)
+            .onKeyPress(keys: WorkspaceKeyViewLoop.keys, action: WorkspaceKeyViewLoop.leave)
             .onChange(of: isListFocused) {
                 let cameByKey = isListFocused && NSApp.currentEvent?.type == .keyDown
                 cursor = cameByKey ? focusedStop : nil
@@ -140,7 +154,7 @@ struct WorkspaceBarView<Footer: View>: View {
             WorkspaceBarRow(
                 workspace: workspace,
                 activity: activity[workspace.id] ?? WorkspaceBarActivity(),
-                isSelected: workspace.id == selectedID,
+                isSelected: workspace.id == selectedID && !isAllTasksOpen,
                 isNarrow: isNarrow,
                 isFocused: isFocused(entry.id),
                 reorder: sortMode == .manual ? reorder : nil,
@@ -180,21 +194,6 @@ struct WorkspaceBarView<Footer: View>: View {
         switch entry {
         case .workspace(let workspace): actions.open(workspace)
         case .others: toggleOthers()
-        }
-        return .handled
-    }
-
-    /// Shift-Tab arrives as this character, not as a tab with a modifier.
-    private static var backTab: KeyEquivalent { KeyEquivalent("\u{19}") }
-
-    /// SwiftUI keeps Tab inside a focused scroll view, which would leave the
-    /// keyboard stuck in the bar.
-    private func leaveList(_ press: KeyPress) -> KeyPress.Result {
-        guard let window = NSApp.currentEvent?.window ?? NSApp.keyWindow else { return .ignored }
-        if press.key == Self.backTab || press.modifiers.contains(.shift) {
-            window.selectPreviousKeyView(nil)
-        } else {
-            window.selectNextKeyView(nil)
         }
         return .handled
     }
@@ -292,7 +291,7 @@ private struct WorkspaceBarOthersRow: View {
                 Image(systemName: "chevron.right")
                     .font(Stanford.ui(10, weight: .semibold))
                     .rotationEffect(.degrees(others.isOpen ? 90 : 0))
-                Text(WorkspaceBarText.others(others.count)).font(Stanford.ui(13))
+                Text(WorkspaceBarText.others(others.count)).font(Stanford.ui(13)).lineLimit(1)
                 Spacer(minLength: 4)
                 WorkspaceBarSignals(activity: others.hiddenActivity)
             }

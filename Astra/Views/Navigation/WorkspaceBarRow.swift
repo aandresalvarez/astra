@@ -87,6 +87,8 @@ struct WorkspaceBarRow: View {
 /// The counts at the end of a row. The words are on the row itself.
 struct WorkspaceBarSignals: View {
     let activity: WorkspaceBarActivity
+    /// A workspace only says that it has new results. All tasks says how many.
+    var countsNewResults = false
 
     var body: some View {
         if !activity.isEmpty {
@@ -100,7 +102,12 @@ struct WorkspaceBarSignals: View {
                 if activity.live.waiting > 0 {
                     count(activity.live.waiting, symbolName: "clock", tint: Stanford.textSecondary)
                 }
-                if activity.unread > 0 { WorkspaceBarUnreadDot(size: 7) }
+                if activity.unread > 0 {
+                    HStack(spacing: 4) {
+                        NewResultDot(size: 7)
+                        if countsNewResults { number(activity.unread) }
+                    }
+                }
             }
             .fixedSize()
             .accessibilityHidden(true)
@@ -110,9 +117,16 @@ struct WorkspaceBarSignals: View {
     private func count(_ count: Int, symbolName: String, tint: Color) -> some View {
         HStack(spacing: 3) {
             Image(systemName: symbolName).foregroundStyle(tint)
-            Text("\(count)").foregroundStyle(Stanford.readingText).monospacedDigit()
+            number(count)
         }
         .font(Stanford.ui(12, weight: .semibold))
+    }
+
+    private func number(_ count: Int) -> some View {
+        Text("\(count)")
+            .font(Stanford.ui(12, weight: .semibold))
+            .foregroundStyle(Stanford.readingText)
+            .monospacedDigit()
     }
 }
 
@@ -149,19 +163,11 @@ struct WorkspaceBarTileMark: View {
         case .needsYou: symbol("person.crop.circle.fill", tint: Stanford.pendingUser)
         case .running: symbol("circle.dotted", tint: Stanford.running)
         case .waiting: symbol("clock.fill", tint: Stanford.textSecondary)
-        case .unread: WorkspaceBarUnreadDot(size: 9)
+        case .unread: NewResultDot(size: 9)
         }
     }
 
     private func symbol(_ name: String, tint: Color) -> some View {
         Image(systemName: name).font(Stanford.ui(13, weight: .bold)).foregroundStyle(tint)
-    }
-}
-
-struct WorkspaceBarUnreadDot: View {
-    let size: CGFloat
-
-    var body: some View {
-        Circle().fill(Stanford.workspaceTileBlue).frame(width: size, height: size)
     }
 }

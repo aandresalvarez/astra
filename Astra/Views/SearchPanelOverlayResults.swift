@@ -2,6 +2,18 @@ import Foundation
 import ASTRAModels
 
 enum SearchPanelOverlayResults {
+    /// Without workspace navigation.
+    @MainActor
+    static func classicList(searchText: String, tasks: [AgentTask], workspaces: [Workspace]) -> SearchPanelList {
+        let spaces = filteredWorkspaces(searchText: searchText, workspaces: workspaces, taskCount: tasks.count)
+        let found = filteredTasks(searchText: searchText, tasks: tasks, workspaces: workspaces)
+        let isSearch = !SearchPanelList.query(of: searchText).isEmpty
+        return SearchPanelList(searchText: searchText, sections: [
+            .init(group: .workspaces, rows: spaces.map(SearchPanelRow.init)),
+            .init(group: isSearch ? .tasks : .recent, rows: found.map(SearchPanelRow.init))
+        ])
+    }
+
     static func recentTasks(_ tasks: [AgentTask], workspaces: [Workspace]) -> [AgentTask] {
         PerformanceTelemetry.measure(
             "search_panel_recent_tasks",
@@ -59,7 +71,7 @@ enum SearchPanelOverlayResults {
         fields(query: query, taskCount: tasks.count, workspaceCount: workspaces.count)
     }
 
-    private static func fields(query: String?, taskCount: Int, workspaceCount: Int) -> [String: String] {
+    static func fields(query: String?, taskCount: Int, workspaceCount: Int) -> [String: String] {
         var fields = [
             "task_count": PerformanceTelemetryFields.count(taskCount),
             "workspace_count": PerformanceTelemetryFields.count(workspaceCount)

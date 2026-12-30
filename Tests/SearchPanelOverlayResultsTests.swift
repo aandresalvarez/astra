@@ -75,6 +75,23 @@ struct SearchPanelOverlayResultsTests {
         #expect(results.count == 12)
     }
 
+    @Test("without workspace navigation the panel keeps its sections and its order")
+    @MainActor
+    func classicSections() {
+        let workspace = Workspace(name: "Alpha", primaryPath: "/tmp/a")
+        let titled = makeTask(title: "Ship alpha", updatedAt: 1)
+        let inGoal = makeTask(title: "Unrelated", goal: "alpha release", updatedAt: 2)
+        titled.isPinned = true
+
+        func list(_ text: String) -> SearchPanelList {
+            SearchPanelOverlayResults.classicList(searchText: text, tasks: [titled, inGoal], workspaces: [workspace])
+        }
+        #expect(list("").sections.map(\.group.title) == ["Recent tasks"])
+        #expect(list("").rows.map(\.title) == ["Unrelated", "Ship alpha"])
+        #expect(list("alpha").sections.map(\.group.title) == ["Workspaces", "Tasks"])
+        #expect(list("alpha").rows.map(\.title) == ["Alpha", "Unrelated", "Ship alpha"])
+    }
+
     private func makeTask(
         title: String,
         goal: String = "",

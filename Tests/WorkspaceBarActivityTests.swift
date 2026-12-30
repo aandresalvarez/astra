@@ -46,10 +46,10 @@ struct WorkspaceBarActivityTests {
 
     private func counts(_ context: ModelContext, requests: [TaskTurnRequest] = []) throws -> [UUID: WorkspaceBarActivity] {
         let tasks = try context.fetch(FetchDescriptor<AgentTask>())
-        return WorkspaceBarActivity.byWorkspace(
+        return WorkspaceBarActivity.counts(
             tasks: tasks,
             activities: TaskActivityPresentation.resolveByOwner(tasks: tasks, requests: requests)
-        )
+        ).byWorkspace
     }
 
     @Test("Counts belong to the workspace of each task, and a quiet workspace has none")
@@ -67,7 +67,6 @@ struct WorkspaceBarActivityTests {
         task(.failed, in: site, unread: true, context: context)
         task(.completed, in: quiet, context: context)
         task(.draft, in: quiet, context: context)
-        task(.queued, in: quiet, context: context)
         task(.running, in: nil, context: context)
 
         let counts = try counts(context)
@@ -139,7 +138,9 @@ struct WorkspaceBarActivityTests {
         let workspace = Workspace(name: "Example reports", primaryPath: "")
         context.insert(workspace)
         var requests: [TaskTurnRequest] = []
-        for status in TaskStatus.allCases {
+        // The sidebar says nothing about a task that is queued without a
+        // message. The board shows it, so the bar counts it.
+        for status in TaskStatus.allCases where status != .queued {
             for isDone in [false, true] {
                 task(status, in: workspace, done: isDone, context: context)
                 task(status, in: workspace, done: isDone, unread: status != .pendingUser, context: context)
@@ -158,6 +159,18 @@ struct WorkspaceBarActivityTests {
         #expect(own.live.waiting == index.waitingTaskCount(in: workspace))
         #expect(own.unread == index.unreadTasks.count)
         #expect(own.unread > 0 && own.live.running > 0 && own.live.waiting > 0)
+    }
+
+    @Test("A task that the person put back in the queue waits, unless it is closed")
+    func queuedByHand() throws {
+        let container = try container()
+        let context = container.mainContext
+        let workspace = Workspace(name: "Example reports", primaryPath: "")
+        context.insert(workspace)
+        task(.queued, in: workspace, context: context)
+        task(.queued, in: workspace, done: true, context: context)
+        let own = try #require(try counts(context)[workspace.id])
+        #expect(own == WorkspaceBarActivity(live: SidebarWorkspaceActivityCounts(running: 0, waiting: 1)))
     }
 
     @Test("Counts read as words, one or many")

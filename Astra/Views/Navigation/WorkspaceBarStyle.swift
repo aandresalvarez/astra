@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Measures of the workspace bar.
@@ -79,6 +80,25 @@ struct WorkspaceBarRowBackground: View {
                 shape.strokeBorder(Stanford.focusRing, lineWidth: Stanford.strokeFocusWidth)
             }
         }
+    }
+}
+
+/// Lets Tab leave a list that takes the arrow keys. SwiftUI keeps it inside a
+/// focused scroll view, which would leave the keyboard stuck there.
+@MainActor
+enum WorkspaceKeyViewLoop {
+    /// Shift-Tab arrives as this character, not as a tab with a modifier.
+    private static let backTab = KeyEquivalent("\u{19}")
+    static let keys: Set<KeyEquivalent> = [.tab, backTab]
+
+    static func leave(_ press: KeyPress) -> KeyPress.Result {
+        guard let window = NSApp.currentEvent?.window ?? NSApp.keyWindow else { return .ignored }
+        if press.key == backTab || press.modifiers.contains(.shift) {
+            window.selectPreviousKeyView(nil)
+        } else {
+            window.selectNextKeyView(nil)
+        }
+        return .handled
     }
 }
 

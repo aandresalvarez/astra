@@ -27,6 +27,7 @@ struct WorkspaceComposerPage: View {
     let onOpenTask: (AgentTask) -> Void
     let onDeleteTask: (AgentTask) -> Void
     var onSetDoneState: ((AgentTask, Bool) -> Void)?
+    var onSetManyDone: (([AgentTask], Bool) -> [AgentTask])?
 
     // The composer.
     let taskQueue: TaskQueue
@@ -90,7 +91,8 @@ struct WorkspaceComposerPage: View {
                 workspace: workspace,
                 onOpenTask: onOpenTask,
                 onDeleteTask: onDeleteTask,
-                onSetDoneState: onSetDoneState
+                onSetDoneState: onSetDoneState,
+                onSetManyDone: onSetManyDone
             )))
         }
         return .page(

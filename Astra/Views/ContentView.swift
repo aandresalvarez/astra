@@ -135,6 +135,7 @@ struct ContentView: View {
     @State private var composerDrafts = WorkspaceComposerDraftStore()
     @State private var workspaceCapabilityRows = WorkspaceShellCapabilityRows()
     @State private var workspaceActivity = WorkspaceBarActivityModel()
+    @State private var allTasksState = AllTasksPageState()
     @State private var cachedHasCanvasContent = false
     /// Run-once guard for the deferred Sparkle update probe. handleAppear can
     /// fire on more than one .onAppear for the same view instance; this keeps
@@ -205,6 +206,8 @@ struct ContentView: View {
     }
 
     private var usesWorkspaceShell: Bool { workspaceNavigation.isEnabled }
+
+    var isAllTasksOpen: Bool { usesWorkspaceShell && sceneSelection.globalPage == .allTasks }
 
     /// Moves the owners of the sidebar and of the selection to the other
     /// navigation. Both keep what they remember for the one that leaves.
@@ -596,10 +599,12 @@ struct ContentView: View {
             activityModel: workspaceActivity,
             workspaces: workspaces.filter(\.isLive),
             selectedWorkspace: selectedWorkspace,
+            isAllTasksOpen: isAllTasksOpen,
             isNarrow: presentation.isBarNarrow,
             onShowNames: { presentation.toggle() },
             onOpenWorkspace: { selectWorkspaceFromSidebar($0) },
             onSearch: { isSearchActive.toggle() },
+            onOpenAllTasks: openAllTasks,
             onNewWorkspace: { createWorkspace() },
             onImportWorkspace: importWorkspace,
             onNewTask: { startComposingTask(in: $0) },
@@ -659,6 +664,8 @@ struct ContentView: View {
     private var detailColumn: some View {
         if !usesWorkspaceShell {
             detailArea
+        } else if isAllTasksOpen {
+            allTasksColumn
         } else if let workspace = sceneCoordinator.workspace(for: selectedWorkspaceApp) ?? effectiveWorkspace {
             workspaceShellDetail(header: WorkspaceShellHeader(
                 workspace: workspace,
@@ -673,6 +680,34 @@ struct ContentView: View {
         } else {
             workspaceShellDetail(header: WorkspaceShellEmptyHeader(openTask: selectedTask))
         }
+    }
+
+    /// No task and no workspace is open here, so the row has none of the
+    /// buttons that need one.
+    private var allTasksColumn: some View {
+        WorkspaceShellDetail(
+            header: AllTasksHeader(
+                state: allTasksState,
+                workspaces: workspaces.filter(\.isLive),
+                onNewTask: { startComposingTask(in: $0) }
+            ),
+            trailing: EmptyView()
+        ) {
+            VStack(spacing: 0) {
+                topNoticeBanners
+                AllTasksPageWithReasons(
+                    model: workspaceActivity,
+                    state: allTasksState,
+                    actions: AllTasksActions(
+                        openTask: openExistingTask,
+                        openWorkspace: { openWorkspaceSection(.tasks, in: $0) }
+                    )
+                )
+                .equatable()
+            }
+        }
+        // For the Window menu, where the bar gives the name of the workspace.
+        .navigationTitle(WorkspaceBarAllTasksRow.title)
     }
 
     private func workspaceShellDetail<Header: View & Equatable>(header: Header) -> some View {
@@ -784,6 +819,7 @@ struct ContentView: View {
             onOpenTask: openExistingTask,
             onDeleteTask: requestDeleteTask,
             onSetDoneState: setDoneState,
+            onSetManyDone: setManyDone,
             onRunQueue: runQueue,
             onConfigure: openCapabilitiesManager,
             onNewSchedule: showNewSchedule,
@@ -997,7 +1033,7 @@ struct ContentView: View {
     // searchHotkey so it registers without threading a button through the detail
     // view hierarchy; only active when a workspace is selected.
     private var newWorkspaceAppHotkey: some View {
-        Button(action: { if effectiveWorkspace != nil { startWorkspaceAppStudio() } }) {
+        Button(action: { if effectiveWorkspace != nil, !isAllTasksOpen { startWorkspaceAppStudio() } }) {
             Color.clear.frame(width: 0, height: 0)
         }
         .buttonStyle(.plain)
@@ -1122,7 +1158,8 @@ struct ContentView: View {
     @ViewBuilder
     private var workspaceShellHotkeys: some View {
         if usesWorkspaceShell { hiddenHotkey("s", modifiers: [.command, .option]) { presentation.toggle() } }
-        if usesWorkspaceShell, effectiveWorkspace != nil {
+        // All tasks has a New task button of its own, which asks for the workspace.
+        if usesWorkspaceShell, !isAllTasksOpen, effectiveWorkspace != nil {
             hiddenHotkey("n", modifiers: .command) { startComposingTask() }
             if selectedTask != nil {
                 hiddenHotkey("i", modifiers: [.command, .option], action: toggleRightRail)
@@ -1603,7 +1640,8 @@ struct ContentView: View {
     }
 
     private func canPresentWorkspaceCanvasItem(_ item: WorkspaceCanvasItem) -> Bool {
-        shelfAvailabilityPolicy.canPresent(item.shelfID, in: shelfAvailabilityContext)
+        guard !isAllTasksOpen else { return false }
+        return shelfAvailabilityPolicy.canPresent(item.shelfID, in: shelfAvailabilityContext)
     }
 
     private func prepareWorkspaceCanvasItemForPresentation(_ item: WorkspaceCanvasItem, source: String) {
@@ -2264,6 +2302,13 @@ struct ContentView: View {
         }
     }
 
+    private func openAllTasks() {
+        allTasksState.open()
+        navigateWorkspace { sceneSelection.openAllTasks() }
+        // A shelf shows the files of a task or a workspace, and the page has neither.
+        if activeWorkspaceCanvasItem != nil { setActiveWorkspaceCanvasItem(nil, intent: .transient) }
+    }
+
     private func navigateWorkspace(_ intent: () -> Void) {
         let wasComposingWorkspaceApp = isComposingWorkspaceApp
         applySceneSelectionIntent(intent)
@@ -2842,6 +2887,12 @@ struct ContentView: View {
         linkedScheduleWarning = LinkedScheduleWarning(task: task, schedules: linkedSchedules, action: .markDone)
     }
 
+    private func setManyDone(_ tasks: [AgentTask], to isDone: Bool) -> [AgentTask] {
+        let changed = coordinator.setDoneState(tasks, to: isDone)
+        if !changed.isEmpty { refreshRunningTaskCount() }
+        return changed
+    }
+
     private func pauseSchedulesAndContinue(_ warning: LinkedScheduleWarning) {
         coordinator.pauseSchedules(warning.schedules)
 
@@ -3187,6 +3238,7 @@ private struct ContentDetailAreaView: View {
     let onOpenTask: (AgentTask) -> Void
     let onDeleteTask: (AgentTask) -> Void
     let onSetDoneState: (AgentTask, Bool) -> Void
+    let onSetManyDone: ([AgentTask], Bool) -> [AgentTask]
     let onRunQueue: () -> Void
     let onConfigure: () -> Void
     let onNewSchedule: () -> Void
@@ -3594,6 +3646,7 @@ private struct ContentDetailAreaView: View {
             onOpenTask: onOpenTask,
             onDeleteTask: onDeleteTask,
             onSetDoneState: onSetDoneState,
+            onSetManyDone: onSetManyDone,
             onRunQueue: onRunQueue,
             onConfigure: onConfigure,
             onNewSchedule: onNewSchedule,
@@ -3695,6 +3748,7 @@ private struct ContentDetailContentView: View {
     let onOpenTask: (AgentTask) -> Void
     let onDeleteTask: (AgentTask) -> Void
     let onSetDoneState: (AgentTask, Bool) -> Void
+    let onSetManyDone: ([AgentTask], Bool) -> [AgentTask]
     let onRunQueue: () -> Void
     let onConfigure: () -> Void
     let onNewSchedule: () -> Void
@@ -3786,6 +3840,7 @@ private struct ContentDetailContentView: View {
                     onOpenTask: onOpenTask,
                     onDeleteTask: onDeleteTask,
                     onSetDoneState: onSetDoneState,
+                    onSetManyDone: onSetManyDone,
                     onQuickRun: onQuickRun,
                     onTaskCreated: onTaskCreated,
                     onAddSSHConnection: onAddSSHConnection,

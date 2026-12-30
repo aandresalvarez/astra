@@ -41,6 +41,7 @@ struct WorkspaceShellPage: View {
     let onOpenTask: (AgentTask) -> Void
     let onDeleteTask: (AgentTask) -> Void
     let onSetDoneState: (AgentTask, Bool) -> Void
+    let onSetManyDone: ([AgentTask], Bool) -> [AgentTask]
     let onQuickRun: (AgentTask) -> Void
     let onTaskCreated: (AgentTask) -> Void
     let onAddSSHConnection: () -> Void
@@ -68,6 +69,7 @@ struct WorkspaceShellPage: View {
                 onOpenTask: onOpenTask,
                 onDeleteTask: onDeleteTask,
                 onSetDoneState: onSetDoneState,
+                onSetManyDone: onSetManyDone,
                 taskQueue: taskQueue,
                 sshReloadTrigger: sshReloadTrigger,
                 isPlanCanvasVisible: isPlanCanvasVisible,

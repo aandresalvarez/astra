@@ -46,6 +46,30 @@ struct WorkspaceTaskPickerTests {
         #expect(state.sections.last?.entries.map(\.title) == ["New result", "Old result"])
     }
 
+    @Test("The last run counts and not the last change; the queue keeps the order in which it runs")
+    func orderWithinGroups() {
+        let renamed = makeTask("Renamed", .completed, minute: 90)
+        renamed.completedAt = Date(timeIntervalSince1970: 60)
+        let ran = makeTask("Ran", .completed, minute: 5)
+        ran.completedAt = ran.updatedAt
+        let next = makeTask("Next", .queued, minute: 1)
+        let later = makeTask("Later", .queued, minute: 9)
+        (next.queuePosition, later.queuePosition) = (1, 2)
+        for task in [renamed, ran, next, later] { task.createdAt = .distantPast }
+
+        let entries = WorkspaceTaskPickerEntry.entries(from: [renamed, later, ran, next])
+        #expect(entries.map(\.title) == ["Next", "Later", "Ran", "Renamed"])
+        // The row shows the date it is ordered by.
+        #expect(entries.last?.lastActivity == renamed.completedAt)
+    }
+
+    @Test("A question and a closed task carry no dot")
+    func dots() {
+        let tasks = [makeTask("Question", .pendingUser), makeTask("Closed", .completed, isDone: true)]
+        for task in tasks { task.unreadAt = Date() }
+        #expect(WorkspaceTaskPickerEntry.entries(from: tasks).map(\.hasNewResult) == [false, false])
+    }
+
     @Test("A group shows eight tasks, and Finished and Closed show five")
     func limits() {
         let tasks = (0..<12).flatMap { minute in
@@ -167,7 +191,7 @@ struct WorkspaceTaskPickerTests {
             from: [task], activities: [task.persistentModelID: waiting]
         ).first)
         #expect(entry.isPinned)
-        #expect(entry.isUnread)
+        #expect(entry.hasNewResult)
         #expect(entry.state.title == "Waiting for a worker")
         // The board keeps it in Review until the message runs.
         #expect(entry.group == .finished)

@@ -10,12 +10,13 @@ struct WorkspaceTaskPickerEntry: Equatable, Identifiable {
     let title: String
     let group: WorkspaceTaskPickerGroup
     let state: WorkspaceHeaderTaskState
-    let updatedAt: Date
-    let isUnread: Bool
+    let lastActivity: Date
+    let hasNewResult: Bool
     let isPinned: Bool
 
-    /// The tasks of one workspace, grouped and ordered as the board does it.
-    /// It sorts, so call it when the list opens and not in a `body`.
+    /// The tasks of one workspace, in the groups of the board, where something
+    /// happened last first. It sorts, so call it when the list opens and not in
+    /// a `body`.
     static func entries(
         from tasks: [AgentTask],
         activities: [PersistentIdentifier: TaskActivityPresentation] = [:]
@@ -25,22 +26,49 @@ struct WorkspaceTaskPickerEntry: Equatable, Identifiable {
             guard let lane = KanbanCategory.allCases.first(where: { $0.includes(task) }) else { continue }
             lanes[lane, default: []].append(task)
         }
-        return KanbanCategory.allCases.flatMap { lane in
-            lane.sortedTasks(from: lanes[lane] ?? []).compactMap { task in
-                WorkspaceTaskPickerGroup(lane: lane, status: task.status).map { group in
-                    WorkspaceTaskPickerEntry(
-                        id: task.persistentModelID,
-                        title: task.title,
-                        group: group,
-                        state: .resolve(
-                            status: task.status, isDone: task.isDone,
-                            activity: activities[task.persistentModelID]
-                        ),
-                        updatedAt: task.updatedAt,
-                        isUnread: task.shouldShowUnread,
-                        isPinned: task.isPinned
-                    )
-                }
+        var entries: [WorkspaceTaskPickerEntry] = []
+        for lane in KanbanCategory.allCases {
+            for candidate in Candidate.sorted(lanes[lane] ?? [], in: lane) {
+                let task = candidate.task
+                guard let group = WorkspaceTaskPickerGroup(lane: lane, status: task.status) else { continue }
+                entries.append(WorkspaceTaskPickerEntry(
+                    id: task.persistentModelID,
+                    title: task.title,
+                    group: group,
+                    state: .resolve(
+                        status: task.status, isDone: task.isDone,
+                        activity: activities[task.persistentModelID]
+                    ),
+                    lastActivity: candidate.lastActivity,
+                    hasNewResult: NewResultDot.isShown(for: task),
+                    isPinned: task.isPinned
+                ))
+            }
+        }
+        return entries
+    }
+
+    /// What the order needs, read once: reading models inside the comparison
+    /// costs more than the sort.
+    private struct Candidate {
+        let task: AgentTask
+        let lastActivity: Date
+        let queuePosition: Int
+
+        /// The queue keeps the order in which it runs. What waits for the
+        /// person has a group of its own, so it needs no rule here.
+        @MainActor
+        static func sorted(_ tasks: [AgentTask], in lane: KanbanCategory) -> [Candidate] {
+            let candidates = tasks.map { task in
+                Candidate(
+                    task: task,
+                    lastActivity: TaskLastActivity.date(of: task),
+                    queuePosition: lane == .queued ? task.queuePosition : 0
+                )
+            }
+            return candidates.sorted { first, second in
+                if first.queuePosition != second.queuePosition { return first.queuePosition < second.queuePosition }
+                return first.lastActivity > second.lastActivity
             }
         }
     }

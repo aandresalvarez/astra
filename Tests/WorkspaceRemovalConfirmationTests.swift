@@ -38,12 +38,53 @@ struct WorkspaceRemovalConfirmationTests {
         #expect(removed == [workspace.id])
     }
 
-    @Test("The warning retains the workspace name, task count, and irreversible-action notice")
-    func warning() {
-        #expect(WorkspaceRemovalConfirmation.message(name: "Project", taskCount: 1)
-            == "This removes Project and its 1 task from ASTRA. This cannot be undone.")
-        #expect(WorkspaceRemovalConfirmation.message(name: "Other", taskCount: 2)
-            == "This removes Other and its 2 tasks from ASTRA. This cannot be undone.")
+    @Test("The pending workspace is forgotten before it is deleted")
+    func forgetsBeforeDeleting() {
+        let box = PendingWorkspace()
+        box.value = Workspace(name: "Project", primaryPath: "/tmp/project")
+        var pendingDuringRemoval: Bool?
+        let confirmation = WorkspaceRemovalConfirmation(pendingWorkspace: box.binding) { _ in
+            pendingDuringRemoval = box.value != nil
+        }
+        confirmation.confirm()
+        #expect(pendingDuringRemoval == false)
+    }
+
+    @Test("The question names the workspace, what goes, what stays and where it is")
+    func question() {
+        let question = WorkspaceRemovalQuestion(workspaceName: "Project", taskCount: 43, folder: "~/Example/project")
+        #expect(question.title == "Remove “Project” from ASTRA?")
+        #expect(question.message == """
+        ASTRA deletes this workspace with its 43 tasks, its settings and its saved keys. You can’t undo this.
+
+        Your files stay on this Mac, in ~/Example/project.
+        """)
+        #expect(WorkspaceRemovalQuestion.verb == "Remove")
+    }
+
+    @Test("The question counts tasks and folders in plain words", arguments: [
+        (0, 0, "with its settings and", "in ~/a."),
+        (1, 1, "with its task, its settings and", "in ~/a and its other folder."),
+        (2, 3, "with its 2 tasks, its settings and", "in ~/a and its 3 other folders.")
+    ])
+    func counts(tasks: Int, otherFolders: Int, goes: String, stays: String) {
+        let message = WorkspaceRemovalQuestion(
+            workspaceName: "Project", taskCount: tasks, folder: "~/a", otherFolderCount: otherFolders
+        ).message
+        #expect(message.contains(goes))
+        #expect(message.contains(stays))
+    }
+
+    @Test("It reads the tasks and folders of the workspace, a folder added twice once")
+    func questionOfAWorkspace() {
+        let workspace = Workspace(name: "Project", primaryPath: "/tmp/project")
+        workspace.additionalPaths = ["/tmp/project", "/tmp/data"]
+        workspace.tasks = [AgentTask(title: "One", goal: ""), AgentTask(title: "Two", goal: "")]
+        #expect(WorkspaceRemovalQuestion(workspace) == WorkspaceRemovalQuestion(
+            workspaceName: "Project", taskCount: 2, folder: "/tmp/project", otherFolderCount: 1
+        ))
+        let withoutFolder = Workspace(name: "Project", primaryPath: "")
+        #expect(WorkspaceRemovalQuestion(withoutFolder).message.hasSuffix("Your files stay on this Mac."))
     }
 }
 

@@ -48,6 +48,15 @@ struct WorkspaceOverviewLatestTasksTests {
         #expect(latest.seeAllTitle == "See all 6")
     }
 
+    @Test("The last run counts, not the last change")
+    func ordersByActivity() {
+        let renamed = task("renamed", .completed, hoursAgo: 0)
+        renamed.createdAt = .distantPast
+        renamed.completedAt = now.addingTimeInterval(-40 * 3_600)
+        let latest = WorkspaceOverviewLatestTasks(tasks: [renamed, task("finished", .completed, hoursAgo: 3)])
+        #expect(latest.rows.map(\.title) == ["finished", "renamed"])
+    }
+
     private static let conversation = #"[{"role":"user","content":"Plan the refresh"}]"#
 
     @Test("A saved conversation is listed as a draft, by date, and does not count for the board")
