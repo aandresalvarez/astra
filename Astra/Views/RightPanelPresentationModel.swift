@@ -60,8 +60,21 @@ final class RightPanelPresentationModel: ObservableObject {
     /// Whether any right-side panel is presented — the signal
     /// `SidebarPresentationModel` needs to decide whether it can dock
     /// alongside this panel or must present as an overlay drawer.
-    func hasAnyPanelPresented(hasWorkspace: Bool) -> Bool {
-        activeCanvasItem != nil || (hasWorkspace && isRailShown)
+    func hasAnyPanelPresented(hasWorkspace: Bool, hasOpenTask: Bool = true) -> Bool {
+        activeCanvasItem != nil || (hasWorkspace && isRailPresented(hasOpenTask: hasOpenTask))
+    }
+
+    /// With workspace navigation the rail is the details of the open task, so a
+    /// window without one shows none, and none beside a shelf that was open
+    /// before the task. `isRailShown` keeps what the person chose.
+    @Published private(set) var needsOpenTask = false
+
+    func setNeedsOpenTask(_ needsOpenTask: Bool) {
+        if self.needsOpenTask != needsOpenTask { self.needsOpenTask = needsOpenTask }
+    }
+
+    func isRailPresented(hasOpenTask: Bool) -> Bool {
+        isRailShown && (!needsOpenTask || (hasOpenTask && activeCanvasItem == nil))
     }
 
     // MARK: - Rail intent
@@ -92,9 +105,8 @@ final class RightPanelPresentationModel: ObservableObject {
     // MARK: - Canvas item intent
 
     /// Present a transient shelf item, dismissing the rail.
-    func presentCanvas(_ item: WorkspaceCanvasItem) {
-        isRailShown = false
-        persistRailShown()
+    func presentCanvas(_ item: WorkspaceCanvasItem, hasOpenTask: Bool = true) {
+        hideRailWithoutClearingCanvasItem(hasOpenTask: hasOpenTask)
         setActiveCanvasItem(item)
     }
 
@@ -110,7 +122,12 @@ final class RightPanelPresentationModel: ObservableObject {
     /// rather than the atomic swap `presentCanvas` performs. Mirrors the
     /// former direct writes in `startWorkspaceAppStudio` and
     /// `toggleAppPreviewCanvas`.
-    func hideRailWithoutClearingCanvasItem() {
+    ///
+    /// With workspace navigation and no open task there is no rail to hide. What
+    /// the person chose for it then stays, for the next task and for a window
+    /// that goes back to today's navigation.
+    func hideRailWithoutClearingCanvasItem(hasOpenTask: Bool = true) {
+        guard hasOpenTask || !needsOpenTask else { return }
         isRailShown = false
         persistRailShown()
     }

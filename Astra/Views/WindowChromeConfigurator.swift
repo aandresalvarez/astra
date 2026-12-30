@@ -38,6 +38,9 @@ enum WindowChromeCommandBarRefreshPolicy {
 /// accessory right after the traffic lights in every layout, which SwiftUI
 /// toolbar placement can't do inside a `NavigationSplitView` (where `.navigation`
 /// items slide to the detail column's leading edge when the sidebar is open).
+///
+/// With workspace navigation the window has no toolbar and no accessory: the
+/// row at the top of the content and the band above the bar take their place.
 struct WindowChromeConfigurator: NSViewRepresentable {
     @Binding var isSearchActive: Bool
     let sidebarCommands: SidebarTitlebarCommandBridge
@@ -45,6 +48,8 @@ struct WindowChromeConfigurator: NSViewRepresentable {
     var isSidebarHidden: Bool
     var sidebarWidth: CGFloat
     var showsNewWorkspaceCommand: Bool
+    /// Stored here so that a change of the setting updates this view.
+    var usesWorkspaceShell = false
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -84,12 +89,13 @@ struct WindowChromeConfigurator: NSViewRepresentable {
         let sidebarWidth = sidebarWidth
         let showsNewWorkspaceCommand = showsNewWorkspaceCommand
         let coordinator = context.coordinator
+        coordinator.usesWorkspaceShell = usesWorkspaceShell
         // Capture view/coordinator weakly: if the representable is torn down (or
         // the window closes) before these blocks run, bail out instead of keeping
         // them alive or re-installing the accessory after teardown.
         DispatchQueue.main.async { [weak view, weak coordinator] in
             guard let view, let coordinator, let window = view.window else { return }
-            Self.configure(window)
+            Self.configure(window, usesWorkspaceShell: coordinator.usesWorkspaceShell)
             coordinator.installLeadingCommands(
                 in: window,
                 makeBar: makeBar,
@@ -104,13 +110,13 @@ struct WindowChromeConfigurator: NSViewRepresentable {
             // retry can't overwrite a newer one captured by a later update.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak view, weak coordinator] in
                 guard let view, let coordinator, let window = view.window else { return }
-                Self.configure(window)
+                Self.configure(window, usesWorkspaceShell: coordinator.usesWorkspaceShell)
                 coordinator.installLeadingCommands(in: window)
             }
         }
     }
 
-    private static func configure(_ window: NSWindow) {
+    private static func configure(_ window: NSWindow, usesWorkspaceShell: Bool) {
         window.titlebarSeparatorStyle = .none
         window.toolbar?.showsBaselineSeparator = false
         // Suppress the "ASTRA" title text above the content without
@@ -128,22 +134,39 @@ struct WindowChromeConfigurator: NSViewRepresentable {
 
         // Collapse title bar + toolbar into a single row so there's no empty strip above the toolbar items.
         window.toolbarStyle = .unified
-        paintSidebarGlassBase(in: window)
+        paintSidebarGlassBase(
+            in: window,
+            color: usesWorkspaceShell ? Stanford.workspaceBarBackgroundNSColor : Stanford.sidebarNSColor
+        )
+        let hadWorkspaceShell = WorkspaceShellTitlebarCut.setInstalled(usesWorkspaceShell, in: window)
+        // Later systems remove the title with `.toolbar(removing: .title)`, and
+        // SwiftUI overwrites this value there.
+        if #unavailable(macOS 15.0) {
+            if usesWorkspaceShell {
+                window.titleVisibility = .hidden
+            } else if hadWorkspaceShell {
+                window.titleVisibility = .visible
+            }
+        }
     }
 
     /// macOS 26 wraps the sidebar column in a glass view, which shows through
     /// where the sidebar's SwiftUI background does not reach (behind the window
     /// controls), leaving a darker block at the top of the panel. Give the
     /// glass an opaque base in the sidebar color so the panel is one color.
-    private static func paintSidebarGlassBase(in window: NSWindow) {
+    private static func paintSidebarGlassBase(in window: NSWindow, color: NSColor) {
         guard #available(macOS 26.0, *), let root = window.contentView else { return }
         var pending: [NSView] = [root]
         while let view = pending.popLast() {
             if let glass = view as? NSGlassEffectView,
                String(describing: type(of: view.superview ?? view)).contains("SplitViewItem") {
-                if let holder = glass.contentView,
-                   !holder.subviews.contains(where: { $0 is SidebarGlassBaseView }) {
+                if let holder = glass.contentView {
+                    if let base = holder.subviews.lazy.compactMap({ $0 as? SidebarGlassBaseView }).first {
+                        base.color = color
+                        continue
+                    }
                     let base = SidebarGlassBaseView(frame: holder.bounds)
+                    base.color = color
                     base.autoresizingMask = [.width, .height]
                     holder.addSubview(base, positioned: .below, relativeTo: nil)
                 }
@@ -159,6 +182,8 @@ struct WindowChromeConfigurator: NSViewRepresentable {
     /// a new window if the view is reparented (window tabbing/untabbing).
     @MainActor
     final class Coordinator {
+        /// The newest value, also for the delayed retry of an earlier update.
+        var usesWorkspaceShell = false
         private var hostingView: FullScreenSafeHostingView<AstraLeadingCommandBar>?
         private var accessory: NSTitlebarAccessoryViewController?
         private weak var hostedWindow: NSWindow?
@@ -180,6 +205,10 @@ struct WindowChromeConfigurator: NSViewRepresentable {
             // so a block scheduled by an earlier SwiftUI update can't clobber a
             // newer builder — and its stale binding values — over it.
             if let makeBar { self.makeBar = makeBar }
+            guard !usesWorkspaceShell else {
+                if hostingView != nil { teardown() }
+                return
+            }
             guard let builder = self.makeBar else { return }
             guard let state = commandBarState(
                 for: window,
@@ -369,7 +398,8 @@ extension View {
         isSidebarToggleHovered: Binding<Bool>,
         isSidebarHidden: Bool,
         sidebarWidth: CGFloat,
-        showsNewWorkspaceCommand: Bool
+        showsNewWorkspaceCommand: Bool,
+        usesWorkspaceShell: Bool = false
     ) -> some View {
         background {
             WindowChromeConfigurator(
@@ -378,7 +408,8 @@ extension View {
                 isSidebarToggleHovered: isSidebarToggleHovered,
                 isSidebarHidden: isSidebarHidden,
                 sidebarWidth: sidebarWidth,
-                showsNewWorkspaceCommand: showsNewWorkspaceCommand
+                showsNewWorkspaceCommand: showsNewWorkspaceCommand,
+                usesWorkspaceShell: usesWorkspaceShell
             )
             .frame(width: 0, height: 0)
         }
@@ -393,11 +424,15 @@ extension View {
 /// Opaque base under the sidebar's glass. A layer color is resolved once, so
 /// this re-resolves the dynamic sidebar color whenever the appearance changes.
 private final class SidebarGlassBaseView: NSView {
+    var color: NSColor = Stanford.sidebarNSColor {
+        didSet { if color !== oldValue { needsDisplay = true } }
+    }
+
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = Stanford.sidebarNSColor.cgColor
+            layer?.backgroundColor = color.cgColor
         }
     }
 

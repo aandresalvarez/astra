@@ -38,6 +38,23 @@ final class SceneSelectionModel: ObservableObject {
     @Published private(set) var isComposingTask = false
     /// Explicit configuration must remain reachable even without any tasks.
     @Published private(set) var isShowingWorkspaceConfiguration = false
+    /// The page of the selected workspace, while no task is open. Every intent
+    /// below sets it as part of its own transition; only the workspace
+    /// navigation preview shows it.
+    @Published private(set) var workspaceSection: WorkspaceSection = .overview {
+        didSet { if workspaceSection != oldValue { sectionStartsWithCursor = false } }
+    }
+    /// True when the page was opened to write in it, by a button that says so.
+    /// It ends with the visit: the next one must not take the keyboard.
+    @Published private(set) var sectionStartsWithCursor = false
+    /// Goes up each time a person asks for a page, also for the one they are on:
+    /// a page that shows a conversation goes back to its own content.
+    @Published private(set) var sectionRequest = 0
+    /// Goes up when an intent wants the cursor in the new-task composer.
+    @Published private(set) var composerFocusRequest = 0
+    /// Whether the window shows workspace sections. They hold the new-task
+    /// composer, which is otherwise a screen of its own.
+    @Published var usesWorkspaceSections = false
     private var didOpenLaunchComposer = false
     private var keepsComposerThroughWorkspaceFlow = false
 
@@ -71,8 +88,12 @@ final class SceneSelectionModel: ObservableObject {
             isComposingTask: isComposingTask,
             selectedWorkspaceApp: selectedWorkspaceApp,
             isComposingWorkspaceApp: isComposingWorkspaceApp,
-            isShowingWorkspaceConfiguration: isShowingWorkspaceConfiguration
+            isShowingWorkspaceConfiguration: isShowingWorkspaceConfiguration,
+            usesWorkspaceSections: usesWorkspaceSections
         )
+        if usesWorkspaceSections {
+            return presentation == .workspaceHome && workspaceSection.hasComposer ? workspace?.id : nil
+        }
         return presentation == .newTaskComposer ? workspace?.id : nil
     }
 
@@ -91,12 +112,32 @@ final class SceneSelectionModel: ObservableObject {
     func openWorkspace(_ workspace: Workspace?) {
         selectedTask = nil
         selectedWorkspace = workspace
+        workspaceSection = .overview
+        // A click on a workspace means "work here": its page comes back to its
+        // own content, with the cursor in the composer.
+        sectionRequest += 1
+        composerFocusRequest += 1
+        clearTransientSurfaces()
+    }
+
+    /// Shows a page of a workspace: the selected one, or `workspace`. It leaves
+    /// an open task, app or app composer.
+    func openSection(
+        _ section: WorkspaceSection, in workspace: Workspace? = nil, startsWithCursor: Bool = false
+    ) {
+        let target = workspace ?? selectedTask?.workspace ?? selectedWorkspace
+        selectedTask = nil
+        selectedWorkspace = target
+        workspaceSection = section
+        sectionStartsWithCursor = startsWithCursor
+        sectionRequest += 1
         clearTransientSurfaces()
     }
 
     func openWorkspaceConfiguration(_ workspace: Workspace) {
         openWorkspace(workspace)
-        isShowingWorkspaceConfiguration = true
+        // With sections, the pages of the workspace are its configuration.
+        isShowingWorkspaceConfiguration = !usesWorkspaceSections
     }
 
     func openTask(_ task: AgentTask?) {
@@ -110,6 +151,7 @@ final class SceneSelectionModel: ObservableObject {
             selectedWorkspace = taskWorkspace
         }
         selectedTask = task
+        workspaceSection = .tasks
         selectedWorkspaceApp = nil
         isComposingTask = false
         isComposingWorkspaceApp = false
@@ -122,6 +164,7 @@ final class SceneSelectionModel: ObservableObject {
         }
         selectedTask = nil
         selectedWorkspaceApp = app
+        workspaceSection = .apps
         isComposingTask = false
         isComposingWorkspaceApp = false
     }
@@ -133,6 +176,8 @@ final class SceneSelectionModel: ObservableObject {
         }
         selectedTask = nil
         selectedWorkspaceApp = nil
+        if !workspaceSection.hasComposer { workspaceSection = .tasks }
+        composerFocusRequest += 1
         isComposingTask = true
         isComposingWorkspaceApp = false
     }
@@ -186,6 +231,7 @@ final class SceneSelectionModel: ObservableObject {
         }
         selectedTask = nil
         selectedWorkspaceApp = nil
+        workspaceSection = .apps
         isComposingTask = false
         isComposingWorkspaceApp = true
     }
@@ -217,12 +263,24 @@ final class SceneSelectionModel: ObservableObject {
         // flow are the intents that stay. Decided here, as part of the
         // transition, so no observer has to infer it from the change afterwards.
         let changesWorkspace = update.selectedWorkspace !== selectedWorkspace
+        // A link or a notification asks for the workspace, also for the one that
+        // is open. The other updates only follow a change in the list.
+        let opensWorkspace = update.workspaceAppSurfacePolicy == .clear && update.selectedTask == nil
 
         if changesWorkspace || update.selectedTask != nil || update.isComposingTask {
             isShowingWorkspaceConfiguration = false
         }
         selectedWorkspace = update.selectedWorkspace
         selectedTask = update.selectedTask
+        if update.selectedTask != nil {
+            workspaceSection = .tasks
+        } else if changesWorkspace || opensWorkspace {
+            workspaceSection = .overview
+        }
+        if opensWorkspace {
+            sectionRequest += 1
+            composerFocusRequest += 1
+        }
         isComposingTask = (update.isComposingTask && !changesWorkspace) || keepsComposer
         if keepsComposer {
             keepsComposerThroughWorkspaceFlow = false

@@ -99,6 +99,7 @@ struct TaskMainView: View {
     var sshReloadTrigger: Int = 0
 
     @Environment(\.modelContext) var modelContext
+    @Environment(\.usesWorkspaceShell) private var usesWorkspaceShell
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.taskChatUnobscuredWidth) private var taskChatUnobscuredWidth
     /// Typed text, slash selection and eligibility verdict. Not `@State`
@@ -360,10 +361,14 @@ struct TaskMainView: View {
         .navigationTitle("")
         .navigationSubtitle("")
         .toolbar {
-            ToolbarItem(placement: .navigation) {
-                taskTitleToolbar(decisionDockVisible: decisionDockVisible)
-            }.astraWithoutSharedBackground()
+            if !usesWorkspaceShell {
+                ToolbarItem(placement: .navigation) {
+                    taskTitleToolbar(decisionDockVisible: decisionDockVisible)
+                }.astraWithoutSharedBackground()
+            }
         }
+        .preference(key: WorkspaceShellTaskControls.Key.self, value: usesWorkspaceShell
+            ? .init(view: AnyView(taskControlBar(decisionDockVisible: decisionDockVisible))) : nil)
         .environment(\.openURL, OpenURLAction { url in
             let destination = TaskGeneratedFiles.shelfDestination(for: url.path)
             guard let route = TaskGeneratedFileOpenRouter.route(
@@ -1434,6 +1439,7 @@ struct TaskMainView: View {
 
     private var moreMenu: some View {
         Menu {
+            WorkspaceShellTaskMenuItems(place: .first)
             Section {
                 Button {
                     NSPasteboard.general.clearContents()
@@ -1507,6 +1513,7 @@ struct TaskMainView: View {
                     Label("Convert to Routine", systemImage: "arrow.triangle.2.circlepath")
                 }
             }
+            WorkspaceShellTaskMenuItems(place: .last)
         } label: {
             Image(systemName: "ellipsis")
                 .font(Stanford.ui(13, weight: .semibold))

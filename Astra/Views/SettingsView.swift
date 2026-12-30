@@ -33,6 +33,7 @@ struct SettingsView: View {
 
     @State private var roleProfileDrafts: [TaskRoleID: TaskRoleProfile] = [:]
     @StateObject private var macOSPermissions = MacOSPermissionsViewModel()
+    @StateObject private var workspaceNavigation = WorkspaceNavigationPreviewModel()
 
     @MainActor
     init(appUpdateController: AppUpdateController) {
@@ -304,6 +305,11 @@ struct SettingsView: View {
                 Text("“System” follows your macOS appearance. Choose Light or Dark to pin ASTRA regardless of the system setting.")
                     .font(Stanford.caption(12))
                     .foregroundStyle(.secondary)
+
+                Toggle("Workspace navigation (preview)", isOn: workspaceNavigationBinding)
+                Text("Shows only workspaces in the sidebar and the pages of the open workspace at the top of the window; on by default in development builds.")
+                    .font(Stanford.caption(12))
+                    .foregroundStyle(.secondary)
             }
 
             Section("Privacy & Logging") {
@@ -354,6 +360,13 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var workspaceNavigationBinding: Binding<Bool> {
+        Binding(
+            get: { workspaceNavigation.isEnabled },
+            set: { WorkspaceNavigationPreferences.setEnabled($0) }
+        )
     }
 
     private var updatesSettingsTab: some View {

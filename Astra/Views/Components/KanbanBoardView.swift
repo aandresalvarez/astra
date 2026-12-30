@@ -379,6 +379,8 @@ struct KanbanBoardView: View {
     let onOpenTask: (AgentTask) -> Void
     let onDeleteTask: (AgentTask) -> Void
     var onSetDoneState: ((AgentTask, Bool) -> Void)?
+    /// The columns take the whole width and height the board is given.
+    var fillsPage = false
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -798,7 +800,7 @@ struct KanbanBoardView: View {
             // above the rightmost column instead of drifting toward the
             // window edge when the board is narrower than the viewport.
             boardHeader
-                .frame(maxWidth: kanbanContentWidth, alignment: .leading)
+                .frame(maxWidth: fillsPage ? .infinity : kanbanContentWidth, alignment: .leading)
 
             if isEmptyBoard && visibleCategories.isEmpty {
                 emptyKanbanMessage
@@ -845,7 +847,8 @@ struct KanbanBoardView: View {
                                     },
                                     onClearAll: category == .done ? {
                                         showClearAllDoneConfirm = true
-                                    } : nil
+                                    } : nil,
+                                    pageColumns: fillsPage ? visibleCategories : nil
                                 )
                             }
 
@@ -853,8 +856,8 @@ struct KanbanBoardView: View {
                             // Columns in the strip now only represent real task states.
                         }
                     }
-                    .padding(.horizontal, 2)
-                    .padding(.trailing, 8)
+                    .padding(.horizontal, KanbanBoardWidth.rowInset)
+                    .padding(.trailing, fillsPage ? 0 : 8)
                     .padding(.bottom, 6)
                 }
             }
@@ -1045,6 +1048,8 @@ struct KanbanColumnView: View {
     let onDragEnded: (AgentTask, DragGesture.Value) -> Void
     let onCollapseEmptyState: () -> Void
     var onClearAll: (() -> Void)?
+    /// All the columns, when they share the width of a page and use its height.
+    var pageColumns: [KanbanCategory]?
 
     @State private var isDropTargeted = false
     @State private var hoveredTaskID: UUID?
@@ -1224,7 +1229,7 @@ struct KanbanColumnView: View {
                     .padding(8)
                 }
             }
-            .frame(maxHeight: density.columnMaxHeight)
+            .frame(maxHeight: pageColumns == nil ? density.columnMaxHeight : .infinity)
             .contentShape(Rectangle())
             .onDrop(of: acceptedDropTypes, isTargeted: $isDropTargeted) { providers in
                 onDrop(providers)
@@ -1235,7 +1240,7 @@ struct KanbanColumnView: View {
                 }
             }
         }
-        .frame(width: density.columnWidth(for: category))
+        .kanbanColumnWidth(category, among: pageColumns, density: density)
         // Not a preference: on macOS 15 one can keep the frame from before a
         // short scroll, and a card is then dropped on the wrong column.
         .onGeometryChange(for: CGRect.self) { proxy in
@@ -1321,8 +1326,9 @@ struct KanbanColumnView: View {
         }
     }
 
+    /// The threshold assumes the usual height; on a page more cards can fit.
     private var showsOverflowHint: Bool {
-        tasks.count > overflowHintThreshold
+        pageColumns == nil && tasks.count > overflowHintThreshold
     }
 
     private var overflowHintThreshold: Int {

@@ -44,6 +44,11 @@ struct ChatPanelView: View {
     var onOpenPlan: ((AgentTask) -> Void)?
     var onStartWorkspaceAppStudio: ((String?) -> Void)?
     var onStartMCPInstallReview: ((MCPInstallChatRequest) -> Void)?
+    var idleLayout = ChatPanelIdleLayout.hero
+    /// Each increase puts the caret in the composer.
+    var composerFocusRequest = 0
+    var onConversationChange: ((Bool) -> Void)?
+    var unsentDraft: WorkspaceComposerDraftSlot?
 
     @Environment(\.modelContext) var modelContext
     @Environment(\.newTaskWorkspaceSwitcher) private var workspaceSwitcher
@@ -350,11 +355,16 @@ struct ChatPanelView: View {
         workspace?.primaryPath ?? FileManager.default.currentDirectoryPath
     }
 
+    /// Nothing to show yet but the composer; `idleLayout` fills the rest.
+    private var isIdle: Bool {
+        messages.isEmpty && !isThinking && !showSpecCard && pendingPlan == nil && approvedDraftPlan == nil
+    }
+
     private var chatLayout: some View {
         VStack(spacing: 0) {
             // Chat area — hero centered when empty, scrollable when has messages
-            if messages.isEmpty && !isThinking && !showSpecCard && pendingPlan == nil && approvedDraftPlan == nil {
-                heroView
+            if isIdle {
+                if let above = idleLayout.above { above } else { heroView }
             } else {
                 ScrollViewReader { proxy in
                     GeometryReader { viewport in
@@ -470,17 +480,25 @@ struct ChatPanelView: View {
 
             // Composer
             composerView
+                .composerColumn(onPage: isIdle && !idleLayout.isHero)
+
+            if isIdle, let below = idleLayout.below { below }
         }
     }
 
     var body: some View {
-        if draftToLoad?.isLive != false { liveComposer }
+        if draftToLoad?.isLive != false {
+            liveComposer
+                .onChange(of: composerFocusRequest) { focusComposerInput() }
+                .onChange(of: isIdle) { onConversationChange?(!isIdle) }
+                .keepsUnsentDraft(in: unsentDraft, text: $messageText, files: $attachedFiles, messageCount: messages.count)
+        }
     }
 
     private var liveComposer: some View {
         chatLayout
-        .navigationTitle(draftTask != nil ? "Draft" : "New Task")
-        .navigationSubtitle(workspace?.name ?? "Astra")
+        .navigationTitle(idleLayout.windowTitle(for: workspace, isDraft: draftTask != nil))
+        .navigationSubtitle(idleLayout.windowSubtitle(for: workspace))
         .background {
             ComposerCapabilitySnapshotLoader(workspace: workspace) { snapshot in
                 capabilitySnapshot = snapshot
@@ -951,7 +969,8 @@ struct ChatPanelView: View {
                     }
                 }
 
-                TextField("Describe a task or ask a question...", text: $messageText, axis: .vertical)
+                TextField("Describe a task or ask a question...", text: $messageText,
+                          prompt: isIdle ? idleLayout.prompt(for: workspace) : nil, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(Stanford.chatBody())
                     .lineLimit(TaskComposerPresentation.inputLineLimit)
@@ -1096,10 +1115,10 @@ struct ChatPanelView: View {
                 RoundedRectangle(cornerRadius: 18)
                     .stroke(isDragOver || isComposerFocused ? Stanford.lagunita.opacity(Stanford.strokeFocus) : Stanford.borderRest, lineWidth: isDragOver || isComposerFocused ? Stanford.strokeFocusWidth : 1)
             )
-            .overlay(alignment: .topLeading) {
+            .overlay(alignment: slashMenuOpensDown ? .bottomLeading : .topLeading) {
                 if showSlashMenu && !slashOptions.isEmpty {
                     slashMenuView
-                        .offset(x: 4, y: -slashMenuHeight - 8)
+                        .offset(x: 4, y: slashMenuOpensDown ? slashMenuHeight + 8 : -slashMenuHeight - 8)
                 }
             }
             .padding(.horizontal, 22)
@@ -1707,6 +1726,9 @@ struct ChatPanelView: View {
     private var slashMenuHeight: CGFloat {
         SlashCommandMenuPresentation.menuHeight(rowCount: slashOptions.count)
     }
+
+    /// With content below it the composer is near the top, without room above.
+    private var slashMenuOpensDown: Bool { isIdle && idleLayout.below != nil }
 
     private var slashMenuView: some View {
         ChatPanelSlashCommandMenu(

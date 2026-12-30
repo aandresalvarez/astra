@@ -1,0 +1,93 @@
+import Foundation
+import ASTRAModels
+
+/// The rows of the workspace bar, from top to bottom: the workspaces, and the
+/// disclosure that holds the ones without a star.
+///
+/// The groups are the ones of `WorkspaceSidebarOrdering`. Starred workspaces
+/// stay on screen and the others close behind "Other workspaces". They stay in
+/// the open when nothing is starred, because then no workspace is less used
+/// than another, and when there is only one of them.
+struct WorkspaceBarList {
+    /// Something the arrow keys can stop at.
+    enum Stop: Hashable {
+        case workspace(UUID)
+        case others
+    }
+
+    struct Others: Equatable {
+        /// Every workspace in the group, also the selected one.
+        let count: Int
+        /// The ones not on screen now.
+        let hiddenCount: Int
+        /// What happens in the ones not on screen, so that a closed group never
+        /// hides a task that runs or needs the person.
+        let hiddenActivity: WorkspaceBarActivity
+        let isOpen: Bool
+    }
+
+    enum Entry: Identifiable {
+        case workspace(Workspace)
+        case others(Others)
+
+        var id: Stop {
+            switch self {
+            case .workspace(let workspace): .workspace(workspace.id)
+            case .others: .others
+            }
+        }
+    }
+
+    let entries: [Entry]
+
+    /// - Parameter ordered: workspaces in the order of
+    ///   `WorkspaceSidebarOrdering.ordered`.
+    init(
+        ordered: [Workspace],
+        selectedID: UUID?,
+        isOthersOpen: Bool,
+        activity: [UUID: WorkspaceBarActivity] = [:]
+    ) {
+        let groups = WorkspaceSidebarOrdering.groups(ordered)
+        guard groups.count > 1, let others = groups.last?.workspaces, others.count > 1 else {
+            entries = ordered.map(Entry.workspace)
+            return
+        }
+        // The selected workspace keeps its place under the disclosure, so
+        // opening the group moves nothing above it.
+        let shown = isOthersOpen ? others : others.filter { $0.id == selectedID }
+        let shownIDs = Set(shown.map(\.id))
+        let hidden = others.filter { !shownIDs.contains($0.id) }
+        entries = groups[0].workspaces.map(Entry.workspace)
+            + [.others(Others(
+                count: others.count,
+                hiddenCount: hidden.count,
+                hiddenActivity: hidden.reduce(WorkspaceBarActivity()) { $0 + (activity[$1.id] ?? WorkspaceBarActivity()) },
+                isOpen: isOthersOpen
+            ))]
+            + shown.map(Entry.workspace)
+    }
+
+    var stops: [Stop] { entries.map(\.id) }
+
+    /// Where an arrow key goes. It stops at both ends, and starts at the first
+    /// row when the stop it came from is no longer there.
+    func stop(from current: Stop?, by step: Int) -> Stop? {
+        let stops = stops
+        guard let current, let index = stops.firstIndex(of: current) else { return stops.first }
+        return stops[min(max(index + step, 0), stops.count - 1)]
+    }
+}
+
+/// The words of a workspace row, for its tooltip and for VoiceOver.
+enum WorkspaceBarText {
+    static func tooltip(name: String, path: String, activity: WorkspaceBarActivity) -> String {
+        [name, path, activity.summary].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    static func others(_ count: Int) -> String { "Other workspaces (\(count))" }
+
+    static func othersValue(_ others: WorkspaceBarList.Others) -> String {
+        ([others.isOpen ? "Open" : "Closed"] + others.hiddenActivity.phrases).joined(separator: ", ")
+    }
+}

@@ -66,7 +66,8 @@ enum ContentDetailPresentation: Equatable {
         isComposingTask: Bool,
         selectedWorkspaceApp: WorkspaceApp? = nil,
         isComposingWorkspaceApp: Bool = false,
-        isShowingWorkspaceConfiguration: Bool = false
+        isShowingWorkspaceConfiguration: Bool = false,
+        usesWorkspaceSections: Bool = false
     ) -> ContentDetailPresentation {
         if let selectedTask {
             return selectedTask.status == .draft ? .draftTask : .existingTask
@@ -80,7 +81,9 @@ enum ContentDetailPresentation: Equatable {
             return .workspaceAppStudio
         }
 
-        if isComposingTask {
+        // The Overview and Tasks sections hold the composer themselves, so a new
+        // task there is not a screen of its own.
+        if isComposingTask, !usesWorkspaceSections {
             return .newTaskComposer
         }
 
@@ -88,7 +91,7 @@ enum ContentDetailPresentation: Equatable {
             return selectedWorkspaceApp.lifecycleStatus == .draft ? .workspaceAppStudio : .workspaceApp
         }
 
-        if !isShowingWorkspaceConfiguration && effectiveWorkspace.tasks.isEmpty {
+        if !usesWorkspaceSections, !isShowingWorkspaceConfiguration, effectiveWorkspace.tasks.isEmpty {
             return .newTaskComposer
         }
 

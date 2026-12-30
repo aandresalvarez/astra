@@ -1,6 +1,7 @@
 import AppKit
 
-/// Paints the sidebar column's AppKit layer with `Stanford.sidebarBackground`.
+/// Paints the sidebar column's AppKit layer with `Stanford.sidebarBackground`,
+/// or with the color of the workspace bar when the column holds that.
 ///
 /// `NavigationSplitView` hosts the SwiftUI sidebar inside a full-height
 /// `NSVisualEffectView` (the source-list material) that reaches under the
@@ -19,12 +20,15 @@ enum SidebarColumnBacking {
 
     /// Returns true when a backing view was newly installed.
     @discardableResult
-    static func install(in sidebarSubview: NSView) -> Bool {
-        guard let material = sidebarSubview.subviews.first(where: { $0 is NSVisualEffectView }),
-              !material.subviews.contains(where: { $0.identifier == identifier })
-        else { return false }
+    static func install(in sidebarSubview: NSView, color: NSColor = Stanford.sidebarNSColor) -> Bool {
+        guard let material = sidebarSubview.subviews.first(where: { $0 is NSVisualEffectView }) else { return false }
+        if let installed = material.subviews.first(where: { $0.identifier == identifier }) {
+            (installed as? SidebarColumnBackingView)?.color = color
+            return false
+        }
 
         let backing = SidebarColumnBackingView(frame: material.bounds)
+        backing.color = color
         backing.identifier = identifier
         backing.autoresizingMask = [.width, .height]
         material.addSubview(backing, positioned: .below, relativeTo: material.subviews.first)
@@ -34,6 +38,10 @@ enum SidebarColumnBacking {
 
 /// A solid, event-transparent layer that follows the window's appearance.
 final class SidebarColumnBackingView: NSView {
+    var color: NSColor = Stanford.sidebarNSColor {
+        didSet { if color !== oldValue { needsDisplay = true } }
+    }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -46,7 +54,7 @@ final class SidebarColumnBackingView: NSView {
 
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = Stanford.sidebarNSColor.cgColor
+            layer?.backgroundColor = color.cgColor
         }
     }
 

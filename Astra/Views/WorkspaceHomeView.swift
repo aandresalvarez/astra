@@ -162,35 +162,13 @@ struct WorkspaceHomeContainerView: View {
             onAddSSHConnection: onAddSSHConnection,
             sshReloadTrigger: sshReloadTrigger
         )
-        .sheet(isPresented: $isImportingApp) {
-            WorkspaceAppImportReviewView(
-                workspace: workspace,
-                onInstalled: { app in
-                    isImportingApp = false
-                    onOpenWorkspaceApp?(app)
-                },
-                onCancel: { isImportingApp = false }
-            )
-        }
-        .sheet(isPresented: $isBrowsingLibrary) {
-            WorkspaceAppPackageLibraryView(
-                workspace: workspace,
-                onInstalled: { app in
-                    isBrowsingLibrary = false
-                    onOpenWorkspaceApp?(app)
-                },
-                onCancel: { isBrowsingLibrary = false }
-            )
-        }
+        .modifier(WorkspaceAppInstallSheets(
+            workspace: workspace,
+            isImporting: $isImportingApp,
+            isBrowsingLibrary: $isBrowsingLibrary,
+            onInstalled: onOpenWorkspaceApp
+        ))
     }
-}
-
-/// When the workspace home reloads the capability catalog: another workspace,
-/// a pack change, or an approval written anywhere.
-private struct CapabilityCatalogLoadKey: Hashable {
-    let workspaceID: UUID
-    let packIDs: [String]
-    let reload: Int
 }
 
 struct WorkspaceHomeView: View {
@@ -223,17 +201,6 @@ struct WorkspaceHomeView: View {
     @State private var isMemoryComposerVisible = false
     @State private var pendingSetupDeletion: PendingWorkspaceSetupDeletion?
     @State private var folderRefusal: String?
-    @Query(filter: #Predicate<Skill> { $0.isGlobal == true })
-    private var globalSkills: [Skill]
-    @Query(filter: #Predicate<Connector> { $0.isGlobal == true })
-    private var globalConnectors: [Connector]
-    @Query(filter: #Predicate<LocalTool> { $0.isGlobal == true })
-    private var globalTools: [LocalTool]
-    /// The capability catalog, loaded off the main actor (built-ins until then).
-    @State private var capabilityCatalog = ApprovedCapabilitiesSnapshot(
-        packages: PluginCatalog.builtInPackages, records: [], packPolicy: .empty
-    )
-    @State private var capabilityCatalogReloads = 0
     /// Nil until first computed, so the tab never flashes "none active".
     @State private var capabilityRows: [WorkspaceHomeCapabilityRow]?
     @AppStorage("kanbanBoardDensity") private var densityRaw = KanbanBoardDensity.spacious.rawValue
@@ -290,8 +257,6 @@ struct WorkspaceHomeView: View {
         }
         .onChange(of: workspace.id) {
             initializedPresentationWorkspaceID = nil
-            // Show the loading state, not the previous workspace's rows.
-            capabilityRows = nil
             initializePresentationIfNeeded()
             loadSSHConnections()
         }
@@ -301,39 +266,10 @@ struct WorkspaceHomeView: View {
         .onChange(of: sshReloadTrigger) {
             loadSSHConnections()
         }
-        .task(id: capabilityCatalogLoadKey) {
-            await loadCapabilityCatalog(packIDs: capabilityCatalogLoadKey.packIDs)
-        }
-        .task(id: capabilityRowsSignature) {
-            rebuildCapabilityRows()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .capabilityApprovalsChanged)) { _ in
-            DispatchQueue.main.async { capabilityCatalogReloads += 1 }
-        }
-        // A package added, removed or updated in the library without an
-        // approval write.
-        .onReceive(NotificationCenter.default.publisher(for: .capabilityPackagesChanged)) { _ in
-            DispatchQueue.main.async { capabilityCatalogReloads += 1 }
-        }
-        .confirmationDialog(
-            pendingSetupDeletion?.title ?? "",
-            isPresented: Binding(
-                get: { pendingSetupDeletion != nil },
-                set: { presented in if !presented { pendingSetupDeletion = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingSetupDeletion
-        ) { deletion in
-            Button(deletion.confirmTitle, role: .destructive) {
-                deletion.perform()
-                pendingSetupDeletion = nil
-            }
-            Button("Cancel", role: .cancel) {
-                pendingSetupDeletion = nil
-            }
-        } message: { deletion in
-            Text(deletion.message)
-        }
+        .modifier(WorkspaceCapabilityRowsLoader(
+            workspace: workspace, listsBuiltInsWhileLoading: true, rows: $capabilityRows
+        ))
+        .workspaceSetupDeletionDialog($pendingSetupDeletion)
         .workspaceFolderRefusalAlert($folderRefusal)
     }
 
@@ -826,27 +762,14 @@ struct WorkspaceHomeView: View {
             )
 
             VStack(alignment: .leading, spacing: 6) {
-                if let rootDescriptor = WorkspacePathPresentation.descriptors(
-                    primaryPath: workspace.primaryPath,
-                    additionalPaths: []
-                ).first {
-                    folderRow(WorkspaceFolderPresentation.folderDetailRow(for: rootDescriptor), removeAction: nil)
-                }
-
-                ForEach(WorkspaceFolderPresentation.userConfiguredFolderDescriptors(
-                    primaryPath: workspace.primaryPath,
-                    additionalPaths: workspace.additionalPaths
-                )) { descriptor in
-                    folderRow(
-                        WorkspaceFolderPresentation.folderDetailRow(for: descriptor),
-                        removeAction: { removeAdditionalPaths(matching: descriptor.path) }
-                    )
+                ForEach(WorkspaceFolderEditing.rows(of: workspace), id: \.path) { row in
+                    folderRow(row)
                 }
             }
         }
     }
 
-    private func folderRow(_ row: WorkspaceFolderDetailRowPresentation, removeAction: (() -> Void)?) -> some View {
+    private func folderRow(_ row: WorkspaceFolderDetailRowPresentation) -> some View {
         setupInlineRow(title: "\(row.title) · \(row.subtitle)", detail: row.path) {
             HStack(spacing: 4) {
                 Button {
@@ -861,13 +784,10 @@ struct WorkspaceHomeView: View {
                 .buttonStyle(.plain)
                 .help(row.copyPathHelp)
 
-                if row.canRemove, let removeAction {
+                if row.canRemove {
                     Button {
-                        pendingSetupDeletion = PendingWorkspaceSetupDeletion(
-                            title: "Remove folder?",
-                            message: "\(row.path) will no longer be available to the agent. The folder itself is not deleted.",
-                            confirmTitle: "Remove",
-                            perform: removeAction
+                        pendingSetupDeletion = WorkspaceFolderEditing.removal(
+                            of: row.path, from: workspace, modelContext: modelContext
                         )
                     } label: {
                         Image(systemName: "trash")
@@ -883,27 +803,7 @@ struct WorkspaceHomeView: View {
     }
 
     private func addExtraFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.message = "Choose a folder the agent can also read from or execute in"
-        panel.prompt = "Add Folder"
-        if panel.runModal() == .OK, let url = panel.url {
-            let outcome = WorkspaceConfiguredRoots.addAdditionalPaths([url.path], to: workspace)
-            folderRefusal = outcome.refusalMessage
-            if outcome == .updated { markWorkspaceConfigurationChanged() }
-        }
-    }
-
-    private func removeAdditionalPaths(matching path: String) {
-        let remaining = WorkspaceFolderPresentation.remainingAdditionalPaths(
-            afterRemovingFolderMatching: path,
-            from: workspace.additionalPaths
-        )
-        guard remaining.count != workspace.additionalPaths.count else { return }
-        workspace.additionalPaths = remaining
-        markWorkspaceConfigurationChanged()
+        folderRefusal = WorkspaceFolderEditing.chooseFolder(for: workspace, modelContext: modelContext)
     }
 
     // MARK: Remote Access
@@ -930,8 +830,8 @@ struct WorkspaceHomeView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(sshConnections) { connection in
                         setupInlineRow(
-                            title: connection.name.isEmpty ? connection.host : connection.name,
-                            detail: remoteConnectionDetail(connection)
+                            title: WorkspaceRemoteServerText.title(connection),
+                            detail: WorkspaceRemoteServerText.detail(connection)
                         ) {
                             EmptyView()
                         }
@@ -939,12 +839,6 @@ struct WorkspaceHomeView: View {
                 }
             }
         }
-    }
-
-    private func remoteConnectionDetail(_ connection: SSHConnection) -> String {
-        let target = "\(connection.user)@\(connection.host):\(connection.port)"
-        let remotePath = connection.remotePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        return remotePath.isEmpty ? target : "\(target)  \(remotePath)"
     }
 
     private func loadSSHConnections() {
@@ -958,8 +852,7 @@ struct WorkspaceHomeView: View {
     // MARK: Shared
 
     private func markWorkspaceConfigurationChanged() {
-        workspace.updatedAt = Date()
-        WorkspacePersistenceCoordinator.scheduleAutoExport(workspace: workspace, modelContext: modelContext)
+        workspace.markConfigurationChanged(modelContext: modelContext)
     }
 
     // MARK: - Apps Tab
@@ -1060,17 +953,14 @@ struct WorkspaceHomeView: View {
                 )
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(sortedSchedules.enumerated()), id: \.element.id) { index, schedule in
+                    ForEach(Array(WorkspaceRoutineList.sorted(workspace).enumerated()), id: \.element.id) { index, schedule in
                         if index > 0 {
                             workspaceDivider
                         }
 
                         WorkspaceScheduleRow(
                             schedule: schedule,
-                            onToggle: {
-                                schedule.isEnabled.toggle()
-                                schedule.updatedAt = Date()
-                            },
+                            onToggle: { WorkspaceRoutineList.toggle(schedule) },
                             onEdit: { onEditSchedule?(schedule) }
                         )
                     }
@@ -1078,10 +968,6 @@ struct WorkspaceHomeView: View {
             }
         }
         .padding(.vertical, 4)
-    }
-
-    private var sortedSchedules: [TaskSchedule] {
-        workspace.schedules.sorted { $0.name < $1.name }
     }
 
     private func sectionEmptyMessage(icon: String, title: String, body: String) -> some View {
@@ -1293,9 +1179,7 @@ struct WorkspaceHomeView: View {
     }
 
     private var unlistedEnabledCount: Int {
-        WorkspaceHomeCapabilityRow.unlistedEnabledCount(
-            enabledIDs: workspace.enabledCapabilityIDs, rows: listedCapabilityRows
-        )
+        WorkspaceHomeCapabilityRow.unlistedEnabledCount(in: workspace, rows: listedCapabilityRows)
     }
 
     /// The listed rows plus the enabled plugins they leave out, so a plugin
@@ -1309,54 +1193,6 @@ struct WorkspaceHomeView: View {
         return capabilityCount > 0
             ? "\(capabilityCount) active"
             : "None active — browse the library to add skills, connectors, and tools"
-    }
-
-    private var capabilityRowsSignature: CapabilityRailSnapshotSignature {
-        CapabilityRailSnapshotSignature(
-            workspace: workspace,
-            globalSkills: globalSkills,
-            globalConnectors: globalConnectors,
-            globalTools: globalTools,
-            packages: capabilityCatalog.packages,
-            approvalRecords: capabilityCatalog.records,
-            packPolicy: capabilityCatalog.packPolicy,
-            prerequisiteStatuses: [:]
-        )
-    }
-
-    private func rebuildCapabilityRows() {
-        guard workspace.isLive else { return }
-        capabilityRows = PerformanceTelemetry.measure("workspace_home_capability_rows", thresholdMilliseconds: 20) {
-            WorkspaceHomeCapabilityRow.rows(
-                workspace: workspace,
-                globalSkills: globalSkills,
-                globalConnectors: globalConnectors,
-                globalTools: globalTools,
-                catalog: capabilityCatalog
-            )
-        }
-    }
-
-    private var capabilityCatalogLoadKey: CapabilityCatalogLoadKey {
-        CapabilityCatalogLoadKey(
-            workspaceID: workspace.id,
-            packIDs: WorkspaceCapabilityActivation.state(of: workspace).packIDs,
-            reload: capabilityCatalogReloads
-        )
-    }
-
-    /// The catalog the rail loads (`refreshApprovedCapabilities`), read off
-    /// the main actor.
-    private func loadCapabilityCatalog(packIDs: [String]) async {
-        let snapshot = await Task.detached(priority: .userInitiated) {
-            ApprovedCapabilitiesSnapshot(
-                packages: CapabilityLibrary().installedPackages(),
-                records: CapabilityApprovalStore().records(),
-                packPolicy: PackWorkspacePolicyProvider.resolvedPolicy(enabledPackIDs: packIDs)
-            )
-        }.value
-        guard !Task.isCancelled else { return }
-        capabilityCatalog = snapshot
     }
 
     private func startEditingInstructions() {
@@ -1410,7 +1246,279 @@ struct WorkspaceHomeView: View {
 
 }
 
-private struct PendingWorkspaceSetupDeletion: Identifiable {
+// MARK: - Shared with the workspace pages
+
+// The pages of the workspace navigation (`WorkspaceSectionPage`) show the same
+// capabilities, folders, servers, apps and routines as the tabs above. What
+// both do lives here once; only the look differs.
+
+/// Keeps `rows` equal to the capabilities that are on in a workspace. Whoever
+/// shows them applies it: the home, the Capabilities page, or a header that
+/// only needs the number.
+///
+/// The catalog is read off the main actor and the rows are rebuilt only when
+/// their signature changes, so no `body` scans the Capabilities or approvals
+/// folders.
+struct WorkspaceCapabilityRowsLoader: ViewModifier {
+    let workspace: Workspace
+    /// The home lists the built-in plugins until the catalog is read. Everyone
+    /// else keeps `rows` nil, so a count never changes right after it shows.
+    var listsBuiltInsWhileLoading = false
+    @Binding var rows: [WorkspaceHomeCapabilityRow]?
+
+    @Query(filter: #Predicate<Skill> { $0.isGlobal == true })
+    private var globalSkills: [Skill]
+    @Query(filter: #Predicate<Connector> { $0.isGlobal == true })
+    private var globalConnectors: [Connector]
+    @Query(filter: #Predicate<LocalTool> { $0.isGlobal == true })
+    private var globalTools: [LocalTool]
+    @State private var loadedCatalog: ApprovedCapabilitiesSnapshot?
+    @State private var catalogReloads = 0
+
+    /// When the catalog is read again: another workspace, a pack change, or an
+    /// approval written anywhere.
+    private struct CatalogLoadKey: Hashable {
+        let workspaceID: UUID
+        let packIDs: [String]
+        let reload: Int
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: catalogLoadKey?.workspaceID) {
+                // Show the loading state, not the previous workspace's rows.
+                rows = nil
+                if !listsBuiltInsWhileLoading { loadedCatalog = nil }
+            }
+            .task(id: catalogLoadKey) {
+                guard let packIDs = catalogLoadKey?.packIDs else { return }
+                await loadCatalog(packIDs: packIDs)
+            }
+            .task(id: rowsSignature) {
+                rebuildRows()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .capabilityApprovalsChanged)) { _ in
+                DispatchQueue.main.async { catalogReloads += 1 }
+            }
+            // A package added, removed or updated in the library without an
+            // approval write.
+            .onReceive(NotificationCenter.default.publisher(for: .capabilityPackagesChanged)) { _ in
+                DispatchQueue.main.async { catalogReloads += 1 }
+            }
+    }
+
+    static func catalogToList(
+        loaded: ApprovedCapabilitiesSnapshot?, listsBuiltInsWhileLoading: Bool
+    ) -> ApprovedCapabilitiesSnapshot? {
+        if let loaded { return loaded }
+        guard listsBuiltInsWhileLoading else { return nil }
+        return ApprovedCapabilitiesSnapshot(packages: PluginCatalog.builtInPackages, records: [], packPolicy: .empty)
+    }
+
+    private var catalog: ApprovedCapabilitiesSnapshot? {
+        Self.catalogToList(loaded: loadedCatalog, listsBuiltInsWhileLoading: listsBuiltInsWhileLoading)
+    }
+
+    /// Nil for a deleted workspace: this body can run once more before its
+    /// owner leaves the screen.
+    private var catalogLoadKey: CatalogLoadKey? {
+        guard workspace.isLive else { return nil }
+        return CatalogLoadKey(
+            workspaceID: workspace.id,
+            packIDs: WorkspaceCapabilityActivation.state(of: workspace).packIDs,
+            reload: catalogReloads
+        )
+    }
+
+    private var rowsSignature: CapabilityRailSnapshotSignature? {
+        guard workspace.isLive, let catalog else { return nil }
+        return CapabilityRailSnapshotSignature(
+            workspace: workspace,
+            globalSkills: globalSkills,
+            globalConnectors: globalConnectors,
+            globalTools: globalTools,
+            packages: catalog.packages,
+            approvalRecords: catalog.records,
+            packPolicy: catalog.packPolicy,
+            prerequisiteStatuses: [:]
+        )
+    }
+
+    private func rebuildRows() {
+        guard workspace.isLive, let catalog else { return }
+        rows = PerformanceTelemetry.measure("workspace_home_capability_rows", thresholdMilliseconds: 20) {
+            WorkspaceHomeCapabilityRow.rows(
+                workspace: workspace,
+                globalSkills: globalSkills,
+                globalConnectors: globalConnectors,
+                globalTools: globalTools,
+                catalog: catalog
+            )
+        }
+    }
+
+    /// The catalog the rail loads (`refreshApprovedCapabilities`).
+    private func loadCatalog(packIDs: [String]) async {
+        let snapshot = await Task.detached(priority: .userInitiated) {
+            ApprovedCapabilitiesSnapshot(
+                packages: CapabilityLibrary().installedPackages(),
+                records: CapabilityApprovalStore().records(),
+                packPolicy: PackWorkspacePolicyProvider.resolvedPolicy(enabledPackIDs: packIDs)
+            )
+        }.value
+        guard !Task.isCancelled else { return }
+        loadedCatalog = snapshot
+    }
+}
+
+extension WorkspaceHomeCapabilityRow {
+    /// The plugins that are on in `workspace` and have no row.
+    static func unlistedEnabledCount(in workspace: Workspace, rows: [WorkspaceHomeCapabilityRow]) -> Int {
+        unlistedEnabledCount(enabledIDs: workspace.enabledCapabilityIDs, rows: rows)
+    }
+}
+
+/// How a person changes the folders of a workspace.
+@MainActor
+enum WorkspaceFolderEditing {
+    /// The main folder, then the added ones.
+    static func rows(of workspace: Workspace) -> [WorkspaceFolderDetailRowPresentation] {
+        let main = WorkspacePathPresentation.descriptors(primaryPath: workspace.primaryPath, additionalPaths: [])
+        let added = WorkspaceFolderPresentation.userConfiguredFolderDescriptors(
+            primaryPath: workspace.primaryPath,
+            additionalPaths: workspace.additionalPaths
+        )
+        return main.map(WorkspaceFolderPresentation.folderDetailRow(for:))
+            + added.map(WorkspaceFolderPresentation.folderDetailRow(for:))
+    }
+
+    /// Asks for a folder and adds it. Returns why it was refused, if it was.
+    static func chooseFolder(for workspace: Workspace, modelContext: ModelContext) -> String? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a folder the agent can also read from or execute in"
+        panel.prompt = "Add Folder"
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        let outcome = WorkspaceConfiguredRoots.addAdditionalPaths([url.path], to: workspace)
+        if outcome == .updated { workspace.markConfigurationChanged(modelContext: modelContext) }
+        return outcome.refusalMessage
+    }
+
+    /// The question to ask before an added folder leaves the workspace.
+    static func removal(
+        of path: String, from workspace: Workspace, modelContext: ModelContext
+    ) -> PendingWorkspaceSetupDeletion {
+        PendingWorkspaceSetupDeletion(
+            title: "Remove folder?",
+            message: "\(path) will no longer be available to the agent. The folder itself is not deleted.",
+            confirmTitle: "Remove",
+            perform: { remove(path, from: workspace, modelContext: modelContext) }
+        )
+    }
+
+    private static func remove(_ path: String, from workspace: Workspace, modelContext: ModelContext) {
+        let remaining = WorkspaceFolderPresentation.remainingAdditionalPaths(
+            afterRemovingFolderMatching: path,
+            from: workspace.additionalPaths
+        )
+        guard remaining.count != workspace.additionalPaths.count else { return }
+        workspace.additionalPaths = remaining
+        workspace.markConfigurationChanged(modelContext: modelContext)
+    }
+}
+
+enum WorkspaceRemoteServerText {
+    static func title(_ connection: SSHConnection) -> String {
+        connection.name.isEmpty ? connection.host : connection.name
+    }
+
+    static func detail(_ connection: SSHConnection) -> String {
+        let target = "\(connection.user)@\(connection.host):\(connection.port)"
+        let remotePath = connection.remotePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        return remotePath.isEmpty ? target : "\(target)  \(remotePath)"
+    }
+}
+
+@MainActor
+enum WorkspaceRoutineList {
+    static func sorted(_ workspace: Workspace) -> [TaskSchedule] {
+        workspace.schedules.sorted { $0.name < $1.name }
+    }
+
+    static func toggle(_ schedule: TaskSchedule) {
+        schedule.isEnabled.toggle()
+        schedule.updatedAt = Date()
+    }
+}
+
+private extension Workspace {
+    @MainActor
+    func markConfigurationChanged(modelContext: ModelContext) {
+        updatedAt = Date()
+        WorkspacePersistenceCoordinator.scheduleAutoExport(workspace: self, modelContext: modelContext)
+    }
+}
+
+/// Import and library, for every screen that lists the apps of a workspace.
+struct WorkspaceAppInstallSheets: ViewModifier {
+    let workspace: Workspace
+    @Binding var isImporting: Bool
+    @Binding var isBrowsingLibrary: Bool
+    let onInstalled: ((WorkspaceApp) -> Void)?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $isImporting) {
+                WorkspaceAppImportReviewView(
+                    workspace: workspace,
+                    onInstalled: { app in
+                        isImporting = false
+                        onInstalled?(app)
+                    },
+                    onCancel: { isImporting = false }
+                )
+            }
+            .sheet(isPresented: $isBrowsingLibrary) {
+                WorkspaceAppPackageLibraryView(
+                    workspace: workspace,
+                    onInstalled: { app in
+                        isBrowsingLibrary = false
+                        onInstalled?(app)
+                    },
+                    onCancel: { isBrowsingLibrary = false }
+                )
+            }
+    }
+}
+
+extension View {
+    /// Asks before something leaves the workspace.
+    func workspaceSetupDeletionDialog(_ pending: Binding<PendingWorkspaceSetupDeletion?>) -> some View {
+        confirmationDialog(
+            pending.wrappedValue?.title ?? "",
+            isPresented: Binding(
+                get: { pending.wrappedValue != nil },
+                set: { presented in if !presented { pending.wrappedValue = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pending.wrappedValue
+        ) { deletion in
+            Button(deletion.confirmTitle, role: .destructive) {
+                deletion.perform()
+                pending.wrappedValue = nil
+            }
+            Button("Cancel", role: .cancel) {
+                pending.wrappedValue = nil
+            }
+        } message: { deletion in
+            Text(deletion.message)
+        }
+    }
+}
+
+struct PendingWorkspaceSetupDeletion: Identifiable {
     let id = UUID()
     let title: String
     let message: String

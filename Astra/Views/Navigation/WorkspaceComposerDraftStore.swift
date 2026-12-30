@@ -1,0 +1,116 @@
+import SwiftUI
+
+/// What a person wrote or attached in a new-task composer and did not send.
+struct WorkspaceComposerDraft: Equatable {
+    var text = ""
+    var files: [String] = []
+
+    var isEmpty: Bool { files.isEmpty && text.allSatisfy(\.isWhitespace) }
+}
+
+/// The unsent text of each workspace, for as long as its window is open.
+///
+/// A page change removes the composer and what it holds, so the text needs an
+/// owner that stays. It is a plain class on purpose: it is written on each key,
+/// and a view that observed it would run again each time. Only a composer that
+/// appears reads it.
+///
+/// It keeps the paths of the attachments and not the files. A pasted file lies
+/// in the temporary folder, where nothing in ASTRA deletes it.
+@MainActor
+final class WorkspaceComposerDraftStore {
+    private var drafts: [UUID: WorkspaceComposerDraft] = [:]
+
+    func draft(for workspaceID: UUID) -> WorkspaceComposerDraft? {
+        drafts[workspaceID]
+    }
+
+    func keep(_ draft: WorkspaceComposerDraft, for workspaceID: UUID) {
+        drafts[workspaceID] = draft.isEmpty ? nil : draft
+    }
+
+    /// The text became a task, or opened something else, and left with its files.
+    ///
+    /// The composer empties its field too, but it can leave the screen in the
+    /// same update, before it reports the change.
+    func textWasSent(from workspaceID: UUID) {
+        drafts[workspaceID] = nil
+    }
+
+    /// The conversation became a task. Its files went along; a text that was
+    /// still in the field did not.
+    func conversationBecameTask(in workspaceID: UUID) {
+        guard var draft = drafts[workspaceID] else { return }
+        draft.files = []
+        keep(draft, for: workspaceID)
+    }
+}
+
+/// The place of one workspace in the store, for the composer that uses it.
+struct WorkspaceComposerDraftSlot {
+    let store: WorkspaceComposerDraftStore
+    let workspaceID: UUID
+}
+
+/// What the composer holds after a change, compared as one value: a message
+/// that is sent changes the text and the conversation in the same update.
+struct WorkspaceComposerContents: Equatable {
+    var text: String
+    var files: [String]
+    var messageCount: Int
+
+    /// The part to keep, and the files that belong to the conversation now.
+    ///
+    /// Attachments stay in the composer after a message is sent, because each
+    /// message can use them. They are saved with the conversation, so an empty
+    /// composer must not offer them a second time.
+    func unsent(after previous: WorkspaceComposerContents, sentFiles: inout Set<String>) -> WorkspaceComposerDraft {
+        if messageCount != previous.messageCount {
+            sentFiles = messageCount == 0 ? [] : Set(files)
+        }
+        return WorkspaceComposerDraft(text: text, files: files.filter { !sentFiles.contains($0) })
+    }
+}
+
+extension View {
+    /// Gives a composer its unsent text back when it appears, and keeps the
+    /// store up to date. Without a slot it changes nothing.
+    @ViewBuilder
+    func keepsUnsentDraft(
+        in slot: WorkspaceComposerDraftSlot?,
+        text: Binding<String>,
+        files: Binding<[String]>,
+        messageCount: Int
+    ) -> some View {
+        if let slot {
+            modifier(WorkspaceComposerDraftKeeper(slot: slot, text: text, files: files, messageCount: messageCount))
+        } else {
+            self
+        }
+    }
+}
+
+private struct WorkspaceComposerDraftKeeper: ViewModifier {
+    let slot: WorkspaceComposerDraftSlot
+    @Binding var text: String
+    @Binding var files: [String]
+    let messageCount: Int
+
+    @State private var sentFiles: Set<String> = []
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear(perform: restore)
+            .onChange(of: WorkspaceComposerContents(text: text, files: files, messageCount: messageCount)) { old, new in
+                var sent = sentFiles
+                slot.store.keep(new.unsent(after: old, sentFiles: &sent), for: slot.workspaceID)
+                if sent != sentFiles { sentFiles = sent }
+            }
+    }
+
+    private func restore() {
+        guard text.isEmpty, files.isEmpty, let draft = slot.store.draft(for: slot.workspaceID) else { return }
+        text = draft.text
+        files = draft.files
+    }
+}

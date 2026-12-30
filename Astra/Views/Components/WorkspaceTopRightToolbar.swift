@@ -35,6 +35,8 @@ struct WorkspaceTopRightToolbar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let actions: WorkspaceTopRightActions
+    /// False in the header row, where the Details button opens the rail.
+    var showsContextToggle = true
     let onToggleBrowser: () -> Void
     let onOpenBrowserEngine: (ShelfBrowserEngine) -> Void
     let onTogglePlan: () -> Void
@@ -63,7 +65,7 @@ struct WorkspaceTopRightToolbar: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Shelf controls")
 
-            if actions.hasWorkspace {
+            if actions.hasWorkspace, showsContextToggle {
                 AstraToolbarContextCommandCluster {
                     toolbarButton(
                         title: actions.isRightRailVisible ? "Hide Workspace Context" : "Show Workspace Context",

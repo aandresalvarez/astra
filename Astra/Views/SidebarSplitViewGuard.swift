@@ -14,16 +14,22 @@ import SwiftUI
 struct SidebarSplitViewGuard: NSViewRepresentable {
     let minimumExpandedWidth: CGFloat
     let isRevealInProgress: Bool
+    var columnColor: NSColor = Stanford.sidebarNSColor
+    /// A width to give the column once, as soon as it is open.
+    var widthRequest: SidebarColumnWidthRequest?
     let onReadableWidth: (CGFloat) -> Void
+    var onWidthRequestHandled: (SidebarColumnWidthRequest) -> Void = { _ in }
     let onCollapse: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(
+        let coordinator = Coordinator(
             minimumExpandedWidth: minimumExpandedWidth,
             isRevealInProgress: isRevealInProgress,
             onReadableWidth: onReadableWidth,
             onCollapse: onCollapse
         )
+        update(coordinator)
+        return coordinator
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -37,7 +43,14 @@ struct SidebarSplitViewGuard: NSViewRepresentable {
         context.coordinator.isRevealInProgress = isRevealInProgress
         context.coordinator.onReadableWidth = onReadableWidth
         context.coordinator.onCollapse = onCollapse
+        update(context.coordinator)
         configureSoon(from: nsView, coordinator: context.coordinator)
+    }
+
+    private func update(_ coordinator: Coordinator) {
+        coordinator.columnColor = columnColor
+        coordinator.widthRequest = widthRequest
+        coordinator.onWidthRequestHandled = onWidthRequestHandled
     }
 
     private func configureSoon(from view: NSView, coordinator: Coordinator) {
@@ -58,6 +71,9 @@ struct SidebarSplitViewGuard: NSViewRepresentable {
         }
         var onReadableWidth: (CGFloat) -> Void
         var onCollapse: () -> Void
+        var columnColor: NSColor = Stanford.sidebarNSColor
+        var widthRequest: SidebarColumnWidthRequest?
+        var onWidthRequestHandled: (SidebarColumnWidthRequest) -> Void = { _ in }
 
         private weak var observedSplitView: NSSplitView?
         private weak var observedSidebarSubview: NSView?
@@ -186,7 +202,7 @@ struct SidebarSplitViewGuard: NSViewRepresentable {
         /// sidebar token (see `SidebarColumnBacking`); a no-op once installed.
         private func paintSidebarColumn() {
             guard let sidebarSubview = observedSidebarSubview else { return }
-            if SidebarColumnBacking.install(in: sidebarSubview) {
+            if SidebarColumnBacking.install(in: sidebarSubview, color: columnColor) {
                 AppLogger.info("sidebar_column_backing_installed", category: "UI")
             }
         }
@@ -207,6 +223,7 @@ struct SidebarSplitViewGuard: NSViewRepresentable {
                 minimumExpandedWidth: minimumExpandedWidth
             ) {
                 isAwaitingReadableRevealWidth = false
+                applyWidthRequest()
                 onReadableWidth(sidebarWidth)
                 return
             }
@@ -225,6 +242,21 @@ struct SidebarSplitViewGuard: NSViewRepresentable {
                 guard let self else { return }
                 self.onCollapse()
                 self.isCollapsing = false
+            }
+        }
+
+        /// Only a column that is already open can take a width: before that the
+        /// split view answers with the minimum. After the current layout pass,
+        /// because this can run inside a SwiftUI update.
+        private func applyWidthRequest() {
+            guard let request = widthRequest else { return }
+            widthRequest = nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let splitView = self.observedSplitView, splitView.subviews.count >= 2 else { return }
+                if let current = self.observedSidebarSubview?.frame.width, abs(current - request.width) >= 0.5 {
+                    splitView.setPosition(request.width, ofDividerAt: 0)
+                }
+                self.onWidthRequestHandled(request)
             }
         }
 

@@ -15,6 +15,12 @@ import SwiftUI
 ///    so no visibility write is ever dead.
 ///  - The docked column and the floating overlay drawer share one width
 ///    (`sidebarWidth`) and one surface, so the two can't visually diverge.
+///
+/// With workspace navigation the column holds the workspace bar, and the bar
+/// never hides. The same inputs then decide between a wide bar and a narrow
+/// one: the toggle, the remembered value and "the window is too narrow". The
+/// bar remembers its own value, so turning workspace navigation off brings the
+/// sidebar back as it was.
 @MainActor
 final class SidebarPresentationModel: ObservableObject {
     /// Rendered presentation, derived purely from intent + width + right-panel presence.
@@ -23,6 +29,16 @@ final class SidebarPresentationModel: ObservableObject {
     /// Shared docked-column width, synced from the live column and reused by the
     /// floating overlay drawer so the two surfaces never desync.
     @Published private(set) var sidebarWidth: CGFloat = SidebarColumnLayout.expandedIdealWidth
+
+    /// Whether the column holds the workspace bar instead of the task sidebar.
+    @Published private(set) var usesWorkspaceBar: Bool
+
+    /// Whether the workspace bar shows only its tiles.
+    @Published private(set) var isBarNarrow = false
+
+    /// A width the column must take once. SwiftUI gives a column that grows its
+    /// minimum width, not the one the person had chosen.
+    @Published private(set) var columnWidthRequest: SidebarColumnWidthRequest?
 
     /// True during the open animation; suppresses transient sub-readable-width
     /// collapse proposals while the column expands from zero.
@@ -45,8 +61,21 @@ final class SidebarPresentationModel: ObservableObject {
     /// on first run.
     private(set) var isSidebarShown: Bool
 
+    /// The same intent for the workspace bar: wide, with names.
+    private(set) var showsBarNames: Bool
+
+    /// The width of the wide bar. Not updated while a request is on its way:
+    /// the column passes through its minimum width first.
+    private(set) var barWidth: CGFloat
+
+    /// A column on its way from narrow to wide is not one that someone squeezed.
+    private var hasBarReachedNames = false
+    private var lastRequestID = 0
+
     private let defaults: UserDefaults
     private static let shownDefaultsKey = "sidebarUserVisible"
+    private static let barNamesDefaultsKey = "workspaceBarShowsNames"
+    private static let barWidthDefaultsKey = "workspaceBarWidth"
 
     /// Authoritative end of the reveal guard. The watchdog below is only an
     /// eager UI refresh; every event path that makes a decision based on
@@ -58,6 +87,7 @@ final class SidebarPresentationModel: ObservableObject {
 
     init(
         defaults: UserDefaults = .standard,
+        usesWorkspaceBar: Bool = false,
         monotonicNow: @escaping @MainActor () -> ContinuousClock.Instant = {
             ContinuousClock().now
         }
@@ -66,18 +96,52 @@ final class SidebarPresentationModel: ObservableObject {
         self.monotonicNow = monotonicNow
         let shown = (defaults.object(forKey: Self.shownDefaultsKey) as? Bool) ?? true
         self.isSidebarShown = shown
-        self.mode = PanelLayoutGeometry.sidebarMode(
+        let showsNames = (defaults.object(forKey: Self.barNamesDefaultsKey) as? Bool) ?? true
+        self.showsBarNames = showsNames
+        self.barWidth = SidebarColumnWidths.wideBar.clamped(
+            (defaults.object(forKey: Self.barWidthDefaultsKey) as? Double).map { CGFloat($0) }
+        )
+        self.usesWorkspaceBar = usesWorkspaceBar
+        self.mode = usesWorkspaceBar ? .docked : PanelLayoutGeometry.sidebarMode(
             width: 0,
             hasRightSidePanel: false,
             wantsDock: shown,
             overlayOpen: false
         )
+        if usesWorkspaceBar {
+            isBarNarrow = !showsNames
+            if showsNames { requestColumnWidth(barWidth) }
+        }
+    }
+
+    /// Follows the setting "Workspace navigation", also while the window is open.
+    func setUsesWorkspaceBar(_ usesBar: Bool) {
+        guard usesBar != usesWorkspaceBar else { return }
+        usesWorkspaceBar = usesBar
+        isOverlayOpen = false
+        hasBarReachedNames = false
+        // The column can come from any width, so what it passes on its way to
+        // its new one is not a wish to close it.
+        beginSettle()
+        resolve()
+        if usesBar {
+            if !isBarNarrow { requestColumnWidth(barWidth) }
+        } else {
+            isBarNarrow = false
+            requestColumnWidth(sidebarWidth)
+        }
     }
 
     // MARK: - Derived view state
 
     var columnVisibility: NavigationSplitViewVisibility {
         mode.occupiesColumn ? .all : .detailOnly
+    }
+
+    /// The widths the column can have now.
+    var columnWidths: SidebarColumnWidths {
+        guard usesWorkspaceBar else { return .taskSidebar }
+        return isBarNarrow ? .narrowBar : .wideBar
     }
 
     /// True while the floating overlay drawer should render (a committed,
@@ -113,13 +177,24 @@ final class SidebarPresentationModel: ObservableObject {
 
     // MARK: - Intent (the only durable state)
 
+    /// Whether the window has room for the sidebar, or for a wide bar.
+    private var fitsBesideContent: Bool {
+        usesWorkspaceBar
+            ? WorkspaceShellLayout.fitsBarNames(windowWidth: responsiveWidth, hasRightSidePanel: hasRightSidePanel)
+            : PanelLayoutGeometry.canDockSidebar(width: responsiveWidth, hasRightSidePanel: hasRightSidePanel)
+    }
+
+    private var isShown: Bool { usesWorkspaceBar ? showsBarNames : isSidebarShown }
+
     /// The titlebar toggle. On a window wide enough to dock, it flips the durable
     /// dock intent; on a too-narrow window it pops (or closes) the transient
-    /// overlay drawer without touching the persisted intent.
+    /// overlay drawer without touching the persisted intent. The workspace bar
+    /// becomes wide or narrow instead; in a too-narrow window it does so without
+    /// touching what it remembers.
     func toggle() {
         reconcileSettleDeadline()
-        if PanelLayoutGeometry.canDockSidebar(width: responsiveWidth, hasRightSidePanel: hasRightSidePanel) {
-            setShown(!isSidebarShown)
+        if fitsBesideContent {
+            setShown(!isShown)
         } else {
             setOverlayOpen(!isOverlayOpen)
         }
@@ -158,9 +233,14 @@ final class SidebarPresentationModel: ObservableObject {
     }
 
     private func setShown(_ shown: Bool) {
-        guard shown != isSidebarShown else { return }
-        isSidebarShown = shown
-        defaults.set(shown, forKey: Self.shownDefaultsKey)
+        guard shown != isShown else { return }
+        if usesWorkspaceBar {
+            showsBarNames = shown
+            defaults.set(shown, forKey: Self.barNamesDefaultsKey)
+        } else {
+            isSidebarShown = shown
+            defaults.set(shown, forKey: Self.shownDefaultsKey)
+        }
         if shown { beginSettle() } else { endSettle() }
         resolve()
     }
@@ -194,6 +274,7 @@ final class SidebarPresentationModel: ObservableObject {
     func noteColumnWidth(_ width: CGFloat) {
         reconcileSettleDeadline()
         guard width.isFinite, width > 0 else { return }
+        guard !usesWorkspaceBar else { return noteBarWidth(width) }
         let clamped = min(
             max(width, SidebarColumnLayout.expandedMinimumWidth),
             SidebarColumnLayout.expandedMaximumWidth
@@ -208,13 +289,39 @@ final class SidebarPresentationModel: ObservableObject {
         }
     }
 
+    private func noteBarWidth(_ width: CGFloat) {
+        guard !isBarNarrow else { return }
+        guard width >= SidebarColumnWidths.wideBar.minimum else {
+            proposeCompressedCollapse()
+            return
+        }
+        hasBarReachedNames = true
+        let clamped = SidebarColumnWidths.wideBar.clamped(width)
+        guard columnWidthRequest == nil, clamped != barWidth else { return }
+        barWidth = clamped
+        defaults.set(Double(clamped), forKey: Self.barWidthDefaultsKey)
+    }
+
+    /// The split view took the requested width, or as much of it as fits.
+    func noteColumnWidthRequestHandled(_ request: SidebarColumnWidthRequest) {
+        guard columnWidthRequest == request else { return }
+        columnWidthRequest = nil
+    }
+
+    private func requestColumnWidth(_ width: CGFloat) {
+        lastRequestID += 1
+        columnWidthRequest = SidebarColumnWidthRequest(id: lastRequestID, width: width)
+    }
+
     /// Live AppKit split-subview width from `SidebarSplitViewGuard`. Unlike the
     /// SwiftUI content width, this reflects the actual split pane becoming
     /// readable, so it is safe to end the reveal-settle guard.
     func noteReadableSplitSubviewWidth(_ width: CGFloat) {
         reconcileSettleDeadline()
         guard isSettling,
-              SidebarColumnLayout.shouldCompleteSidebarReveal(width: width) else {
+              SidebarColumnLayout.shouldCompleteSidebarReveal(
+                  width: width, minimumExpandedWidth: columnWidths.minimum
+              ) else {
             return
         }
         endSettle()
@@ -226,6 +333,11 @@ final class SidebarPresentationModel: ObservableObject {
     func proposeCompressedCollapse() {
         reconcileSettleDeadline()
         guard !isSettling, mode == .docked else { return }
+        if usesWorkspaceBar {
+            guard !isBarNarrow, hasBarReachedNames else { return }
+            // Names shown over a too-narrow window were never remembered.
+            guard fitsBesideContent else { return setOverlayOpen(false) }
+        }
         setShown(false)
     }
 
@@ -280,10 +392,13 @@ final class SidebarPresentationModel: ObservableObject {
             // value before AppKit has expanded the sidebar column. That is layout
             // feedback, not the user's collapse intent.
             guard !isSettling else { return }
+            // The bar does not hide. The menu command "Toggle Sidebar" arrives
+            // here too, and it must also make a narrow bar wide again.
+            guard !usesWorkspaceBar else { return toggle() }
             setShown(false)
             return
         }
-        if PanelLayoutGeometry.canDockSidebar(width: responsiveWidth, hasRightSidePanel: hasRightSidePanel) {
+        if fitsBesideContent {
             setShown(true)
         } else {
             setOverlayOpen(true)
@@ -295,10 +410,10 @@ final class SidebarPresentationModel: ObservableObject {
     private func resolve() {
         // Leaving the can't-dock regime retires any transient overlay, so a later
         // narrowing starts from collapsed rather than re-floating a stale drawer.
-        if isOverlayOpen,
-           PanelLayoutGeometry.canDockSidebar(width: responsiveWidth, hasRightSidePanel: hasRightSidePanel) {
+        if isOverlayOpen, fitsBesideContent {
             isOverlayOpen = false
         }
+        guard !usesWorkspaceBar else { return resolveBar() }
         let newMode = PanelLayoutGeometry.sidebarMode(
             width: responsiveWidth,
             hasRightSidePanel: hasRightSidePanel,
@@ -306,5 +421,19 @@ final class SidebarPresentationModel: ObservableObject {
             overlayOpen: isOverlayOpen
         )
         if newMode != mode { mode = newMode }
+    }
+
+    private func resolveBar() {
+        if mode != .docked { mode = .docked }
+        let isNarrow = fitsBesideContent ? !showsBarNames : !isOverlayOpen
+        guard isNarrow != isBarNarrow else { return }
+        isBarNarrow = isNarrow
+        hasBarReachedNames = false
+        if isNarrow {
+            columnWidthRequest = nil
+        } else {
+            beginSettle()
+            requestColumnWidth(barWidth)
+        }
     }
 }
