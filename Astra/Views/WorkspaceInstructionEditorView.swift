@@ -107,17 +107,49 @@ struct WorkspaceInstructionEditorView: NSViewRepresentable {
         var isApplyingExternalChange = false
         private var isApplyingHighlighting = false
 
+        /// The editor's own history rather than the window's. AppKit registers
+        /// text edits against the text storage, not the view, so in a shared
+        /// manager `removeAllActions(withTarget: textView)` removes nothing and
+        /// old steps would later cut characters out of a replaced text.
+        private let editorUndoManager = UndoManager()
+
         init(text: Binding<String>) {
             self.text = text
+            super.init()
+            // With TextKit 2, NSTextView changes its text on undo and redo
+            // without sending `textDidChange`, so the binding (what Save
+            // writes) would keep the text from before the undo.
+            for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                NotificationCenter.default.addObserver(
+                    self,
+                    selector: #selector(undoManagerDidChangeText),
+                    name: name,
+                    object: editorUndoManager
+                )
+            }
+        }
+
+        func undoManager(for view: NSTextView) -> UndoManager? {
+            editorUndoManager
         }
 
         func textDidChange(_ notification: Notification) {
+            publishEditedText()
+        }
+
+        @objc private func undoManagerDidChangeText(_ notification: Notification) {
+            publishEditedText()
+        }
+
+        private func publishEditedText() {
             guard !isApplyingExternalChange,
                   !isApplyingHighlighting,
-                  let textView = notification.object as? NSTextView else {
+                  let textView else {
                 return
             }
-            text.wrappedValue = textView.string
+            if text.wrappedValue != textView.string {
+                text.wrappedValue = textView.string
+            }
             applyHighlighting()
         }
 
@@ -151,8 +183,7 @@ struct WorkspaceInstructionEditorView: NSViewRepresentable {
         }
 
         func clearUndoActions() {
-            guard let textView else { return }
-            textView.undoManager?.removeAllActions(withTarget: textView)
+            editorUndoManager.removeAllActions()
         }
 
         func detach() {
