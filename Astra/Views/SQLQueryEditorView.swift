@@ -85,27 +85,10 @@ struct SQLQueryEditorView: NSViewRepresentable {
         scrollView.documentView = nil
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var text: Binding<String>
-        weak var textView: NSTextView?
-        var isApplyingExternalChange = false
+    final class Coordinator: PlainTextEditorCoordinator {
         private var isApplyingHighlighting = false
 
-        init(text: Binding<String>) {
-            self.text = text
-        }
-
-        func textDidChange(_ notification: Notification) {
-            guard !isApplyingExternalChange,
-                  !isApplyingHighlighting,
-                  let textView = notification.object as? NSTextView else {
-                return
-            }
-            text.wrappedValue = textView.string
-            applyHighlighting()
-        }
-
-        func applyHighlighting() {
+        override func applyHighlighting() {
             guard let textView,
                   let storage = textView.textStorage,
                   !isApplyingHighlighting else {
@@ -132,19 +115,6 @@ struct SQLQueryEditorView: NSViewRepresentable {
             storage.endEditing()
             textView.typingAttributes = SQLQueryHighlighting.baseAttributes
             textView.selectedRanges = adjustedRanges(selectedRanges, maxLength: storage.length)
-        }
-
-        func clearUndoActions() {
-            guard let textView else { return }
-            textView.undoManager?.removeAllActions(withTarget: textView)
-        }
-
-        func detach() {
-            guard let textView else { return }
-            clearUndoActions()
-            textView.delegate = nil
-            textView.allowsUndo = false
-            self.textView = nil
         }
 
         private func adjustedRanges(_ ranges: [NSValue], maxLength: Int) -> [NSValue] {

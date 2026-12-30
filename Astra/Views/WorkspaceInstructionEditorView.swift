@@ -101,59 +101,10 @@ struct WorkspaceInstructionEditorView: NSViewRepresentable {
         scrollView.documentView = nil
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var text: Binding<String>
-        weak var textView: NSTextView?
-        var isApplyingExternalChange = false
+    final class Coordinator: PlainTextEditorCoordinator {
         private var isApplyingHighlighting = false
 
-        /// The editor's own history rather than the window's. AppKit registers
-        /// text edits against the text storage, not the view, so in a shared
-        /// manager `removeAllActions(withTarget: textView)` removes nothing and
-        /// old steps would later cut characters out of a replaced text.
-        private let editorUndoManager = UndoManager()
-
-        init(text: Binding<String>) {
-            self.text = text
-            super.init()
-            // With TextKit 2, NSTextView changes its text on undo and redo
-            // without sending `textDidChange`, so the binding (what Save
-            // writes) would keep the text from before the undo.
-            for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
-                NotificationCenter.default.addObserver(
-                    self,
-                    selector: #selector(undoManagerDidChangeText),
-                    name: name,
-                    object: editorUndoManager
-                )
-            }
-        }
-
-        func undoManager(for view: NSTextView) -> UndoManager? {
-            editorUndoManager
-        }
-
-        func textDidChange(_ notification: Notification) {
-            publishEditedText()
-        }
-
-        @objc private func undoManagerDidChangeText(_ notification: Notification) {
-            publishEditedText()
-        }
-
-        private func publishEditedText() {
-            guard !isApplyingExternalChange,
-                  !isApplyingHighlighting,
-                  let textView else {
-                return
-            }
-            if text.wrappedValue != textView.string {
-                text.wrappedValue = textView.string
-            }
-            applyHighlighting()
-        }
-
-        func applyHighlighting() {
+        override func applyHighlighting() {
             guard let textView,
                   let storage = textView.textStorage,
                   !isApplyingHighlighting else {
@@ -180,18 +131,6 @@ struct WorkspaceInstructionEditorView: NSViewRepresentable {
             storage.endEditing()
             textView.typingAttributes = MarkdownSourceHighlighting.baseAttributes
             textView.selectedRanges = adjustedRanges(selectedRanges, maxLength: storage.length)
-        }
-
-        func clearUndoActions() {
-            editorUndoManager.removeAllActions()
-        }
-
-        func detach() {
-            guard let textView else { return }
-            clearUndoActions()
-            textView.delegate = nil
-            textView.allowsUndo = false
-            self.textView = nil
         }
 
         private func adjustedRanges(_ ranges: [NSValue], maxLength: Int) -> [NSValue] {
