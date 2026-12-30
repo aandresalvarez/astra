@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import ASTRAModels
 
 /// What a workspace setup surface has to tell or ask the person about the
 /// capabilities they selected. Derived from one creation attempt; the
@@ -153,6 +154,35 @@ struct UpdateSafetyObserver: View {
     var body: some View {
         Color.clear
             .onChange(of: signature) { onChange() }
+    }
+}
+
+/// Follows the fields of the open task that decide what its shelves hold.
+///
+/// A view of its own because `updatedAt` is one of them, and that moves for each
+/// piece of a streamed answer: only this empty body runs then, not the window.
+struct SelectedTaskCanvasObserver: View {
+    let task: AgentTask?
+    let onChange: () -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: TaskCanvasRefreshSignature(task: task)) { onChange() }
+    }
+}
+
+/// The task whose shelf content a window last looked for.
+struct ShelfContentOwner {
+    private var ownerID: PersistentIdentifier?
+
+    /// Whether to forget the known content before the folder of `owner` is read
+    /// again. While an answer streams, the same task asks for each piece: its
+    /// content stays until the folder answers, or the shelf's button would go and
+    /// come back each time, and run the window twice. A task without a folder has
+    /// no later answer to wait for.
+    mutating func startsOver(for owner: PersistentIdentifier?, hasFolder: Bool) -> Bool {
+        defer { ownerID = owner }
+        return owner != ownerID || !hasFolder
     }
 }
 
