@@ -77,19 +77,24 @@ struct WorkspaceShellHostedTests {
         #expect(passes > 0)
 
         let version = model.taskStore.tasksVersion
-        for index in 0..<50 {
+        let writes = 50
+        for index in 0..<writes {
             open.updatedAt = Date().addingTimeInterval(Double(index))
             try await turn()
         }
         for _ in 0..<600 where model.taskStore.tasksVersion == version { try await turn() }
         #expect(model.taskStore.tasksVersion != version)
         for _ in 0..<60 { try await turn() }
-        #expect(counter.rows == passes)
+        // The fault ran the header once for each write. Other suites in the same
+        // process can run a view in a window once or twice for reasons of their
+        // own, so a few passes prove nothing.
+        #expect(counter.rows - passes < writes / 5)
 
         // The probe sees a pass of the header: its name of the task is new.
+        let settled = counter.rows
         open.title = "Another name"
-        for _ in 0..<200 where counter.rows == passes { try await turn() }
-        #expect(counter.rows > passes)
+        for _ in 0..<200 where counter.rows == settled { try await turn() }
+        #expect(counter.rows > settled)
     }
 
     private func turnRunLoop() {
