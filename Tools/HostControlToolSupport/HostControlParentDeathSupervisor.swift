@@ -26,9 +26,11 @@ enum HostControlParentDeathSupervisor {
         // blocking `read`, which is not reliable when the host ignores that
         // signal itself.
         //
-        // The command's `wait` is silent because the shell would otherwise add
-        // its own "Terminated: 15" line to the command's stderr. The command
-        // keeps its own stderr: it was started before that redirection.
+        // The shell reports a child that a signal killed ("Terminated: 15",
+        // "Killed: 9"), and it can do so between any two of its commands. So it
+        // silences its own stderr before it starts the command, and hands the
+        // original one to the command alone, through the descriptor it has just
+        // closed.
         let script = """
         supervised_group="$$"
         (
@@ -40,12 +42,13 @@ enum HostControlParentDeathSupervisor {
         ) &
         watchdog_pid=$!
         exec \(lifetimeDescriptor)<&-
-        "$@" &
+        exec \(lifetimeDescriptor)>&2 2>/dev/null
+        "$@" 2>&\(lifetimeDescriptor) \(lifetimeDescriptor)>&- &
         command_pid=$!
-        wait "$command_pid" 2>/dev/null
+        wait "$command_pid"
         command_status=$?
-        kill -KILL "$watchdog_pid" 2>/dev/null || true
-        wait "$watchdog_pid" 2>/dev/null || true
+        kill -KILL "$watchdog_pid" || true
+        wait "$watchdog_pid" || true
         exit "$command_status"
         """
 
