@@ -182,7 +182,7 @@ struct AllTasksRowView: View, Equatable {
     private var workspaceLabel: some View {
         if let workspace = row.workspace {
             HStack(spacing: 8) {
-                WorkspaceTile(name: workspace.name, id: workspace.id, size: 20)
+                WorkspaceTile(look: workspace.tile, size: 20)
                 Text(workspace.name)
                     .font(Stanford.ui(13))
                     .foregroundStyle(Stanford.textSecondary)

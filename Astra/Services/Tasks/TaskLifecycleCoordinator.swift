@@ -659,6 +659,7 @@ final class TaskLifecycleCoordinator {
 
     @discardableResult
     func approveTask(_ task: AgentTask) -> Task<Void, Never>? {
+        guard !WorkspaceArchiveGate.refuses(task) else { return nil }
         if hasOpenRuntimePermissionApprovalRequest(task) {
             return approveRuntimePermissionAndContinue(task)
         }
@@ -914,8 +915,12 @@ final class TaskLifecycleCoordinator {
     /// Returns every request row of the tasks, for the deletion to remove,
     /// or nil when they can't be read: a failed lookup would otherwise stop
     /// workers with nothing cancelled and leave rows orphaned.
-    func cancelDurably(_ tasks: [AgentTask]) -> [TaskTurnRequest]? {
-        for task in tasks {
+    ///
+    /// `jobsFirst`: a deletion removes the receipts of its tasks, so what their
+    /// jobs on other machines are told has to be saved before. Archiving keeps
+    /// the receipts and tells the jobs once it is saved.
+    func cancelDurably(_ tasks: [AgentTask], jobsFirst: Bool = true) -> [TaskTurnRequest]? {
+        for task in tasks where jobsFirst {
             guard RemoteWorkspaceJobMonitor.shared.requestCancellation(task: task, context: modelContext) else { return nil }
         }
         typealias Snapshot = (
@@ -1197,6 +1202,7 @@ final class TaskLifecycleCoordinator {
             cleanupStore: worktreeCleanupStore,
             delete: {
                 for request in requests { modelContext.delete(request) }
+                try WorkspaceAppRecords.delete(ofWorkspace: ws.id, in: modelContext)
                 try TaskEventOwnership.deleteOrThrow(ws, in: modelContext)
             },
             persist: persistWorkspaceChange

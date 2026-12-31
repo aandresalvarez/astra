@@ -11,8 +11,12 @@ enum WorkspaceArchiveGate {
 
     static func refuses(_ task: AgentTask) -> Bool { task.workspace?.isArchived == true }
 
+    /// For an answer that arrives late: the task can be gone by then, or its
+    /// workspace archived, and what was stopped writes nothing any more.
+    static func dropsAnswer(for task: AgentTask) -> Bool { !task.isLive || refuses(task) }
+
     static func requireInUse(_ workspace: Workspace) throws {
-        guard !workspace.isArchived else { throw WorkspaceArchivedError() }
+        guard workspace.isLive, !workspace.isArchived else { throw WorkspaceArchivedError() }
     }
 }
 

@@ -8,12 +8,15 @@ struct TaskDetailsRunsInGroup: View {
     let workspace: Workspace
     let model: TaskDetailsModel
     let relay: TaskDetailsRelay
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
         if task.isLive, workspace.isLive {
             TaskDetailsGroup(title: "Runs in") {
                 TaskDetailsPlaceRows(task: task, workspace: workspace, model: model, docker: model.docker)
-                TaskDetailsServerRows(servers: model.servers(for: workspace), edit: relay.actions.editServer)
+                TaskDetailsServerRows(
+                    servers: model.servers(for: workspace), edit: isArchived ? nil : relay.actions.editServer
+                )
             }
         }
     }
@@ -28,6 +31,7 @@ private struct TaskDetailsPlaceRows: View {
     @ObservedObject var docker: WorkspaceDockerViewModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isWorkspaceArchived) private var isArchived
     @State private var isExpanded = false
 
     var body: some View {
@@ -46,12 +50,15 @@ private struct TaskDetailsPlaceRows: View {
                 onFix: { fix in Task { await docker.fix(fix) } },
                 onNameImage: nameImage
             )
-            newWorkRows(place: place)
+            // Nothing new starts in an archived workspace.
+            if !isArchived { newWorkRows(place: place) }
         } else {
             TaskDetailsRow(symbolName: place.symbolName, title: place.title, titleTruncation: .middle)
                 .help(place == .thisMac ? "Project commands run on this Mac" : place.title)
         }
-        if model.showsImageField(for: task, in: workspace) {
+        if isArchived {
+            EmptyView()
+        } else if model.showsImageField(for: task, in: workspace) {
             RailContainerImageComposer(
                 viewModel: docker, workspace: workspace,
                 scope: TaskDetailsPlace.imageScope(isDraft: task.status == .draft)
@@ -157,6 +164,8 @@ struct TaskDetailsContainerRows: View {
     private static let nameImageID = "name-an-image"
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The place is then only a fact: no menu, no fix and no verbs.
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
         placeRow
@@ -175,7 +184,12 @@ struct TaskDetailsContainerRows: View {
             .accessibilityLabel(heading.map { "\($0) run in \(place.title)" } ?? "Runs in \(place.title)")
             .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details")
             .help(presentation.help)
-            if !state.isEmpty || !presentation.options.isEmpty {
+            if isArchived {
+                Text(state)
+                    .font(Stanford.ui(13))
+                    .foregroundStyle(Stanford.textSecondary)
+                    .lineLimit(1)
+            } else if !state.isEmpty || !presentation.options.isEmpty {
                 RailMenuButton(
                     title: state, items: Self.menu(presentation.options, namesImage: onNameImage != nil),
                     help: presentation.help,
@@ -226,7 +240,7 @@ struct TaskDetailsContainerRows: View {
             Spacer(minLength: 4)
             if problem.isFixing {
                 ProgressView().controlSize(.mini)
-            } else {
+            } else if !isArchived {
                 TaskDetailsVerb(problem.fix.title) { onFix(problem.fix) }.fixedSize()
             }
         }
@@ -285,7 +299,7 @@ struct TaskDetailsContainerRows: View {
                 .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(1)
                 .layoutPriority(1)
-            if detail.choices.isEmpty {
+            if detail.choices.isEmpty || isArchived {
                 Text(detail.value).lineLimit(1).truncationMode(.middle)
             } else {
                 RailMenuButton(
@@ -300,7 +314,7 @@ struct TaskDetailsContainerRows: View {
 
     @ViewBuilder
     private func verb(of detail: Presentation.Detail) -> some View {
-        if let verb = detail.verb {
+        if let verb = detail.verb, !isArchived {
             TaskDetailsVerb(verb.title) { onVerb(verb) }
                 .fixedSize()
                 .accessibilityLabel("\(verb.title) \(detail.key)")

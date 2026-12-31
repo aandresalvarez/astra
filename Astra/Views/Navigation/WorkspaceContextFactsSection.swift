@@ -6,6 +6,8 @@ struct WorkspaceContextFactsSection: View {
     let facts: [String]
     let draft: WorkspaceContextDraft
     let saver: WorkspaceContextSaver
+    /// In an archived workspace a fact can be read and copied.
+    var isReadOnly = false
     @State private var pendingRemoval: PendingRemoval?
 
     private struct PendingRemoval {
@@ -23,9 +25,9 @@ struct WorkspaceContextFactsSection: View {
         VStack(alignment: .leading, spacing: 12) {
             WorkspacePageHeader(
                 title: "Remembered facts",
-                detail: "Short details to keep in mind. In a task, you can also type /remember."
+                detail: isReadOnly ? "" : "Short details to keep in mind. In a task, you can also type /remember."
             ) {
-                if !isWritingNewFact {
+                if !isReadOnly, !isWritingNewFact {
                     WorkspacePageVerb("Add") { draft.openFact(.new) }
                         .help("Add a fact")
                         .disabled(draft.fact?.isChanged == true)
@@ -34,7 +36,14 @@ struct WorkspaceContextFactsSection: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
                     if index > 0 { SubtleDivider() }
-                    if openIndex == index {
+                    if isReadOnly {
+                        Text(fact)
+                            .font(Stanford.ui(15))
+                            .foregroundStyle(Stanford.black)
+                            .textSelection(.enabled)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: WorkspacePageLayout.rowHeight, alignment: .leading)
+                    } else if openIndex == index {
                         field(removing: PendingRemoval(index: index, fact: fact))
                     } else {
                         row(fact, at: index)

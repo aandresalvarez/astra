@@ -72,6 +72,10 @@ struct WorkspaceSectionPageCopy: Equatable {
     /// the button does, never that something is missing: with no list below,
     /// this sentence and the button are the whole page.
     let emptyDetail: String
+    /// The same two in an archived workspace, where the page adds nothing and
+    /// turns nothing on.
+    let archivedDetail: String
+    let archivedEmptyDetail: String
     let addTitle: String
 
     /// Nil for the sections that are not plain lists.
@@ -84,31 +88,45 @@ struct WorkspaceSectionPageCopy: Equatable {
         }
     }
 
-    private init(title: String, detail: String, emptyDetail: String, addTitle: String) {
+    private init(
+        title: String, detail: String, emptyDetail: String,
+        archivedDetail: String, archivedEmptyDetail: String, addTitle: String
+    ) {
         self.title = title
         self.detail = detail
         self.emptyDetail = emptyDetail
+        self.archivedDetail = archivedDetail
+        self.archivedEmptyDetail = archivedEmptyDetail
         self.addTitle = addTitle
     }
 
-    func detail(isEmpty: Bool) -> String { isEmpty ? emptyDetail : detail }
+    func detail(isEmpty: Bool, isArchived: Bool = false) -> String {
+        if isArchived { return isEmpty ? archivedEmptyDetail : archivedDetail }
+        return isEmpty ? emptyDetail : detail
+    }
 
     static let capabilities = WorkspaceSectionPageCopy(
         title: "What ASTRA can use in this workspace",
         detail: "Turn on what the tasks here can use.",
         emptyDetail: "Add a skill, an account or a tool, and the tasks here can use it.",
+        archivedDetail: "What the tasks here can use again after you restore the workspace.",
+        archivedEmptyDetail: "This workspace has no capabilities.",
         addTitle: "Add capability"
     )
     static let apps = WorkspaceSectionPageCopy(
         title: "Small tools built for this workspace",
         detail: "Open an app to use it, or build another one with ASTRA.",
         emptyDetail: "Build a small tool for this workspace, or import one that someone shared with you.",
+        archivedDetail: "You can open them and read what they show.",
+        archivedEmptyDetail: "This workspace has no apps.",
         addTitle: "New app"
     )
     static let routines = WorkspaceSectionPageCopy(
         title: "Work that repeats in this workspace",
         detail: "Routines run while ASTRA is open, and a late one starts when you open ASTRA.",
         emptyDetail: "Describe work that repeats, and ASTRA starts it on a schedule.",
+        archivedDetail: "Stopped, because this workspace is archived.",
+        archivedEmptyDetail: "This workspace has no routines.",
         addTitle: "New routine"
     )
 }

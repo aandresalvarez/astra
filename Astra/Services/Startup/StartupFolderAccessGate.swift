@@ -68,7 +68,9 @@ final class StartupFolderAccessGate {
     }
 
     /// The folders the main window's startup work reads: every stored
-    /// workspace's. A store that cannot list them is not waited on.
+    /// workspace's, also of an archived one, since the cleanup of keys and an
+    /// update of a built-in capability still use its mirror. A store that
+    /// cannot list them is not waited on.
     static func workspaceFolders(in context: ModelContext) -> [String] {
         ((try? context.fetch(FetchDescriptor<Workspace>())) ?? []).map(\.primaryPath)
     }

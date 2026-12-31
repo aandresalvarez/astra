@@ -20,7 +20,7 @@ extension WorkspaceCapabilityLibrary {
                 includes: CapabilityPackageResourceSummary(package: entry.package).contentSummary(separator: ", "),
                 takesConnections: entry.takesConnections,
                 connections: entry.connections.map {
-                    Connection(id: $0.id, name: $0.name, address: $0.address, workspaces: $0.onIn.map(\.name))
+                    Connection(id: $0.id, name: $0.name, address: $0.address, workspaces: $0.onIn.map(\.nameInSentence))
                 }
             )
         })

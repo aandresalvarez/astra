@@ -41,7 +41,6 @@ struct WorkspaceShellHeader: View, Equatable {
     @Query private var turnRequests: [TaskTurnRequest]
     @Environment(\.modelContext) private var modelContext
     @Environment(\.capabilityAttention) private var attention
-    @State private var pendingRemoval: Workspace?
 
     init(
         workspace: Workspace,
@@ -80,8 +79,9 @@ struct WorkspaceShellHeader: View, Equatable {
                         WorkspaceShellCapabilityLoader(workspace: workspace, rows: capabilityRows).equatable()
                     }
                 }
-                .background { CapabilityAttentionFeed(workspace: workspace) }
-                .modifier(WorkspaceRemovalConfirmation(pendingWorkspace: $pendingRemoval, onRemove: actions.removeWorkspace))
+                // Nothing waits for a capability of an archived workspace, so
+                // nobody has to look at them.
+                .background { if !workspace.isArchived { CapabilityAttentionFeed(workspace: workspace) } }
         } else {
             WorkspaceShellEmptyHeader(openTask: nil)
         }
@@ -102,7 +102,7 @@ struct WorkspaceShellHeader: View, Equatable {
             actions: rowActions(task: task),
             taskMenu: { renameTask in
                 WorkspaceShellTaskControlsSlot()
-                    .environment(\.workspaceShellTaskMenu, task.map {
+                    .environment(\.workspaceShellTaskMenu, workspace.isArchived ? nil : task.map {
                         actions.taskMenu(
                             for: $0, activity: activity, rename: renameTask,
                             togglePinned: { TaskPinning.toggle($0, in: modelContext) }
@@ -115,7 +115,9 @@ struct WorkspaceShellHeader: View, Equatable {
 
     private func model(task: AgentTask?, activity: TaskActivityPresentation?) -> WorkspaceHeaderModel {
         var model = WorkspaceHeaderModel(workspaceID: workspace.id, workspaceName: workspace.name)
+        model.chosenTile = WorkspaceTileLook(workspace)
         model.isStarred = workspace.isStarred
+        model.isArchived = workspace.isArchived
         model.sections = WorkspaceSection.visible(hasApps: !apps.isEmpty, selected: inputs.section)
         model.selectedSection = inputs.section
         model.counts = WorkspaceSectionCounts(
@@ -125,28 +127,36 @@ struct WorkspaceShellHeader: View, Equatable {
         if contextDrafts.hasUnsavedChanges(in: workspace.id) { model.editedSections = [.context] }
         if attention?.problems(in: workspace).isEmpty == false { model.brokenSections = [.capabilities] }
         model.openTask = task.map { WorkspaceHeaderTask(task: $0, activity: activity, stop: attention?.stops[$0]) }
+        if workspace.isArchived, let state = model.openTask?.state { model.openTask?.state = state.asRecord }
         model.isDetailsShown = inputs.isDetailsShown
         return model
     }
 
+    /// What opens something is there for every workspace, and the rest only for
+    /// one in use.
     private func rowActions(task: AgentTask?) -> WorkspaceHeaderActions {
         var row = WorkspaceHeaderActions(openSection: actions.openSection, newTask: actions.newTask)
-        if apps.isEmpty, inputs.section != .apps { row.openApps = { actions.openSection(.apps) } }
-        row.renameWorkspace = { actions.renameWorkspace(workspace) }
-        row.editWorkspaceDetails = { actions.editWorkspace(workspace) }
-        row.toggleWorkspaceStar = toggleStar
         if let url = WorkspaceFinderDestination.url(for: workspace.primaryPath) {
             row.openWorkspaceFolder = { NSWorkspace.shared.open(url) }
         }
-        row.removeWorkspace = { pendingRemoval = workspace }
         row.taskPickerEntries = { activityModel.pickerEntries(in: workspace, requests: turnRequests) }
         row.openTask = { id in
             if let task = activityModel.task(id) { actions.openTask(task) }
         }
+        if task != nil { row.toggleDetails = actions.toggleDetails }
+        guard !workspace.isArchived else {
+            row.restoreWorkspace = { actions.restoreWorkspace(workspace) }
+            row.deleteWorkspaceForever = { actions.deleteWorkspaceForever(workspace) }
+            return row
+        }
+        if apps.isEmpty, inputs.section != .apps { row.openApps = { actions.openSection(.apps) } }
+        row.renameWorkspace = { actions.renameWorkspace(workspace) }
+        row.editWorkspaceDetails = { actions.editWorkspace(workspace) }
+        row.toggleWorkspaceStar = toggleStar
+        row.archiveWorkspace = { actions.archiveWorkspace(workspace) }
         guard let task else { return row }
         row.toggleTaskDone = { actions.toggleTaskDone(task) }
         row.renameTask = { rename(task, to: $0) }
-        row.toggleDetails = actions.toggleDetails
         return row
     }
 
@@ -170,7 +180,9 @@ struct WorkspaceShellHeaderActions {
     var newTask: () -> Void
     var renameWorkspace: (Workspace) -> Void
     var editWorkspace: (Workspace) -> Void
-    var removeWorkspace: (Workspace) -> Void
+    var archiveWorkspace: (Workspace) -> Void
+    var restoreWorkspace: (Workspace) -> Void
+    var deleteWorkspaceForever: (Workspace) -> Void
     var openTask: (AgentTask) -> Void
     var toggleTaskDone: (AgentTask) -> Void
     var toggleDetails: () -> Void

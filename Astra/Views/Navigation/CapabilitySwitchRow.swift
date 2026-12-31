@@ -19,6 +19,8 @@ struct CapabilitySwitchRow<Values: View, Details: View>: View {
     private let onToggleOpen: (() -> Void)?
     private let values: Values
     private let details: Details
+    /// The switch then says what is on, and cannot change it.
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     /// - Parameters:
     ///   - wrapsDetail: for a sentence that has to be read to its end. The row grows with it.
@@ -66,8 +68,8 @@ struct CapabilitySwitchRow<Values: View, Details: View>: View {
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .tint(Stanford.interactive)
-                        .disabled(!isEnabled)
-                        .help(switchHelp)
+                        .disabled(!isEnabled || isArchived)
+                        .help(isArchived ? "" : switchHelp)
                 }
                 if let onToggleOpen {
                     Button(action: onToggleOpen) {

@@ -120,6 +120,36 @@ struct CapabilityAttentionModelTests {
         #expect(fixture.mac.launchCount > launches)
     }
 
+    @Test("An archived workspace is not checked, and its old problem is no notice")
+    func archivedWorkspace() async throws {
+        let fixture = try Fixture()
+        let (reports, old) = (fixture.workspace(), fixture.workspace("Old site"))
+        _ = try await signedOut(old, in: fixture)
+        #expect(fixture.model.problem(forCapability: Fixture.googleCloud) != nil)
+
+        old.archivedAt = Date()
+        #expect(fixture.model.problems(in: old).isEmpty)
+        fixture.model.forget(old.id)
+        #expect(fixture.model.problem(forCapability: Fixture.googleCloud) == nil)
+        #expect(fixture.model.composerNotice(in: old.id) == nil)
+
+        let launches = fixture.mac.launchCount
+        fixture.waitOutTheCache()
+        fixture.model.appeared(old)
+        await fixture.model.checkAll([old])
+        fixture.model.recheck(old, isForced: true)
+        await fixture.model.waitForCheck(of: old.id)
+        #expect(fixture.mac.launchCount == launches)
+        #expect(!fixture.model.isChecked(old.id))
+        await fixture.model.checkAll([reports, old])
+        #expect(fixture.model.isChecked(reports.id) && !fixture.model.isChecked(old.id))
+
+        // Restored, it is checked as before.
+        old.archivedAt = nil
+        await fixture.check(old)
+        #expect(fixture.model.problems(in: old).map(\.need) == [.signIn])
+    }
+
     @Test("A person who leaves the list ends its checks")
     func everyWorkspaceEnds() async throws {
         let fixture = try Fixture()

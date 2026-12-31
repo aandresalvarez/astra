@@ -140,6 +140,13 @@ enum TaskRunLifecycleService {
 
         for task in tasks {
             guard ownership.claim(task.id) else { continue }
+            // Archiving saves the turns as cancelled first and then the tasks.
+            // After a quit in between nothing would ever start this one, and it
+            // would say that it waits.
+            if task.status == .queued, WorkspaceArchiveGate.refuses(task) {
+                summary.add(cancelTask(task, modelContext: modelContext, source: .userAction, at: recoveredAt))
+                continue
+            }
             // A captured provider result belongs to local settlement recovery,
             // which must run before orphan cancellation can destroy its verdict.
             if task.runs.contains(where: { RuntimeTurnSettlementService.hasUnsettledResult(task: task, run: $0) }) { continue }
@@ -332,14 +339,15 @@ enum TaskRunLifecycleService {
 
     /// Tasks that may need interrupted-run recovery after a restart, narrowed
     /// to the open set so we never materialize and run-fault the entire task
-    /// history. Union of: tasks whose own status is orphaned (`running`), and
+    /// history. Union of: tasks whose own status is orphaned (`running`, or
+    /// `queued` in a workspace that was archived), and
     /// parents of any run still marked running. A `pendingUser` task with no
     /// running run is durable review state and must survive restart.
     private static func fetchOrphanRecoveryCandidates(modelContext: ModelContext) -> [AgentTask] {
         var candidates: [UUID: AgentTask] = [:]
 
         for task in fetchIncompleteTasks(modelContext: modelContext)
-        where task.status == .running {
+        where task.status == .running || (task.status == .queued && WorkspaceArchiveGate.refuses(task)) {
             candidates[task.id] = task
         }
 

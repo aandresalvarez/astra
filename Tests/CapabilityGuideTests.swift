@@ -81,6 +81,14 @@ struct CapabilityGuideTests {
         #expect(!removal.effects.contains("turned off"))
     }
 
+    @Test("The question counts an archived workspace and says that it is one")
+    func removalWithArchived() {
+        var removal = connectionRemoval(["Example site", "Old site"])
+        guard case .connection(let scope, of: _) = removal.scope else { return }
+        removal.archived = Set(scope.workspaces.filter { $0.name == "Old site" }.map(\.id))
+        #expect(removal.effects.hasPrefix("Example site and Old site (archived) lose it."))
+    }
+
     @Test("The question says what goes off with the connection, and nothing of keys that it does not have")
     func removalOfTheLastConnection() {
         let effects = connectionRemoval(

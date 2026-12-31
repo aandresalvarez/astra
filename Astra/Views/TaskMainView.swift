@@ -101,6 +101,8 @@ struct TaskMainView: View {
     @Environment(\.modelContext) var modelContext
     @Environment(\.usesWorkspaceShell) private var usesWorkspaceShell
     @Environment(\.capabilityAttention) private var capabilityAttention
+    /// The conversation can then be read, and nothing in it starts or changes work.
+    @Environment(\.isWorkspaceArchived) private var isWorkspaceArchived
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.taskChatUnobscuredWidth) private var taskChatUnobscuredWidth
     /// Typed text, slash selection and eligibility verdict. Not `@State`
@@ -362,7 +364,11 @@ struct TaskMainView: View {
                 CapabilityRepairTaskNotice(stop: stop, task: task) { onRetryTask?(task) } onResume: { onResumeTask?(task) }
                     .taskChatContainerFrame(unobscuredWidth: taskChatUnobscuredWidth)
             }
-            composerView(decisionDockPresentation: dockPresentation)
+            if isWorkspaceArchived {
+                WorkspaceArchivedTaskFooter(task: task)
+            } else {
+                composerView(decisionDockPresentation: dockPresentation)
+            }
         }
         .navigationTitle("")
         .navigationSubtitle("")
@@ -1500,24 +1506,10 @@ struct TaskMainView: View {
                 }
                 .disabled(currentThreadSnapshot.sortedRuns.isEmpty)
 
-                Button {
-                    showContextPreview = true
-                } label: {
-                    Label("Context Preview", systemImage: "doc.text.magnifyingglass")
-                }
-
-                Button {
-                    showCheckpointBrowser = true
-                } label: {
-                    Label("Checkpoints", systemImage: "clock.arrow.circlepath")
-                }
-                .disabled(currentThreadSnapshot.sortedRuns.isEmpty)
-
-                Button {
-                    showScheduleEditor = true
-                } label: {
-                    Label("Convert to Routine", systemImage: "arrow.triangle.2.circlepath")
-                }
+                TaskNewWorkMenuItems(
+                    hasRuns: !currentThreadSnapshot.sortedRuns.isEmpty, showsContextPreview: $showContextPreview,
+                    showsCheckpoints: $showCheckpointBrowser, showsRoutineEditor: $showScheduleEditor
+                )
             }
             WorkspaceShellTaskMenuItems(place: .last)
         } label: {
@@ -1598,7 +1590,7 @@ struct TaskMainView: View {
                     // this view: the view's state holds the selection, and a
                     // closure in it that held the view would keep the task's
                     // whole thread alive after the task is closed.
-                    conversationSelection.isReplyAvailable = task.status != .running
+                    conversationSelection.isReplyAvailable = isReplyAvailable
                     let draft = composerDraft
                     let replyFocus = $isComposerFocused
                     conversationSelection.onQuote = { selection in
@@ -1611,7 +1603,7 @@ struct TaskMainView: View {
                     conversationSelection.onQuote = nil
                 }
                 // The reply is closed to typing during a run.
-                .onChange(of: task.status) { conversationSelection.isReplyAvailable = task.status != .running }
+                .onChange(of: isReplyAvailable) { conversationSelection.isReplyAvailable = isReplyAvailable }
                 .overlay(alignment: .bottom) {
                     newActivityPill(proxy: proxy)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -2075,7 +2067,7 @@ struct TaskMainView: View {
                 MarkdownTextView(
                     text: text,
                     maxContentWidth: Stanford.chatParagraphMaxWidth,
-                    onSuggestedNextStep: pursueSuggestedNextStep
+                    onSuggestedNextStep: isWorkspaceArchived ? nil : pursueSuggestedNextStep
                 )
             }
             .padding(.horizontal, 14)
@@ -2111,7 +2103,7 @@ struct TaskMainView: View {
                 MarkdownTextView(
                     text: text,
                     maxContentWidth: Stanford.chatParagraphMaxWidth,
-                    onSuggestedNextStep: pursueSuggestedNextStep
+                    onSuggestedNextStep: isWorkspaceArchived ? nil : pursueSuggestedNextStep
                 )
             }
             .padding(.horizontal, 14)
@@ -2166,7 +2158,7 @@ struct TaskMainView: View {
                 } else {
                     CompletedAgentMarkdownView(
                         displayText: outputPresentation.displayText,
-                        onSuggestedNextStep: pursueSuggestedNextStep
+                        onSuggestedNextStep: isWorkspaceArchived ? nil : pursueSuggestedNextStep
                     )
                     .equatable()
                     if outputPresentation.hasMoreThanDisplayText {
@@ -2238,16 +2230,17 @@ struct TaskMainView: View {
                             .help("\(visibleFileChangeCount) changed files")
                         }
 
-                        Button {
-                            presentForkConfirmation(from: run)
-                        } label: {
-                            Image(systemName: "arrow.branch")
-                            .font(Stanford.ui(12))
+                        if !isWorkspaceArchived {
+                            Button {
+                                presentForkConfirmation(from: run)
+                            } label: {
+                                Image(systemName: "arrow.branch").font(Stanford.ui(12))
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Stanford.coolGrey.opacity(0.7))
+                            .disabled(isCreatingFork)
+                            .help(isCreatingFork ? "A fork is being created" : "Fork conversation from here")
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Stanford.coolGrey.opacity(0.7))
-                        .disabled(isCreatingFork)
-                        .help(isCreatingFork ? "A fork is being created" : "Fork conversation from here")
                     }
 
                     if showsFooterSummary {
@@ -3523,7 +3516,10 @@ struct TaskMainView: View {
         TaskPresentationState.reviewPresentation(status: task.status, isClosed: task.isDone)
     }
 
+    private var isReplyAvailable: Bool { task.status != .running && !isWorkspaceArchived }
+
     private var taskDecisionDockPresentation: TaskDecisionDockPresentation? {
+        guard !isWorkspaceArchived else { return nil }
         let permission = runtimePermissionState
         // Cached: answering this reads the owner journal, one receipt per
         // retained turn. Refreshed from `TaskMainViewRecoveryJournal.swift`.
@@ -3895,6 +3891,7 @@ struct TaskMainView: View {
     }
 
     private func handleTaskDecisionDockAction(_ action: TaskDecisionDockAction) {
+        guard !isWorkspaceArchived else { return }
         switch action.kind {
         case .stop:
             onCancelTask?(task)
@@ -4358,6 +4355,7 @@ struct TaskMainView: View {
                 return true
             }
         }
+        .background { TaskComposerDraftKeeper(taskID: task.id, draft: composerDraft, files: $attachedFiles) }
         .taskChatContainerFrame(unobscuredWidth: taskChatUnobscuredWidth)
     }
 
@@ -4485,6 +4483,7 @@ struct TaskMainView: View {
             )
 
             await MainActor.run {
+                guard !WorkspaceArchiveGate.dropsAnswer(for: task) else { return isGeneratingRecap = false }
                 switch result {
                 case .success(let response):
                     let trimmed = response.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4594,6 +4593,7 @@ struct TaskMainView: View {
                 if scheduleCreationTaskID == source.taskID {
                     scheduleCreationTaskID = nil
                 }
+                guard !WorkspaceArchiveGate.dropsAnswer(for: task) else { return }
 
                 switch result {
                 case .success(let response):
@@ -4937,6 +4937,7 @@ struct TaskMainView: View {
 
                 await MainActor.run {
                     isPlanning = false
+                    guard !WorkspaceArchiveGate.dropsAnswer(for: task) else { return }
                     switch result {
                     case .success(let response):
                         let assistantEvent = TaskEvent(

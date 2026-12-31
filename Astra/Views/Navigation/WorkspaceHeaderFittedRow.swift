@@ -38,7 +38,7 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
             HStack(spacing: 9) {
                 // Only names, not buttons: a click on them reaches the row
                 // behind, which moves the window.
-                WorkspaceTile(name: model.workspaceName, id: model.workspaceID, size: 26)
+                WorkspaceTile(look: model.tile, size: 26)
                     .allowsHitTesting(false)
                 if let width = step.workspaceNameWidth {
                     name(model.workspaceName, font: Stanford.heading(18), minimumWidth: width)
@@ -69,6 +69,11 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
 
     private var workspaceMenu: some View {
         Menu {
+            if offers.contains(.restoreWorkspace) {
+                Button(WorkspaceArchiveWords.restore, systemImage: WorkspaceArchiveWords.restoreSymbol) {
+                    relay.actions.restoreWorkspace?()
+                }
+            }
             if offers.contains(.openApps) {
                 Button(WorkspaceSection.apps.title, systemImage: WorkspaceSection.apps.symbolName) {
                     relay.actions.openApps?()
@@ -88,13 +93,22 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
                 ) { relay.actions.toggleWorkspaceStar?() }
             }
             if offers.contains(.openWorkspaceFolder) {
-                Button("Open folder in Finder", systemImage: "folder") { relay.actions.openWorkspaceFolder?() }
-            }
-            if offers.contains(.removeWorkspace) {
-                Divider()
-                Button("Remove from ASTRA…", systemImage: "trash", role: .destructive) {
-                    relay.actions.removeWorkspace?()
+                Button(model.isArchived ? "Open in Finder" : "Open folder in Finder", systemImage: "folder") {
+                    relay.actions.openWorkspaceFolder?()
                 }
+            }
+            if offers.contains(.archiveWorkspace) {
+                Divider()
+                Button(WorkspaceArchiveWords.archiveWorkspace, systemImage: WorkspaceArchiveWords.archiveSymbol) {
+                    relay.actions.archiveWorkspace?()
+                }
+            }
+            if offers.contains(.deleteWorkspaceForever) {
+                Divider()
+                Button(
+                    WorkspaceArchiveWords.askToDeleteForever, systemImage: WorkspaceArchiveWords.deleteSymbol,
+                    role: .destructive
+                ) { relay.actions.deleteWorkspaceForever?() }
             }
         } label: {
             Image(systemName: "ellipsis").font(Stanford.ui(13, weight: .semibold))
@@ -173,7 +187,7 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
                 onPress: { relay.clicks.pressed(at: $0) },
                 action: { relay.toggle(.sections) },
                 label: {
-                    WorkspaceTile(name: model.workspaceName, id: model.workspaceID, size: 26)
+                    WorkspaceTile(look: model.tile, size: 26)
                     if let width = step.workspaceNameWidth {
                         name(model.workspaceName, font: Stanford.ui(14, weight: .medium), minimumWidth: width)
                             .foregroundStyle(Stanford.textSecondary)
@@ -238,7 +252,7 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
                     )
                 }
             }
-            newTaskButton(step)
+            if model.showsNewTask { newTaskButton(step) }
             if offers.contains(.toggleDetails) {
                 WorkspaceHeaderButton(
                     title: "Details",
@@ -304,15 +318,17 @@ struct WorkspaceHeaderOffers: OptionSet {
     static let editWorkspaceDetails = WorkspaceHeaderOffers(rawValue: 1 << 2)
     static let toggleWorkspaceStar = WorkspaceHeaderOffers(rawValue: 1 << 3)
     static let openWorkspaceFolder = WorkspaceHeaderOffers(rawValue: 1 << 4)
-    static let removeWorkspace = WorkspaceHeaderOffers(rawValue: 1 << 5)
+    static let archiveWorkspace = WorkspaceHeaderOffers(rawValue: 1 << 5)
     static let toggleTaskDone = WorkspaceHeaderOffers(rawValue: 1 << 6)
     static let renameTask = WorkspaceHeaderOffers(rawValue: 1 << 7)
     static let toggleDetails = WorkspaceHeaderOffers(rawValue: 1 << 8)
+    static let restoreWorkspace = WorkspaceHeaderOffers(rawValue: 1 << 9)
+    static let deleteWorkspaceForever = WorkspaceHeaderOffers(rawValue: 1 << 10)
 
     /// The "…" menu shows when it has anything to offer.
     static let workspaceMenu: WorkspaceHeaderOffers = [
         .openApps, .renameWorkspace, .editWorkspaceDetails, .toggleWorkspaceStar, .openWorkspaceFolder,
-        .removeWorkspace
+        .archiveWorkspace, .restoreWorkspace, .deleteWorkspaceForever
     ]
 }
 
@@ -325,7 +341,9 @@ extension WorkspaceHeaderOffers {
         if actions.editWorkspaceDetails != nil { insert(.editWorkspaceDetails) }
         if actions.toggleWorkspaceStar != nil { insert(.toggleWorkspaceStar) }
         if actions.openWorkspaceFolder != nil { insert(.openWorkspaceFolder) }
-        if actions.removeWorkspace != nil { insert(.removeWorkspace) }
+        if actions.archiveWorkspace != nil { insert(.archiveWorkspace) }
+        if actions.restoreWorkspace != nil { insert(.restoreWorkspace) }
+        if actions.deleteWorkspaceForever != nil { insert(.deleteWorkspaceForever) }
         if actions.toggleTaskDone != nil { insert(.toggleTaskDone) }
         if actions.renameTask != nil { insert(.renameTask) }
         if actions.toggleDetails != nil { insert(.toggleDetails) }

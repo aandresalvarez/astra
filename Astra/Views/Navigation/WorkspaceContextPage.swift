@@ -59,6 +59,9 @@ struct WorkspaceContextSaver {
 
 /// The context of a workspace: its instructions and its remembered facts, as
 /// one page that is read and edited in the same place.
+///
+/// In an archived workspace it is only read. It then shows the saved text, and
+/// a draft with changes waits in `drafts` until the restore.
 struct WorkspaceContextPage: View {
     let workspace: Workspace
     let drafts: WorkspaceContextDraftStore
@@ -67,6 +70,7 @@ struct WorkspaceContextPage: View {
     /// Runs after each change. Nil is the usual save and export.
     var commit: ((Workspace) -> Void)?
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
         // The page can run once more after its workspace was deleted, and
@@ -77,15 +81,27 @@ struct WorkspaceContextPage: View {
             WorkspaceContextPageContent(
                 instructions: workspace.instructions,
                 facts: workspace.memories,
-                draft: drafts.draft(for: workspace),
+                editor: WorkspaceContextEditor(
+                    draft: isArchived
+                        ? WorkspaceContextDraft(savedText: workspace.instructions)
+                        : drafts.draft(for: workspace),
+                    startsWithCursor: startsWithCursor,
+                    isReadOnly: isArchived
+                ),
                 saver: saver,
-                startsWithCursor: startsWithCursor
+                isReadOnly: isArchived,
+                hasWaitingDraft: isArchived && drafts.hasUnsavedChanges(in: workspace.id)
             )
             // Another workspace is another text, with its own history and cursor.
-            .id(workspace.id)
+            .id(PageIdentity(workspaceID: workspace.id, isArchived: isArchived))
         } else {
             Color.clear
         }
+    }
+
+    private struct PageIdentity: Hashable {
+        let workspaceID: UUID
+        let isArchived: Bool
     }
 
     private var saver: WorkspaceContextSaver {
@@ -111,22 +127,29 @@ private struct WorkspaceContextPageContent: View {
     /// The saved text. What the page shows is the draft.
     let instructions: String
     let facts: [String]
-    let draft: WorkspaceContextDraft
     let saver: WorkspaceContextSaver
+    let isReadOnly: Bool
+    /// The person wrote something before the workspace was archived.
+    let hasWaitingDraft: Bool
+    /// The first one stays for as long as the page does.
     @State private var editor: WorkspaceContextEditor
+
+    private var draft: WorkspaceContextDraft { editor.draft }
 
     init(
         instructions: String,
         facts: [String],
-        draft: WorkspaceContextDraft,
+        editor: WorkspaceContextEditor,
         saver: WorkspaceContextSaver,
-        startsWithCursor: Bool
+        isReadOnly: Bool,
+        hasWaitingDraft: Bool
     ) {
         self.instructions = instructions
         self.facts = facts
-        self.draft = draft
         self.saver = saver
-        _editor = State(initialValue: WorkspaceContextEditor(draft: draft, startsWithCursor: startsWithCursor))
+        self.isReadOnly = isReadOnly
+        self.hasWaitingDraft = hasWaitingDraft
+        _editor = State(initialValue: editor)
     }
 
     var body: some View {
@@ -153,8 +176,10 @@ private struct WorkspaceContextPageContent: View {
 
     private var page: some View {
         VStack(spacing: 0) {
-            WorkspaceContextToolbar(draft: draft, formatting: editor.formatting, save: save)
-            Divider()
+            if !isReadOnly {
+                WorkspaceContextToolbar(draft: draft, formatting: editor.formatting, save: save)
+                Divider()
+            }
             if draft.conflictingText != nil {
                 WorkspaceContextConflictLine(draft: draft)
                 Divider()
@@ -166,11 +191,23 @@ private struct WorkspaceContextPageContent: View {
                         detail: "How to work here. Every task in this workspace follows them."
                     ) {}
                     .padding(.bottom, 18)
-                    editorView
-                    Divider()
-                        .padding(.top, 36)
-                        .padding(.bottom, 26)
-                    WorkspaceContextFactsSection(facts: facts, draft: draft, saver: saver)
+                    if hasWaitingDraft {
+                        readingLine(WorkspaceArchiveWords.unsavedContext)
+                            .padding(.bottom, 18)
+                    }
+                    if isReadOnly, draft.isEmpty {
+                        readingLine(WorkspaceArchiveWords.noInstructions)
+                    } else {
+                        editorView
+                    }
+                    if !isReadOnly || !facts.isEmpty {
+                        Divider()
+                            .padding(.top, 36)
+                            .padding(.bottom, 26)
+                        WorkspaceContextFactsSection(
+                            facts: facts, draft: draft, saver: saver, isReadOnly: isReadOnly
+                        )
+                    }
                 }
                 .frame(maxWidth: WorkspacePageLayout.columnWidth, alignment: .leading)
                 .padding(.horizontal, WorkspacePageLayout.horizontalPadding)
@@ -179,6 +216,13 @@ private struct WorkspaceContextPageContent: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func readingLine(_ text: String) -> some View {
+        Text(text)
+            .font(Stanford.ui(14))
+            .foregroundStyle(Stanford.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var editorView: some View {

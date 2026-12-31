@@ -44,14 +44,26 @@ enum WorkspaceOverviewCards {
         return cards
     }
 
+    /// An archived workspace shows what it has. A card that invites the person
+    /// to add something has no place there, and nothing can be edited.
+    static func forReading(_ cards: [WorkspaceOverviewCard]) -> [WorkspaceOverviewCard] {
+        cards.filter { !$0.isInvitation }.map {
+            WorkspaceOverviewCard(
+                section: $0.section, verb: $0.verb == editVerb ? WorkspaceArchiveWords.see : $0.verb, lines: $0.lines
+            )
+        }
+    }
+
+    private static let editVerb = "Edit"
+
     private static func context(instructions: String, memoryCount: Int) -> WorkspaceOverviewCard {
         let preview = WorkspaceContextPreview.text(from: instructions)
         if !preview.isEmpty {
-            return WorkspaceOverviewCard(section: .context, verb: "Edit", lines: [preview])
+            return WorkspaceOverviewCard(section: .context, verb: editVerb, lines: [preview])
         }
         if memoryCount > 0 {
             let facts = memoryCount == 1 ? "1 remembered fact" : "\(memoryCount) remembered facts"
-            return WorkspaceOverviewCard(section: .context, verb: "Edit", lines: [facts])
+            return WorkspaceOverviewCard(section: .context, verb: editVerb, lines: [facts])
         }
         return WorkspaceOverviewCard(
             section: .context,

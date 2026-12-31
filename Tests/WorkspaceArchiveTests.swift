@@ -84,6 +84,61 @@ struct WorkspaceArchiveTests {
         #expect(early.runs.isEmpty)
     }
 
+    @Test("A task that only waited says so no longer when ASTRA ended while archiving")
+    func queuedTaskIsSettledAtLaunch() throws {
+        let h = try Harness()
+        let archived = h.task("In line", .queued)
+        let asks = h.task("Asks", .pendingUser)
+        let inUse = AgentTask(title: "In line elsewhere", goal: "", workspace: h.other)
+        inUse.status = .queued
+        h.context.insert(inUse)
+        h.workspace.archivedAt = Date()
+        try h.context.save()
+
+        TaskRunLifecycleService.recoverOrphanedRunningRuns(modelContext: h.context, autoExportWorkspaces: false)
+        #expect(archived.status == .cancelled)
+        #expect(asks.status == .pendingUser)
+        #expect(inUse.status == .queued)
+    }
+
+    @Test("An approval decides nothing in an archived workspace")
+    func approvalWaits() throws {
+        let h = try Harness()
+        let task = h.task("Asks", .pendingUser)
+        h.workspace.archivedAt = Date()
+        try h.context.save()
+        #expect(h.coordinator().approveTask(task) == nil)
+        #expect(task.status == .pendingUser)
+        #expect(!h.context.hasChanges)
+
+        h.workspace.archivedAt = nil
+        #expect(h.coordinator().approveTask(task) == nil)
+        #expect(task.status == .completed)
+    }
+
+    @Test("An answer that arrives late is dropped once the workspace is archived or the task is gone")
+    func lateAnswers() throws {
+        let h = try Harness()
+        let task = h.task("Plans", .completed)
+        let removed = h.task("Removed", .completed)
+        try h.context.save()
+        #expect(!WorkspaceArchiveGate.dropsAnswer(for: task))
+        h.workspace.archivedAt = Date()
+        #expect(WorkspaceArchiveGate.dropsAnswer(for: task))
+        h.workspace.archivedAt = nil
+        h.context.delete(removed)
+        try h.context.save()
+        #expect(WorkspaceArchiveGate.dropsAnswer(for: removed))
+        #expect(throws: WorkspaceArchivedError()) {
+            let gone = Workspace(name: "Gone", primaryPath: h.root.path)
+            h.context.insert(gone)
+            try h.context.save()
+            h.context.delete(gone)
+            try h.context.save()
+            try WorkspaceArchiveGate.requireInUse(gone)
+        }
+    }
+
     @Test("An app does nothing in an archived workspace, and leaves no run behind")
     func appsDoNothing() async throws {
         let h = try Harness()
@@ -106,6 +161,29 @@ struct WorkspaceArchiveTests {
                 actionID: "add", app: app, workspace: h.workspace, manifest: manifest, modelContext: h.context)
         }
         #expect(try h.context.fetchCount(FetchDescriptor<WorkspaceAppRun>()) == 0)
+    }
+
+    @Test("Deleting for good takes the records of the apps too, and only those of that workspace")
+    func deletingTakesTheApps() throws {
+        let h = try Harness()
+        for workspace in [h.workspace, h.other] {
+            let app = WorkspaceApp(
+                workspaceID: workspace.id, logicalID: "list", name: "List", manifestRelativePath: "manifest.json",
+                appDirectoryRelativePath: "apps/list", manifestDigest: "digest"
+            )
+            let run = WorkspaceAppRun(workspaceID: workspace.id, appID: app.id, appLogicalID: "list", actionID: "add")
+            h.context.insert(app)
+            h.context.insert(run)
+            h.context.insert(WorkspaceAppRunEvent(
+                runID: run.id, workspaceID: workspace.id, appID: app.id, actionID: "add", type: "started"
+            ))
+        }
+        try h.context.save()
+        let kept = h.other.id
+        #expect(h.coordinator().deleteWorkspace(h.workspace, existingWorkspaces: [h.workspace, h.other]).persisted)
+        #expect(try h.context.fetch(FetchDescriptor<WorkspaceApp>()).map(\.workspaceID) == [kept])
+        #expect(try h.context.fetch(FetchDescriptor<WorkspaceAppRun>()).map(\.workspaceID) == [kept])
+        #expect(try h.context.fetch(FetchDescriptor<WorkspaceAppRunEvent>()).map(\.workspaceID) == [kept])
     }
 
     @Test("A routine waits while its workspace is archived, and then runs at its next time")

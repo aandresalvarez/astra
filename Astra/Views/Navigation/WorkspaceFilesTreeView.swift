@@ -74,6 +74,8 @@ private struct WorkspaceFilesTreeContent: View {
     let onOpen: (URL) -> Void
 
     @Environment(\.modelContext) private var modelContext
+    /// Its folders and servers stay as they are.
+    @Environment(\.isWorkspaceArchived) private var isArchived
     @State private var model = WorkspaceFilesTreeModel()
     @State private var searchText = ""
     @State private var refreshCount = 0
@@ -184,7 +186,7 @@ private struct WorkspaceFilesTreeContent: View {
             symbolName: "folder", help: folder.path, menu: WorkspaceFilesFolderMenu(
                 folder: folder,
                 isFound: role != .notFound,
-                onRemove: folder.canRemove ? {
+                onRemove: folder.canRemove && !isArchived ? {
                     pendingRemoval = WorkspaceFolderEditing.removal(
                         of: folder.path, from: workspace, modelContext: modelContext
                     )
@@ -286,12 +288,14 @@ private struct WorkspaceFilesTreeContent: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            WorkspacePageVerb(WorkspaceFolderPresentation.addFolderActionTitle) {
-                refusal = WorkspaceFolderEditing.chooseFolder(for: workspace, modelContext: modelContext)
+            if !isArchived {
+                WorkspacePageVerb(WorkspaceFolderPresentation.addFolderActionTitle) {
+                    refusal = WorkspaceFolderEditing.chooseFolder(for: workspace, modelContext: modelContext)
+                }
             }
             Spacer(minLength: 0)
             Menu {
-                if let onAddServer {
+                if let onAddServer, !isArchived {
                     Button("Add server…", systemImage: "network", action: onAddServer)
                     Divider()
                 }

@@ -39,6 +39,30 @@ struct CapabilityDirectoryTests {
         }
     }
 
+    @Test("An archived workspace keeps its place in the lists, at the end and marked")
+    func archivedPlaces() throws {
+        try Fixture.run(shipped: true) { env in
+            let first = try env.add("First")
+            let old = try env.addWorkspace("A first name")
+            try env.turn(first, on: true, in: old)
+            old.archivedAt = Date()
+            old.tileLetters = "ZZ"
+            try env.context.save()
+
+            let entry = try #require(try entry(env))
+            let connection = try #require(entry.connections.first { $0.id == first })
+            #expect(connection.onIn.map(\.name) == [env.workspace.name, "A first name"])
+            #expect(connection.onIn.map(\.isArchived) == [false, true])
+            #expect(entry.onIn.map(\.isArchived) == [false, true])
+            #expect(entry.onIn.last?.tile.letters == "ZZ")
+            // Removed, it is lost there too.
+            let scope = try env.service.removalScope(of: first, modelContext: env.context)
+            #expect(Set(scope.workspaces.map(\.id)) == [env.workspace.id, old.id])
+            #expect(try env.service.removalEffects(of: first, modelContext: env.context).turnsOff.values
+                .flatMap { $0 }.contains("A first name (archived)"))
+        }
+    }
+
     @Test("A token an old account kept among its settings is not shown")
     func oldPlainTokensAreNotShown() throws {
         try Fixture.run { env in

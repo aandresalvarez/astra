@@ -17,7 +17,9 @@ struct SearchPanelRow: Identifiable {
     let title: String
     /// The workspace the row belongs to: of a task, or the row itself.
     let workspaceName: String?
-    let workspaceID: UUID?
+    let tile: WorkspaceTileLook?
+    /// The workspace is archived: the row only opens, and asks for nothing.
+    let isArchived: Bool
     let isUnread: Bool
     let hasNewResult: Bool
     /// Pinned for a task, starred for a workspace.
@@ -28,7 +30,8 @@ struct SearchPanelRow: Identifiable {
         id = workspace.persistentModelID
         title = workspace.name
         workspaceName = title
-        workspaceID = workspace.id
+        tile = WorkspaceTileLook(workspace)
+        isArchived = workspace.isArchived
         isUnread = false
         hasNewResult = false
         isMarked = workspace.isStarred
@@ -40,15 +43,32 @@ struct SearchPanelRow: Identifiable {
         id = task.persistentModelID
         title = task.title
         workspaceName = workspace?.name
-        workspaceID = workspace?.id
-        isUnread = task.shouldShowUnread
-        hasNewResult = NewResultDot.isShown(for: task)
+        tile = workspace.map(WorkspaceTileLook.init)
+        isArchived = workspace?.isArchived ?? false
+        isUnread = !isArchived && task.shouldShowUnread
+        hasNewResult = !isArchived && NewResultDot.isShown(for: task)
         isMarked = task.isPinned
     }
 
     var isTask: Bool {
         if case .task = target { return true }
         return false
+    }
+}
+
+/// Which tasks are of an archived workspace: they come last, and only when the
+/// person searches. With nothing archived no task is asked for its workspace,
+/// since the panel looks at every task for each key press.
+struct SearchPanelArchive {
+    private let workspaces: Set<ObjectIdentifier>
+
+    init(_ workspaces: [Workspace]) {
+        self.workspaces = Set(workspaces.filter { $0.isLive && $0.isArchived }.map(ObjectIdentifier.init))
+    }
+
+    func holds(_ task: AgentTask) -> Bool {
+        guard !workspaces.isEmpty, let workspace = task.workspace else { return false }
+        return workspaces.contains(ObjectIdentifier(workspace))
     }
 }
 

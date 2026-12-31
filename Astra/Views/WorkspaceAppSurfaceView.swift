@@ -40,6 +40,7 @@ struct WorkspaceAppSurfaceView: View {
     /// stale manifest.json can't reach the WebView/bridge. Computed once per snapshot (not per body).
     private let htmlManifestValid: Bool
 
+    @Environment(\.isWorkspaceArchived) private var isWorkspaceArchived
     @State private var actionStatusMessage = ""
     @State private var activeRecordAction: WorkspaceAppDetailActionPresentation?
     @State private var activeGateAction: WorkspaceAppDetailActionPresentation?
@@ -106,7 +107,9 @@ struct WorkspaceAppSurfaceView: View {
         // WORKFLOW path: it renders only when `manifest.html == nil` (already-published declarative
         // apps + workflow archetypes that need tasks/gates/automations the HTML bridge can't yet
         // express). New data apps no longer take it. Same surface for the live preview + published view.
-        if let html = snapshot.manifest?.html,
+        if WorkspaceArchivedApp.hidesPage(of: snapshot.manifest, isArchived: isWorkspaceArchived) {
+            savedDataSurface
+        } else if let html = snapshot.manifest?.html,
            !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             if htmlManifestValid {
                 WorkspaceAppWebReportView(
@@ -168,11 +171,21 @@ struct WorkspaceAppSurfaceView: View {
         )
     }
 
+    /// What the app kept, for an app whose own page cannot be used now.
+    private var savedDataSurface: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            runHistorySection
+            storageSection
+        }
+    }
+
     private var declarativeSurface: some View {
         VStack(alignment: .leading, spacing: 18) {
             nativeSurfaceSection
-            formSection
-            actionsSection
+            if !isWorkspaceArchived {
+                formSection
+                actionsSection
+            }
             workflowSection
             runHistorySection
             storageSection
@@ -277,7 +290,7 @@ struct WorkspaceAppSurfaceView: View {
         manifest: WorkspaceAppManifest,
         confirmedApproval: Bool = false
     ) {
-        guard !actionInFlight else { return }
+        guard !actionInFlight, !isWorkspaceArchived else { return }
         var input = submission.input
         input.confirmedApproval = confirmedApproval
         actionInFlight = true
@@ -493,8 +506,7 @@ struct WorkspaceAppSurfaceView: View {
                 ForEach(snapshot.storageTables, id: \.name) { table in
                     WorkspaceAppStorageTableView(
                         table: table,
-                        rowActions: rowActionsByTable[table.name]
-                            ?? WorkspaceAppStorageRowActionsPresentation(tableName: table.name, primaryKey: nil, updateAction: nil, deleteAction: nil, disabledReason: nil),
+                        rowActions: rowActions(for: table.name),
                         pendingDeleteRecordID: pendingDeleteRecordID,
                         onEdit: editRecord,
                         onDelete: deleteRecord
@@ -502,6 +514,11 @@ struct WorkspaceAppSurfaceView: View {
                 }
             }
         }
+    }
+
+    private func rowActions(for tableName: String) -> WorkspaceAppStorageRowActionsPresentation {
+        let actions = rowActionsByTable[tableName] ?? WorkspaceAppStorageRowActionsPresentation(tableName: tableName)
+        return isWorkspaceArchived ? WorkspaceArchivedApp.rowActions(actions) : actions
     }
 
     // MARK: - Action handling
@@ -706,7 +723,7 @@ struct WorkspaceAppSurfaceView: View {
             actionStatusMessage = "Action is unavailable."
             return
         }
-        guard !actionInFlight else { return }
+        guard !actionInFlight, !isWorkspaceArchived else { return }
         actionInFlight = true
         // `onRunAction` is async: a workflow action may contain a connector
         // `capability.read` step that only resolves on the executor's async

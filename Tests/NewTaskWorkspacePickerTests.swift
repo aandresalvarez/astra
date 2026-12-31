@@ -29,6 +29,16 @@ struct NewTaskWorkspacePickerTests {
         #expect(row == [current.id, starred.id, recent.id, older.id])
     }
 
+    @Test("The composer offers no archived workspace")
+    func archivedIsNotOffered() {
+        let used = workspace("Used"), old = workspace("Old")
+        old.archivedAt = Date()
+        let switcher = NewTaskWorkspaceSwitcher(
+            workspaces: [old, used], select: { _ in }, createWorkspace: {}, importWorkspace: {}
+        )
+        #expect(switcher.workspaces.map(\.id) == [used.id])
+    }
+
     @Test("A single workspace still yields a one-segment row")
     func singleWorkspaceRow() {
         let only = workspace("Only")

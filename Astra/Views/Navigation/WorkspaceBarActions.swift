@@ -15,6 +15,7 @@ struct WorkspaceBarActions {
     var showNames: (() -> Void)?
     var setSortMode: (WorkspaceSidebarSortMode) -> Void = { _ in }
     var setOthersOpen: (Bool) -> Void = { _ in }
+    var setArchivedOpen: (Bool) -> Void = { _ in }
     /// Drops the first workspace on the second one, in the manual order.
     var move: (UUID, UUID) -> Void = { _, _ in }
 
@@ -29,21 +30,49 @@ struct WorkspaceBarActions {
     var editDetails: ((Workspace) -> Void)?
     var toggleStarred: (Workspace) -> Void = { _ in }
     var rename: (Workspace) -> Void = { _ in }
-    /// Asks first; see `WorkspaceRemovalConfirmation`.
-    var remove: (Workspace) -> Void = { _ in }
+    /// Opens the letters and the color of its tile. Nil hides the item.
+    var changeTile: ((Workspace) -> Void)?
+    /// Asks first when something stops; see `WorkspaceArchiveModel`.
+    var archive: (Workspace) -> Void = { _ in }
+    var restore: (Workspace) -> Void = { _ in }
+    /// Asks first, always.
+    var deleteForever: (Workspace) -> Void = { _ in }
 }
 
 /// The actions of one workspace. The context menu of a row and the button on
-/// the selected row show the same ones.
+/// the selected row show the same ones. An archived workspace has only the two
+/// ways on, and its folder.
 struct WorkspaceBarOptionsMenu: View {
     let workspace: Workspace
     let actions: WorkspaceBarActions
 
     var body: some View {
-        Button { actions.newTask(workspace) } label: { Label("New task", systemImage: "square.and.pencil") }
+        if workspace.isArchived { archivedItems } else { items }
+    }
+
+    @ViewBuilder
+    private var archivedItems: some View {
+        Button { actions.restore(workspace) } label: {
+            Label(WorkspaceArchiveWords.restore, systemImage: WorkspaceArchiveWords.restoreSymbol)
+        }
+        finderItem
+        Divider()
+        Button(role: .destructive) { actions.deleteForever(workspace) } label: {
+            Label(WorkspaceArchiveWords.askToDeleteForever, systemImage: WorkspaceArchiveWords.deleteSymbol)
+        }
+    }
+
+    @ViewBuilder
+    private var finderItem: some View {
         if let url = WorkspaceFinderDestination.url(for: workspace.primaryPath) {
             Button { NSWorkspace.shared.open(url) } label: { Label("Open in Finder", systemImage: "folder") }
         }
+    }
+
+    @ViewBuilder
+    private var items: some View {
+        Button { actions.newTask(workspace) } label: { Label("New task", systemImage: "square.and.pencil") }
+        finderItem
         Divider()
         if let openConfiguration = actions.openConfiguration {
             Button { openConfiguration(workspace) } label: {
@@ -63,9 +92,14 @@ struct WorkspaceBarOptionsMenu: View {
                   systemImage: workspace.isStarred ? "star.slash" : "star")
         }
         Button { actions.rename(workspace) } label: { Label("Rename…", systemImage: "pencil") }
+        if let changeTile = actions.changeTile {
+            Button { changeTile(workspace) } label: {
+                Label("Change letters and color", systemImage: "paintpalette")
+            }
+        }
         Divider()
-        Button(role: .destructive) { actions.remove(workspace) } label: {
-            Label("Remove from ASTRA…", systemImage: "trash")
+        Button { actions.archive(workspace) } label: {
+            Label(WorkspaceArchiveWords.archiveWorkspace, systemImage: WorkspaceArchiveWords.archiveSymbol)
         }
     }
 }

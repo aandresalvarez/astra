@@ -99,6 +99,49 @@ struct WorkspaceComposerDraftStoreTests {
         #expect(screen.contents == WorkspaceComposerContents(text: "", files: [], messageCount: 0))
     }
 
+    @Test("A draft that comes back has its text beside the files of its conversation")
+    func draftComesBack() async throws {
+        store.keep(WorkspaceComposerDraft(text: "And the table", files: ["/tmp/b.png"]), for: workspace)
+        let screen = ComposerScreen(store: store)
+        defer { screen.tearDown() }
+        await screen.show(workspace, files: ["/tmp/a.png"])
+        #expect(screen.contents?.text == "And the table")
+        #expect(screen.contents?.files == ["/tmp/a.png", "/tmp/b.png"])
+    }
+
+    @Test("What was typed under a task is there again when the task is")
+    func taskKeepsItsText() async throws {
+        let first = TaskComposerDraft(), again = TaskComposerDraft(), elsewhere = TaskComposerDraft()
+        let window = NSWindow(
+            contentRect: NSRect(x: -10000, y: -10000, width: 200, height: 100),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: AnyView(EmptyView()))
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.contentView = nil; window.orderOut(nil) }
+        func show(_ draft: TaskComposerDraft, of taskID: UUID, in store: WorkspaceComposerDraftStore?) async {
+            host.rootView = AnyView(TaskComposerDraftKeeper(taskID: taskID, draft: draft, files: .constant([]))
+                .environment(\.unsentTaskText, store).id(ObjectIdentifier(draft)))
+            for _ in 0..<5 { host.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(10)) }
+        }
+        let task = UUID()
+        await show(first, of: task, in: store)
+        first.text = "Also check the totals"
+        await show(first, of: task, in: store)
+        #expect(store.draft(for: task)?.text == "Also check the totals")
+        await show(elsewhere, of: UUID(), in: store)
+        #expect(elsewhere.text.isEmpty)
+        await show(again, of: task, in: store)
+        #expect(again.text == "Also check the totals")
+
+        // Today's sidebar has no store.
+        let without = TaskComposerDraft()
+        await show(without, of: task, in: nil)
+        #expect(without.text.isEmpty)
+    }
+
     @Test("Without a store a composer keeps nothing")
     func noStore() async throws {
         let screen = ComposerScreen(store: nil)
@@ -131,12 +174,12 @@ private final class ComposerScreen {
         window.orderBack(nil)
     }
 
-    func show(_ workspaceID: UUID?) async {
+    func show(_ workspaceID: UUID?, files: [String] = []) async {
         probe.contents = nil
         host.rootView = workspaceID.map { id in
             AnyView(ComposerStandIn(
-                slot: store.map { WorkspaceComposerDraftSlot(store: $0, workspaceID: id) },
-                probe: probe
+                slot: store.map { WorkspaceComposerDraftSlot(store: $0, ownerID: id) },
+                probe: probe, files: files
             ).id(id))
         } ?? AnyView(EmptyView())
         await settle()
@@ -169,9 +212,9 @@ private final class ComposerProbe {
 private struct ComposerStandIn: View {
     let slot: WorkspaceComposerDraftSlot?
     let probe: ComposerProbe
+    @State var files: [String] = []
 
     @State private var text = ""
-    @State private var files: [String] = []
     @State private var messageCount = 0
 
     var body: some View {

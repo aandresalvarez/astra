@@ -31,6 +31,9 @@ struct KanbanPageContent {
         /// Tasks that the person put back in Review on this page. One that went
         /// straight into the closed fold would seem lost.
         var reopened: Set<PersistentIdentifier> = []
+        /// Nothing waits for the person there, so nothing comes first. And
+        /// nothing is folded: soon everything would be older than a week.
+        var isArchived = false
     }
 
     /// Review and Closed always, Queued and Running when they have tasks. A
@@ -64,7 +67,9 @@ struct KanbanPageContent {
 
         var review = Lane(category: .review, tasks: [])
         let oldest = AllTasksContent.firstRecentDay(now: context.now, calendar: calendar)
-        let rank = { (task: AgentTask) in ReviewRank(task: task, asking: context.asking).rawValue }
+        let rank = { (task: AgentTask) in
+            context.isArchived ? 0 : ReviewRank(task: task, asking: context.asking).rawValue
+        }
         for task in Self.newestFirst(members[.review] ?? [], rank: rank) {
             if Self.folds(task, context: context, oldest: oldest) {
                 review.older.append(task)
@@ -76,7 +81,7 @@ struct KanbanPageContent {
         lanes.append(Lane(category: .done, tasks: Self.newestFirst(members[.done] ?? [])))
 
         self.lanes = lanes
-        waiting = review.tasks.filter { $0.status == .pendingUser }
+        waiting = context.isArchived ? [] : review.tasks.filter { $0.status == .pendingUser }
     }
 
     enum ReviewRank: Int {
@@ -99,6 +104,7 @@ struct KanbanPageContent {
     }
 
     private static func folds(_ task: AgentTask, context: Context, oldest: Date) -> Bool {
+        guard !context.isArchived else { return false }
         guard ReviewRank(task: task, asking: context.asking) == .rest, TaskLastActivity.date(of: task) < oldest else { return false }
         let id = task.persistentModelID
         return !context.busy.contains(id) && !context.reopened.contains(id)

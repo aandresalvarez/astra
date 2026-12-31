@@ -8,6 +8,8 @@ struct KanbanPageActions {
     let moveTargets: (AgentTask) -> [KanbanCategory]
     let move: (AgentTask, KanbanCategory) -> Void
     let askToDelete: (AgentTask) -> Void
+    /// A card of an archived workspace opens, and that is all.
+    var isReadOnly = false
 }
 
 /// A card and all that happens on it: open, pin, the menus and the drag.
@@ -40,7 +42,7 @@ struct KanbanPageCardRow: View {
         .contentShape(Rectangle())
         .onTapGesture { actions.open(task) }
         .recordsKanbanFrame { dropGeometry.taskFrames[task.id] = $0 }
-        .highPriorityGesture(dragGesture)
+        .highPriorityGesture(dragGesture, including: actions.isReadOnly ? .subviews : .all)
         .contextMenu { menu }
         .focusable(interactions: .activate)
         .onKeyPress(keys: [.return, .space]) { _ in
@@ -49,9 +51,11 @@ struct KanbanPageCardRow: View {
         }
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { actions.open(task) }
-        .accessibilityAction(named: Text(task.isPinned ? "Unpin" : "Pin")) { togglePin() }
+        .accessibilityActions {
+            if !actions.isReadOnly { Button(task.isPinned ? "Unpin" : "Pin", action: togglePin) }
+        }
         .overlay(alignment: .bottomTrailing) {
-            if category != .done {
+            if category != .done, !actions.isReadOnly {
                 TaskPinButton(isPinned: task.isPinned, isRowHovered: isHovered, toggle: togglePin)
                     .padding(.trailing, 6)
                     .padding(.bottom, 5)
@@ -138,6 +142,11 @@ struct KanbanPageCardRow: View {
     private var menu: some View {
         Button("Open task", systemImage: "arrow.right.circle") { actions.open(task) }
             .keyboardShortcut(.return, modifiers: [])
+        if !actions.isReadOnly { changes }
+    }
+
+    @ViewBuilder
+    private var changes: some View {
         if category != .done {
             Button(task.isPinned ? "Unpin" : "Pin", systemImage: task.isPinned ? "pin.slash" : "pin", action: togglePin)
         }
@@ -191,10 +200,11 @@ struct KanbanPageCardView: View {
     var isDragPreview = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     private var isClosed: Bool { category == .done }
     private var isNewResult: Bool {
-        !isClosed && stop == nil && activity?.waitsForDecision != true && KanbanPageContent.isNewResult(task)
+        !isClosed && !isArchived && stop == nil && activity?.waitsForDecision != true && KanbanPageContent.isNewResult(task)
     }
     private var title: String { KanbanTaskCardView.displayTitle(for: task.title) }
 
@@ -243,7 +253,7 @@ struct KanbanPageCardView: View {
                 Image(systemName: "repeat").help("From a routine")
                 Text(verbatim: "·")
             }
-            if let state = line.state {
+            if let state = isArchived ? line.state?.asRecord : line.state {
                 Image(systemName: state.symbolName).foregroundStyle(Self.symbolColor(for: state, status: task.status))
                 Text(state.title).foregroundStyle(state.needsPerson ? Stanford.black : Stanford.textSecondary)
                 Text(verbatim: "·")

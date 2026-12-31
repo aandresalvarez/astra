@@ -70,6 +70,23 @@ struct AllCapabilitiesContentTests {
         )
     }
 
+    @MainActor
+    @Test("The numbers are about workspaces in use, and the list still has the archived ones")
+    func archivedWorkspaces() {
+        let old = CapabilityPlace(id: Fixture.id(9), name: "Old site", isArchived: true)
+        func line(_ places: [CapabilityPlace]) -> String { AllCapabilitiesContent.line(for: Fixture.entry(onIn: places)) }
+        func detail(_ places: [CapabilityPlace]) -> String {
+            CapabilityWorkspacesPart.detail(places.map(CapabilityWorkspaceRef.init))
+        }
+        #expect(line(Fixture.places(1...2) + [old]) == "On in 2 workspaces")
+        #expect(line([old]) == "Only in archived workspaces")
+        #expect(Fixture.entry(onIn: [old]).isYours)
+        #expect(detail(Fixture.places(1...2) + [old]) == "On in 2")
+        #expect(detail([old]) == "Only in archived workspaces")
+        #expect(detail([]) == "Off in all of them")
+        #expect(CapabilityWorkspaceRef(old).isArchived)
+    }
+
     @Test("The line under a connection never says that something waits for a check nobody can make")
     func connectionLine() {
         func entry(_ kind: CapabilityConnectionKind) -> CapabilityEntry { Fixture.entry(kinds: [kind]) }

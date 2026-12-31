@@ -57,6 +57,7 @@ struct WorkspaceCapabilityPage: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.capabilityAttention) private var attention
+    @Environment(\.isWorkspaceArchived) private var isArchived
     @Environment(CapabilityDirectory.self) private var directory: CapabilityDirectory?
     @State private var state: WorkspaceCapabilityPageState
 
@@ -103,17 +104,8 @@ struct WorkspaceCapabilityPage: View {
             if let failure = routes.failure {
                 WorkspaceCapabilityFailureLine(text: failure.message, onDismiss: routes.dismissFailure)
             }
-            PluginStateRecoverySection(
-                list: state.recovery,
-                onChanged: {
-                    state.recoveryChanged()
-                    rows.rebuild(for: workspace)
-                },
-                onError: {
-                    state.recoveryError = $0
-                    AccessibilityNotification.Announcement($0).post()
-                }
-            )
+            // It is there so that the switches work again, and here they do not.
+            if !isArchived { recoverySection }
             if let error = state.recoveryError {
                 WorkspaceCapabilityFailureLine(text: error) { state.recoveryError = nil }
             }
@@ -139,6 +131,20 @@ struct WorkspaceCapabilityPage: View {
         }
         .onChange(of: state.recovery.items) { state.recoveryChanged() }
         .onChange(of: state.recovery.filesWait) { state.recoveryChanged() }
+    }
+
+    private var recoverySection: some View {
+        PluginStateRecoverySection(
+            list: state.recovery,
+            onChanged: {
+                state.recoveryChanged()
+                rows.rebuild(for: workspace)
+            },
+            onError: {
+                state.recoveryError = $0
+                AccessibilityNotification.Announcement($0).post()
+            }
+        )
     }
 
     private var actions: WorkspaceCapabilityActions {
@@ -271,6 +277,13 @@ struct WorkspaceCapabilityActions {
         }
     }
 
+    /// Whether a click on the row shows more under it. The others lead to a
+    /// place where something is changed.
+    static func opensInPlace(_ group: WorkspaceCapabilityGroup) -> Bool {
+        guard case .package = group.item.source else { return false }
+        return group.item.obstacle != .missing && group.item.obstacle != .hidden
+    }
+
     func seeAll(_ group: WorkspaceCapabilityGroup, connection: WorkspaceCapabilityGroup.Connection? = nil) {
         if let connection {
             routes.openConnection(connection.id, group.id, workspace)
@@ -292,7 +305,9 @@ struct WorkspaceCapabilityActions {
     private func change(
         _ row: String, in group: WorkspaceCapabilityGroup, press: TimeInterval?, save: () throws -> Void
     ) -> WorkspaceCapabilityChanges.Outcome {
-        guard workspace.isLive else { return .ignored }
+        // A field that saves when it leaves the screen can come here just after
+        // the workspace was archived. Its text waits under the row.
+        guard workspace.isLive, !workspace.isArchived else { return .ignored }
         state.layout.keep(group)
         let outcome = state.changes.run(row, pressedAt: press, save: save) { rows.rebuild(for: workspace) }
         // This change waits now, or an earlier one is in its way.

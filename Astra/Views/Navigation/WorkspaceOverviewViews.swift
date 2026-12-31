@@ -16,35 +16,60 @@ struct WorkspaceOverviewHeading: View {
 
 /// What the Overview shows under the composer: the cards, then the latest tasks
 /// if there are any. Only this part scrolls, so the composer is always there.
+///
+/// In an archived workspace there is no composer above it, and the tasks come
+/// first: they are what the person comes back to read.
 struct WorkspaceOverviewBody: View {
     let cards: [WorkspaceOverviewCard]
     let latest: WorkspaceOverviewLatestTasks
     let onOpenSection: (WorkspaceSection) -> Void
     let onOpenTask: (UUID) -> Void
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: WorkspacePageLayout.blockSpacing) {
-                WorkspaceOverviewCardGrid {
-                    ForEach(cards) { card in
-                        WorkspaceOverviewCardView(card: card) { onOpenSection(card.section) }
-                    }
-                }
-                if !latest.rows.isEmpty {
-                    WorkspaceOverviewLatestTasksView(
-                        latest: latest,
-                        onOpenTask: onOpenTask,
-                        onSeeAll: { onOpenSection(.tasks) }
-                    )
+                if isArchived {
+                    latestTasks(WorkspaceArchiveWords.overviewTasks)
+                    cardGrid
+                } else {
+                    cardGrid
+                    latestTasks("Latest tasks")
                 }
             }
             .frame(maxWidth: WorkspacePageLayout.columnWidth, alignment: .leading)
             .padding(.horizontal, WorkspacePageLayout.horizontalPadding)
-            .padding(.top, WorkspacePageLayout.blockSpacing - WorkspaceComposerLayout.composerVerticalInset)
+            .padding(.top, isArchived
+                ? WorkspacePageLayout.verticalPadding
+                : WorkspacePageLayout.blockSpacing - WorkspaceComposerLayout.composerVerticalInset)
             .padding(.bottom, WorkspacePageLayout.verticalPadding)
             .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private var cardGrid: some View {
+        WorkspaceOverviewCardGrid {
+            ForEach(cards) { card in
+                WorkspaceOverviewCardView(card: card) { onOpenSection(card.section) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func latestTasks(_ title: String) -> some View {
+        if !latest.rows.isEmpty {
+            WorkspaceOverviewLatestTasksView(
+                title: title,
+                latest: latest,
+                onOpenTask: onOpenTask,
+                onSeeAll: { onOpenSection(.tasks) }
+            )
+        } else if isArchived {
+            Text(WorkspaceArchiveWords.noTasks)
+                .font(Stanford.ui(15))
+                .foregroundStyle(Stanford.textSecondary)
+        }
     }
 }
 
@@ -164,6 +189,7 @@ struct WorkspaceOverviewCardGrid: Layout {
 // MARK: - Latest tasks
 
 struct WorkspaceOverviewLatestTasksView: View {
+    var title = "Latest tasks"
     let latest: WorkspaceOverviewLatestTasks
     let onOpenTask: (UUID) -> Void
     let onSeeAll: () -> Void
@@ -171,7 +197,7 @@ struct WorkspaceOverviewLatestTasksView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Latest tasks")
+                Text(title)
                     .font(Stanford.ui(15, weight: .semibold))
                     .foregroundStyle(Stanford.black)
                     .accessibilityAddTraits(.isHeader)

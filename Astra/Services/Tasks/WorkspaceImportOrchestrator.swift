@@ -83,6 +83,7 @@ struct ContentWorkspaceActionCoordinator {
         let coordinator = TaskLifecycleCoordinator(modelContext: modelContext, taskQueue: taskQueue)
         let workspace = coordinator.createWorkspace(name: draft.trimmedName, rootPath: resolvedRoot)
         workspace.instructions = draft.trimmedInstructions
+        draft.tile.apply(to: workspace)
         // Checkpoint the instructions before applying capabilities: a failed
         // capability enable calls modelContext.rollback(), which reverts
         // every uncommitted change in the context back to the last save —

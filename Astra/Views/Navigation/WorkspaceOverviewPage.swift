@@ -3,7 +3,8 @@ import SwiftUI
 import ASTRACore
 import ASTRAModels
 
-/// Reads what the Overview shows under the composer.
+/// Reads what the Overview shows under the composer, and all it shows in an
+/// archived workspace, which has none.
 ///
 /// It owns its queries, and not the page around it: a running task saves many
 /// times a minute, and each save must not run the composer's body again.
@@ -15,6 +16,7 @@ struct WorkspaceOverviewSummary: View {
     let onOpenTask: (AgentTask) -> Void
 
     @Environment(\.capabilityAttention) private var attention
+    @Environment(\.isWorkspaceArchived) private var isArchived
     @Query private var tasks: [AgentTask]
     @Query private var apps: [WorkspaceApp]
 
@@ -36,8 +38,10 @@ struct WorkspaceOverviewSummary: View {
         // A deleted workspace runs this body once more before it leaves the screen.
         if workspace.isLive {
             WorkspaceOverviewBody(
-                cards: cards,
-                latest: WorkspaceOverviewLatestTasks(tasks: tasks, stops: attention?.stops.byTask ?? [:]),
+                cards: isArchived ? WorkspaceOverviewCards.forReading(cards) : cards,
+                latest: WorkspaceOverviewLatestTasks(
+                    tasks: tasks, stops: attention?.stops.byTask ?? [:], isArchived: isArchived
+                ),
                 onOpenSection: onOpenSection,
                 onOpenTask: { id in
                     if let task = tasks.first(where: { $0.id == id }) { onOpenTask(task) }

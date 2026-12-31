@@ -37,6 +37,8 @@ extension WorkspaceAppActionExecutor {
                 surface: surface,
                 modelContext: modelContext
             )
+            // An archived workspace can be deleted while the step was away.
+            guard run.isLive else { throw WorkspaceArchivedError() }
             run.linkedTaskID = result.linkedTaskID
             run.linkedArtifactPath = result.linkedArtifactPath
             if let linkedTaskID = result.linkedTaskID {
@@ -82,6 +84,7 @@ extension WorkspaceAppActionExecutor {
                 outputSummary: "Workflow '\(approval.pipelineActionID)' is waiting for approval of '\(approval.gateActionID)'."
             )
         } catch {
+            guard run.isLive else { throw error }
             recorder.failRun(run, error: error, blocked: isPermissionError(error), modelContext: modelContext)
             WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: workspace, modelContext: modelContext)
             throw error
@@ -276,6 +279,8 @@ extension WorkspaceAppActionExecutor {
 
         for (index, stepID) in action.steps.enumerated() {
             guard index >= startIndex else { continue }
+            // The workspace can be archived, or gone, while a step was away.
+            try WorkspaceArchiveGate.requireInUse(workspace)
             let step = try actionSpec(actionID: stepID, manifest: manifest)
             var stepInput = input.bindingForward(rows: rows)
             stepInput.confirmedApproval = pipelineStepHasApproval(
@@ -385,6 +390,7 @@ extension WorkspaceAppActionExecutor {
                 surface: surface,
                 modelContext: modelContext
             )
+            guard run.isLive else { throw WorkspaceArchivedError() }
             recorder.recordEvent(
                 run: run,
                 type: "workspaceApp.pipeline.step.completed",
@@ -470,6 +476,7 @@ extension WorkspaceAppActionExecutor {
             )
 
             for stepID in action.steps {
+                try WorkspaceArchiveGate.requireInUse(workspace)
                 let step = try actionSpec(actionID: stepID, manifest: manifest)
                 let stepInput = input.bindingForward(rows: rows)
                 try enforcePermission(for: step, app: app, input: stepInput, surface: surface)
@@ -484,6 +491,7 @@ extension WorkspaceAppActionExecutor {
                     surface: surface,
                     modelContext: modelContext
                 )
+                guard run.isLive else { throw WorkspaceArchivedError() }
                 recorder.recordEvent(
                     run: run,
                     type: "workspaceApp.loop.step.completed",

@@ -9,6 +9,8 @@ struct ScheduleEditorView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var appSettings: AppSettingsSnapshotStore
+    /// The routine can then be read, and nothing here changes it.
+    @Environment(\.isWorkspaceArchived) private var isReadOnly
 
     let workspace: Workspace
     var schedule: TaskSchedule?
@@ -119,10 +121,14 @@ struct ScheduleEditorView: View {
             // Header
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(isEditing ? "Edit Routine" : "New Routine")
+                    Text(isReadOnly ? "Routine" : isEditing ? "Edit Routine" : "New Routine")
                         .font(Stanford.heading(20))
                         .foregroundStyle(Stanford.black)
-                    if isEditing, let s = schedule {
+                    if isReadOnly {
+                        Text(WorkspaceSectionPageCopy.routines.archivedDetail)
+                            .font(Stanford.caption(12))
+                            .foregroundStyle(Stanford.coolGrey)
+                    } else if isEditing, let s = schedule {
                         HStack(spacing: 6) {
                             Circle()
                                 .fill(s.isEnabled ? Stanford.paloAltoGreen : Stanford.coolGrey)
@@ -139,7 +145,7 @@ struct ScheduleEditorView: View {
                     }
                 }
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(isReadOnly ? "Close" : "Cancel") { dismiss() }
                     .buttonStyle(.plain)
                     .foregroundStyle(Stanford.coolGrey)
                     .keyboardShortcut(.cancelAction)
@@ -177,9 +183,18 @@ struct ScheduleEditorView: View {
                             fieldRow {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text("Instructions").foregroundStyle(Stanford.coolGrey)
-                                    TextField("What should the agent do each run?", text: $goal, axis: .vertical)
-                                        .textFieldStyle(.plain)
-                                        .lineLimit(4...8)
+                                    if isReadOnly {
+                                        // A field that is off cannot scroll to its last line.
+                                        Text(goal)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .textSelection(.enabled)
+                                            .environment(\.isEnabled, true)
+                                    } else {
+                                        TextField("What should the agent do each run?", text: $goal, axis: .vertical)
+                                            .textFieldStyle(.plain)
+                                            .lineLimit(4...8)
+                                    }
                                 }
                             }
                         }
@@ -413,50 +428,14 @@ struct ScheduleEditorView: View {
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 16)
+                // Inside the scroll view, which still has to scroll.
+                .disabled(isReadOnly)
             }
 
-            Divider()
-
-            // MARK: - Footer
-            HStack(spacing: 12) {
-                if isEditing {
-                    Button {
-                        toggleEnabled()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: schedule?.isEnabled == true ? "pause.circle" : "play.circle")
-                            Text(schedule?.isEnabled == true ? "Pause" : "Resume")
-                        }
-                        .font(Stanford.body(13))
-                        .foregroundStyle(schedule?.isEnabled == true ? Stanford.poppy : Stanford.paloAltoGreen)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        showDeleteConfirm = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "trash")
-                            Text("Delete")
-                        }
-                        .font(Stanford.body(13))
-                        .foregroundStyle(Stanford.cardinalRed.opacity(0.8))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Spacer()
-
-                Button(isEditing ? "Save" : "Create Routine") {
-                    save()
-                }
-                .buttonStyle(StanfordButtonStyle(isPrimary: true))
-                .controlSize(.regular)
-                .disabled(!isValid)
-                .keyboardShortcut(.defaultAction)
+            if !isReadOnly {
+                Divider()
+                footer
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 14)
         }
         .frame(width: 560, height: 760)
         .task(id: workspace.id) {
@@ -514,6 +493,48 @@ struct ScheduleEditorView: View {
         .onChange(of: appSettings.runtimeSettings.modelCacheSignature) {
             alignModelWithRuntime()
         }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            if isEditing {
+                Button {
+                    toggleEnabled()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: schedule?.isEnabled == true ? "pause.circle" : "play.circle")
+                        Text(schedule?.isEnabled == true ? "Pause" : "Resume")
+                    }
+                    .font(Stanford.body(13))
+                    .foregroundStyle(schedule?.isEnabled == true ? Stanford.poppy : Stanford.paloAltoGreen)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showDeleteConfirm = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "trash")
+                        Text("Delete")
+                    }
+                    .font(Stanford.body(13))
+                    .foregroundStyle(Stanford.cardinalRed.opacity(0.8))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Spacer()
+
+            Button(isEditing ? "Save" : "Create Routine") {
+                save()
+            }
+            .buttonStyle(StanfordButtonStyle(isPrimary: true))
+            .controlSize(.regular)
+            .disabled(!isValid)
+            .keyboardShortcut(.defaultAction)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 14)
     }
 
     // MARK: - Reusable Components

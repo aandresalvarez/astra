@@ -49,7 +49,7 @@ struct AllTasksHeader: View, Equatable {
             Spacer(minLength: 8)
             AllTasksFindField(state: state)
             // A task always belongs to a workspace.
-            if !workspaces.isEmpty {
+            if workspaces.contains(where: \.isInUse) {
                 AllTasksNewTaskButton(choices: choices, onChoose: startTask)
             }
             WorkspaceShellTrailingSlot()
@@ -72,7 +72,7 @@ struct AllTasksHeader: View, Equatable {
     }
 
     private func startTask(in workspaceID: UUID) {
-        guard let workspace = workspaces.first(where: { $0.isLive && $0.id == workspaceID }) else { return }
+        guard let workspace = workspaces.first(where: { $0.isInUse && $0.id == workspaceID }) else { return }
         onNewTask(workspace)
     }
 }
@@ -139,12 +139,16 @@ private struct AllTasksFindField: View {
 struct AllTasksWorkspaceChoice: Equatable, Identifiable {
     let id: UUID
     let name: String
+    let tile: WorkspaceTileLook
 
+    /// The ones in use: nothing starts in an archived workspace.
     @MainActor
     static func choices(
         for workspaces: [Workspace], ordered: ([Workspace]) -> [Workspace]
     ) -> [AllTasksWorkspaceChoice] {
-        ordered(workspaces.filter(\.isLive)).map { AllTasksWorkspaceChoice(id: $0.id, name: $0.name) }
+        ordered(workspaces.filter(\.isInUse)).map {
+            AllTasksWorkspaceChoice(id: $0.id, name: $0.name, tile: WorkspaceTileLook($0))
+        }
     }
 }
 
@@ -332,7 +336,7 @@ private struct AllTasksWorkspaceListRow: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 10) {
-                WorkspaceTile(name: choice.name, id: choice.id)
+                WorkspaceTile(look: choice.tile)
                 Text(choice.name)
                     .font(Stanford.ui(14))
                     .foregroundStyle(Stanford.black)

@@ -9,8 +9,8 @@ import ASTRAModels
 /// app: a sign-in and a program belong to the Mac and a key to its connection,
 /// so one repair makes every workspace well.
 ///
-/// It checks the workspaces that are on screen, and all of them for the list of
-/// all capabilities. The last answer of a workspace stays while a new check
+/// It checks the workspaces that are on screen, and all that are in use for the
+/// list of all capabilities. An archived one asks for nothing. The last answer of a workspace stays while a new check
 /// runs, and while a check gets no answer.
 @MainActor
 @Observable
@@ -102,7 +102,7 @@ final class CapabilityAttentionModel {
     // MARK: What is broken now
 
     func problems(in workspace: Workspace) -> [CapabilityProblem] {
-        workspace.isLive ? problems(in: workspace.id) : []
+        workspace.isInUse ? problems(in: workspace.id) : []
     }
 
     /// Empty too while nothing was checked yet: see `isChecked(_:)`.
@@ -167,6 +167,7 @@ extension CapabilityAttentionModel {
     func recheck(_ workspace: Workspace, isForced: Bool = false) {
         guard workspace.isLive else { return }
         let id = workspace.id
+        guard !workspace.isArchived else { return forget(id) }
         if !isForced {
             guard checks[id] == nil else { return }
             if let last = checkedAt[id], actions.now().timeIntervalSince(last) < Self.activationPause { return }
@@ -179,13 +180,25 @@ extension CapabilityAttentionModel {
     /// Also the workspaces that nobody opened yet. One after another: the
     /// answers about this Mac are shared, so each program starts once.
     func checkAll(_ workspaces: [Workspace]) async {
-        for workspace in workspaces where workspace.isLive {
+        for workspace in workspaces where workspace.isInUse {
             let id = workspace.id
             if let last = checkedAt[id], actions.now().timeIntervalSince(last) < Self.listPause { continue }
             recheck(workspace)
             await waitForRunningCheck(of: id)
             if Task.isCancelled { return }
         }
+    }
+
+    /// An archived workspace: what was broken there is no notice any more, also
+    /// not for the list of all capabilities. A restored one is checked again
+    /// when somebody opens it.
+    func forget(_ workspaceID: UUID) {
+        checks.removeValue(forKey: workspaceID)?.task.cancel()
+        checkedAt[workspaceID] = nil
+        items[workspaceID] = nil
+        hidden[workspaceID] = nil
+        if answers[workspaceID] != nil { answers[workspaceID] = nil }
+        if repaired[workspaceID] != nil { repaired[workspaceID] = nil }
     }
 
     /// For tests, and for what needs the answer.
@@ -525,7 +538,8 @@ extension CapabilityAttentionModel {
     /// The stop that has a notice in this task. It takes the place of what the
     /// task says about a run that failed, and of nothing else.
     func stop(of task: AgentTask, runID: UUID?) -> CapabilityStop? {
-        guard task.isLive, let stop = stops[task], stop.hasNotice, stop.runID == nil || stop.runID == runID else { return nil }
+        guard task.isLive, let stop = stops[task], stop.hasNotice, stop.runID == nil || stop.runID == runID,
+              task.workspace?.isArchived != true else { return nil }
         return stop
     }
 

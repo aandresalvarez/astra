@@ -216,13 +216,40 @@ struct AllTasksContentTests {
 
         let rows = try store.content().sections.flatMap(\.rows)
         let failed = try #require(rows.first { $0.title == "in a workspace" })
-        #expect(failed.workspace == AllTasksRow.Workspace(id: workspace.id, name: "Example site"))
+        #expect(failed.workspace == AllTasksRow.Workspace(
+            id: workspace.id, name: "Example site", tile: WorkspaceTileLook(workspace)
+        ))
         #expect(failed.date == Self.daysAgo(2))
         #expect(failed.liveState == nil)
         let loose = try #require(rows.first { $0.title == "in none" })
         #expect(loose.workspace == nil)
         #expect(loose.isPinned)
         #expect(rows.first { $0.title == "waits" }?.liveState != nil)
+    }
+
+    @Test("A task of an archived workspace is not on the page, until the workspace is restored")
+    func archivedWorkspace() throws {
+        let store = try Store()
+        let site = store.workspace("Example site"), old = store.workspace("Old site")
+        store.task("in use", in: site)
+        store.task("asks", .pendingUser, in: old, unread: true)
+        store.task("old pin", in: old, pinned: true)
+        store.task("in none")
+        old.archivedAt = Self.now
+        #expect(try store.content().sections.flatMap(\.rows).map(\.title).sorted() == ["in none", "in use"])
+        old.archivedAt = nil
+        #expect(try store.content().sections.flatMap(\.rows).count == 4)
+    }
+
+    @Test("Only a workspace in use can get a new task, with the tile a person chose")
+    func newTaskChoices() throws {
+        let store = try Store()
+        let site = store.workspace("Example site"), old = store.workspace("Old site")
+        site.tileLetters = "ZZ"
+        old.archivedAt = Self.now
+        let choices = AllTasksWorkspaceChoice.choices(for: [old, site]) { $0 }
+        #expect(choices.map(\.id) == [site.id])
+        #expect(choices.first?.tile.letters == "ZZ")
     }
 
     @Test("A message that waits for the person says what it asks")

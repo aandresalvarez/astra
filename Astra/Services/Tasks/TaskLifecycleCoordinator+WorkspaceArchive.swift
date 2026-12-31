@@ -35,7 +35,7 @@ extension TaskLifecycleCoordinator {
         let work = WorkspaceArchiveWork(in: workspace, turnsInLine: active)
         let tasks = workspace.tasks.filter(\.isLive)
         let working = tasks.filter { $0.showsWork || active.contains($0.id) }
-        guard cancelDurably(working) != nil else {
+        guard cancelDurably(working, jobsFirst: false) != nil else {
             return undoArchive(workspace, failure: "cancellation_failed")
         }
         // Cancelled, also the ones that never ran: a draft has no card on the
@@ -44,19 +44,39 @@ extension TaskLifecycleCoordinator {
             let summary = TaskRunLifecycleService.cancelTask(task, modelContext: modelContext, source: .userAction)
             TaskRunLifecycleService.persist(summary: summary, modelContext: modelContext)
         }
-        // A task that ended can still have a job on another machine. It is
-        // asked to stop too, but an old receipt that cannot be read is no
-        // reason to keep the workspace in the list.
-        let workingIDs = Set(working.map(\.persistentModelID))
-        for task in tasks where !workingIDs.contains(task.persistentModelID) && task.status != .draft {
+        for task in working {
             _ = RemoteWorkspaceJobMonitor.shared.requestCancellation(task: task, context: modelContext)
         }
+        stopRemoteJobs(ofTasksEndedIn: workspace, besides: Set(working.map(\.persistentModelID)))
         auditArchive(workspace, "archive_workspace", fields: [
             "running_tasks": String(work.runningTasks),
             "waiting_tasks": String(work.waitingTasks),
             "routines": String(work.routines)
         ])
         return true
+    }
+
+    /// A task that ended can still have a job on another machine. Which ones do
+    /// is in the journal of the runs, which grows with every run and is read
+    /// away from the main thread, like `RemoteWorkspaceJobMonitorSession` does.
+    /// A journal that cannot be read is no reason to keep the workspace in the
+    /// list: the job stays in the details of its task, where it can be stopped.
+    @discardableResult
+    func stopRemoteJobs(ofTasksEndedIn workspace: Workspace, besides asked: Set<PersistentIdentifier> = []) -> Task<Void, Never> {
+        let context = modelContext, workspaceID = workspace.persistentModelID
+        // A context does not keep its container, and this can outlive the window.
+        let container = context.container
+        return Task { @MainActor in
+            defer { withExtendedLifetime(container) {} }
+            guard container.configurations.allSatisfy({ !$0.isStoredInMemoryOnly }) else { return }
+            guard let journal = try? await RemoteWorkspaceJobMonitorSession.journal(context: context),
+                  let registered = try? RemoteWorkspaceJobMonitorSession.registeredTasks(journal: journal, context: context)
+            else { return }
+            for task in registered where task.isLive && !asked.contains(task.persistentModelID)
+                && task.workspace?.persistentModelID == workspaceID && WorkspaceArchiveGate.refuses(task) {
+                _ = RemoteWorkspaceJobMonitor.shared.requestCancellation(task: task, context: context)
+            }
+        }
     }
 
     /// Returns whether the workspace is in use again in the store. What

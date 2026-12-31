@@ -4,13 +4,16 @@ import SwiftUI
 struct WorkspaceCapabilityPageHeader: View {
     let isEmpty: Bool
     let onOpenAll: () -> Void
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             WorkspacePageHeader(title: WorkspaceCapabilityWords.title) {
-                WorkspaceSectionAddButton(title: WorkspaceCapabilityWords.add, action: onOpenAll)
+                if !isArchived {
+                    WorkspaceSectionAddButton(title: WorkspaceCapabilityWords.add, action: onOpenAll)
+                }
             }
-            note
+            if isArchived { sentence } else { note }
         }
     }
 
@@ -23,7 +26,7 @@ struct WorkspaceCapabilityPageHeader: View {
     }
 
     private var sentence: some View {
-        Text(isEmpty ? WorkspaceCapabilityWords.emptyDetail : WorkspaceCapabilityWords.detail)
+        Text(WorkspaceCapabilityWords.pageDetail(isEmpty: isEmpty, isArchived: isArchived))
             .font(Stanford.ui(15))
             .foregroundStyle(Stanford.textSecondary)
     }
@@ -46,6 +49,8 @@ struct WorkspaceCapabilitySection: View {
     let attention: CapabilityAttentionModel?
     let actions: WorkspaceCapabilityActions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The switches then only show what is on. See `CapabilitySwitchRow`.
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     private var group: WorkspaceCapabilityGroup { section.group }
     private var mark: CapabilityMark {
@@ -96,19 +101,22 @@ struct WorkspaceCapabilitySection: View {
                 switchHelp: WorkspaceCapabilityWords.switchHelp(isOn: group.item.isOn, workspace: workspaceName),
                 isOpen: isOpen,
                 onSwitch: { actions.turn(group, on: $0) },
-                onToggleOpen: { withMotion { actions.open(group) } },
+                onToggleOpen: isArchived && !WorkspaceCapabilityActions.opensInPlace(group)
+                    ? nil : { withMotion { actions.open(group) } },
                 values: {
                     update
                     if group.item.isOn, !group.item.canSwitch, group.item.obstacle == nil {
                         WorkspaceCapabilityValue(WorkspaceCapabilityWords.alwaysOn, isQuiet: true)
-                            .help(WorkspaceCapabilityWords.alwaysOnHelp)
+                            .help(isArchived ? "" : WorkspaceCapabilityWords.alwaysOnHelp)
                     }
                 },
                 details: {
                     if !group.item.includes.isEmpty {
                         CapabilityDetailLine("Includes") {
                             WorkspaceCapabilityValue(group.item.includes)
-                            WorkspacePageVerb(WorkspaceCapabilityWords.seeAll) { actions.seeAll(group) }
+                            if !isArchived {
+                                WorkspacePageVerb(WorkspaceCapabilityWords.seeAll) { actions.seeAll(group) }
+                            }
                         }
                     }
                 }
@@ -134,7 +142,7 @@ struct WorkspaceCapabilitySection: View {
                 onSwitch: { actions.turn(group, on: $0) },
                 values: {
                     update
-                    if section.connections.isEmpty {
+                    if section.connections.isEmpty, !isArchived {
                         CapabilityQuietButton(WorkspaceCapabilityWords.setUp, style: .bordered) {
                             actions.addConnection(to: group)
                         }
@@ -183,7 +191,7 @@ struct WorkspaceCapabilitySection: View {
             )
         }
         WorkspaceCapabilityMessage(message: state.changes.messages[row])
-        if let unsaved = actions.rows.unsavedProjects(of: connection.id, in: workspaceID) {
+        if !isArchived, let unsaved = actions.rows.unsavedProjects(of: connection.id, in: workspaceID) {
             WorkspaceCapabilityMessage(
                 message: .init(text: WorkspaceCapabilityWords.unsavedProjects(unsaved), isFailure: true),
                 verbs: [
@@ -208,7 +216,7 @@ struct WorkspaceCapabilitySection: View {
 
     @ViewBuilder
     private var update: some View {
-        if group.item.obstacle == .awaitsUpdate {
+        if group.item.obstacle == .awaitsUpdate, !isArchived {
             CapabilityQuietButton(WorkspaceCapabilityWords.update, style: .bordered) { actions.update(group) }
                 .help(WorkspaceCapabilityWords.updateHelp)
         }
@@ -260,10 +268,16 @@ private struct WorkspaceCapabilityConnectionDetails: View {
     let actions: WorkspaceCapabilityActions
     let onUnfold: () -> Void
 
+    @Environment(\.isWorkspaceArchived) private var isArchived
+
     private static let fieldWidth: CGFloat = 280
 
     var body: some View {
-        if connection.isOn, let projects = connection.projects {
+        if isArchived {
+            if connection.isOn, let projects = connection.projects, !projects.here.isEmpty {
+                CapabilityDetailLine("Projects") { WorkspaceCapabilityValue(projects.here) }
+            }
+        } else if connection.isOn, let projects = connection.projects {
             CapabilityDetailLine("Projects") {
                 VStack(alignment: .leading, spacing: 4) {
                     CapabilityCommitField(
@@ -285,11 +299,17 @@ private struct WorkspaceCapabilityConnectionDetails: View {
         }
         CapabilityDetailLine("Connection") {
             WorkspaceCapabilityValue(WorkspaceCapabilityWords.connectionSummary(connection))
-            WorkspacePageVerb(WorkspaceCapabilityWords.seeAll) { actions.seeAll(group, connection: connection) }
-                .fixedSize()
+            if !isArchived {
+                WorkspacePageVerb(WorkspaceCapabilityWords.seeAll) { actions.seeAll(group, connection: connection) }
+                    .fixedSize()
+            }
         }
+        if !isArchived || foldedOthers > 0 { verbs.padding(.top, 2) }
+    }
+
+    private var verbs: some View {
         HStack(spacing: 16) {
-            if connection.isOn, connection.obstacle == nil, !connection.isDefault,
+            if !isArchived, connection.isOn, connection.obstacle == nil, !connection.isDefault,
                group.connections.filter(\.isOn).count > 1 {
                 WorkspacePageVerb(WorkspaceCapabilityWords.makeDefault) { actions.makeDefault(connection, of: group) }
                     .help(WorkspaceCapabilityWords.makeDefaultHelp)
@@ -299,9 +319,10 @@ private struct WorkspaceCapabilityConnectionDetails: View {
                     WorkspaceCapabilityWords.otherConnections(foldedOthers, hasOwn: true), action: onUnfold
                 )
             }
-            WorkspacePageVerb(WorkspaceCapabilityWords.addAnother) { actions.addConnection(to: group) }
+            if !isArchived {
+                WorkspacePageVerb(WorkspaceCapabilityWords.addAnother) { actions.addConnection(to: group) }
+            }
         }
-        .padding(.top, 2)
     }
 }
 

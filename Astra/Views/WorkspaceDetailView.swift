@@ -16,7 +16,8 @@ struct WorkspaceDetailView: View {
     @State private var exportMessage = ""
     @State private var folderRefusal: String?
     @State private var pendingRemoval: PendingRemoval?
-    let onDelete: () -> Void
+    /// Nil where a workspace is archived first and deleted from there.
+    let onDelete: (() -> Void)?
 
     private let iconOptions = [
         "folder.fill", "doc.text.fill", "terminal.fill", "wrench.and.screwdriver.fill",
@@ -259,12 +260,14 @@ struct WorkspaceDetailView: View {
                     }
 
                     // Action footer
-                    HStack {
-                        Spacer()
-                        Button(role: .destructive) {
-                            showDeleteConfirm = true
-                        } label: {
-                            Label("Delete Workspace", systemImage: "trash")
+                    if onDelete != nil {
+                        HStack {
+                            Spacer()
+                            Button(role: .destructive) {
+                                showDeleteConfirm = true
+                            } label: {
+                                Label("Delete Workspace", systemImage: "trash")
+                            }
                         }
                     }
                 }
@@ -279,7 +282,7 @@ struct WorkspaceDetailView: View {
                 set: { if $0 == nil { showDeleteConfirm = false } }
             ),
             onRemove: { _ in
-                onDelete()
+                onDelete?()
                 dismiss()
             }
         ))

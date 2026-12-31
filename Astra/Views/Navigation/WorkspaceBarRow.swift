@@ -2,7 +2,8 @@ import SwiftUI
 import ASTRAModels
 
 /// One workspace in the bar. The whole row is one button that opens it;
-/// nothing expands, and nothing waits for the pointer.
+/// nothing expands, and nothing waits for the pointer. An archived workspace is
+/// quiet until it is the selected one.
 struct WorkspaceBarRow: View {
     let workspace: Workspace
     let activity: WorkspaceBarActivity
@@ -23,8 +24,9 @@ struct WorkspaceBarRow: View {
                 .workspaceBarDragSource(workspace, reorder: reorder)
         }
         .buttonStyle(.plain)
+        .opacity(workspace.isArchived && !isSelected ? Self.archivedOpacity : 1)
         .accessibilityLabel(workspace.name)
-        .accessibilityValue(activity.summary)
+        .accessibilityValue(workspace.isArchived ? "Archived" : activity.summary)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .overlay(alignment: .trailing) {
             if showsOptions {
@@ -51,6 +53,7 @@ struct WorkspaceBarRow: View {
     private var showsOptions: Bool { isSelected && !isNarrow }
 
     private static let optionsTrailingPadding: CGFloat = 8
+    static let archivedOpacity: Double = 0.75
 
     @ViewBuilder
     private var label: some View {

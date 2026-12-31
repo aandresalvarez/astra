@@ -140,6 +140,7 @@ struct CapabilityAttentionFeed: View {
                 .onChange(of: WorkspaceCapabilityActivation.state(of: workspace)) {
                     attention?.recheck(workspace, isForced: true)
                 }
+                .onChange(of: workspace.isArchived) { attention?.recheck(workspace, isForced: true) }
                 .onReceive(Self.catalogChanged) { _ in attention?.recheck(workspace, isForced: true) }
                 .onReceive(Self.appBecameActive) { _ in attention?.recheck(workspace) }
                 // `onAppear` runs once for one identity, whatever it shows.

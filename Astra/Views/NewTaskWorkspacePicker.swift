@@ -135,10 +135,21 @@ enum NewTaskWorkspaceActivity {
 /// owns the selection; this only carries the list and the intents, through the
 /// environment, so the three view layers between them stay unchanged.
 struct NewTaskWorkspaceSwitcher {
+    /// The ones in use: no task starts in an archived workspace.
     let workspaces: [Workspace]
     let select: (Workspace) -> Void
     let createWorkspace: () -> Void
     let importWorkspace: () -> Void
+
+    init(
+        workspaces: [Workspace], select: @escaping (Workspace) -> Void,
+        createWorkspace: @escaping () -> Void, importWorkspace: @escaping () -> Void
+    ) {
+        self.workspaces = workspaces.filter(\.isInUse)
+        self.select = select
+        self.createWorkspace = createWorkspace
+        self.importWorkspace = importWorkspace
+    }
 }
 
 /// The workspace the open new-task composer will start in, nil when no task is

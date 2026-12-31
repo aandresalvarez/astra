@@ -21,7 +21,8 @@ enum SearchPanelOverlayResults {
             fields: fields(query: nil, tasks: tasks, workspaces: workspaces),
             resultFields: resultFields
         ) {
-            Array(tasks.sorted { $0.updatedAt > $1.updatedAt }.prefix(9))
+            let archive = SearchPanelArchive(workspaces)
+            return Array(tasks.filter { !archive.holds($0) }.sorted { $0.updatedAt > $1.updatedAt }.prefix(9))
         }
     }
 
@@ -36,15 +37,15 @@ enum SearchPanelOverlayResults {
             fields: fields(query: query, tasks: tasks, workspaces: workspaces),
             resultFields: resultFields
         ) {
-            tasks.filter {
+            let archive = SearchPanelArchive(workspaces)
+            let found = tasks.filter {
                 $0.title.localizedCaseInsensitiveContains(query) ||
                     $0.goal.localizedCaseInsensitiveContains(query) ||
                     ($0.workspace?.name.localizedCaseInsensitiveContains(query) ?? false) ||
                     ($0.workspace?.primaryPath.localizedCaseInsensitiveContains(query) ?? false)
             }
             .sorted { $0.updatedAt > $1.updatedAt }
-            .prefix(12)
-            .map { $0 }
+            return Array((found.filter { !archive.holds($0) } + found.filter(archive.holds)).prefix(12))
         }
     }
 
@@ -57,13 +58,12 @@ enum SearchPanelOverlayResults {
             fields: fields(query: query, taskCount: taskCount, workspaceCount: workspaces.count),
             resultFields: workspaceResultFields
         ) {
-            workspaces.filter {
+            let found = workspaces.filter {
                 $0.name.localizedCaseInsensitiveContains(query) ||
                     $0.primaryPath.localizedCaseInsensitiveContains(query)
             }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-            .prefix(12)
-            .map { $0 }
+            return Array((found.filter { !$0.isArchived } + found.filter(\.isArchived)).prefix(12))
         }
     }
 

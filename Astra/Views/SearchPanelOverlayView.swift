@@ -134,6 +134,7 @@ struct SearchPanelOverlay: View {
     }
 
     private func toggleMark(_ row: SearchPanelRow) {
+        guard !row.isArchived else { return }
         switch row.target {
         case .workspace(let workspace):
             guard workspace.isLive else { return }

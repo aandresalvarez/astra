@@ -5,6 +5,8 @@ import ASTRAModels
 struct NewWorkspaceSheet: View {
     @Binding var draft: NewWorkspaceDraft
     let rootPath: String
+    /// The other workspaces, for the field "Letters and color". Nil hides it.
+    var tileNeighbors: [Workspace]?
     let onCancel: () -> Void
     let onCreate: () -> Void
 
@@ -20,6 +22,7 @@ struct NewWorkspaceSheet: View {
                     draft: $draft,
                     rootPath: rootPath,
                     mode: .standard,
+                    tileNeighbors: tileNeighbors,
                     validationIssues: $validationIssues,
                     validationWarnings: $validationWarnings,
                     onSubmit: {

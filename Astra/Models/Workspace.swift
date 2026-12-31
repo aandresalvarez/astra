@@ -45,7 +45,7 @@ public final class Workspace: Identifiable {
     public var retiredPluginActivationsJSON: String?
     /// When the workspace left the list. Nil: it is in use. Nothing starts in an
     /// archived workspace, and everything in it can be read. Written only by
-    /// `WorkspaceArchiveService`.
+    /// `TaskLifecycleCoordinator.archiveWorkspace`.
     public var archivedAt: Date?
     /// The one or two letters a person chose. Nil: they come from the name.
     public var tileLetters: String?

@@ -5,9 +5,10 @@ import ASTRAModels
 
 @Suite("Workspace bar list")
 struct WorkspaceBarListTests {
-    private func workspace(_ name: String, starred: Bool = false) -> Workspace {
+    private func workspace(_ name: String, starred: Bool = false, archived: Bool = false) -> Workspace {
         let workspace = Workspace(name: name, primaryPath: "/tmp/example/\(name)")
         workspace.isStarred = starred
+        workspace.archivedAt = archived ? Date(timeIntervalSince1970: 1) : nil
         return workspace
     }
 
@@ -16,6 +17,7 @@ struct WorkspaceBarListTests {
             switch entry {
             case .workspace(let workspace): workspace.name
             case .others(let others): "others:\(others.count)"
+            case .archived(let archived): "archived:\(archived.count)"
             }
         }
     }
@@ -124,6 +126,62 @@ struct WorkspaceBarListTests {
         // The row the cursor was on left the list.
         #expect(list.stop(from: .workspace(UUID()), by: 1) == .workspace(alpha.id))
         #expect(WorkspaceBarList(ordered: [], selectedID: nil, isOthersOpen: false).stop(from: nil, by: 1) == nil)
+    }
+
+    // MARK: Archived
+
+    @Test("Archived workspaces close behind one row at the end, starred or not")
+    func archivedGroup() {
+        let ordered = [
+            workspace("Alpha", starred: true), workspace("Old", starred: true, archived: true),
+            workspace("Beta"), workspace("Older", archived: true)
+        ]
+        let closed = WorkspaceBarList(ordered: ordered, selectedID: nil, isOthersOpen: false)
+        #expect(names(closed) == ["Alpha", "Beta", "archived:2"])
+        #expect(closed.inUseCount == 2)
+
+        let open = WorkspaceBarList(ordered: ordered, selectedID: nil, isOthersOpen: false, isArchivedOpen: true)
+        #expect(names(open) == ["Alpha", "Beta", "archived:2", "Old", "Older"])
+        #expect(WorkspaceBarText.archived(2) == "Archived (2)")
+    }
+
+    @Test("An archived workspace is not one of the others, and does not make a group of them")
+    func archivedIsNoOther() {
+        let list = WorkspaceBarList(
+            ordered: [workspace("Alpha", starred: true), workspace("Beta"), workspace("Old", archived: true)],
+            selectedID: nil, isOthersOpen: false)
+        #expect(names(list) == ["Alpha", "Beta", "archived:1"])
+        #expect(others(list) == nil)
+    }
+
+    @Test("The open archived workspace is on screen while its group is closed")
+    func selectedArchived() {
+        let old = workspace("Old", archived: true)
+        let ordered = [workspace("Alpha"), old, workspace("Older", archived: true)]
+        let list = WorkspaceBarList(ordered: ordered, selectedID: old.id, isOthersOpen: false)
+        #expect(names(list) == ["Alpha", "archived:2", "Old"])
+        #expect(list.stop(from: .archived, by: 1) == .workspace(old.id))
+        #expect(list.stop(from: .archived, by: -1) == list.stops.first)
+    }
+
+    @Test("The narrow bar shows an archived workspace only while it is open")
+    func narrowBar() {
+        let old = workspace("Old", archived: true)
+        let ordered = [workspace("Alpha"), old]
+        let elsewhere = WorkspaceBarList(
+            ordered: ordered, selectedID: nil, isOthersOpen: false, isArchivedOpen: true, isNarrow: true)
+        #expect(names(elsewhere) == ["Alpha"])
+        let inside = WorkspaceBarList(ordered: ordered, selectedID: old.id, isOthersOpen: false, isNarrow: true)
+        #expect(names(inside) == ["Alpha", "Old"])
+    }
+
+    @Test("Without archived workspaces there is no row for them, and with only those there is nothing else")
+    func onlyArchived() {
+        let none = WorkspaceBarList(ordered: [workspace("Alpha")], selectedID: nil, isOthersOpen: false)
+        #expect(!none.stops.contains(.archived))
+        let all = WorkspaceBarList(ordered: [workspace("Old", archived: true)], selectedID: nil, isOthersOpen: false)
+        #expect(names(all) == ["archived:1"])
+        #expect(all.inUseCount == 0)
     }
 
     @Test("The disclosure says its state and what it hides")

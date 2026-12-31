@@ -514,6 +514,7 @@ struct WorkspaceAppActionExecutor {
                 outputSummary: "Workflow '\(approval.pipelineActionID)' is waiting for approval of '\(approval.gateActionID)'."
             )
         } catch {
+            guard run.isLive else { throw error }
             recorder.failRun(run, error: error, blocked: isPermissionError(error), modelContext: modelContext)
             WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: workspace, modelContext: modelContext)
             throw error
@@ -673,6 +674,7 @@ struct WorkspaceAppActionExecutor {
                 outputSummary: "Workflow '\(approval.pipelineActionID)' is waiting for approval of '\(approval.gateActionID)'."
             )
         } catch {
+            guard run.isLive else { throw error }
             recorder.failRun(run, error: error, blocked: isPermissionError(error), modelContext: modelContext)
             WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: workspace, modelContext: modelContext)
             throw error

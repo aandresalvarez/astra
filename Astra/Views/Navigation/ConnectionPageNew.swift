@@ -17,7 +17,7 @@ struct ConnectionPageNew: View {
         self.actions = actions
         _form = State(initialValue: ConnectionForm(
             kind: entry.accountKinds.first,
-            workspace: state.origin?.id ?? actions.currentWorkspace ?? actions.workspaces.first?.id
+            workspace: actions.startWorkspace(from: state.origin?.id)
         ))
     }
 

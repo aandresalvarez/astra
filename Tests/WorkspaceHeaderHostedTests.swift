@@ -91,7 +91,7 @@ struct WorkspaceHeaderHostedTests {
         }
         var actions = WorkspaceHeaderActions(openSection: { _ in }, newTask: {})
         actions.renameWorkspace = {}
-        actions.removeWorkspace = {}
+        actions.archiveWorkspace = {}
         actions.toggleTaskDone = {}
         actions.toggleDetails = {}
         return WorkspaceHeaderRow(

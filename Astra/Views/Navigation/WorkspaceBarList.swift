@@ -8,11 +8,15 @@ import ASTRAModels
 /// stay on screen and the others close behind "Other workspaces". They stay in
 /// the open when nothing is starred, because then no workspace is less used
 /// than another, and when there is only one of them.
+///
+/// Archived workspaces are in neither group. They close behind "Archived" at the
+/// end of the list, and a list without any does not mention them.
 struct WorkspaceBarList {
     /// Something the arrow keys can stop at.
     enum Stop: Hashable {
         case workspace(UUID)
         case others
+        case archived
     }
 
     struct Others: Equatable {
@@ -26,39 +30,75 @@ struct WorkspaceBarList {
         let isOpen: Bool
     }
 
+    /// It says nothing about tasks: nothing runs or waits there.
+    struct Archived: Equatable {
+        let count: Int
+        let isOpen: Bool
+    }
+
     enum Entry: Identifiable {
         case workspace(Workspace)
         case others(Others)
+        case archived(Archived)
 
         var id: Stop {
             switch self {
             case .workspace(let workspace): .workspace(workspace.id)
             case .others: .others
+            case .archived: .archived
             }
         }
     }
 
     let entries: [Entry]
+    /// The workspaces that are not archived. Only these have an order to choose.
+    let inUseCount: Int
 
-    /// - Parameter ordered: workspaces in the order of
-    ///   `WorkspaceSidebarOrdering.ordered`.
+    /// - Parameters:
+    ///   - ordered: workspaces in the order of `WorkspaceSidebarOrdering.ordered`.
+    ///   - isNarrow: the narrow bar has no place for archived workspaces. It
+    ///     shows one while it is the selected one, so that the tile of what is
+    ///     on screen is always there.
     init(
         ordered: [Workspace],
         selectedID: UUID?,
         isOthersOpen: Bool,
+        isArchivedOpen: Bool = false,
+        isNarrow: Bool = false,
         activity: [UUID: WorkspaceBarActivity] = [:]
     ) {
+        let inUse = ordered.filter { !$0.isArchived }
+        let archived = ordered.filter(\.isArchived)
+        inUseCount = inUse.count
+        entries = Self.entries(inUse: inUse, selectedID: selectedID, isOthersOpen: isOthersOpen, activity: activity)
+            + Self.entries(archived: archived, selectedID: selectedID, isOpen: isArchivedOpen, isNarrow: isNarrow)
+    }
+
+    /// Where the window goes when the open workspace leaves the list. Nil: there
+    /// is no other one in use.
+    static func firstInUse(ordered: [Workspace]) -> Workspace? { ordered.first { !$0.isArchived } }
+
+    private static func entries(
+        archived: [Workspace], selectedID: UUID?, isOpen: Bool, isNarrow: Bool
+    ) -> [Entry] {
+        let shown = isOpen && !isNarrow ? archived : archived.filter { $0.id == selectedID }
+        guard !archived.isEmpty, !isNarrow else { return shown.map(Entry.workspace) }
+        return [.archived(Archived(count: archived.count, isOpen: isOpen))] + shown.map(Entry.workspace)
+    }
+
+    private static func entries(
+        inUse ordered: [Workspace], selectedID: UUID?, isOthersOpen: Bool, activity: [UUID: WorkspaceBarActivity]
+    ) -> [Entry] {
         let groups = WorkspaceSidebarOrdering.groups(ordered)
         guard groups.count > 1, let others = groups.last?.workspaces, others.count > 1 else {
-            entries = ordered.map(Entry.workspace)
-            return
+            return ordered.map(Entry.workspace)
         }
         // The selected workspace keeps its place under the disclosure, so
         // opening the group moves nothing above it.
         let shown = isOthersOpen ? others : others.filter { $0.id == selectedID }
         let shownIDs = Set(shown.map(\.id))
         let hidden = others.filter { !shownIDs.contains($0.id) }
-        entries = groups[0].workspaces.map(Entry.workspace)
+        return groups[0].workspaces.map(Entry.workspace)
             + [.others(Others(
                 count: others.count,
                 hiddenCount: hidden.count,
@@ -86,6 +126,8 @@ enum WorkspaceBarText {
     }
 
     static func others(_ count: Int) -> String { "Other workspaces (\(count))" }
+
+    static func archived(_ count: Int) -> String { "Archived (\(count))" }
 
     static func othersValue(_ others: WorkspaceBarList.Others) -> String {
         ([others.isOpen ? "Open" : "Closed"] + others.hiddenActivity.phrases).joined(separator: ", ")

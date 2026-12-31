@@ -196,7 +196,8 @@ private extension WorkspaceShellHeaderActions {
     static var none: Self {
         Self(
             openSection: { _ in }, newTask: {}, renameWorkspace: { _ in }, editWorkspace: { _ in },
-            removeWorkspace: { _ in }, openTask: { _ in }, toggleTaskDone: { _ in }, toggleDetails: {},
+            archiveWorkspace: { _ in }, restoreWorkspace: { _ in }, deleteWorkspaceForever: { _ in },
+            openTask: { _ in }, toggleTaskDone: { _ in }, toggleDetails: {},
             runTask: { _ in }, cancelTask: { _ in }, cancelQueuedMessage: { _, _ in }, retryTask: { _ in },
             deleteTask: { _ in }
         )
