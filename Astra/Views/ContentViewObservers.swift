@@ -167,7 +167,14 @@ struct SelectedTaskCanvasObserver: View {
 
     var body: some View {
         Color.clear
-            .onChange(of: TaskCanvasRefreshSignature(task: task)) { onChange() }
+            .onChange(of: Self.signature(of: task)) { onChange() }
+    }
+
+    /// This view runs again on its own, so it can still hold a task that was just
+    /// deleted, before the window hands in the next one. Reading a field of that
+    /// row is a SwiftData fatal error (see `WorkspaceRightRailView.liveTask`).
+    static func signature(of task: AgentTask?) -> TaskCanvasRefreshSignature {
+        TaskCanvasRefreshSignature(task: WorkspaceRightRailView.liveTask(task))
     }
 }
 

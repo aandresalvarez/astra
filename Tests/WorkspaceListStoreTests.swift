@@ -104,6 +104,22 @@ struct WorkspaceListStoreTests {
         #expect(view.contains("WorkspaceListLegacySignal(store: workspaceList)"))
     }
 
+    @Test("The observer does not read a task that was deleted while it still holds it")
+    func observerIgnoresADeletedTask() throws {
+        let context = try makeContainer([]).mainContext
+        let task = AgentTask(title: "Example task", goal: "example")
+        context.insert(task)
+        try context.save()
+        #expect(SelectedTaskCanvasObserver.signature(of: task) == TaskCanvasRefreshSignature(task: task))
+        #expect(SelectedTaskCanvasObserver.signature(of: task) != .none)
+
+        context.delete(task)
+        #expect(SelectedTaskCanvasObserver.signature(of: task) == .none)
+        try context.save()
+        #expect(SelectedTaskCanvasObserver.signature(of: task) == .none)
+        #expect(SelectedTaskCanvasObserver.signature(of: nil) == .none)
+    }
+
     @Test("The content of a shelf is forgotten for another task, not for each piece of an answer")
     func shelfContentStartsOverForAnotherTask() throws {
         let context = try makeContainer([]).mainContext
