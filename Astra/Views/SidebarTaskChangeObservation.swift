@@ -2,7 +2,8 @@ import Foundation
 import Observation
 import SwiftData
 
-/// Observes the snapshot's source, independently of SwiftUI query result sets.
+/// Observes the source of a snapshot of `entity` rows, independently of SwiftUI
+/// query result sets.
 /// Saves cover membership; model observation covers unsaved index-field writes.
 @MainActor
 final class SidebarTaskChangeObservation {
@@ -12,7 +13,7 @@ final class SidebarTaskChangeObservation {
                                          _ deleted: Set<PersistentIdentifier>) -> Void
     private let onChange: ChangeHandler
 
-    init(context: ModelContext, onChange: @escaping ChangeHandler) {
+    init(context: ModelContext, entity: String = "AgentTask", onChange: @escaping ChangeHandler) {
         self.onChange = onChange
         saveObserver = NotificationCenter.default.addObserver(
             forName: ModelContext.didSave, object: nil, queue: .main
@@ -20,13 +21,13 @@ final class SidebarTaskChangeObservation {
             MainActor.assumeIsolated {
                 guard let context, let source = notification.object as? ModelContext,
                       source.container === context.container else { return }
-                let deleted = Set(Self.taskIdentifiers(for: .deletedIdentifiers, in: notification))
-                let membershipChanged = !deleted.isEmpty || !Self.taskIdentifiers(for: .insertedIdentifiers, in: notification).isEmpty
-                let taskUpdates = Self.taskIdentifiers(for: .updatedIdentifiers, in: notification)
-                guard membershipChanged || !taskUpdates.isEmpty else { return }
-                // Own-context task saves also release any foreign refreshes
-                // deferred while the local task was dirty.
-                let externalUpdates = source === context ? [] : taskUpdates
+                let deleted = Set(Self.identifiers(of: entity, for: .deletedIdentifiers, in: notification))
+                let membershipChanged = !deleted.isEmpty || !Self.identifiers(of: entity, for: .insertedIdentifiers, in: notification).isEmpty
+                let updates = Self.identifiers(of: entity, for: .updatedIdentifiers, in: notification)
+                guard membershipChanged || !updates.isEmpty else { return }
+                // Own-context saves also release any foreign refreshes
+                // deferred while the local row was dirty.
+                let externalUpdates = source === context ? [] : updates
                 onChange(membershipChanged, externalUpdates, deleted)
             }
         }
@@ -49,9 +50,11 @@ final class SidebarTaskChangeObservation {
         }
     }
 
-    private static func taskIdentifiers(for key: ModelContext.NotificationKey, in notification: Notification) -> [PersistentIdentifier] {
+    private static func identifiers(
+        of entity: String, for key: ModelContext.NotificationKey, in notification: Notification
+    ) -> [PersistentIdentifier] {
         let value = notification.userInfo?[key.rawValue]
         let identifiers = value as? [PersistentIdentifier] ?? Array(value as? Set<PersistentIdentifier> ?? [])
-        return identifiers.filter { $0.entityName == "AgentTask" }
+        return identifiers.filter { $0.entityName == entity }
     }
 }
