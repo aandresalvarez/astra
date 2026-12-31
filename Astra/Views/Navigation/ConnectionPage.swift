@@ -8,7 +8,7 @@ final class ConnectionPageModel {
     /// it is no longer about the same key or address.
     private(set) var isChecking = false
     /// The email and the like, which live in the Keychain. Nil until they are read.
-    private(set) var identifiers: [String: String]?
+    private(set) var identifiers: CapabilityConnectionIdentifiers?
     /// The key that the person replaces.
     var replacing: String?
     var removal: CapabilityRemoval?
@@ -34,7 +34,7 @@ final class ConnectionPageModel {
         identifiers = read
     }
 
-    func saved(identifier: String, _ value: String) { identifiers?[identifier] = value }
+    func saved(identifier: String, _ value: String) { identifiers?.saved(value, forKey: identifier) }
 
     func remove(_ removal: CapabilityRemoval, state: CapabilityPagesState, _ actions: CapabilityPageActions) {
         self.removal = nil
@@ -123,10 +123,13 @@ struct ConnectionPage: View {
 
     private func identifierRow(_ field: CapabilityConnectionField) -> some View {
         let words = ConnectionFieldWords.words(for: field, serviceType: serviceType)
-        return CapabilityFormRow(words.title, detail: words.detail) {
+        let isUnreadable = model.identifiers?.unreadable.contains(field.key) == true
+        return CapabilityFormRow(
+            words.title, detail: isUnreadable ? ConnectionCheckText.unreadableIdentifier : words.detail
+        ) {
             if let identifiers = model.identifiers {
                 self.field(
-                    words.title, prompt: words.prompt, value: identifiers[field.key] ?? "", isRequired: field.isRequired
+                    words.title, prompt: words.prompt, value: identifiers.values[field.key] ?? "", isRequired: field.isRequired
                 ) { value in
                     let message = actions.saveKeys(connection.id, [field.key: value])
                     if message == nil { model.saved(identifier: field.key, value) }
@@ -290,15 +293,15 @@ struct ConnectionPage: View {
             }
             if let removal = model.removal {
                 CapabilityQuestion(
-                    text: removal.question, verb: "Remove", cancel: { model.removal = nil },
-                    confirm: { model.remove(removal, state: state, actions) }
+                    question: removal.question, effects: removal.effects, verb: "Remove",
+                    cancel: { model.removal = nil }, confirm: { model.remove(removal, state: state, actions) }
                 )
-                .padding(.top, 6)
+                .padding(.top, isAdvancedOpen ? 14 : 6)
             } else {
                 WorkspacePageVerb("Remove this connection") {
                     model.removal = actions.askToRemoveConnection(connection.id, entry.id)
                 }
-                .padding(.top, 6)
+                .padding(.top, isAdvancedOpen ? 14 : 6)
             }
         }
     }
@@ -334,7 +337,8 @@ struct ConnectionSettingRows: View {
 
 enum ConnectionCheckText {
     static func mark(of connection: CapabilityConnection) -> CapabilityStateMark {
-        connection.obstacle == nil ? mark(for: connection.lastCheck) : .needsYou
+        if connection.obstacle != nil { return .needsYou }
+        return connection.canCheck ? mark(for: connection.lastCheck) : .plain
     }
 
     static func mark(for check: CapabilityConnectionCheck?) -> CapabilityStateMark {
@@ -367,6 +371,9 @@ enum ConnectionCheckText {
         day.timeZone = calendar.timeZone
         return "on \(date.formatted(day))"
     }
+
+    /// An empty field alone would say that there is no email.
+    static let unreadableIdentifier = "ASTRA cannot read the one that is saved. Type it again."
 
     struct KeyState: Equatable {
         let text: String

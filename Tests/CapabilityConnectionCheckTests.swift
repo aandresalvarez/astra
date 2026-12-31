@@ -127,6 +127,21 @@ struct CapabilityConnectionCheckTests {
     func identifiersNeverHoldASecret() throws {
         let record = record(keys: ["JIRA_EMAIL", "JIRA_API_TOKEN"])
         let store = try store(for: record, keys: ["JIRA_EMAIL", "JIRA_API_TOKEN"])
-        #expect(CapabilityConnectionIdentifiers.read(.init(record.makeAccount()), store: store) == ["JIRA_EMAIL": "secret-value"])
+        let read = CapabilityConnectionIdentifiers.read(.init(record.makeAccount()), store: store)
+        #expect(read.values == ["JIRA_EMAIL": "secret-value"])
+        #expect(read.unreadable.isEmpty)
+    }
+
+    @Test("An e-mail that the Keychain keeps for itself is not the same as none")
+    func unreadableIdentifier() throws {
+        let record = record(keys: ["JIRA_EMAIL", "JIRA_API_TOKEN"])
+        var read = CapabilityConnectionIdentifiers.read(.init(record.makeAccount()), store: ClosedStore())
+        #expect(read.values.isEmpty)
+        #expect(read.unreadable == ["JIRA_EMAIL"])
+        #expect(CapabilityConnectionIdentifiers.read(.init(record.makeAccount()), store: MockSecretStore()) == .init())
+
+        read.saved("you@example.org", forKey: "JIRA_EMAIL")
+        #expect(read.values == ["JIRA_EMAIL": "you@example.org"])
+        #expect(read.unreadable.isEmpty)
     }
 }

@@ -63,7 +63,7 @@ struct WorkspaceCapabilitySection: View {
 
     @ViewBuilder
     private var rows: some View {
-        if group.item.takesConnections, section.connections.count == 1 {
+        if section.isMerged {
             connection(section.connections[0], isMerged: true)
         } else if group.item.takesConnections {
             header
@@ -120,16 +120,16 @@ struct WorkspaceCapabilitySection: View {
 
     @ViewBuilder
     private var header: some View {
-        let hasConnection = section.connections.contains(where: \.isOn)
+        // The switches are below. Only a capability that is on without a
+        // connection has one here, or nothing could turn it off.
+        let isOn = group.isOnWithoutConnection ? true : nil
         if let problem {
-            broken(problem, isOn: nil, isIndented: false) { _ in }
+            broken(problem, isOn: isOn, isIndented: false) { actions.turn(group, on: $0) }
         } else {
             CapabilitySwitchRow(
                 title: group.item.name, detail: WorkspaceCapabilityWords.detail(of: group),
-                wrapsDetail: group.item.obstacle != nil, mark: mark, isFirst: isFirst,
-                // The switches are below. Only a capability that is on without a
-                // connection has one here, or nothing could turn it off.
-                isOn: group.item.isOn && !hasConnection ? true : nil,
+                wrapsDetail: group.item.obstacle != nil || group.isOnWithoutConnection, mark: mark, isFirst: isFirst,
+                isOn: isOn,
                 switchHelp: WorkspaceCapabilityWords.switchHelp(isOn: true, workspace: workspaceName),
                 onSwitch: { actions.turn(group, on: $0) },
                 values: {

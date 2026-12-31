@@ -66,13 +66,26 @@ struct CapabilityTextField: View {
     }
 
     var body: some View {
-        TextField("", text: $text, prompt: Text(prompt))
+        // With its own color: an example must not look like a value.
+        TextField("", text: $text, prompt: Text(prompt).foregroundStyle(Stanford.textTertiary))
             .textFieldStyle(.plain)
             .autocorrectionDisabled()
             .focused($isFocused)
             .onSubmit(onSubmit)
             .font(Stanford.ui(13))
             .foregroundStyle(Stanford.black)
+            .modifier(CapabilityFieldBox(isFocused: isFocused))
+            .onTapGesture { isFocused = true }
+            .accessibilityLabel(label)
+    }
+}
+
+/// The box around the text of a field, for a plain text and for a key.
+private struct CapabilityFieldBox: ViewModifier {
+    let isFocused: Bool
+
+    func body(content: Content) -> some View {
+        content
             .padding(.horizontal, 10)
             .frame(height: 30)
             .background(
@@ -80,7 +93,6 @@ struct CapabilityTextField: View {
                 in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
             )
             .contentShape(Rectangle())
-            .onTapGesture { isFocused = true }
             .overlay {
                 RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
                     .strokeBorder(
@@ -88,7 +100,6 @@ struct CapabilityTextField: View {
                         lineWidth: isFocused ? Stanford.strokeFocusWidth : 1
                     )
             }
-            .accessibilityLabel(label)
     }
 }
 
@@ -162,11 +173,12 @@ enum CapabilityInput {
 
 // MARK: - Key
 
-/// The app's own field for a key, in the size of the other fields.
+/// The app's own field for a key, with the look of the other fields.
 struct CapabilitySecretField: View {
     private let label: String
     private let prompt: String
     @Binding private var text: String
+    @FocusState private var isFocused: Bool
 
     init(_ label: String, prompt: String = "", text: Binding<String>) {
         self.label = label
@@ -175,9 +187,11 @@ struct CapabilitySecretField: View {
     }
 
     var body: some View {
-        SecretEntryField(prompt, text: $text)
+        SecretEntryField(prompt, text: $text, look: .plain)
+            .focused($isFocused)
             .font(Stanford.ui(13))
-            .controlSize(.large)
+            .foregroundStyle(Stanford.black)
+            .modifier(CapabilityFieldBox(isFocused: isFocused))
             .accessibilityLabel(label)
     }
 }
@@ -350,7 +364,8 @@ struct CapabilityErrorText: View {
 
 /// The question before something is removed. It says who loses it.
 struct CapabilityQuestion: View {
-    let text: String
+    let question: String
+    let effects: String
     let verb: String
     let cancel: () -> Void
     let confirm: () -> Void
@@ -358,10 +373,12 @@ struct CapabilityQuestion: View {
     var body: some View {
         WorkspacePageCard {
             CapabilityFormRowLayout(valueWidth: nil) {
-                Text(text)
-                    .font(Stanford.ui(13, weight: .semibold))
-                    .foregroundStyle(Stanford.black)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(question).font(Stanford.ui(15, weight: .semibold))
+                    Text(effects).font(Stanford.ui(13))
+                }
+                .foregroundStyle(Stanford.black)
+                .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     CapabilityQuietButton("Cancel", style: .bordered, action: cancel)
                         .keyboardShortcut(.cancelAction)

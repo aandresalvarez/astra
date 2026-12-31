@@ -6,30 +6,21 @@ struct CapabilityRepairCard<Trailing: View, Below: View>: View {
     let words: CapabilityRepairWords
     let mark: CapabilityRepairMark
     var isRow = false
+    /// Opens the page of what is broken. Nil: the text is only text.
+    var onOpen: (() -> Void)?
     @ViewBuilder let trailing: () -> Trailing
     @ViewBuilder let below: () -> Below
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: CapabilityRepairMetrics.markSpacing) {
-                Image(systemName: mark.symbolName)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(mark.color)
-                    .frame(width: CapabilityRepairMetrics.markWidth)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(words.title)
-                        .font(Stanford.ui(isRow ? 15 : 14, weight: .semibold))
-                        .foregroundStyle(Stanford.black)
-                    if !words.detail.isEmpty {
-                        Text(words.detail)
-                            .font(Stanford.ui(13))
-                            .foregroundStyle(Stanford.textSecondary)
-                    }
+                if let onOpen {
+                    Button(action: onOpen) { text.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens its page")
+                } else {
+                    text
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityElement(children: .combine)
-                Spacer(minLength: 8)
                 trailing()
             }
             below()
@@ -50,6 +41,29 @@ struct CapabilityRepairCard<Trailing: View, Below: View>: View {
             }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    private var text: some View {
+        HStack(spacing: CapabilityRepairMetrics.markSpacing) {
+            Image(systemName: mark.symbolName)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(mark.color)
+                .frame(width: CapabilityRepairMetrics.markWidth)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(words.title)
+                    .font(Stanford.ui(isRow ? 15 : 14, weight: .semibold))
+                    .foregroundStyle(Stanford.black)
+                if !words.detail.isEmpty {
+                    Text(words.detail)
+                        .font(Stanford.ui(13))
+                        .foregroundStyle(Stanford.textSecondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+        }
     }
 }
 

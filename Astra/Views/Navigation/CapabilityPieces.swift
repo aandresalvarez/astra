@@ -79,6 +79,8 @@ enum CapabilityStateMark: Equatable, Sendable {
     /// Nobody checked it yet, or there was no answer. That is not a failure.
     case unknown
     case needsYou
+    /// Nobody can check it, so it has no state to say.
+    case plain
 
     var label: String {
         switch self {
@@ -86,6 +88,7 @@ enum CapabilityStateMark: Equatable, Sendable {
         case .checking: "Checking"
         case .unknown: "Not checked"
         case .needsYou: "Needs you"
+        case .plain: ""
         }
     }
 
@@ -95,6 +98,7 @@ enum CapabilityStateMark: Equatable, Sendable {
         case .checking: "circle.dotted"
         case .unknown: "questionmark.circle"
         case .needsYou: "exclamationmark.triangle"
+        case .plain: "link"
         }
     }
 
@@ -102,7 +106,7 @@ enum CapabilityStateMark: Equatable, Sendable {
         switch self {
         case .works: Stanford.statusHealthy
         case .checking: Stanford.interactive
-        case .unknown: Stanford.textTertiary
+        case .unknown, .plain: Stanford.textTertiary
         case .needsYou: Stanford.statusWarn
         }
     }
@@ -120,6 +124,7 @@ struct CapabilityStateIcon: View {
             .foregroundStyle(mark.color)
             .frame(width: Self.width)
             .accessibilityLabel(mark.label)
+            .accessibilityHidden(mark == .plain)
     }
 }
 

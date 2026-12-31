@@ -37,6 +37,7 @@ struct AllCapabilitiesPages: View, Equatable {
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .background(Stanford.canvasBackground)
+        .task(id: state.visit) { await actions.checkWorkspaces() }
     }
 
     @ViewBuilder

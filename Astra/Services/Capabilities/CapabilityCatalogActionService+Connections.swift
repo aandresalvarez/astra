@@ -231,8 +231,8 @@ extension CapabilityCatalogActionService {
     }
 
     /// An e-mail or a login name that is kept with the keys and may be shown.
-    func identifiers(of connection: UUID, modelContext: ModelContext) async -> [String: String] {
-        guard let account = try? PluginOperations.account(connection, in: modelContext) else { return [:] }
+    func identifiers(of connection: UUID, modelContext: ModelContext) async -> CapabilityConnectionIdentifiers {
+        guard let account = try? PluginOperations.account(connection, in: modelContext) else { return .init() }
         let facts = PluginCredentialReadiness.Account(account)
         return await Task.detached(priority: .userInitiated) { CapabilityConnectionIdentifiers.read(facts) }.value
     }

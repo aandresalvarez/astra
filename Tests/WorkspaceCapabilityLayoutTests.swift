@@ -173,6 +173,36 @@ struct WorkspaceCapabilityLayoutTests {
         #expect(detail([team, Self.connection("Support Jira", isOn: false)]) == "What Jira does")
     }
 
+    @Test("A capability that is on without a connection says it, and keeps a switch of its own")
+    func onWithoutConnection() throws {
+        func section(
+            isOn: Bool = true, _ connections: [Facts.Connection] = [], library: WorkspaceCapabilityLibrary = .init()
+        ) throws -> WorkspaceCapabilityLayout.Section {
+            let item = Self.item("Jira", isOn: isOn, takesConnections: true, connections: connections)
+            return try #require(WorkspaceCapabilityLayout().arrange(Self.groups([item], library)).sections.first)
+        }
+        let none = try section()
+        #expect(none.group.isOnWithoutConnection && !none.isMerged)
+        #expect(Words.detail(of: none.group) == Words.noConnection)
+
+        // One row for both would show the switch of the connection, which is off.
+        for section in [
+            try section([Self.connection("Team Jira", isOn: false)]),
+            try section(library: Self.library("Jira", [Self.other("Team Jira")]))
+        ] {
+            #expect(section.group.isOnWithoutConnection && !section.isMerged)
+            #expect(Words.detail(of: section.group) == Words.noConnectionOn)
+        }
+
+        let works = try section([Self.connection("Team Jira")])
+        #expect(!works.group.isOnWithoutConnection && works.isMerged)
+        let off = try section(isOn: false, [Self.connection("Team Jira", isOn: false)])
+        #expect(!off.group.isOnWithoutConnection && off.isMerged)
+        #expect(Words.detail(of: off.group) == "What Jira does")
+        // One without connections is never without one.
+        #expect(!Self.groups([Self.item("GitHub", isOn: true)])[0].isOnWithoutConnection)
+    }
+
     @Test("A row with one connection says its name only when that says more")
     func mergedDetail() {
         func detail(_ connection: Facts.Connection) -> String {
@@ -191,6 +221,14 @@ struct WorkspaceCapabilityLayoutTests {
         #expect(Words.places(["A", "B", "C"]) == "In 3 workspaces")
         let group = Self.groups([], Self.library("Jira", [Self.other("Team Jira")]))[0]
         #expect(Words.detail(of: group.connections[0]) == "jira.example.org \u{00B7} In Example notes")
+    }
+
+    @Test("An address reads as on the other pages")
+    func addresses() {
+        let connection = Self.connection("Team Jira", address: "https://jira.example.org/")
+        let here = Self.groups([Self.item("Jira", isOn: true, takesConnections: true, connections: [connection])])[0]
+        #expect(Words.detail(of: here.connections[0]) == "jira.example.org")
+        #expect(Words.connectionSummary(here.connections[0]) == "Team Jira, jira.example.org")
     }
 
     @Test("The words promise the next run and no wall around the projects")

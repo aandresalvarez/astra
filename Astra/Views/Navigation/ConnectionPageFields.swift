@@ -98,6 +98,16 @@ extension CapabilityEntry {
         kinds.first { $0.id == connection.componentID }
     }
 
+    /// The line under a connection: why no task gets it, where it goes, or
+    /// what tells it from another one with the same name.
+    func line(for connection: CapabilityConnection) -> String {
+        if let obstacle = connection.obstacle { return obstacle.sentence }
+        if !connection.address.isEmpty { return ConnectionAddress.shown(connection.address) }
+        if connection.canCheck { return ConnectionCheckText.text(for: connection.lastCheck) }
+        let settings = kind(of: connection)?.fields.filter { $0.kind == .setting } ?? []
+        return settings.lazy.compactMap { connection.settings[$0.key] }.first { !$0.isEmpty } ?? ""
+    }
+
     /// What the service of a connection is, for the rules about its key.
     func serviceType(ofComponent id: String) -> String {
         package.connectors.first { CapabilityResourceOrigin.componentID(for: $0) == id }?.serviceType ?? ""

@@ -117,7 +117,7 @@ enum AllCapabilitiesContent {
     static func moved(
         from id: String?, _ direction: Direction, columns: Int, in sections: [AllCapabilitiesSection]
     ) -> String? {
-        let rows = sections.flatMap { rows(of: $0.items.map(\.id), columns: max(columns, 1)) }
+        let rows = sections.flatMap { Self.rows(of: $0.items.map(\.id), columns: max(columns, 1)) }
         guard let first = rows.first?.first else { return nil }
         guard let id, let row = rows.firstIndex(where: { $0.contains(id) }),
               let column = rows[row].firstIndex(of: id) else { return first }

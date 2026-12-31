@@ -70,6 +70,26 @@ struct AllCapabilitiesContentTests {
         )
     }
 
+    @Test("The line under a connection never says that something waits for a check nobody can make")
+    func connectionLine() {
+        func entry(_ kind: CapabilityConnectionKind) -> CapabilityEntry { Fixture.entry(kinds: [kind]) }
+        var cloud = CapabilityConnection(
+            id: Fixture.id(1), packageID: "example", componentID: Fixture.cloud.id, name: "Google Cloud", address: ""
+        )
+        cloud.canCheck = false
+        #expect(entry(Fixture.cloud).line(for: cloud) == "")
+        #expect(ConnectionCheckText.mark(of: cloud) == .plain)
+        cloud.settings = ["GCP_PROJECT": "example-project"]
+        #expect(entry(Fixture.cloud).line(for: cloud) == "example-project")
+        cloud.obstacle = .unsafeAddress
+        #expect(entry(Fixture.cloud).line(for: cloud) == CapabilityConnectionObstacle.unsafeAddress.sentence)
+        #expect(ConnectionCheckText.mark(of: cloud) == .needsYou)
+
+        let jira = Fixture.connection(2)
+        #expect(entry(Fixture.jira).line(for: jira) == "team-jira.example.org")
+        #expect(ConnectionCheckText.mark(of: jira) == .unknown)
+    }
+
     @Test("The end of a row: set it up, turn it on, a new version, or something that waits for the person")
     func marks() {
         func mark(_ entry: CapabilityEntry, needsYou: Bool = false) -> AllCapabilitiesItem.Mark {

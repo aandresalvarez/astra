@@ -17,7 +17,7 @@ struct CapabilityPage: View {
             title(guide)
             if let removal {
                 CapabilityQuestion(
-                    text: removal.question, verb: "Remove", cancel: { self.removal = nil },
+                    question: removal.question, effects: removal.effects, verb: "Remove", cancel: { self.removal = nil },
                     confirm: {
                         self.removal = nil
                         actions.remove(removal)
@@ -109,7 +109,7 @@ struct CapabilityPage: View {
         if let guide {
             CapabilityPart("What tasks can do", detail: guide.actionsDetail) {
                 ForEach(Array(guide.actions.enumerated()), id: \.offset) { index, action in
-                    CapabilityFormRow(action.title, isFirst: index == 0, valueWidth: 230) {
+                    CapabilityFormRow(action.title, isFirst: index == 0, valueWidth: 270) {
                         Text(action.rule)
                             .font(Stanford.ui(14))
                             .foregroundStyle(Stanford.textSecondary)
@@ -140,7 +140,8 @@ struct CapabilityPage: View {
         ) {
             ForEach(entry.connections) { connection in
                 CapabilityConnectionRow(
-                    connection: connection, problem: attention?.problem(forConnection: connection.id),
+                    connection: connection, detail: entry.line(for: connection),
+                    problem: attention?.problem(forConnection: connection.id),
                     open: { actions.show(.connection(connection.id, of: entry.id)) }
                 )
                 if !entry.accountKinds.isEmpty || connection.id != entry.connections.last?.id { Divider() }
@@ -316,17 +317,19 @@ private struct CapabilityFactsCard: View {
 /// Does it work, where it goes, and who uses it.
 private struct CapabilityConnectionRow: View {
     let connection: CapabilityConnection
+    let detail: String
     let problem: CapabilityProblem?
     let open: () -> Void
 
     var body: some View {
         if let problem {
             HStack(spacing: 10) {
-                CapabilityRepairNotice(problem: problem, place: .row)
+                CapabilityRepairNotice(problem: problem, place: .row, onOpen: open)
                 Button(action: open) { chevron.frame(height: 40).contentShape(Rectangle()) }
                     .buttonStyle(.plain)
                     .help("Open \(connection.name)")
-                    .accessibilityLabel("Open \(connection.name)")
+                    // The text of the notice is the same button.
+                    .accessibilityHidden(true)
             }
         } else {
             Button(action: open) {
@@ -334,7 +337,9 @@ private struct CapabilityConnectionRow: View {
                     CapabilityStateIcon(ConnectionCheckText.mark(of: connection))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(connection.name).font(Stanford.ui(15, weight: .semibold)).foregroundStyle(Stanford.black)
-                        Text(detail).font(Stanford.ui(13)).foregroundStyle(Stanford.textSecondary)
+                        if !detail.isEmpty {
+                            Text(detail).font(Stanford.ui(13)).foregroundStyle(Stanford.textSecondary)
+                        }
                     }
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -352,12 +357,6 @@ private struct CapabilityConnectionRow: View {
             .buttonStyle(.plain)
             .help("Open \(connection.name)")
         }
-    }
-
-    private var detail: String {
-        if let obstacle = connection.obstacle { return obstacle.sentence }
-        return connection.address.isEmpty
-            ? ConnectionCheckText.text(for: connection.lastCheck) : ConnectionAddress.shown(connection.address)
     }
 
     private var chevron: some View { CapabilityChevron() }

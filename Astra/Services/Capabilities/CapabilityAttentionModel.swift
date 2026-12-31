@@ -9,8 +9,9 @@ import ASTRAModels
 /// app: a sign-in and a program belong to the Mac and a key to its connection,
 /// so one repair makes every workspace well.
 ///
-/// It checks only the workspaces that are on screen. The last answer of a
-/// workspace stays while a new check runs, and while a check gets no answer.
+/// It checks the workspaces that are on screen, and all of them for the list of
+/// all capabilities. The last answer of a workspace stays while a new check
+/// runs, and while a check gets no answer.
 @MainActor
 @Observable
 final class CapabilityAttentionModel {
@@ -80,6 +81,9 @@ final class CapabilityAttentionModel {
     /// The app becomes active many times a minute, and each check starts
     /// programs.
     static let activationPause: TimeInterval = 15
+    /// The list of all capabilities asks about every workspace each time it
+    /// opens.
+    static let listPause: TimeInterval = 300
     /// How old an answer of the shared cache can be.
     private static let cacheAge = PreflightCache.defaultTTL * 2
 
@@ -170,6 +174,18 @@ extension CapabilityAttentionModel {
         checks[id]?.task.cancel()
         let check = Check(task: Task { [weak self] in await self?.check(workspace, id: id) })
         checks[id] = check
+    }
+
+    /// Also the workspaces that nobody opened yet. One after another: the
+    /// answers about this Mac are shared, so each program starts once.
+    func checkAll(_ workspaces: [Workspace]) async {
+        for workspace in workspaces where workspace.isLive {
+            let id = workspace.id
+            if let last = checkedAt[id], actions.now().timeIntervalSince(last) < Self.listPause { continue }
+            recheck(workspace)
+            await waitForRunningCheck(of: id)
+            if Task.isCancelled { return }
+        }
     }
 
     /// For tests, and for what needs the answer.

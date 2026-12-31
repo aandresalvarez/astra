@@ -231,7 +231,8 @@ extension WorkspaceCapabilityFacts {
             id: package.id,
             name: WorkspaceActiveCapabilities.displayName(package.name),
             symbolName: package.icon,
-            detail: package.description.trimmingCharacters(in: .whitespacesAndNewlines),
+            detail: CapabilityGuide.guide(for: package)?.summary
+                ?? package.description.trimmingCharacters(in: .whitespacesAndNewlines),
             source: .package(takesConnections: !package.connectors.isEmpty),
             // A connection the workspace also turned on by itself reaches a
             // task with its capability off.

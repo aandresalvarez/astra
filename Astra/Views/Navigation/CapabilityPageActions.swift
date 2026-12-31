@@ -40,9 +40,12 @@ struct CapabilityPageActions {
     /// Values by the name of their key. They go to the Keychain.
     var saveKeys: (UUID, [String: String]) -> String? = { _, _ in nil }
     var setSetting: (_ connection: UUID, _ key: String, _ value: String) -> String? = { _, _, _ in nil }
-    var identifiers: (UUID) async -> [String: String] = { _ in [:] }
+    var identifiers: (UUID) async -> CapabilityConnectionIdentifiers = { _ in .init() }
     /// Asks the service. The answer comes with the connection itself.
     var check: (UUID) async -> Void = { _ in }
+    /// Asks what needs the person in every workspace, also in those that nobody
+    /// opened yet: the list speaks for all of them.
+    var checkWorkspaces: () async -> Void = {}
 }
 
 /// The question before a capability or a connection is removed. It keeps what
@@ -71,9 +74,11 @@ struct CapabilityRemoval: Equatable {
         }
     }
 
+    var question: String { "Remove \(name)\(isCapability ? " from ASTRA" : "")?" }
+
     /// Who loses it, what is deleted, and what is not.
-    var question: String {
-        var parts = ["Remove \(name)\(isCapability ? " from ASTRA" : "")?"]
+    var effects: String {
+        var parts: [String] = []
         if let places = Self.places(workspaceNames) {
             parts.append("\(places) \(workspaceNames.count == 1 ? "loses" : "lose") it.")
         }
@@ -252,6 +257,7 @@ extension CapabilityPageActions {
             let answer = await service.askConnection(id, modelContext: modelContext)
             if let needsKey = answer.needsKey { attention?.connectionChecked(id, needsKey: needsKey) }
         }
+        actions.checkWorkspaces = { await attention?.checkAll(workspaces.compactMap { workspace($0.id) }) }
         return actions
     }
 

@@ -16,7 +16,7 @@ extension WorkspaceCapabilityLibrary {
                 id: entry.id,
                 name: WorkspaceActiveCapabilities.displayName(entry.name),
                 symbolName: entry.symbolName,
-                detail: entry.detail,
+                detail: AllCapabilitiesContent.summary(of: entry),
                 includes: CapabilityPackageResourceSummary(package: entry.package).contentSummary(separator: ", "),
                 takesConnections: entry.takesConnections,
                 connections: entry.connections.map {

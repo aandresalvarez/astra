@@ -215,7 +215,7 @@ struct WorkspaceCapabilityFactsTests {
         #expect(Set(group.usable.map(\.id)) == given.intersection(jira.connections.map(\.id)))
         for connection in group.connections {
             let line = WorkspaceCapabilityWords.detail(of: connection)
-            #expect(line == connection.obstacle?.sentence ?? connection.address)
+            #expect(line == connection.obstacle?.sentence ?? ConnectionAddress.shown(connection.address))
             // The one row of a capability with one connection says it too.
             guard let obstacle = connection.obstacle else { continue }
             #expect(WorkspaceCapabilityWords.detail(of: group, merging: connection) == obstacle.sentence)
@@ -279,6 +279,18 @@ struct WorkspaceCapabilityFactsTests {
             #expect(connection.obstacle == here.first { $0.id == connection.id }?.obstacle, "\(connection.name)")
             #expect(ConnectionCheckText.mark(of: connection) == (connection.id == works.id ? .works : .needsYou))
         }
+    }
+
+    @Test("A capability of ASTRA says what it is for in plain words, as in All capabilities")
+    func plainSummaries() throws {
+        let fixture = try Fixture()
+        fixture.workspace.testEnabledCapabilityIDs = ["github-workflow"]
+        let item = try #require(try fixture.facts().item("github-workflow"))
+        #expect(item.detail == CapabilityGuide.bundled["github-workflow"]?.summary)
+        let directory = CapabilityDirectory(entries: try CapabilityDirectoryBuilder.entries(
+            .init(packages: PluginCatalog.builtInPackages), checks: [:], modelContext: fixture.context
+        ), isLoaded: true)
+        #expect(WorkspaceCapabilityLibrary(directory).entries.first { $0.id == "github-workflow" }?.detail == item.detail)
     }
 
     @Test("What a person made says whether it can be turned off")

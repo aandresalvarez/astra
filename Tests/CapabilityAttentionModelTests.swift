@@ -93,6 +93,48 @@ struct CapabilityAttentionModelTests {
         #expect(fixture.model.problems(in: workspace).isEmpty)
     }
 
+    @Test("The list of all capabilities knows about workspaces that nobody opened")
+    func everyWorkspace() async throws {
+        let fixture = try Fixture()
+        fixture.mac.signOut(of: "gcloud")
+        let (reports, site) = (fixture.workspace(), fixture.workspace("Example site"))
+        let empty = fixture.workspace("Example notes", googleCloud: false)
+        #expect(fixture.model.problem(forCapability: Fixture.googleCloud) == nil)
+
+        await fixture.model.checkAll([reports, site, empty])
+        #expect(fixture.model.problems(in: reports).map(\.need) == [.signIn])
+        #expect(fixture.model.problems(in: site).map(\.need) == [.signIn])
+        #expect(fixture.model.isChecked(empty.id))
+        #expect(fixture.model.problem(forCapability: Fixture.googleCloud) != nil)
+        // The second workspace took the answers of the first one.
+        let launches = fixture.mac.launchCount
+        await fixture.check(fixture.workspace("Example site 2"))
+        #expect(fixture.mac.launchCount == launches)
+
+        // Another visit asks again only when the answers are old.
+        fixture.waitOutTheCache()
+        await fixture.model.checkAll([reports, site, empty])
+        #expect(fixture.mac.launchCount == launches)
+        fixture.clock.advance(by: CapabilityAttentionModel.listPause)
+        await fixture.model.checkAll([reports, site, empty])
+        #expect(fixture.mac.launchCount > launches)
+    }
+
+    @Test("A person who leaves the list ends its checks")
+    func everyWorkspaceEnds() async throws {
+        let fixture = try Fixture()
+        let (reports, site) = (fixture.workspace(), fixture.workspace("Example site"))
+        let gate = AttentionGate()
+        fixture.mac.hold(at: gate)
+        let list = Task { await fixture.model.checkAll([reports, site]) }
+        while await gate.arrivals == 0 { await Task.yield() }
+        list.cancel()
+        await gate.open()
+        await list.value
+        #expect(fixture.model.isChecked(reports.id))
+        #expect(!fixture.model.isChecked(site.id))
+    }
+
     @Test("Keys are read away from the main thread, and a locked Keychain is its own problem")
     func lockedKeychain() async throws {
         let fixture = try Fixture()

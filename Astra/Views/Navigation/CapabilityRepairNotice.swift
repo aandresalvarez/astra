@@ -28,6 +28,8 @@ struct CapabilityRepairNotice: View {
     let place: Place
     /// Hides the notice. Only above the composer of a workspace.
     var onHide: (() -> Void)?
+    /// Opens the page of what is broken, from a list of them.
+    var onOpen: (() -> Void)?
     /// The repair as the stopped run needs it, worked out when the person asks.
     var prepare: (@MainActor () async -> RepairAction?)?
 
@@ -36,19 +38,22 @@ struct CapabilityRepairNotice: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
-        problem: CapabilityProblem, place: Place, onHide: (() -> Void)? = nil,
+        problem: CapabilityProblem, place: Place, onHide: (() -> Void)? = nil, onOpen: (() -> Void)? = nil,
         prepare: (@MainActor () async -> RepairAction?)? = nil
     ) {
         self.problem = problem
         self.place = place
         self.onHide = onHide
+        self.onOpen = onOpen
         self.prepare = prepare
     }
 
     var body: some View {
         let step = attention?.step(of: problem) ?? .ask
         let words = CapabilityRepairWords(problem: problem, step: step, place: place)
-        CapabilityRepairCard(words: words, mark: CapabilityRepairMark(step: step), isRow: place == .row) {
+        CapabilityRepairCard(
+            words: words, mark: CapabilityRepairMark(step: step), isRow: place == .row, onOpen: onOpen
+        ) {
             trailing(step: step, words: words)
         } below: {
             if step == .confirm { confirm }

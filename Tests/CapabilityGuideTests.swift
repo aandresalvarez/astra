@@ -71,24 +71,25 @@ struct CapabilityGuideTests {
 
     @Test("The question before a removal names who loses it, and says that access is not revoked")
     func removalOfAConnection() {
-        let question = connectionRemoval(["Example site", "Example reports"]).question
-        #expect(question.hasPrefix("Remove Team Jira? Example reports and Example site lose it."))
-        #expect(question.contains("deleted from your Keychain"))
-        #expect(question.contains("until you revoke them there"))
-        #expect(connectionRemoval(["Example site"]).question.contains("Example site loses it."))
-        #expect(!connectionRemoval([]).question.contains("lose"))
-        #expect(!question.contains("turned off"))
+        let removal = connectionRemoval(["Example site", "Example reports"])
+        #expect(removal.question == "Remove Team Jira?")
+        #expect(removal.effects.hasPrefix("Example reports and Example site lose it."))
+        #expect(removal.effects.contains("deleted from your Keychain"))
+        #expect(removal.effects.contains("until you revoke them there"))
+        #expect(connectionRemoval(["Example site"]).effects.contains("Example site loses it."))
+        #expect(!connectionRemoval([]).effects.contains("lose"))
+        #expect(!removal.effects.contains("turned off"))
     }
 
     @Test("The question says what goes off with the connection, and nothing of keys that it does not have")
     func removalOfTheLastConnection() {
-        let question = connectionRemoval(
+        let effects = connectionRemoval(
             ["Example site", "Example reports"], hasKeys: false,
             turnsOff: [.init(name: "Google Cloud", workspaces: ["Example site"])]
-        ).question
-        #expect(question.contains("Google Cloud is turned off in Example site, where no other connection of it is on."))
-        #expect(!question.contains("Keychain") && !question.contains("revoke"))
-        #expect(question.contains("Its settings are deleted."))
+        ).effects
+        #expect(effects.contains("Google Cloud is turned off in Example site, where no other connection of it is on."))
+        #expect(!effects.contains("Keychain") && !effects.contains("revoke"))
+        #expect(effects.contains("Its settings are deleted."))
     }
 
     @Test("A capability that is removed leaves its connections and keys")
@@ -96,14 +97,15 @@ struct CapabilityGuideTests {
         let entry = PluginRemovalScope.WorkspaceEntry(
             id: UUID(), name: "Example site", activations: [], legacyVersion: nil, legacyEnabled: true
         )
-        func question(_ workspaces: [PluginRemovalScope.WorkspaceEntry]) -> String {
+        func removal(_ workspaces: [PluginRemovalScope.WorkspaceEntry]) -> CapabilityRemoval {
             CapabilityRemoval(
                 name: "Jira", scope: .capability(PluginRemovalScope(pluginID: "jira-workflow", workspaces: workspaces))
-            ).question
+            )
         }
-        #expect(question([entry]).hasPrefix("Remove Jira from ASTRA? Example site loses it. Its settings there are deleted."))
-        #expect(question([entry]).contains("Its connections and their keys stay."))
-        #expect(!question([]).contains("there"))
+        #expect(removal([entry]).question == "Remove Jira from ASTRA?")
+        #expect(removal([entry]).effects.hasPrefix("Example site loses it. Its settings there are deleted."))
+        #expect(removal([entry]).effects.contains("Its connections and their keys stay."))
+        #expect(!removal([]).effects.contains("there"))
     }
 
     @Test("A long list of workspaces ends with how many more there are")

@@ -42,6 +42,7 @@ struct WorkspaceCapabilityGroup: Identifiable, Equatable {
         var elsewhere: [String]?
 
         var isHere: Bool { elsewhere == nil }
+        var shownAddress: String { ConnectionAddress.shown(address) }
     }
 
     let item: WorkspaceCapabilityFacts.Item
@@ -51,6 +52,12 @@ struct WorkspaceCapabilityGroup: Identifiable, Equatable {
 
     /// The connections that a task can choose from.
     var usable: [Connection] { connections.filter { $0.isOn && $0.obstacle == nil } }
+
+    /// It is on, and none of its connections is. Its own switch is then the
+    /// only one that can turn it off.
+    var isOnWithoutConnection: Bool {
+        item.isOn && item.takesConnections && !connections.contains(where: \.isOn)
+    }
 
     /// Whether `row` is this capability or one of its connections.
     func holds(_ row: String?) -> Bool { row == id || connections.contains { $0.id.uuidString == row } }
@@ -125,6 +132,11 @@ final class WorkspaceCapabilityLayout {
         let folded: Int
 
         var id: String { group.id }
+
+        /// One row for the capability and its one connection.
+        var isMerged: Bool {
+            group.item.takesConnections && connections.count == 1 && !group.isOnWithoutConnection
+        }
     }
 
     struct Arrangement: Equatable {
