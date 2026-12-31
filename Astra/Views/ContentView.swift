@@ -45,7 +45,7 @@ struct ContentView: View {
     @EnvironmentObject var feedbackRouter: FeedbackReportRouter
     @EnvironmentObject var crashOfferService: FeedbackCrashOfferService
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Query(sort: \Workspace.name) var workspaces: [Workspace]
+    @State private var workspaceList = WorkspaceListStore()
     @StateObject var sceneSelection = SceneSelectionModel()
     @State var taskOpenResponsivenessScope = UUID()
     @State var screenTransitionCoordinator = ScreenTransitionCoordinator()
@@ -143,8 +143,6 @@ struct ContentView: View {
     @State var taskDetailsModel = TaskDetailsModel()
     @StateObject var shelfWidth = WorkspaceShelfWidthStore()
     @State var shelfQuery = WorkspaceShelfQuery()
-    /// The task that `selectedTaskHasQueryShelfContent` is about.
-    @State private var queryAnswerTaskID: PersistentIdentifier?
     @State var shelfFocus = WorkspaceShelfFocusRequest()
     @State private var cachedHasCanvasContent = false
     /// Run-once guard for the deferred Sparkle update probe. handleAppear can
@@ -168,6 +166,8 @@ struct ContentView: View {
     @State private var selectedTaskPreferredMarkdownPath = ""
     @State var selectedTaskHasQueryShelfContent = false
     @State var selectedTaskPreferredQueryPath = ""
+    @State private var markdownContentOwner = ShelfContentOwner()
+    @State private var queryContentOwner = ShelfContentOwner()
     @State private var cachedShelfAvailabilityPolicy = ShelfAvailabilityPolicy()
     @State private var cachedShelfAvailabilityPolicySignature = ""
     @State private var browserSessionPolicyCache = BrowserSessionPolicyCache()
@@ -199,6 +199,8 @@ struct ContentView: View {
         self.appUpdateController = appUpdateController; self.runtime = runtime
     }
 
+    /// From a store, not a `@Query`: a query of workspaces runs this body on every write of a task.
+    var workspaces: [Workspace] { workspaceList.workspaces(in: modelContext) }
     var selectedTask: AgentTask? {
         sceneSelection.selectedTask
     }
@@ -406,10 +408,6 @@ struct ContentView: View {
         guard let selectedTask else { return "" }
         let unread = selectedTask.unreadAt?.timeIntervalSince1970 ?? 0
         return "\(selectedTask.id.uuidString):\(unread)"
-    }
-
-    private var selectedTaskCanvasSignature: TaskCanvasRefreshSignature {
-        TaskCanvasRefreshSignature(task: selectedTask)
     }
 
     var hasWorkspaceCanvasContent: Bool { cachedHasCanvasContent }
@@ -1245,8 +1243,9 @@ struct ContentView: View {
             ))
     }
 
-    /// The new-task workspace switcher's hooks, in their own layer so `body`'s
-    /// modifier chain stays within what the compiler can type-check.
+    /// The new-task workspace switcher's hooks and the observers of streamed
+    /// writes, in their own layer so `body`'s modifier chain stays within what the
+    /// compiler can type-check.
     private var rootLayoutWithNewTaskSwitcher: some View {
         rootLayoutWithFeedbackChrome
             .environment(\.newTaskComposerWorkspaceID, sceneSelection.newTaskComposerWorkspaceID)
@@ -1260,15 +1259,14 @@ struct ContentView: View {
             .onChange(of: packageImportPresentation.isActive) {
                 endComposerWorkspaceFlowUnlessReviewing()
             }
+            .background { WorkspaceListLegacySignal(store: workspaceList) }
+            .background { SelectedTaskCanvasObserver(task: selectedTask, onChange: handleSelectedTaskCanvasSignatureChanged) }
     }
 
     /// What follows the open task and the shelf, in its own layer for the compiler.
     private var rootLayoutWithTaskObservers: some View {
         rootLayoutWithNewTaskSwitcher
         .modifier(ScreenTransitionReadinessObserver(coordinator: screenTransitionCoordinator))
-        .onChange(of: selectedTaskCanvasSignature) {
-            handleSelectedTaskCanvasSignatureChanged()
-        }
         .onChange(of: hasOpenTaskThread) {
             if !usesWorkspaceShell, let activeWorkspaceCanvasItem,
                !canPresentWorkspaceCanvasItem(activeWorkspaceCanvasItem) {
@@ -1865,6 +1863,7 @@ struct ContentView: View {
     private func refreshMarkdownShelfAvailabilityForSelectedTask() {
         markdownAvailabilityTask?.cancel()
         guard let selectedTask else {
+            _ = markdownContentOwner.startsOver(for: nil, hasFolder: false)
             selectedTaskHasMarkdownShelfContent = false
             selectedTaskPreferredMarkdownPath = ""
             return
@@ -1872,10 +1871,11 @@ struct ContentView: View {
 
         let ownerID = selectedTask.persistentModelID
         let attachedMarkdownPath = preferredAttachedMarkdownPath(for: selectedTask)
-        selectedTaskPreferredMarkdownPath = attachedMarkdownPath ?? ""
-        selectedTaskHasMarkdownShelfContent = attachedMarkdownPath != nil
-
         let taskFolder = TaskWorkspaceAccess(task: selectedTask).taskFolder
+        if markdownContentOwner.startsOver(for: ownerID, hasFolder: !taskFolder.isEmpty) || !selectedTaskHasMarkdownShelfContent {
+            selectedTaskPreferredMarkdownPath = attachedMarkdownPath ?? ""
+            selectedTaskHasMarkdownShelfContent = attachedMarkdownPath != nil
+        }
         guard !taskFolder.isEmpty else {
             closeMarkdownShelfIfUnavailable()
             return
@@ -1914,9 +1914,9 @@ struct ContentView: View {
     private func refreshQueryShelfAvailabilityForSelectedTask() {
         queryAvailabilityTask?.cancel()
         guard let selectedTask else {
+            _ = queryContentOwner.startsOver(for: nil, hasFolder: false)
             selectedTaskHasQueryShelfContent = false
             selectedTaskPreferredQueryPath = ""
-            queryAnswerTaskID = nil
             closeQueryShelfIfUnavailable()
             return
         }
@@ -1925,14 +1925,10 @@ struct ContentView: View {
         let attachedSQLPath = preferredAttachedSQLPath(for: selectedTask)
         let hasQueryIntent = taskHasQueryIntent(selectedTask)
         let taskFolder = TaskWorkspaceAccess(task: selectedTask).taskFolder
-        // This runs after each write to the task. The tab keeps the last answer
-        // until the folder is read, or its query would go and come back.
-        let keepsAnswer = usesWorkspaceShell && !taskFolder.isEmpty && queryAnswerTaskID == selectedTask.persistentModelID
-        if !keepsAnswer {
+        if queryContentOwner.startsOver(for: selectedTask.persistentModelID, hasFolder: !taskFolder.isEmpty) || !selectedTaskHasQueryShelfContent {
             selectedTaskPreferredQueryPath = attachedSQLPath ?? ""
             selectedTaskHasQueryShelfContent = attachedSQLPath != nil || hasQueryIntent
         }
-        queryAnswerTaskID = selectedTask.persistentModelID
         guard !taskFolder.isEmpty else {
             closeQueryShelfIfUnavailable()
             showQueryOfSelectedTask()

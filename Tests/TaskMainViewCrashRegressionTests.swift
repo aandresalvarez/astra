@@ -64,12 +64,15 @@ struct TaskMainViewCrashRegressionTests {
     func canvasRefreshSignaturesAvoidLiveRelationshipWalks() throws {
         for path in [
             "Astra/Views/ContentView.swift",
+            "Astra/Views/ContentViewObservers.swift",
             "Astra/Views/WorkspaceCanvasPanelView.swift"
         ] {
             let source = try fileText(path)
             #expect(!source.contains("selectedTask.runs.max"), "\(path) should not sort live task runs from body signatures")
             #expect(!source.contains("selectedTask.runs.count"), "\(path) should not count live task runs from body signatures")
-            #expect(source.contains("TaskCanvasRefreshSignature"), "\(path) should use the value-snapshot canvas signature")
+            // The window reads it through `SelectedTaskCanvasObserver`, never in its own body.
+            #expect(source.contains(path.hasSuffix("/ContentView.swift") ? "SelectedTaskCanvasObserver(" : "TaskCanvasRefreshSignature("),
+                    "\(path) should use the value-snapshot canvas signature")
         }
 
         let signatureSource = try fileText("Astra/Views/TaskCanvasRefreshSignature.swift")
