@@ -227,7 +227,7 @@ struct KanbanPageCardView: View {
         .background(fill, in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-                .strokeBorder(isHovered ? Color.primary.opacity(0.22) : Stanford.borderRest)
+                .strokeBorder(isHovered ? Color.primary.opacity(Stanford.strokeActive) : Stanford.borderRest)
         }
         .scaleEffect(isDragPreview && !reduceMotion ? 1.02 : 1)
         .shadow(color: .black.opacity(isDragPreview ? 0.22 : 0), radius: isDragPreview ? 18 : 0, y: isDragPreview ? 10 : 0)
