@@ -80,6 +80,8 @@ struct ConnectionSharingTests {
             #expect([env.workspace, other].map(WorkspaceCapabilityActivation.snapshot) == before)
             #expect(!env.context.hasChanges)
             #expect(account.currentCredentialValue(forKey: "JIRA_API_TOKEN") == "first-token")
+            #expect(env.accounts(of: try env.addTask()) == [id])
+            #expect(env.accounts(of: try env.addTask(in: other)).count == 1)
         }
     }
 
@@ -101,7 +103,7 @@ struct ConnectionSharingTests {
     @Test("A new connection that is not saved leaves no row and no key")
     func failedAddLeavesNothing() throws {
         try Fixture.run { env in
-            _ = try env.add("First")
+            let first = try env.add("First")
             let new = try PluginOperations.NewConnection(env.draft("Second"), package: env.package, componentID: env.component)
             #expect(throws: (any Error).self) {
                 try PluginOperations.addConnection(new, in: env.workspace, modelContext: env.context, persist: { _, _ in throw TestFailure.save })
@@ -109,6 +111,28 @@ struct ConnectionSharingTests {
             #expect(!env.context.hasChanges)
             #expect(throws: CapabilityConnectionError.gone) { try env.account(new.id) }
             #expect(env.service.connections(of: env.package, in: env.workspace).map(\.name) == ["First"])
+            #expect(env.workspace.connectors.map(\.id) == [first])
+            #expect(env.accounts(of: try env.addTask()) == [first])
+        }
+    }
+
+    @Test("A connection whose key is refused leaves nothing for pages or tasks", arguments: [true, false])
+    func refusedKeyLeavesNothing(capabilityIsOn: Bool) throws {
+        try Fixture.run(edit: {
+            $0.connectors[0].credentialHints[1].format = .init(pattern: "[a-z-]+-token", expectation: "a sample token")
+        }) { env in
+            let saved: [UUID] = capabilityIsOn ? [try env.add("First")] : []
+            var draft = env.draft("Second")
+            draft.values["JIRA_API_TOKEN"] = "WRONG"
+            #expect(throws: (any Error).self) {
+                try env.service.addConnection(draft, of: env.package, component: env.component, in: env.workspace,
+                    modelContext: env.context, approvalStore: env.approvals)
+            }
+            #expect(!env.context.hasChanges)
+            #expect(env.workspace.connectors.map(\.id) == saved)
+            #expect(env.service.connections(of: env.package, in: env.workspace).map(\.id) == saved)
+            #expect(env.accounts(of: try env.addTask()) == Set(saved))
+            #expect(try env.context.fetchCount(FetchDescriptor<Connector>()) == saved.count)
         }
     }
 

@@ -77,12 +77,14 @@ struct CapabilityInstaller {
 
     /// What an Add that turns on ONE connection does with the accounts: it
     /// binds the chosen one and switches the others off, in the same save.
-    /// `apply` returns the accounts it changed. After a failed save,
-    /// `restore` puts back what it changed outside this workspace, with the
-    /// rest of the saved graph, and `discard` drops keys it had stored.
+    /// `apply` returns the accounts it changed. After a failed save, `undo`
+    /// comes before the rollback, `restore` puts back what it changed outside
+    /// this workspace, with the rest of the saved graph, and `discard` drops
+    /// keys it had stored.
     struct ConnectionChoice {
         let apply: @MainActor (PluginActivation, Workspace, ModelContext) throws -> [Connector]
         var completed: @MainActor () -> Void = {}
+        var undo: @MainActor () -> Void = {}
         var restore: @MainActor () -> Void = {}
         var discard: @MainActor () -> Void = {}
     }
@@ -574,6 +576,7 @@ struct CapabilityInstaller {
             // saved keychain credentials against unsaved/orphaned records.
             // rollback() drops the inserted resources; restore() undoes the
             // membership-array mutations it does not revert.
+            connections?.undo()
             modelContext.rollback()
             restoreReconciled()
             WorkspaceCapabilityActivation.restore(membershipSnapshot, to: workspace)

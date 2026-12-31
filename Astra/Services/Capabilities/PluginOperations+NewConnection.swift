@@ -85,6 +85,9 @@ extension PluginOperations {
             throw OperationError.notAdded(pluginID: new.package.id)
         }
         guard !PluginRuntimeProjection.awaitsUpdate(activation, to: new.package) else { throw CapabilityConnectionError.updateFirst }
+        // Read before the change, or the first read of a list after a rollback
+        // ends ASTRA on macOS 27.
+        SwiftDataPluginRelationshipPreparation.prepare(workspace)
         let snapshot = WorkspaceCapabilityActivation.snapshot(workspace)
         let staged = StagedKeys()
         do {
@@ -96,6 +99,7 @@ extension PluginOperations {
         } catch {
             guard !PluginOperationProblem.preventsRollback(error) else { throw error }
             // Also for a refused key, which stops this before any save.
+            staged.takeAccountBack()
             modelContext.rollback()
             WorkspaceCapabilityActivation.restore(snapshot, to: workspace)
             PluginSavedStateRollback.finish(in: modelContext)
@@ -112,12 +116,21 @@ extension PluginOperations {
             let account = try insert(new, into: activation, of: workspace, modelContext: modelContext, staged: staged)
             switchOffOthers(than: account.id, on: activation, onAlready: onAlready)
             return [account]
-        }, completed: { staged.prepared?.completed() }, discard: { staged.prepared?.discard() })
+        }, completed: { staged.prepared?.completed() }, undo: { staged.takeAccountBack() }, discard: { staged.prepared?.discard() })
     }
 
     @MainActor
     private final class StagedKeys {
         var prepared: ConnectorCredentialGenerationTransaction?
+        var account: Connector?
+
+        /// Before the rollback: that one forgets the new row, but on macOS 26
+        /// the workspace still lists it, and pages and tasks read that list.
+        func takeAccountBack() {
+            guard let account else { return }
+            account.workspace?.connectors.removeAll { $0 === account }
+            self.account = nil
+        }
     }
 
     private static func insert(
@@ -141,6 +154,7 @@ extension PluginOperations {
         CapabilityResourceOrigin.stamp(account, package: new.package, componentID: new.componentID)
         modelContext.insert(account)
         account.workspace = workspace
+        staged.account = account
         let prepared = try ConnectorCredentialGenerationTransaction.prepare(
             account: account, isNew: true, keeping: Set(account.credentialKeys),
             replacing: Set(new.credentials.keys.map(ConnectorCredentialKey.canonical)), modelContext: modelContext,
