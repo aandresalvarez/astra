@@ -105,6 +105,21 @@ enum CapabilityRuntimeResourceMatcher {
         )
     }
 
+    /// `enabledPackages` a launch may hand to the agent: less those waiting
+    /// for approval. The records are always read, because an approved
+    /// definition can still have a record its contents no longer match.
+    static func launchablePackages(for workspace: Workspace?) -> [PluginPackage] {
+        guard let workspace else { return [] }
+        let packages = enabledPackages(for: workspace)
+        guard !packages.isEmpty else { return [] }
+        let context = CapabilityCatalogPolicyContext.currentUser(
+            workspace: workspace,
+            approvalRecords: loadedApprovalRecords(),
+            packPolicy: .empty
+        )
+        return packages.filter { !CapabilityCatalogPolicy.decision(for: $0, context: context).awaitsApprovalOnly }
+    }
+
     static func skillMatches(_ pluginSkill: PluginSkill, skill: Skill) -> Bool {
         normalizedName(pluginSkill.name) == normalizedName(skill.name)
     }
@@ -284,6 +299,10 @@ enum CapabilityRuntimeResourceMatcher {
         guard needsApprovalRecords(packages: packages, packPolicy: packPolicy) else {
             return []
         }
+        return loadedApprovalRecords()
+    }
+
+    private static func loadedApprovalRecords() -> [CapabilityApprovalRecord] {
         approvalRecordsLoaderLock.lock()
         defer { approvalRecordsLoaderLock.unlock() }
         return approvalRecordsLoaderForTesting?() ?? CapabilityApprovalStore().records()

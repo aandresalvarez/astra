@@ -187,6 +187,15 @@ struct CapabilityCatalogDecision: Equatable {
         !nonApprovalBlockers.isEmpty
     }
 
+    /// True when a review is all that stands between the package and a run:
+    /// it is a draft, or its contents changed after approval. `adminOnly` is
+    /// part of the draft baseline and goes away with the approval. A launch
+    /// leaves such a package out and goes on; every other reason still stops it.
+    var awaitsApprovalOnly: Bool {
+        guard blockers.contains(.draftRequiresApproval) || blockers.contains(.approvalDigestMismatch) else { return false }
+        return nonApprovalBlockers.allSatisfy { $0 == .adminOnly }
+    }
+
     /// The blockers `hasNonApprovalBlockers` counts, in order.
     var nonApprovalBlockers: [CapabilityCatalogBlocker] {
         blockers.filter { blocker in

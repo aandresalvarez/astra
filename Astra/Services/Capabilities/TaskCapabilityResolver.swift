@@ -384,7 +384,7 @@ struct TaskCapabilityResolver {
 
     private func enabledCapabilityPackages() -> [PluginPackage] {
         if let cached = memo.enabledCapabilityPackages { return cached }
-        let packages = CapabilityRuntimeResourceMatcher.enabledPackages(for: task.workspace)
+        let packages = CapabilityRuntimeResourceMatcher.launchablePackages(for: task.workspace)
         memo.enabledCapabilityPackages = packages
         return packages
     }

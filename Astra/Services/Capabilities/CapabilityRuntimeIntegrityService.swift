@@ -91,6 +91,20 @@ enum CapabilityRuntimeIntegrityService {
         let heldContracts = Set(contractIssues.map(\.packageID))
         var checks: [(PluginPackage, CapabilityRuntimeIntegrityIssue.Source)] = []
         for package in packages where rawEnabledPackageIDs.contains(package.id) && !heldContracts.contains(package.id) {
+            if requestedScope.isProviderLaunch, let policyContext,
+               CapabilityCatalogPolicy.decision(for: package, context: policyContext).awaitsApprovalOnly,
+               !launchNeedsUnapprovedPackage(
+                   package,
+                   task: task,
+                   contextText: requestedScope.contextText,
+                   resolvedScope: (resolvedSkills, resolvedConnectors, resolvedTools)
+               ) {
+                AppLogger.audit(.capabilityRuntimeIntegrity, category: "Capabilities", taskID: task.id, fields: [
+                    "result": "withheld_pending_approval",
+                    "package_id": package.id
+                ], level: .warning)
+                continue
+            }
             if runtimeEnabledPackageIDs.contains(package.id) {
                 guard shouldCheckEnabledPackage(
                     package,
@@ -650,6 +664,33 @@ enum CapabilityRuntimeIntegrityService {
             return "shared connector \(displayName) is configured but disabled in this workspace; enable it in Connectors > Sharing or from the Shared Library list"
         }
         return "connector \(displayName) is configured but not active for this workspace"
+    }
+
+    /// The launch scope already leaves a package waiting for approval out
+    /// (`CapabilityRuntimeResourceMatcher.launchablePackages`), so the run can
+    /// go on without it. It stops only when the turn asks for that package by
+    /// name, or when a row the package owns reaches the run another way (a
+    /// skill pinned to the task). One shared word is not asking: "okay new one
+    /// to review" stopped every launch in a workspace with "New Capability".
+    private static func launchNeedsUnapprovedPackage(
+        _ package: PluginPackage,
+        task: AgentTask,
+        contextText: String,
+        resolvedScope: (skills: [Skill], connectors: [Connector], tools: [LocalTool])
+    ) -> Bool {
+        if resolvedScope.skills.contains(where: { skill in
+            skill.originPackageID == package.id
+                || package.skills.contains { CapabilityRuntimeResourceMatcher.skillMatches($0, skill: skill) }
+        }) || resolvedScope.connectors.contains(where: { $0.originPackageID == package.id })
+            || resolvedScope.tools.contains(where: { $0.originPackageID == package.id }) {
+            return true
+        }
+        let turn = normalizedSearchText(contextText)
+        let text = turn.isEmpty ? normalizedSearchText("\(task.title) \(task.goal)") : turn
+        // A one-word tag ("review") is ordinary wording; "google-drive" is a name.
+        let names = [normalizedSearchText(package.name)]
+            + package.tags.map(normalizedSearchText).filter { $0.contains(" ") }
+        return names.contains { !$0.isEmpty && " \(text) ".contains(" \($0) ") }
     }
 
     private static func shouldCheckEnabledPackage(
