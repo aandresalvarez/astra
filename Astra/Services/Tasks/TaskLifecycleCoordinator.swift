@@ -10,7 +10,7 @@ final class TaskLifecycleCoordinator {
     let taskQueue: TaskQueue
     private let worktreeCleanupStore: TaskWorktreeCleanupStore
     private let workspaceDeletionCleanupStore: WorkspaceDeletionCleanupStore
-    private let persistWorkspaceChange: @MainActor (Workspace?, ModelContext) -> Bool
+    let persistWorkspaceChange: @MainActor (Workspace?, ModelContext) -> Bool
     /// Removes a task's container with the task (tests substitute it).
     var workspaceContainerCleanup = WorkspaceContainerCleanup()
     /// Re-runs a repair's own check before Resume (tests substitute it).
@@ -914,7 +914,7 @@ final class TaskLifecycleCoordinator {
     /// Returns every request row of the tasks, for the deletion to remove,
     /// or nil when they can't be read: a failed lookup would otherwise stop
     /// workers with nothing cancelled and leave rows orphaned.
-    private func cancelDurably(_ tasks: [AgentTask]) -> [TaskTurnRequest]? {
+    func cancelDurably(_ tasks: [AgentTask]) -> [TaskTurnRequest]? {
         for task in tasks {
             guard RemoteWorkspaceJobMonitor.shared.requestCancellation(task: task, context: modelContext) else { return nil }
         }
@@ -1117,7 +1117,8 @@ final class TaskLifecycleCoordinator {
     func deleteWorkspace(_ ws: Workspace, existingWorkspaces: [Workspace]) -> (
         persisted: Bool, nextWorkspace: Workspace?, cleanup: Task<Bool, Never>?
     ) {
-        let next = existingWorkspaces.first(where: { $0.id != ws.id })
+        let others = existingWorkspaces.filter { $0.id != ws.id }
+        let next = others.first { !$0.isArchived } ?? others.first
         let containers = WorkspaceContainerCleanup.containerNames(of: ws.tasks)
         let hostFolders = TaskHostFolders.paths(of: ws.tasks)
         // Mirrors and Keychain items can't be rolled back, so they are removed
@@ -1467,6 +1468,7 @@ final class TaskLifecycleCoordinator {
                     guard var config = exportedConfig else { return insertWorkspaceFromFolder(name: name, path: url.path) }
                     config.name = name
                     config.primaryPath = url.path
+                    config.archivedAt = nil
                     return WorkspaceConfigManager.importWorkspace(
                         from: config, modelContext: modelContext,
                         scheduleTrustPolicy: .preserveEnabledState, taskRecoveryTrustPolicy: .trustedLocalRecovery,

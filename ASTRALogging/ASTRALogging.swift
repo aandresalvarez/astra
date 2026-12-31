@@ -229,6 +229,7 @@ public enum AuditEvent: String, CaseIterable, Sendable {
     case workspaceExported = "workspace.exported"
     case workspaceRecovered = "workspace.recovered"
     case workspaceRecoveryFailed = "workspace.recovery_failed"
+    case workspaceArchiveChanged = "workspace.archive_changed"
     case workspaceStoreBackedUp = "workspace.store_backed_up"
     case workspaceStoreMigrated = "workspace.store_migrated"
     case sshConnectionRefused = "workspace.ssh_connection_refused"

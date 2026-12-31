@@ -317,6 +317,7 @@ struct WorkspaceAppActionExecutor {
         trigger: WorkspaceAppRunTrigger = .user,
         modelContext: ModelContext
     ) throws -> WorkspaceAppActionExecutionResult {
+        try WorkspaceArchiveGate.requireInUse(workspace)
         let run = recorder.startRun(
             app: app,
             actionID: actionID,
@@ -408,6 +409,7 @@ struct WorkspaceAppActionExecutor {
         consumedTokens: Int = 0,
         modelContext: ModelContext
     ) async throws -> WorkspaceAppActionExecutionResult {
+        try WorkspaceArchiveGate.requireInUse(workspace)
         guard run.status == .waiting, let pipelineID = run.pendingActionID else {
             throw WorkspaceAppActionExecutionError.unsupportedActionType(
                 "resume requires a waiting run with a pending workflow action"
@@ -584,6 +586,7 @@ struct WorkspaceAppActionExecutor {
         dependencyBindings: [WorkspaceAppDependencyBinding] = [],
         modelContext: ModelContext
     ) async throws -> WorkspaceAppActionExecutionResult {
+        try WorkspaceArchiveGate.requireInUse(workspace)
         guard run.status == .waiting,
               let gateID = run.pendingApprovalActionID,
               let pipelineID = run.pendingActionID else {
@@ -716,6 +719,7 @@ struct WorkspaceAppActionExecutor {
         bridgeSurface: WorkspaceAppBridgeSurface = .executor,
         modelContext: ModelContext
     ) async throws -> WorkspaceAppActionExecutionResult {
+        try WorkspaceArchiveGate.requireInUse(workspace)
         let action = try actionSpec(actionID: actionID, manifest: manifest)
         // capability.read ALSO needs the async path: a live connector read is network I/O the
         // synchronous `execute` can't await (its default sync resolver hits the Unavailable client and

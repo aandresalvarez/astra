@@ -1466,6 +1466,10 @@ final class TaskQueue {
             failPersistedTurn(request, reason: "task_owner_unresolved", modelContext: modelContext)
             return
         }
+        if WorkspaceArchiveGate.refuses(task) {
+            failPersistedTurn(request, reason: WorkspaceArchiveGate.refusalReason, modelContext: modelContext)
+            return
+        }
         let launchSnapshot = TaskExecutionLaunchSnapshotApplicator.snapshot(request: request, from: task)
         guard launchSnapshot != nil || request.hasLegacyExecutionPolicy else {
             failPersistedTurn(request, reason: "launch_policy_unreadable", modelContext: modelContext)

@@ -200,7 +200,7 @@ public enum WorkspaceConfigManager {
     }
 
     public struct WorkspaceConfig: Codable, Sendable {
-        public init(version: Int = WorkspaceConfigManager.currentVersion, id: String? = nil, name: String, primaryPath: String, additionalPaths: [String], icon: String, instructions: String, isStarred: Bool? = nil, activeWorkingPath: String? = nil, activeExecutionEnvironmentJSON: String? = nil, lastUsedSkillNames: [String]? = nil, enabledGlobalSkillIDs: [String]? = nil, enabledGlobalConnectorIDs: [String]? = nil, defaultAccountServiceTypes: [String]? = nil, defaultAccountConnectorIDs: [String]? = nil, enabledGlobalToolIDs: [String]? = nil, enabledCapabilityIDs: [String]? = nil, enabledPackIDs: [String]? = nil, shelfVisibilityOverrides: [String: Bool]? = nil, memories: [String]? = nil, createdAt: Date? = nil, updatedAt: Date? = nil, skills: [SkillConfig], connectors: [ConnectorConfig]? = nil, localTools: [LocalToolConfig]? = nil, templates: [TemplateConfig]? = nil, schedules: [ScheduleConfig]? = nil, sshConnections: [SSHConnection], tasks: [TaskConfig]? = nil, workspaceApps: [WorkspaceAppConfig]? = nil, workspaceAppRuns: [WorkspaceAppRunConfig]? = nil, workspaceAppRunEvents: [WorkspaceAppRunEventConfig]? = nil, workspaceAppDependencyBindings: [WorkspaceAppDependencyBindingConfig]? = nil, workspaceAppAutomationStates: [WorkspaceAppAutomationStateConfig]? = nil, googleOAuthAccountProfiles: [GoogleOAuthAccountProfileConfig]? = nil, installedPlugins: [InstalledPluginRef]? = nil, retiredPlugins: [RetiredPluginActivation]? = nil, exportedAt: Date) {
+        public init(version: Int = WorkspaceConfigManager.currentVersion, id: String? = nil, name: String, primaryPath: String, additionalPaths: [String], icon: String, instructions: String, isStarred: Bool? = nil, activeWorkingPath: String? = nil, activeExecutionEnvironmentJSON: String? = nil, lastUsedSkillNames: [String]? = nil, enabledGlobalSkillIDs: [String]? = nil, enabledGlobalConnectorIDs: [String]? = nil, defaultAccountServiceTypes: [String]? = nil, defaultAccountConnectorIDs: [String]? = nil, enabledGlobalToolIDs: [String]? = nil, enabledCapabilityIDs: [String]? = nil, enabledPackIDs: [String]? = nil, shelfVisibilityOverrides: [String: Bool]? = nil, memories: [String]? = nil, createdAt: Date? = nil, updatedAt: Date? = nil, skills: [SkillConfig], connectors: [ConnectorConfig]? = nil, localTools: [LocalToolConfig]? = nil, templates: [TemplateConfig]? = nil, schedules: [ScheduleConfig]? = nil, sshConnections: [SSHConnection], tasks: [TaskConfig]? = nil, workspaceApps: [WorkspaceAppConfig]? = nil, workspaceAppRuns: [WorkspaceAppRunConfig]? = nil, workspaceAppRunEvents: [WorkspaceAppRunEventConfig]? = nil, workspaceAppDependencyBindings: [WorkspaceAppDependencyBindingConfig]? = nil, workspaceAppAutomationStates: [WorkspaceAppAutomationStateConfig]? = nil, googleOAuthAccountProfiles: [GoogleOAuthAccountProfileConfig]? = nil, installedPlugins: [InstalledPluginRef]? = nil, retiredPlugins: [RetiredPluginActivation]? = nil, archivedAt: Date? = nil, tileLetters: String? = nil, tileColorName: String? = nil, exportedAt: Date) {
             self.version = version
             self.id = id
             self.name = name
@@ -238,6 +238,9 @@ public enum WorkspaceConfigManager {
             self.googleOAuthAccountProfiles = googleOAuthAccountProfiles
             self.installedPlugins = installedPlugins
             self.retiredPlugins = retiredPlugins
+            self.archivedAt = archivedAt
+            self.tileLetters = tileLetters
+            self.tileColorName = tileColorName
             self.exportedAt = exportedAt
         }
 
@@ -282,6 +285,11 @@ public enum WorkspaceConfigManager {
         public var googleOAuthAccountProfiles: [GoogleOAuthAccountProfileConfig]? = nil
         public var installedPlugins: [InstalledPluginRef]?
         public var retiredPlugins: [RetiredPluginActivation]?
+        /// When the workspace was archived. Only recovery reads it: a person
+        /// who imports a workspace wants to use it.
+        public var archivedAt: Date? = nil
+        public var tileLetters: String? = nil
+        public var tileColorName: String? = nil
         public var exportedAt: Date
     }
 
@@ -977,6 +985,9 @@ public enum WorkspaceConfigManager {
             googleOAuthAccountProfiles: googleOAuthProfileConfigs.isEmpty ? nil : googleOAuthProfileConfigs,
             installedPlugins: pluginRefs.isEmpty ? nil : pluginRefs,
             retiredPlugins: retiredPluginRefs(for: workspace),
+            archivedAt: workspace.archivedAt,
+            tileLetters: workspace.tileLetters,
+            tileColorName: workspace.tileColorName,
             exportedAt: Date()
         )
     }
@@ -1097,6 +1108,9 @@ public enum WorkspaceConfigManager {
         workspace.shelfVisibilityOverrides = config.shelfVisibilityOverrides ?? [:]
         workspace.memories = config.memories ?? []
         workspace.isStarred = config.isStarred ?? false
+        workspace.tileLetters = config.tileLetters
+        workspace.tileColorName = config.tileColorName
+        if case .trustedLocalRecovery = taskRecoveryTrustPolicy { workspace.archivedAt = config.archivedAt }
         workspace.activeExecutionEnvironmentJSON = sanitizedExecutionEnvironmentJSON(config.activeExecutionEnvironmentJSON)
         workspace.activeWorkingPath = importedActiveWorkingPath(
             config.activeWorkingPath,
