@@ -1188,6 +1188,11 @@ enum AgentPolicyManifestService {
             hostControlTools: hostControlTools,
             requiredHostControlTools: requiredHostControlTools
         )
+        render = BrowserBridgeMCPProjection.allowingTool(
+            in: render, level: policy.level, profile: runtimeCapabilityProfile,
+            hasPage: taskCapabilityScope.exposesBrowserBridge
+                || TaskCapabilityResolver.shouldExposeBrowserBridge(for: task, contextText: contextText)
+        )
         render = applyingArtifactBootstrapManifestSupport(
             to: render,
             task: task,

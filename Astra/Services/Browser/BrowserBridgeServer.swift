@@ -83,10 +83,14 @@ final class BrowserBridgeAccess: @unchecked Sendable {
 
     var token: String { lock.withLock { current } }
 
-    func refuseCurrentToken() {
+    func refuseCurrentToken() { refuse(token) }
+
+    /// The token of a run that is over. A newer one stays: the next run can
+    /// have it already.
+    func refuse(_ token: String) {
         lock.withLock {
-            stopped.insert(current)
-            current = BrowserBridgeServer.generateAccessToken()
+            stopped.insert(token)
+            if token == current { current = BrowserBridgeServer.generateAccessToken() }
         }
     }
 
@@ -110,11 +114,16 @@ final class BrowserBridgeServer: @unchecked Sendable {
     private let onEndpointChanged: EndpointHandler
     private let access: BrowserBridgeAccess?
     private let rateLimiter: BrowserBridgeRateLimiter
+    private let cancelsAbandonedRequests: Bool
     private var listener: NWListener?
 
+    /// - Parameter cancelsAbandonedRequests: cancels a request whose caller hung
+    ///   up. For a server whose requests can wait: the caller may have asked
+    ///   again by then, and the old request must not act as well.
     init(
         requiredAccessToken: String? = nil,
         access: BrowserBridgeAccess? = nil,
+        cancelsAbandonedRequests: Bool = false,
         rateLimiter: BrowserBridgeRateLimiter = BrowserBridgeRateLimiter(),
         route: @escaping RouteHandler,
         onEndpointChanged: @escaping EndpointHandler
@@ -122,6 +131,7 @@ final class BrowserBridgeServer: @unchecked Sendable {
         let required = requiredAccessToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.access = access ?? (required.isEmpty ? nil : BrowserBridgeAccess(token: required))
         self.rateLimiter = rateLimiter
+        self.cancelsAbandonedRequests = cancelsAbandonedRequests
         self.route = route
         self.onEndpointChanged = onEndpointChanged
     }
@@ -137,11 +147,13 @@ final class BrowserBridgeServer: @unchecked Sendable {
         }
     }
 
+    /// Holds the server until the listener is closed: whoever stops it often
+    /// lets go of it in the next line, and the port would stay open.
     func stop() {
-        queue.async { [weak self] in
-            self?.listener?.cancel()
-            self?.listener = nil
-            self?.onEndpointChanged(nil)
+        queue.async { [self] in
+            listener?.cancel()
+            listener = nil
+            onEndpointChanged(nil)
         }
     }
 
@@ -207,10 +219,11 @@ final class BrowserBridgeServer: @unchecked Sendable {
                     self.send(.json(["ok": false, "error": "browser_bridge_rate_limited"], statusCode: 429), on: connection)
                     return
                 }
-                Task {
+                let answer = Task {
                     let response = await self.route(request)
                     self.send(response, on: connection)
                 }
+                if self.cancelsAbandonedRequests { self.cancel(answer, whenCallerLeaves: connection) }
                 return
             case .invalid(let reason):
                 self.send(.json(["ok": false, "error": reason], statusCode: 400), on: connection)
@@ -225,6 +238,13 @@ final class BrowserBridgeServer: @unchecked Sendable {
             }
 
             self.receive(on: connection, accumulated: buffer)
+        }
+    }
+
+    private func cancel(_ answer: Task<Void, Never>, whenCallerLeaves connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { [weak self] _, _, isComplete, error in
+            guard error == nil, !isComplete else { return answer.cancel() }
+            self?.cancel(answer, whenCallerLeaves: connection)
         }
     }
 
@@ -305,6 +325,7 @@ final class BrowserBridgeServer: @unchecked Sendable {
         case 400: return "Bad Request"
         case 403: return "Forbidden"
         case 404: return "Not Found"
+        case 409: return "Conflict"
         case 413: return "Payload Too Large"
         case 429: return "Too Many Requests"
         default: return "OK"

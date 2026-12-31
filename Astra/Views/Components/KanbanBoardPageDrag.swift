@@ -18,6 +18,7 @@ final class KanbanPageDrag {
         let canDelete: Bool
         var waitingText: String?
         var activity: TaskActivityPresentation?
+        var wait: TaskPageWait?
     }
 
     private(set) var card: Card?
@@ -65,7 +66,7 @@ struct KanbanPageDragPreview: View {
         if let card = drag.card, card.task.isLive {
             KanbanPageCardView(
                 task: card.task, category: card.category, now: now,
-                waitingText: card.waitingText, activity: card.activity, isDragPreview: true
+                waitingText: card.waitingText, activity: card.activity, wait: card.wait, isDragPreview: true
             )
                 .frame(width: card.frame.width)
                 .position(

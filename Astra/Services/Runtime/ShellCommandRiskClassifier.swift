@@ -71,6 +71,12 @@ enum ShellCommandRiskClassifier {
     /// for pattern matching; the content grant names what was written.
     static func approvalGrants(forShellSegment segment: String, content: String? = nil) -> [PermissionGrant]? {
         guard let assessment = assessment(forShellSegment: segment) else { return nil }
+        if assessment.executable == BrowserBridgeMCPProjection.toolCommand {
+            let grants = browserApprovalGrants(command: strippingBenignRedirections(segment))
+            // The text of a file that the command writes can have the words of
+            // a change. To allow the file is not to allow the change.
+            return content?.contains("<<") == true ? Array(grants.prefix(1)) : grants
+        }
         let grant = PermissionGrant.shellCommand(executable: assessment.executable, pattern: assessment.pattern)
         switch assessment.risk {
         case .read, .fileRead, .networkRead:
@@ -78,6 +84,20 @@ enum ShellCommandRiskClassifier {
         case .mutation, .destructive, .credential, .system, .scriptExecution, .packageMutation, .unknown:
             return [grant, contentGrant(executable: assessment.executable, segment: content ?? segment)]
         }
+    }
+
+    /// The grants of one `astra-browser` command, from a shell or from the tool.
+    /// The page compares the second one with what reaches it (`TaskPageChanges`).
+    static func browserApprovalGrants(command: String) -> [PermissionGrant] {
+        let tool = BrowserBridgeMCPProjection.toolCommand
+        let words = BrowserShellText.restored(command).split(whereSeparator: \.isWhitespace).dropFirst()
+        // The name goes into a pattern, so a `*` in it must not get there.
+        let name = (words.first ?? "").lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        guard !name.isEmpty else { return [] }
+        return [
+            .shellCommand(executable: tool, pattern: "\(name) *"),
+            .shellCommand(executable: tool, pattern: contentGrantPrefix + BrowserCommandKey.key(of: words.joined(separator: " ")))
+        ]
     }
 
     /// Names a command's content without repeating it: its words, as the

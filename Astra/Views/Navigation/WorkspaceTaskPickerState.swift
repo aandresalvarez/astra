@@ -19,28 +19,36 @@ struct WorkspaceTaskPickerEntry: Equatable, Identifiable {
     /// a `body`.
     static func entries(
         from tasks: [AgentTask],
-        activities: [PersistentIdentifier: TaskActivityPresentation] = [:]
+        activities: [PersistentIdentifier: TaskActivityPresentation] = [:],
+        waits: TaskPageWaits = TaskPageWaits()
     ) -> [WorkspaceTaskPickerEntry] {
         var lanes: [KanbanCategory: [AgentTask]] = [:]
+        var atPage: [PersistentIdentifier: TaskPageWait] = [:]
         for task in WorkspaceTasksPageContent.boardTasks(tasks) {
-            guard let lane = KanbanCategory.allCases.first(where: { $0.includes(task) }) else { continue }
+            let wait = waits.wait(of: task, activity: activities[task.persistentModelID])
+            if let wait { atPage[task.persistentModelID] = wait }
+            // As on the board: what waits for the person is in Review.
+            guard let lane = wait != nil ? .review : KanbanCategory.allCases.first(where: { $0.includes(task) })
+            else { continue }
             lanes[lane, default: []].append(task)
         }
         var entries: [WorkspaceTaskPickerEntry] = []
         for lane in KanbanCategory.allCases {
             for candidate in Candidate.sorted(lanes[lane] ?? [], in: lane) {
                 let task = candidate.task
-                guard let group = WorkspaceTaskPickerGroup(lane: lane, status: task.status) else { continue }
+                let wait = atPage[task.persistentModelID]
+                guard let group = wait != nil ? .needsInput : WorkspaceTaskPickerGroup(lane: lane, status: task.status)
+                else { continue }
                 entries.append(WorkspaceTaskPickerEntry(
                     id: task.persistentModelID,
                     title: task.title,
                     group: group,
                     state: .resolve(
                         status: task.status, isDone: task.isDone,
-                        activity: activities[task.persistentModelID]
+                        activity: activities[task.persistentModelID], wait: wait
                     ),
                     lastActivity: candidate.lastActivity,
-                    hasNewResult: NewResultDot.isShown(for: task),
+                    hasNewResult: wait == nil && NewResultDot.isShown(for: task),
                     isPinned: task.isPinned
                 ))
             }

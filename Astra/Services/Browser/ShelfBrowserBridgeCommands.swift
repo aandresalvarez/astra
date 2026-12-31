@@ -10,9 +10,12 @@ enum ShelfBrowserCommandNormalization {
 enum BrowserDangerousActionApproval {
     /// Browser bridge payloads are provider-controlled. A boolean in that
     /// payload is not user consent, so it must never satisfy ASTRA's dangerous
-    /// action confirmation gate.
+    /// action confirmation gate. Only the person can: this is set while the page
+    /// does the one change they approved (`TaskPageChanges.isConfirmed`).
+    @TaskLocal static var isFromPerson = false
+
     static func trustedProviderApproval(_ allowDangerous: Bool?) -> Bool {
-        false
+        isFromPerson
     }
 }
 

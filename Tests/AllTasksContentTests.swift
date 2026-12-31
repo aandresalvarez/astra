@@ -100,7 +100,8 @@ struct AllTasksContentTests {
         store.task("waits for a decision", .completed, request: .waitingForResource, blocker: decision)
         store.task("runs", .running)
         store.task("runs, unread and pinned", .running, unread: true, pinned: true)
-        store.task("answered", .pendingUser, request: .running)
+        store.task("asks while it runs", .pendingUser, request: .running)
+        store.task("answered", .running, request: .running)
         store.task("closed, its follow-up runs", .completed, done: true, request: .running)
         store.task("waits", .completed, request: .waitingForWorker)
         store.task("back in the queue", .queued, pinned: true)
@@ -122,7 +123,7 @@ struct AllTasksContentTests {
         #expect(content.sections.map(\.group) == AllTasksGroup.allCases)
         let found = titles(content.sections).mapValues(Set.init)
         #expect(found == [
-            .needsYou: ["asks", "asks, unread and pinned", "waits for a decision"],
+            .needsYou: ["asks", "asks, unread and pinned", "asks while it runs", "waits for a decision"],
             .running: ["runs", "runs, unread and pinned", "answered", "closed, its follow-up runs"],
             .queued: ["waits", "back in the queue", "new result under a waiting message"],
             .newResults: ["new", "new failure, pinned and old"],

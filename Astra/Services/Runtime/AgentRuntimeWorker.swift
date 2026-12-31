@@ -438,6 +438,7 @@ final class AgentRuntimeWorker {
         defer { hooks?.restore() }
 
         await CodexMCPPolicyService.warmBeforeLaunch(configuration: runtimeConfiguration)
+        await ShelfBrowserBridgeRegistry.shared.waitForGivenPage(of: ShelfBrowserOwner(launchTask))
         guard !cancellationRequested, !Task.isCancelled, task.status != .cancelled else {
             settlePrelaunchCancellation(task: task, modelContext: modelContext, request: request)
             return

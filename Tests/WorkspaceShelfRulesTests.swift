@@ -6,19 +6,23 @@ import Testing
 struct WorkspaceShelfRulesTests {
     // MARK: Files
 
-    @Test("An HTML file does not take the place of a page of the web")
+    @Test("An HTML file opens as a page, and as text where the browser is off")
     func htmlFile() {
-        func target(_ path: String, _ address: String, canUseBrowser: Bool = true) -> WorkspaceShelfFileRule.Target {
-            WorkspaceShelfFileRule.target(for: path, browserAddress: address, canUseBrowser: canUseBrowser)
+        #expect(WorkspaceShelfFileRule.target(for: "/example/report.html", canUseBrowser: true) == .browser)
+        #expect(WorkspaceShelfFileRule.target(for: "/example/report.html", canUseBrowser: false) == .document)
+        for path in ["/example/notes.md", "/example/query.sql"] {
+            #expect(WorkspaceShelfFileRule.target(for: path, canUseBrowser: true) == .document)
         }
-        #expect(target("/example/report.html", "") == .browser)
-        #expect(target("/example/report.html", "about:blank") == .browser)
-        #expect(target("/example/report.html", "file:///example/other.html") == .browser)
-        #expect(target("/example/report.html", "https://example.org/form") == .document)
-        #expect(target("/example/report.html", "http://localhost:3000") == .document)
-        #expect(target("/example/report.html", "", canUseBrowser: false) == .document)
-        #expect(target("/example/notes.md", "") == .document)
-        #expect(target("/example/query.sql", "") == .document)
+    }
+
+    @Test("The tiles of New tab have the names and the signs of their tabs")
+    func tiles() {
+        #expect(WorkspaceCanvasItem.markdown.tileTitle == "Files")
+        #expect(WorkspaceCanvasItem.browser.tileTitle == "Browser")
+        #expect(WorkspaceCanvasItem.browser.tileSymbolName == WorkspaceShelfTab.pageSymbolName)
+        #expect(WorkspaceCanvasItem.plan.tileSymbolName == WorkspaceShelfTab.plan.symbolName)
+        #expect(WorkspaceShelfStartOffers(items: [.markdown, .browser]).canUseBrowser)
+        #expect(!WorkspaceShelfStartOffers(items: [.markdown]).canUseBrowser)
     }
 
     // MARK: Addresses
@@ -96,15 +100,39 @@ struct WorkspaceShelfRulesTests {
         #expect(items[0].help == "/example/a/notes.md")
     }
 
-    @Test("The browser has the name of its page")
-    func browserItem() {
-        let shelf = shelf([.browser])
-        #expect(WorkspaceShelfTabItem.items(of: shelf, documents: []).first?.title == "Browser")
-        let item = WorkspaceShelfTabItem.items(
-            of: shelf, documents: [], pageTitle: "Example Domain", pageAddress: "https://example.org"
-        ).first
-        #expect(item?.title == "Example Domain")
-        #expect(item?.help == "https://example.org")
+    @Test("Each page has a name of its own, and its address as the help text")
+    func pageItems() {
+        let titled = UUID(), untitled = UUID(), empty = UUID()
+        let names: [UUID: WorkspacePageNames.Name] = [
+            titled: .init(title: "Example Domain", address: "https://example.org/a"),
+            untitled: .init(title: " ", address: "https://example.org/b")
+        ]
+        let items = WorkspaceShelfTabItem.items(
+            of: shelf([.page(titled), .page(untitled), .page(empty)]), documents: [],
+            pageName: { names[$0] ?? .init() }
+        )
+        #expect(items.map(\.title) == ["Example Domain", "example.org", "New page"])
+        #expect(items.map(\.help) == ["https://example.org/a", "https://example.org/b", "New page"])
+        #expect(items.map(\.isEmptyPage) == [false, false, true])
+        #expect(items.allSatisfy { $0.symbolName == "globe" && $0.accessibilityValue.isEmpty })
+    }
+
+    @Test("The tab of a page says what a task does with it")
+    func pageUses() {
+        func value(_ state: TaskPageState, isOwn: Bool) -> String {
+            WorkspaceShelfTabItem(
+                tab: .page(UUID()), title: "", symbolName: "", help: "", use: .init(state: state, isOwn: isOwn)
+            ).accessibilityValue
+        }
+        #expect(value(.idle, isOwn: true) == "This task can use it")
+        #expect(value(.working, isOwn: true) == "This task is using it")
+        #expect(value(.paused, isOwn: true) == "You have control")
+        #expect(value(.signIn, isOwn: true) == "It needs you to sign in")
+        #expect(value(.idle, isOwn: false) == "Another task can use it")
+        #expect(value(.working, isOwn: false) == "Another task is using it")
+        // Each state of each kind can be told apart.
+        let states: [TaskPageState] = [.idle, .working, .paused, .signIn]
+        #expect(Set(states.flatMap { [value($0, isOwn: true), value($0, isOwn: false)] }).count == 8)
     }
 
     @Test("Tabs get narrow together, and stop at a width that can be read")
@@ -126,10 +154,62 @@ struct WorkspaceShelfRulesTests {
         func closing(_ tab: WorkspaceShelfTab, others: Bool = false) -> WorkspaceShelfClosing {
             WorkspaceShelfClosing(tab, closesOthers: others, in: shelf, documents: [a, b, c])
         }
-        #expect(closing(.document(c.id)).edited.isEmpty)
-        #expect(closing(.files).edited.isEmpty)
-        #expect(closing(.document(a.id)).question == "Save your changes to “a.md”?")
+        #expect(closing(.document(c.id)).question == nil)
+        #expect(closing(.files).question == nil)
+        #expect(closing(.document(a.id)).question == .unsaved)
+        #expect(closing(.document(a.id)).unsavedTitle == "Save your changes to “a.md”?")
         #expect(closing(.document(a.id), others: true).edited.map(\.title) == ["b.md"])
-        #expect(closing(.files, others: true).question == "Save your changes to 2 files?")
+        #expect(closing(.files, others: true).unsavedTitle == "Save your changes to 2 files?")
+    }
+
+    // MARK: Pages that a task is using
+
+    @Test("Only a page that a task is using asks before it closes")
+    func closingPages() {
+        let used = UUID(), other = UUID()
+        let edited = document("/example/a.md", text: "changed")
+        let shelf = shelf([.page(used), .files, .page(other), .document(edited.id)])
+        func closing(_ tab: WorkspaceShelfTab, others: Bool = false) -> WorkspaceShelfClosing {
+            WorkspaceShelfClosing(tab, closesOthers: others, in: shelf, documents: [edited], pagesInUse: [used])
+        }
+        #expect(closing(.page(used)).question == .pageInUse(used))
+        #expect(closing(.page(used)).tabs == [.page(used)])
+        #expect(closing(.page(other)).question == nil)
+
+        // The page in use stays, so only the text is a question.
+        let others = closing(.files, others: true)
+        #expect(others.tabs == [.page(other), .document(edited.id)])
+        #expect(others.question == .unsaved)
+
+        // The tab that stays asks nothing about itself.
+        let kept = closing(.page(used), others: true)
+        #expect(kept.tabs == [.files, .page(other), .document(edited.id)])
+        #expect(kept.question == .unsaved)
+    }
+
+    @Test("Close other tabs has something to close only beside a page in use")
+    func closesWithOthers() {
+        func item(_ state: TaskPageState?) -> WorkspaceShelfTabItem {
+            WorkspaceShelfTabItem(
+                tab: .page(UUID()), title: "", symbolName: "", help: "", use: state.map { .init(state: $0, isOwn: true) }
+            )
+        }
+        #expect(item(nil).closesWithOthers)
+        #expect(item(.idle).closesWithOthers)
+        for state in [TaskPageState.working, .paused, .signIn] { #expect(!item(state).closesWithOthers) }
+    }
+
+    @Test("The question stands under its tab and inside the shelf")
+    func closingSpot() {
+        func x(_ tabX: CGFloat, shelf: CGFloat) -> CGFloat {
+            WorkspaceShelfClosingSpot.origin(
+                under: CGRect(x: tabX, y: 0, width: 120, height: 50), shelfWidth: shelf
+            ).x
+        }
+        #expect(x(60, shelf: 500) == 60)
+        #expect(x(300, shelf: 500) == 172)
+        #expect(x(-40, shelf: 500) == 8)
+        // Never outside at the left, where the page beside the shelf is.
+        #expect(x(100, shelf: 300) == 8)
     }
 }

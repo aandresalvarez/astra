@@ -64,6 +64,14 @@ struct TaskWaitingTextTests {
         #expect(TaskWaitingText.sentence(for: evidence)?.contains("GitHub") == true)
     }
 
+    @Test("A change of a page shows its question")
+    func pageChange() {
+        let command = AgentRuntimePolicyGuard.browserCommand(fromInput: ["command": "click", "arguments": ["--label", "Save"]])
+        let request = PermissionRequest.shell(command: command, toolName: "mcp__astra_browser__browser")
+        let payload = PermissionBroker.approvalPayloadString(providerID: .claudeCode, request: request, reason: "Because.", grants: [])
+        #expect(TaskWaitingText.sentence(for: .init(permissionRequest: payload)) == "Click “Save” on the page?")
+    }
+
     @Test("A blocked launch gives its own title, as a sentence")
     func launchBlock() {
         let evidence = TaskWaitingText.Evidence(stopReason: .runtimeCapabilityIncompatible, launchBlock: Self.launchBlock)

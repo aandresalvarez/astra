@@ -192,6 +192,7 @@ struct RuntimePermissionDecisionPresentation: Hashable, Sendable {
     let isConnectorCredentialRequest: Bool
     /// Future-use permission carries no blocked turn to resume.
     let isConnectorCredentialOffer: Bool
+    let isForPerson: Bool
 
     init(payload: String, isFutureUse: Bool? = nil) {
         let offer = isFutureUse ?? (PermissionApprovalEventPayload.decoded(from: payload)?.behavior == .futureUse)
@@ -206,6 +207,7 @@ struct RuntimePermissionDecisionPresentation: Hashable, Sendable {
         allowSimilarLabel = approval.allowSimilarLabel
         isConnectorCredentialRequest = approval.isConnectorCredentialRequest
         isConnectorCredentialOffer = offer
+        isForPerson = approval.pageChange?.isForPerson ?? false
     }
 }
 
@@ -1178,6 +1180,9 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
     /// Set when the request is for GitHub changes the agent asked ASTRA to
     /// make: the card then says which, not that a shell command wants to run.
     let gitHubChange: GitHubChangeApprovalText?
+    /// Set when the request is for a change of a page: the card says what is
+    /// clicked or written.
+    let pageChange: TaskPageQuestion?
 
     init(payload: String) {
         let decoded = PermissionApprovalEventPayload.decoded(from: payload)
@@ -1200,6 +1205,7 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
         } else {
             gitHubChange = nil
         }
+        pageChange = TaskPageQuestion(decoded?.request, control: decoded?.pageControl)
         if case .sandboxPath(_, let access, _) = decoded?.request {
             sandboxPathAccess = access.trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
@@ -1250,6 +1256,7 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
         guard !payload.isEmpty else {
             return "Permission requested"
         }
+        if let pageChange { return pageChange.title }
 
         let trimmedToolName = toolName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var summary = trimmedToolName.isEmpty ? "Provider access" : trimmedToolName
@@ -1268,6 +1275,7 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
 
     var decisionTitle: String {
         if let gitHubChange { return gitHubChange.title }
+        if let pageChange { return pageChange.title }
         switch accessKind {
         case .shell:
             switch shellRoot {
@@ -1312,6 +1320,7 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
 
     var decisionBody: String {
         if let gitHubChange { return gitHubChange.body }
+        if let pageChange { return pageChange.body }
         let action = actionPreview
         switch accessKind {
         case .shell:
@@ -1498,6 +1507,7 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
 
     private var decisionGuidance: String {
         if let gitHubChange { return gitHubChange.check }
+        if let pageChange { return pageChange.check }
         let normalizedTool = normalizedToolName
         let root = Self.shellCommandRoot(actionDetail)?.lowercased()
         if normalizedTool == "bash" || normalizedTool == "shell" {

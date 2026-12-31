@@ -44,14 +44,15 @@ struct AllTasksRow: Equatable, Identifiable {
     let group: AllTasksGroup
     let status: TaskStatus
     let isDone: Bool
-    /// Set while a message of the task runs or waits. The status says the rest.
+    /// Set while a message of the task runs or waits, and while the task waits
+    /// for the person at its page. The status says the rest.
     let liveState: WorkspaceHeaderTaskState?
     /// Nil for a task that belongs to no workspace.
     let workspace: Workspace?
     let date: Date
     let isPinned: Bool
-    /// What a saved message of the task asks the person, or what a capability
-    /// needs from them.
+    /// What a saved message of the task asks the person, or what a capability or
+    /// the page of the task needs from them.
     var decision: String?
     /// Set for a task that stopped because of a capability.
     var stop: CapabilityStop?
@@ -77,6 +78,7 @@ struct AllTasksContent: Equatable {
         tasks: [AgentTask],
         activities: [PersistentIdentifier: TaskActivityPresentation],
         stops: [PersistentIdentifier: CapabilityStop] = [:],
+        waits: TaskPageWaits = TaskPageWaits(),
         now: Date = Date(),
         calendar: Calendar = .current
     ) {
@@ -97,8 +99,9 @@ struct AllTasksContent: Equatable {
             let isPinned = task.isPinned
             let date = TaskLastActivity.date(of: task)
             let stop = stops[id]
+            let wait = waits.wait(of: task, activity: activity)
             guard let group = Self.group(
-                of: task, activity: activity, isBlocked: stop != nil,
+                of: task, activity: activity, isBlocked: stop != nil, waitsAtPage: wait != nil,
                 isDone: isDone, isPinned: isPinned, isOld: date < oldest
             ) else { continue }
             let workspace = task.workspace.map { workspace in
@@ -110,8 +113,10 @@ struct AllTasksContent: Equatable {
             }
             guard workspace?.isArchived != true else { continue }
             let status = task.status
-            let isRunning = group == .running
-            let shownStop = group == .needsYou && activity?.decisionText == nil ? stop : nil
+            // A task that waits at its page can go on writing.
+            let isRunning = group == .running || (wait != nil && activity?.isRunning == true)
+            let decision = wait.map(TaskPageWords.waiting) ?? activity?.decisionText
+            let shownStop = group == .needsYou && decision == nil ? stop : nil
             groups[group, default: []].append((
                 row: AllTasksRow(
                     id: id,
@@ -119,13 +124,14 @@ struct AllTasksContent: Equatable {
                     group: group,
                     status: status,
                     isDone: isDone,
-                    liveState: activity.map { .resolve(status: status, isDone: isDone, activity: $0) },
+                    liveState: wait.map { .waiting($0) }
+                        ?? activity.map { .resolve(status: status, isDone: isDone, activity: $0) },
                     workspace: workspace?.row,
                     // A streamed answer moves the date many times a second. The
                     // page shows minutes, so it must not change more often.
                     date: isRunning ? Self.minute(of: date) : date,
                     isPinned: isPinned,
-                    decision: activity?.decisionText ?? shownStop?.sentence,
+                    decision: decision ?? shownStop?.sentence,
                     stop: shownStop
                 ),
                 // For the same reason running tasks go by the start of their
@@ -152,12 +158,14 @@ struct AllTasksContent: Equatable {
 
     /// Nil for a task that has no place here: a draft becomes a task when it is sent.
     private static func group(
-        of task: AgentTask, activity: TaskActivityPresentation?, isBlocked: Bool,
+        of task: AgentTask, activity: TaskActivityPresentation?, isBlocked: Bool, waitsAtPage: Bool,
         isDone: Bool, isPinned: Bool, isOld: Bool
     ) -> AllTasksGroup? {
         // Before the rules about drafts and closed tasks: the bar counts a
         // closed task while a message sent to it runs, and so must the page.
-        switch WorkspaceBarTaskState(task: task, activity: activity, isBlocked: isBlocked) {
+        switch WorkspaceBarTaskState(
+            task: task, activity: activity, isBlocked: isBlocked, waitsAtPage: waitsAtPage
+        ) {
         case .needsYou: return .needsYou
         case .running: return .running
         case .waiting: return .queued

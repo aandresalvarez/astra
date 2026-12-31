@@ -57,6 +57,7 @@ struct WorkspaceShellPanels<Header: View & Equatable, Content: View, Details: Vi
                     header: header(widths), trailing: trailing(widths), headerTrailingInset: widths.shelf
                 ) { content }
                 .environment(\.workspaceSidePanelWidths, widths)
+                .modifier(WorkspaceShownPageScope(isShelfShown: widths.showsShelf))
                 .environment(\.isCoveredByShelf, widths.showsShelf && isShelfWide)
                 .accessibilityHidden(widths.showsShelf && isShelfWide)
                 if widths.showsDetails {

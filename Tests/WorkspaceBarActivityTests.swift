@@ -129,8 +129,12 @@ struct WorkspaceBarActivityTests {
         context.insert(workspace)
         let answered = task(.pendingUser, in: workspace, context: context)
         let running = request(for: answered, .running, context: context)
+        // A question in the middle of the run: nothing moves until the answer.
+        #expect(try counts(context, requests: [running])[workspace.id] == WorkspaceBarActivity(needsYou: 1))
+        answered.status = .running
         #expect(try counts(context, requests: [running])[workspace.id]
             == WorkspaceBarActivity(live: SidebarWorkspaceActivityCounts(running: 1)))
+        answered.status = .pendingUser
         running.state = .waitingForWorker
         #expect(try counts(context, requests: [running])[workspace.id]
             == WorkspaceBarActivity(live: SidebarWorkspaceActivityCounts(waiting: 1)))
@@ -178,7 +182,12 @@ struct WorkspaceBarActivityTests {
             tasks: tasks, searchText: "",
             ownerActivities: TaskActivityPresentation.resolveByOwner(tasks: tasks, requests: requests))
         let own = try #require(try counts(context, requests: requests)[workspace.id])
-        #expect(own.live.running == index.runningTaskCount(in: workspace))
+        // One difference: the sidebar counts a run that stands still at a
+        // question as running, and the bar says that the task needs the person.
+        let runs = Set(requests.filter { $0.state == .running }.map(\.taskID))
+        let asking = tasks.filter { $0.status == .pendingUser && !$0.isDone && runs.contains($0.id) }
+        #expect(asking.count == 1)
+        #expect(own.live.running + asking.count == index.runningTaskCount(in: workspace))
         #expect(own.live.waiting == index.waitingTaskCount(in: workspace))
         #expect(own.unread == index.unreadTasks.count)
         #expect(own.unread > 0 && own.live.running > 0 && own.live.waiting > 0)

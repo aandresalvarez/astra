@@ -12,6 +12,7 @@ struct KanbanPageLaneView: View {
     let waitingTexts: [PersistentIdentifier: String]
     let activities: [PersistentIdentifier: TaskActivityPresentation]
     var stops: [PersistentIdentifier: CapabilityStop] = [:]
+    var waits = TaskPageWaits()
     let actions: KanbanPageActions
     let drag: KanbanPageDrag
     let dropGeometry: KanbanDropGeometry
@@ -89,14 +90,17 @@ struct KanbanPageLaneView: View {
     private func card(_ task: AgentTask) -> some View {
         let activity = activities.isEmpty ? nil : activities[task.persistentModelID]
         let stop = stops.isEmpty || task.status != .failed ? nil : stops[task.persistentModelID]
+        // The row can outlive its task by one pass, and a deleted one is not read.
+        let wait = waits.byTask.isEmpty || !task.isLive ? nil : waits.wait(of: task, activity: activity)
         return KanbanPageCardRow(
             task: task,
             category: category,
             now: now,
-            waitingText: activity?.decisionText ?? stop?.sentence
+            waitingText: wait.map(TaskPageWords.waiting) ?? activity?.decisionText ?? stop?.sentence
                 ?? (waitingTexts.isEmpty ? nil : waitingTexts[task.persistentModelID]),
             activity: activity,
             stop: stop,
+            wait: wait,
             actions: actions,
             drag: drag,
             dropGeometry: dropGeometry

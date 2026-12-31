@@ -110,6 +110,8 @@ struct TaskDecisionDockPresentation: Equatable {
         /// Nothing is paused: the run is over and the request only asks to unseal
         /// a connector for the next one.
         var runtimePermissionIsOffer: Bool = false
+        /// The person does it on the page, and the answer only lets the agent go on.
+        var runtimePermissionIsForPerson: Bool = false
         var hasGitPublishRequest: Bool = false
         var githubReviewPath: String?
         /// Destinations of the connector mutations waiting for review, e.g.
@@ -401,7 +403,9 @@ struct TaskDecisionDockPresentation: Equatable {
             return (allowForTask, allowOnce)
         }
         let allowOnce = context.canApprove && !context.runtimePermissionIsOffer
-            ? action(.allowOnce, title: "Allow once & continue", systemImage: "lock.open.fill")
+            ? context.runtimePermissionIsForPerson
+                ? action(.allowOnce, title: "Continue", systemImage: "arrow.right")
+                : action(.allowOnce, title: "Allow once & continue", systemImage: "lock.open.fill")
             : nil
         let allowSimilar = context.canApproveSimilarRuntimePermission
             ? action(

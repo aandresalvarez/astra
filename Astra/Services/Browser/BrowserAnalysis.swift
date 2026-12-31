@@ -300,6 +300,10 @@ struct BrowserControl {
     let confidence: Double
     let rank: Int
     let evidence: [String: Any]
+    /// Stands for the text of the row that it is in. Empty outside a row.
+    var row = ""
+
+    func isInSamePlace(as other: BrowserControl) -> Bool { row == other.row && href == other.href }
 
     var requiresUserConfirmation: Bool {
         risk.requiresUserConfirmation
@@ -1246,7 +1250,8 @@ enum BrowserAnalysisBuilder {
             providerVisibleRedaction: providerVisibleRedaction,
             confidence: confidence,
             rank: rank,
-            evidence: evidence
+            evidence: evidence,
+            row: string(raw["row"])
         )
     }
 

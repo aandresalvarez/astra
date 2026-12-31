@@ -81,6 +81,7 @@ extension ContentView {
     private func closeBrowserPages(of workspace: Workspace) {
         let owner = ShelfFilesOwner(id: workspace.id, ownerID: workspace.persistentModelID)
         rightPanel.dropShelfTabs(.browser, in: owner)
+        WorkspacePageStore.closeAll(of: owner)
         browserSessionStore.releaseSession(of: owner)
         for task in workspace.tasks where task.isLive {
             browserSessionStore.releaseSession(for: task.id, ownerID: task.persistentModelID)

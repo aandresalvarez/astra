@@ -61,7 +61,8 @@ Start with these files:
 Existing panels are useful references:
 
 - `Astra/Views/ShelfMarkdownPanelView.swift`
-- `Astra/Views/ShelfBrowserPanelView.swift`
+- `Astra/Views/ShelfBrowserPanelView.swift`, and `Astra/Views/Navigation/WorkspacePageView.swift` for the
+  pages of a shelf with tabs. Both show `ShelfBrowserContentView`.
 - `Astra/Views/ShelfQueryPanelView.swift`
 - `Astra/Views/ShelfWorkspaceAppPreviewView.swift`
 

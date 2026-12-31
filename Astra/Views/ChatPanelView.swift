@@ -956,6 +956,7 @@ struct ChatPanelView: View {
                     onCancel: cancelTaskCreation
                 )
 
+                NewTaskPageComposerLine(workspace: workspace)
                 if !attachedFiles.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {

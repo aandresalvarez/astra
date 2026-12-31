@@ -8,6 +8,7 @@ enum ControlledBrowserError: LocalizedError {
     case browserNotFound
     case missingDebugPort
     case noInspectablePage
+    case tabClosed
     case invalidDevToolsResponse
     case timedOut(String)
     case commandFailed(String)
@@ -20,6 +21,8 @@ enum ControlledBrowserError: LocalizedError {
             return "Could not allocate a local debugging port for the controlled browser."
         case .noInspectablePage:
             return "The controlled browser did not expose an inspectable page yet."
+        case .tabClosed:
+            return "The tab of this page was closed in the controlled browser, and ASTRA does not use its other tabs. Stop the controlled browser and open it again."
         case .invalidDevToolsResponse:
             return "The controlled browser returned an invalid DevTools response."
         case .timedOut(let operation):
@@ -117,6 +120,10 @@ final class ControlledBrowserController: ObservableObject {
     private var attachedProcessID: pid_t?
     private var diagnosticsClient: PersistentCDPDiagnosticsClient?
     private var diagnosticsPageID: String?
+    /// A page in the shelf stays in one tab of the browser. The others can be
+    /// tabs of the person, also at the same address.
+    var keepsTab = false
+    private var tab: (id: String, processID: pid_t?)?
     private let processDiscovery: @Sendable (String) async throws -> ControlledBrowserDebugTarget?
 
     var isLaunching: Bool {
@@ -247,6 +254,7 @@ final class ControlledBrowserController: ObservableObject {
         diagnosticsClient?.close()
         diagnosticsClient = nil
         diagnosticsPageID = nil
+        tab = nil
         profileLease?.terminateOwnedProcess()
         profileLease?.releaseAfterExit()
         profileLease = nil
@@ -799,6 +807,7 @@ final class ControlledBrowserController: ObservableObject {
         }
 
         self.process = process
+        tab = nil
         do { try profileLease?.recordLaunchedProcess(process.processIdentifier) }
         catch { process.terminate(); throw error }
         attachedProcessID = nil
@@ -1399,7 +1408,9 @@ final class ControlledBrowserController: ObservableObject {
         }
         var pages = try await devToolsPages(debugPort: debugPort)
         try requireCurrentLifecycle(generation)
+        var kept = tab?.id
         if pages.isEmpty {
+            kept = nil
             try await createInspectablePage(debugPort: debugPort)
             try requireCurrentLifecycle(generation)
             pages = try await devToolsPages(debugPort: debugPort)
@@ -1407,20 +1418,33 @@ final class ControlledBrowserController: ObservableObject {
 
         let inspectablePages = pages.filter { $0.type == "page" && !$0.webSocketDebuggerURL.isEmpty }
         if inspectablePages.isEmpty {
+            kept = nil
             try await createInspectablePage(debugPort: debugPort)
             try requireCurrentLifecycle(generation)
             pages = try await devToolsPages(debugPort: debugPort)
         }
 
         let refreshedInspectablePages = pages.filter { $0.type == "page" && !$0.webSocketDebuggerURL.isEmpty }
-        let page = refreshedInspectablePages.first { !currentURL.isEmpty && $0.url == currentURL }
-            ?? refreshedInspectablePages.first { $0.url.hasPrefix("http://") || $0.url.hasPrefix("https://") }
-            ?? refreshedInspectablePages.first { !$0.url.hasPrefix("chrome://") && !$0.url.hasPrefix("edge://") && !$0.url.hasPrefix("about:") }
-            ?? refreshedInspectablePages.first
-        guard let page else {
-            throw ControlledBrowserError.noInspectablePage
-        }
+        let page = try Self.tab(of: refreshedInspectablePages, showing: currentURL, kept: kept)
         try requireCurrentLifecycle(generation)
+        // A browser that starts can still show a tab of its own first.
+        if keepsTab, runState != .launching, let id = page.id { tab = (id, processID) }
+        return page
+    }
+
+    /// The tab that a command uses. One that was kept is never replaced: another
+    /// tab can be one of the person. `kept` is nil before the first command, and
+    /// when the browser had no tab left and got a new one.
+    nonisolated static func tab(of pages: [DevToolsPage], showing address: String, kept: String?) throws -> DevToolsPage {
+        if let kept {
+            guard let page = pages.first(where: { $0.id == kept }) else { throw ControlledBrowserError.tabClosed }
+            return page
+        }
+        let page = pages.first { !address.isEmpty && $0.url == address }
+            ?? pages.first { $0.url.hasPrefix("http://") || $0.url.hasPrefix("https://") }
+            ?? pages.first { !$0.url.hasPrefix("chrome://") && !$0.url.hasPrefix("edge://") && !$0.url.hasPrefix("about:") }
+            ?? pages.first
+        guard let page else { throw ControlledBrowserError.noInspectablePage }
         return page
     }
 
@@ -1468,6 +1492,7 @@ final class ControlledBrowserController: ObservableObject {
         }
         try profileLease?.recordProcess(target.processID)
 
+        if tab?.processID != target.processID { tab = nil }
         debugPort = target.debugPort
         attachedProcessID = target.processID
         process = nil

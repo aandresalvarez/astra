@@ -636,6 +636,16 @@ enum BrowserAutomationScripts {
         collect(document, 0, []);
         return out;
       };
+      // A short number for the row that the control is in.
+      const rowOf = (el) => {
+        const row = el.closest("tr, li, [role=row], [role=listitem]");
+        if (!row) return "";
+        let sum = 5381;
+        for (const letter of String(row.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 400)) {
+          sum = ((sum * 33) ^ letter.codePointAt(0)) >>> 0;
+        }
+        return sum.toString(36);
+      };
       const viewportInfoFor = (el) => {
         const rect = el.getBoundingClientRect();
         const inViewport = rect.bottom >= 0
@@ -687,6 +697,7 @@ enum BrowserAutomationScripts {
           actionable: !disabled(el) && visible(el),
           value: rawValue ? (isSensitiveValueControl(el) ? redactedInputValue : rawValue.slice(0, 160)) : "",
           href: metadataValueForSnapshot(el, rawValue, el.href || ""),
+          row: rowOf(el),
           framePath: entry.framePath,
           shadowDepth: entry.shadowDepth,
           inViewport: entry.viewportInfo.inViewport,

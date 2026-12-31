@@ -54,10 +54,21 @@ enum WorkspaceBarTaskState: Hashable, Sendable {
     /// status says so, or when its saved message waits for their decision. One
     /// that asked and is running again no longer asks.
     ///
-    /// - Parameter isBlocked: it failed because a capability needs the person,
-    ///   which its status does not say (`CapabilityStops`).
-    init?(task: AgentTask, activity: TaskActivityPresentation?, isBlocked: Bool = false) {
-        if let activity, activity.isRunning {
+    /// - Parameters:
+    ///   - isBlocked: it failed because a capability needs the person, which its
+    ///     status does not say (`CapabilityStops`).
+    ///   - waitsAtPage: it cannot go on until the person was at its page, also
+    ///     while its run is on (`TaskPageWaits`).
+    init?(
+        task: AgentTask, activity: TaskActivityPresentation?,
+        isBlocked: Bool = false, waitsAtPage: Bool = false
+    ) {
+        if waitsAtPage {
+            self = .needsYou
+        } else if task.status == .pendingUser, !task.isDone, activity?.isRunning == true {
+            // The agent asks in the middle of its run.
+            self = .needsYou
+        } else if let activity, activity.isRunning {
             // A closed task counts only while a message sent to it runs.
             guard !task.isDone || activity.request != nil else { return nil }
             self = .running
@@ -90,7 +101,8 @@ extension WorkspaceBarActivity {
     static func counts(
         tasks: [AgentTask],
         activities: [PersistentIdentifier: TaskActivityPresentation],
-        stops: [PersistentIdentifier: CapabilityStop] = [:]
+        stops: [PersistentIdentifier: CapabilityStop] = [:],
+        waits: TaskPageWaits = TaskPageWaits()
     ) -> Counts {
         var counts = Counts()
         for task in tasks {
@@ -99,8 +111,12 @@ extension WorkspaceBarActivity {
             // Most tasks are quiet. Leave them before the relationship is read.
             let status = task.status
             let isBlocked = status == .failed && stops[id] != nil
-            guard activity != nil || isBlocked || status == .pendingUser || status == .queued || task.unreadAt != nil,
-                  let state = WorkspaceBarTaskState(task: task, activity: activity, isBlocked: isBlocked) else { continue }
+            let waitsAtPage = waits.wait(of: task, activity: activity) != nil
+            guard activity != nil || isBlocked || waitsAtPage || status == .pendingUser || status == .queued
+                    || task.unreadAt != nil,
+                  let state = WorkspaceBarTaskState(
+                      task: task, activity: activity, isBlocked: isBlocked, waitsAtPage: waitsAtPage
+                  ) else { continue }
             let workspace = task.workspace
             guard workspace?.isArchived != true else { continue }
             counts.total.add(state)
@@ -157,6 +173,15 @@ final class WorkspaceBarActivityModel {
     /// every window; this model says which tasks to look at. Nil without
     /// capability notices.
     @ObservationIgnored var stops: CapabilityStops?
+    @ObservationIgnored private let readWaits: @MainActor () -> TaskPageWaits
+
+    init(waits: @escaping @MainActor () -> TaskPageWaits = { TaskPages.shared.waitingTasks }) {
+        readWaits = waits
+    }
+
+    /// The tasks that wait for the person at their page: the same for every
+    /// window. A view that reads this follows it.
+    var waits: TaskPageWaits { readWaits() }
 
     /// How many tasks the board of a workspace has.
     func taskCount(in workspaceID: UUID) -> Int? {
@@ -230,13 +255,14 @@ final class WorkspaceBarActivityModel {
         let activities = TaskActivityPresentation.resolveByOwner(tasks: tasks, owned: owned)
         lookForStops(tasks: tasks, activities: activities)
         let stops = stops?.byTask ?? [:]
-        let live = WorkspaceBarActivity.counts(tasks: tasks, activities: activities, stops: stops)
+        let waits = waits
+        let live = WorkspaceBarActivity.counts(tasks: tasks, activities: activities, stops: stops, waits: waits)
         if live.byWorkspace != byWorkspace { byWorkspace = live.byWorkspace }
         if live.total != total { total = live.total }
         let counts = Self.taskCounts(of: tasks)
         if counts != taskCounts { taskCounts = counts }
         guard allTasksViewers > 0 else { return }
-        let page = AllTasksContent(tasks: tasks, activities: activities, stops: stops)
+        let page = AllTasksContent(tasks: tasks, activities: activities, stops: stops, waits: waits)
         if page != allTasks { allTasks = page }
     }
 
@@ -313,7 +339,7 @@ extension WorkspaceBarActivityModel {
             candidates: taskStore.rows(withTaskIDs:)
         )
         return WorkspaceTaskPickerEntry.entries(
-            from: tasks, activities: TaskActivityPresentation.resolveByOwner(tasks: tasks, owned: owned)
+            from: tasks, activities: TaskActivityPresentation.resolveByOwner(tasks: tasks, owned: owned), waits: waits
         ).map { $0.blocked(by: stops?.byTask[$0.id]) }
     }
 

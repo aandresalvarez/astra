@@ -720,6 +720,9 @@ struct TaskDecisionDockPresentationTests {
         #expect(dock.primaryAction?.kind == .allowOnce)
         #expect(dock.primaryAction?.title == "Allow once & continue")
         #expect(dock.secondaryActions.map(\.kind) == [.retry, .allowSimilar])
+        // The page lets no agent press it, so the answer allows nothing.
+        input.runtimePermissionIsForPerson = true
+        #expect(TaskDecisionDockPresentation.build(input)?.primaryAction?.title == "Continue")
     }
 
     /// Nothing to lead with: a request with no reusable grant (content-bound, or

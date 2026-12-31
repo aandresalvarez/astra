@@ -1,23 +1,45 @@
 import AppKit
 import SwiftUI
 
-/// Asks before the window closes with unsaved documents. The text of a Context
-/// page is not in the question: it is still there when a window opens again.
+/// Asks before the window closes with pages that tasks use, and with unsaved
+/// documents. The text of a Context page is not in the question: it is still
+/// there when a window opens again.
 struct WorkspaceWindowCloseQuestion: NSViewRepresentable {
     let documents: ShelfMarkdownSessionStore
+    let pages: WorkspacePageStore
 
     func makeNSView(context: Context) -> WorkspaceWindowCloseView { WorkspaceWindowCloseView() }
 
     func updateNSView(_ nsView: WorkspaceWindowCloseView, context: Context) {
-        nsView.mayClose = { [weak documents] in
-            guard let documents else { return true }
-            return WorkspaceUnsavedWork.documents(in: documents.openSessions).mayGoOn(onDiscard: {
-                // A window that is gone can keep its documents for a while, and
-                // quitting would ask about this text again.
-                documents.openSessions.forEach { $0.discardUnsavedText() }
-            })
+        nsView.mayClose = { [weak documents, weak pages] in
+            guard Self.mayClosePages(pages?.pagesInUse ?? 0) else { return false }
+            if let documents {
+                let goesOn = WorkspaceUnsavedWork.documents(in: documents.openSessions).mayGoOn(onDiscard: {
+                    // A window that is gone can keep its documents for a while, and
+                    // quitting would ask about this text again.
+                    documents.openSessions.forEach { $0.discardUnsavedText() }
+                })
+                guard goesOn else { return false }
+            }
+            pages?.closeAll()
+            return true
         }
+        nsView.windowChanged = { [weak pages] in pages?.window = $0 }
         nsView.follow()
+    }
+
+    /// Return keeps the window open.
+    static func mayClosePages(_ inUse: Int, ask: @MainActor (Int) -> Bool = Self.ask) -> Bool {
+        inUse == 0 || ask(inUse)
+    }
+
+    private static func ask(_ inUse: Int) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = TaskPageWords.closingWindowTitle(inUse)
+        alert.informativeText = TaskPageWords.closingWindowDetail(inUse)
+        alert.addButton(withTitle: TaskPageWords.keepOpen)
+        alert.addButton(withTitle: TaskPageWords.closeWindow)
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     static func dismantleNSView(_ nsView: WorkspaceWindowCloseView, coordinator: ()) { nsView.stop() }
@@ -30,6 +52,10 @@ final class WorkspaceWindowCloseView: NSView {
         set { gate.mayClose = newValue }
     }
 
+    var windowChanged: ((NSWindow) -> Void)? {
+        didSet { if let window { windowChanged?(window) } }
+    }
+
     private let gate = WorkspaceWindowCloseGate()
     private weak var followed: NSWindow?
 
@@ -38,6 +64,7 @@ final class WorkspaceWindowCloseView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         follow()
+        if let window { windowChanged?(window) }
     }
 
     /// SwiftUI owns the delegate of its windows, so this stands before it and

@@ -14,12 +14,21 @@ struct AstraBrowserTool {
             let result = try await run(arguments: arguments)
             print(result)
         } catch {
-            fputs(errorJSON(error.localizedDescription) + "\n", stderr)
+            let answer = (error as? PageAnswer)?.json ?? errorJSON(error.localizedDescription)
+            fputs(answer + "\n", stderr)
             Darwin.exit(1)
         }
     }
 
+    /// What this command is, for the page: at Ask it changes only what the
+    /// person approved.
+    @TaskLocal private static var commandKey = ""
+
     static func run(arguments: [String]) async throws -> String {
+        try await $commandKey.withValue(BrowserCommandKey.key(of: arguments)) { try await answer(to: arguments) }
+    }
+
+    private static func answer(to arguments: [String]) async throws -> String {
         let sanitizedArguments = try BrowserToolCommandParser.sanitizedArguments(arguments)
         guard let command = sanitizedArguments.first else {
             return usageJSON()
@@ -515,10 +524,14 @@ struct AstraBrowserTool {
         guard let raw = ProcessInfo.processInfo.environment["ASTRA_BROWSER_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty,
               let url = URL(string: raw) else {
-            throw ToolError("ASTRA_BROWSER_URL is not set. Open Shelf browser and enable Agent control.")
+            throw ToolError("ASTRA_BROWSER_URL is not set, so this task cannot use ASTRA's browser now. Ask the person to open the Browser in the shelf and turn on Agent control. If their browser has a tab for each page, ask them to open the page and let this task use it.")
         }
         return url
     }
+
+    /// The person gave this task one page. They can take it over for a while, or
+    /// take it back.
+    private static let hasPage = ProcessInfo.processInfo.environment["ASTRA_BROWSER_PAGE"] == "1"
 
     private static func findControlQuery(from args: inout BrowserToolArgumentCursor) -> String? {
         if let query = args.value(after: "--query") { return query }
@@ -549,7 +562,10 @@ struct AstraBrowserTool {
 
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 35
+        // A command waits up to 40 seconds while the person uses the page, and
+        // then it runs. Its answer must arrive before this ends.
+        request.timeoutInterval = hasPage ? 110 : 35
+        request.setValue(commandKey, forHTTPHeaderField: BrowserCommandKey.header)
         if let token = ProcessInfo.processInfo.environment["ASTRA_BROWSER_TOKEN"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -570,10 +586,17 @@ struct AstraBrowserTool {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch let error as URLError where hasPage && [.cannotConnectToHost, .networkConnectionLost].contains(error.code) {
+            // Nobody listens for a page that is private or closed.
+            throw PageAnswer.gone
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let body = String(data: data, encoding: .utf8) ?? ""
         guard (200..<300).contains(status) else {
+            if let answer = PageAnswer(body: data) { throw answer }
             throw ToolError(body.isEmpty ? "bridge returned HTTP \(status)" : body)
         }
         return body
@@ -632,6 +655,29 @@ struct AstraBrowserTool {
     private static func jsonString(_ object: [String: Any]) throws -> String {
         let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         return String(data: data, encoding: .utf8) ?? #"{"ok":false}"#
+    }
+
+    /// What ASTRA says about the page itself. The agent reads the code in
+    /// `error`, so it goes on as it came and not as text inside another error.
+    private struct PageAnswer: LocalizedError {
+        let json: String
+
+        static let gone = PageAnswer(json: (try? jsonString([
+            "ok": false, "error": "page_gone",
+            "message": "This task can no longer use that page. The person closed it or made it private. Continue without it, or ask for a page."
+        ])) ?? #"{"error":"page_gone","ok":false}"#)
+
+        private init(json: String) { self.json = json }
+
+        init?(body: Data) {
+            guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                  let error = object["error"] as? String,
+                  ["page_gone", "page_change_needs_approval", "person_has_control", "person_had_control", "sign_in_needed"].contains(error),
+                  let json = try? jsonString(object) else { return nil }
+            self.json = json
+        }
+
+        var errorDescription: String? { json }
     }
 
     private struct ToolError: LocalizedError {

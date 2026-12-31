@@ -1,40 +1,11 @@
+import SwiftData
 import SwiftUI
-
-/// The tabs that the person asked to close, with the text that is not saved.
-struct WorkspaceShelfClosing: Equatable {
-    struct Edited: Equatable {
-        let id: String
-        let title: String
-    }
-
-    let tab: WorkspaceShelfTab
-    /// "Close other tabs": `tab` is the one that stays.
-    let closesOthers: Bool
-    let edited: [Edited]
-
-    init(
-        _ tab: WorkspaceShelfTab, closesOthers: Bool = false,
-        in shelf: WorkspaceShelfTabs, documents: [ShelfMarkdownDocument]
-    ) {
-        self.tab = tab
-        self.closesOthers = closesOthers
-        let closing = Set(shelf.tabs.filter { ($0 == tab) != closesOthers }.compactMap(\.documentID))
-        edited = documents.filter { closing.contains($0.id) && $0.isDirty }.map { Edited(id: $0.id, title: $0.title) }
-    }
-
-    var question: String {
-        edited.count == 1
-            ? "Save your changes to “\(edited[0].title)”?"
-            : "Save your changes to \(edited.count) files?"
-    }
-}
 
 @MainActor
 struct WorkspaceShelfActions {
     var select: (WorkspaceShelfTab) -> Void
-    /// After the question about text that is not saved.
-    var close: (WorkspaceShelfTab) -> Void
-    var closeOthers: (WorkspaceShelfTab) -> Void
+    /// After the questions about a page in use and about text that is not saved.
+    var close: ([WorkspaceShelfTab]) -> Void
     var newTab: () -> Void
     var showInBrowser: (WorkspaceShelfTab) -> Void
     /// Returns whether the text is on disk now.
@@ -50,34 +21,28 @@ struct WorkspaceShelfView<Page: View>: View {
     let isTaskOpen: Bool
     /// Owns the documents. Their tabs follow from it.
     let documents: ShelfMarkdownSession
-    /// For the name of its tab.
-    let browser: ShelfBrowserSession
+    /// Owns the pages. Their names and the tasks that have them are in the strip.
+    let pages: WorkspacePageStore
+    let openTask: ShelfBrowserOwner?
     let actions: WorkspaceShelfActions
     @ViewBuilder let page: (WorkspaceShelfTab) -> Page
 
-    @State private var pendingClosing: WorkspaceShelfClosing?
+    @Environment(\.modelContext) private var modelContext
+    /// What waits for an answer. One value, so there is never a second question.
+    @State private var asking: WorkspaceShelfClosing?
 
     var body: some View {
         VStack(spacing: 0) {
-            WorkspaceShelfStripFollower(documents: documents, browser: browser) {
+            WorkspaceShelfStripFollower(documents: documents, names: pages.names) {
                 WorkspaceShelfStrip(
                     items: WorkspaceShelfTabItem.items(
-                        of: shelf, documents: documents.documents, pageTitle: browser.pageTitle, pageAddress: browser.currentURL
+                        of: shelf, documents: documents.documents, pageName: { pages.names[$0] }, pageUse: pageUse
                     ),
                     selected: shelf.selected,
                     isWide: isWide,
                     isTaskOpen: isTaskOpen,
-                    actions: WorkspaceShelfStripActions(
-                        select: actions.select,
-                        close: { close(WorkspaceShelfClosing($0, in: shelf, documents: documents.documents)) },
-                        closeOthers: {
-                            close(WorkspaceShelfClosing($0, closesOthers: true, in: shelf, documents: documents.documents))
-                        },
-                        newTab: actions.newTab,
-                        showInBrowser: actions.showInBrowser,
-                        toggleWide: actions.toggleWide,
-                        hide: actions.hide
-                    )
+                    asked: askedTab,
+                    actions: stripActions
                 )
             }
             ZStack {
@@ -86,10 +51,24 @@ struct WorkspaceShelfView<Page: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Stanford.canvasBackground)
+        .overlayPreferenceValue(WorkspaceShelfClosingSpot.self) { spot in
+            GeometryReader { proxy in
+                if let spot, case .pageInUse(let id) = asking?.question, let page = pages.page(id) {
+                    WorkspacePageClosingQuestion(
+                        page: page, openTask: openTask, tab: proxy[spot], shelfWidth: proxy.size.width,
+                        closePage: {
+                            asking = nil
+                            actions.close([.page(id)])
+                        },
+                        keepOpen: { asking = nil }
+                    )
+                }
+            }
+        }
         .alert(
-            pendingClosing?.question ?? "",
-            isPresented: Binding(get: { pendingClosing != nil }, set: { if !$0 { pendingClosing = nil } }),
-            presenting: pendingClosing
+            asking?.unsavedTitle ?? "",
+            isPresented: Binding(get: { asking?.question == .unsaved }, set: { if !$0 { asking = nil } }),
+            presenting: asking
         ) { closing in
             Button("Save") { saveAndClose(closing) }
             Button("Don’t save", role: .destructive) { finish(closing) }
@@ -99,8 +78,37 @@ struct WorkspaceShelfView<Page: View>: View {
         }
     }
 
+    /// The question about a page stands under its tab. The other one is an alert.
+    private var askedTab: WorkspaceShelfTab? {
+        if case .pageInUse(let id) = asking?.question { .page(id) } else { nil }
+    }
+
+    private var stripActions: WorkspaceShelfStripActions {
+        WorkspaceShelfStripActions(
+            select: actions.select,
+            close: { close(closing($0)) },
+            closeOthers: { close(closing($0, closesOthers: true)) },
+            newTab: actions.newTab,
+            showInBrowser: actions.showInBrowser,
+            reload: { $0.pageID.flatMap(pages.page)?.reload() },
+            toggleWide: actions.toggleWide,
+            hide: actions.hide
+        )
+    }
+
+    private func pageUse(_ id: UUID) -> WorkspacePageUse? {
+        pages.page(id).flatMap { WorkspacePageUse(of: $0, openTask: openTask, in: modelContext) }
+    }
+
+    private func closing(_ tab: WorkspaceShelfTab, closesOthers: Bool = false) -> WorkspaceShelfClosing {
+        WorkspaceShelfClosing(
+            tab, closesOthers: closesOthers, in: shelf, documents: documents.documents,
+            pagesInUse: Set(shelf.pageIDs.filter { pageUse($0)?.isInUse == true })
+        )
+    }
+
     private func close(_ closing: WorkspaceShelfClosing) {
-        if closing.edited.isEmpty { finish(closing) } else { pendingClosing = closing }
+        if closing.question == nil { finish(closing) } else { asking = closing }
     }
 
     /// A file that cannot be written keeps its tab, and shows why.
@@ -112,16 +120,22 @@ struct WorkspaceShelfView<Page: View>: View {
         }
     }
 
-    private func finish(_ closing: WorkspaceShelfClosing) {
-        if closing.closesOthers { actions.closeOthers(closing.tab) } else { actions.close(closing.tab) }
+    private func finish(_ asked: WorkspaceShelfClosing) {
+        guard asked.closesOthers else { return actions.close(asked.tabs) }
+        // A task can have started to use a page while the alert was open.
+        let tabs = closing(asked.tab, closesOthers: true).tabs
+        // The person looks at the tab that stays, and not at a page that a task
+        // keeps open.
+        actions.select(asked.tab)
+        actions.close(tabs)
     }
 }
 
-/// Follows the documents and the page for the names of the tabs. Apart, so that
-/// a letter does not build the selected tab again.
+/// Follows the documents, the pages and the tasks for the names and the signs of
+/// the tabs. Apart, so that a letter does not build the selected tab again.
 private struct WorkspaceShelfStripFollower<Strip: View>: View {
     @ObservedObject var documents: ShelfMarkdownSession
-    @ObservedObject var browser: ShelfBrowserSession
+    @ObservedObject var names: WorkspacePageNames
     @ViewBuilder let strip: () -> Strip
 
     var body: some View { strip() }

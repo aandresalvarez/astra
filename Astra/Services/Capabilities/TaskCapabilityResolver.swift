@@ -1041,7 +1041,7 @@ struct TaskCapabilityResolver {
         guard canPresentBrowserShelf(for: task, shelfAvailabilityPolicy: shelfAvailabilityPolicy) else { return false }
         let state = ShelfBrowserBridgeRegistry.shared.promptState(for: task.id, ownerID: ShelfBrowserOwner(task).modelID)
         guard state.isExposed else { return false }
-        if state.isPresented || state.hasCurrentURL {
+        if state.isGiven || state.isPresented || state.hasCurrentURL {
             return true
         }
         let text = searchableTaskText(task: task, contextText: contextText)

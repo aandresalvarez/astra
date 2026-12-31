@@ -40,7 +40,8 @@ struct WorkspaceOverviewSummary: View {
             WorkspaceOverviewBody(
                 cards: isArchived ? WorkspaceOverviewCards.forReading(cards) : cards,
                 latest: WorkspaceOverviewLatestTasks(
-                    tasks: tasks, stops: attention?.stops.byTask ?? [:], isArchived: isArchived
+                    tasks: tasks, stops: attention?.stops.byTask ?? [:],
+                    waits: TaskPages.shared.waitingTasks, isArchived: isArchived
                 ),
                 onOpenSection: onOpenSection,
                 onOpenTask: { id in

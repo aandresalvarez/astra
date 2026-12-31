@@ -41,14 +41,18 @@ struct KanbanBoardPage: View {
     var body: some View {
         let stops = attention?.stops.byTask ?? [:]
         let activities = isArchived ? [:] : activities
+        let waits = TaskPages.shared.waitingTasks
+        let atPage = waits.tasks(among: tasks, activities: activities)
         let content = cache.content(for: tasks, context: KanbanPageContent.Context(
             now: today,
             busy: Set(activities.keys),
-            asking: Set(activities.lazy.filter { $0.value.waitsForDecision }.map(\.key)).union(stops.keys),
+            asking: Set(activities.lazy.filter { $0.value.waitsForDecision }.map(\.key))
+                .union(stops.keys).union(atPage),
+            atPage: atPage,
             reopened: reopened,
             isArchived: isArchived
         ))
-        columns(content, activities: activities)
+        columns(content, activities: activities, waits: waits)
             .overlay(alignment: .topLeading) { KanbanPageDragPreview(drag: drag, now: today) }
             // Over the card in hand, which is as wide as a column and would hide it.
             .overlay(alignment: .bottom) {
@@ -85,7 +89,8 @@ struct KanbanBoardPage: View {
     }
 
     private func columns(
-        _ content: KanbanPageContent, activities: [PersistentIdentifier: TaskActivityPresentation]
+        _ content: KanbanPageContent, activities: [PersistentIdentifier: TaskActivityPresentation],
+        waits: TaskPageWaits
     ) -> some View {
         let categories = content.lanes.map(\.category)
         return ScrollView(.horizontal) {
@@ -101,6 +106,7 @@ struct KanbanBoardPage: View {
                         waitingTexts: lane.category == .review && !isArchived ? waitingTexts.texts : [:],
                         activities: lane.category == .review ? activities : [:],
                         stops: lane.category == .review ? attention?.stops.byTask ?? [:] : [:],
+                        waits: lane.category == .review ? waits : TaskPageWaits(),
                         actions: actions,
                         drag: drag,
                         dropGeometry: dropGeometry,

@@ -118,10 +118,13 @@ final class RightPanelPresentationModel: ObservableObject {
     // MARK: - Canvas item intent
 
     /// Present a transient shelf item, dismissing the rail. With a shelf of tabs
-    /// the item opens as a tab, and the rail stays.
-    func presentCanvas(_ item: WorkspaceCanvasItem, in owner: ShelfFilesOwner? = nil) {
+    /// the item opens as a tab, and the rail stays. `newPage` makes the page that
+    /// the browser shows in a shelf without one.
+    func presentCanvas(
+        _ item: WorkspaceCanvasItem, in owner: ShelfFilesOwner? = nil, newPage: () -> UUID? = { nil }
+    ) {
         guard !usesShelfTabs else {
-            if let owner { openShelfTab(WorkspaceShelfTab(canvasItem: item), in: owner) }
+            if let owner { openShelfItem(item, in: owner, newPage: newPage) }
             return
         }
         hideRailWithoutClearingCanvasItem()
@@ -219,6 +222,13 @@ final class RightPanelPresentationModel: ObservableObject {
         lastOpenedPanel = .shelf
     }
 
+    /// The browser is the page that the person saw last.
+    func openShelfItem(_ item: WorkspaceCanvasItem, in owner: ShelfFilesOwner, newPage: () -> UUID?) {
+        let tab = WorkspaceShelfTab(canvasItem: item)
+            ?? (shelf(of: owner).lastPage ?? newPage()).map(WorkspaceShelfTab.page)
+        if let tab { openShelfTab(tab, in: owner) }
+    }
+
     func openShelfDocument(_ id: String, isLoaded: Bool, in owner: ShelfFilesOwner) {
         updateShelf(of: owner) { $0.openDocument(id, isLoaded: isLoaded) }
         lastOpenedPanel = .shelf
@@ -266,5 +276,21 @@ final class RightPanelPresentationModel: ObservableObject {
         guard after != before else { return }
         shelves[owner] = after
         if before.isOpen, !after.isOpen { setShelfWide(false) }
+    }
+}
+
+/// What a page does by itself: no other tab moves, and a hidden shelf stays
+/// hidden. And what another window asks for.
+extension RightPanelPresentationModel: WorkspacePageTabs {
+    func showShelfPage(_ id: UUID, in owner: ShelfFilesOwner) {
+        openShelfTab(.page(id), in: owner)
+    }
+
+    func openShelfPage(_ id: UUID, from opener: UUID, in owner: ShelfFilesOwner) {
+        updateShelf(of: owner) { $0.openPage(id, from: opener) }
+    }
+
+    func closeShelfPage(_ id: UUID, in owner: ShelfFilesOwner) {
+        closeShelfTabs([.page(id)], in: owner)
     }
 }

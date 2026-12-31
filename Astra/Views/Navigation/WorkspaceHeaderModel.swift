@@ -78,10 +78,13 @@ struct WorkspaceHeaderTask: Equatable, Identifiable {
     let canClose: Bool
     let canReopen: Bool
 
-    init(task: AgentTask, activity: TaskActivityPresentation? = nil, stop: CapabilityStop? = nil) {
+    init(
+        task: AgentTask, activity: TaskActivityPresentation? = nil,
+        stop: CapabilityStop? = nil, wait: TaskPageWait? = nil
+    ) {
         id = task.persistentModelID
         title = task.title
-        state = .resolve(status: task.status, isDone: task.isDone, activity: activity, stop: stop)
+        state = .resolve(status: task.status, isDone: task.isDone, activity: activity, stop: stop, wait: wait)
         canClose = Self.canClose(status: task.status, isDone: task.isDone, activity: activity)
         canReopen = Self.canReopen(status: task.status, isDone: task.isDone)
     }
@@ -135,19 +138,27 @@ struct WorkspaceHeaderTaskState: Equatable {
         self.needsPerson = needsPerson
     }
 
-    /// - Parameter stop: why the task failed, when a capability is the reason.
+    /// - Parameters:
+    ///   - stop: why the task failed, when a capability is the reason.
+    ///   - wait: what `TaskPageWaits` says about the task.
     static func resolve(
         status: TaskStatus,
         isDone: Bool,
         activity: TaskActivityPresentation? = nil,
-        stop: CapabilityStop? = nil
+        stop: CapabilityStop? = nil,
+        wait: TaskPageWait? = nil
     ) -> WorkspaceHeaderTaskState {
+        // Before the run: it goes nowhere until the person was at the page.
+        if let wait { return waiting(wait) }
         // Work that goes on, or waits to, says more than the last outcome.
         if let activity {
             switch activity.kind {
             case .idle:
                 break
             case .running:
+                // The agent can ask in the middle of its run, and then the run
+                // stands still until the person answers.
+                if status == .pendingUser, !isDone { break }
                 return running
             case .waitingForWorker, .waitingForResource:
                 return WorkspaceHeaderTaskState(
@@ -200,6 +211,15 @@ struct WorkspaceHeaderTaskState: Equatable {
         WorkspaceHeaderTaskState(
             stop.stateText, "person.crop.circle", Stanford.pendingUser,
             detail: stop.sentence, needsPerson: true
+        )
+    }
+
+    /// A task that waits for the person at its page.
+    static func waiting(_ wait: TaskPageWait) -> WorkspaceHeaderTaskState {
+        WorkspaceHeaderTaskState(
+            KanbanTaskCardView.outcomeLabel(for: .pendingUser) ?? "Needs input",
+            "person.crop.circle", Stanford.pendingUser,
+            detail: TaskPageWords.waiting(wait), needsPerson: true
         )
     }
 

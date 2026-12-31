@@ -4,14 +4,21 @@ import ASTRAModels
 
 /// What "New tab" offers besides the files.
 struct WorkspaceShelfStartOffers: Equatable {
-    /// Files, Browser, Plan and Query, as far as they are there now.
-    var tabs: [WorkspaceShelfTab] = []
-    var canUseBrowser: Bool { tabs.contains(.browser) }
+    /// Files, Browser, Plan and Query, as far as they are there now. Not tabs:
+    /// "Browser" makes one for each page.
+    var items: [WorkspaceCanvasItem] = []
+    var canUseBrowser: Bool { items.contains(.browser) }
+}
+
+extension WorkspaceCanvasItem {
+    /// Its tile has the name and the sign of the tab that it opens.
+    var tileTitle: String { WorkspaceShelfTab(canvasItem: self)?.title ?? "Browser" }
+    var tileSymbolName: String { WorkspaceShelfTab(canvasItem: self)?.symbolName ?? WorkspaceShelfTab.pageSymbolName }
 }
 
 @MainActor
 struct WorkspaceShelfStartActions {
-    var open: (WorkspaceShelfTab) -> Void
+    var open: (WorkspaceCanvasItem) -> Void
     var openFile: (URL) -> Void
     var openOutput: (String) -> Void
     var openAddress: (String) -> Void
@@ -41,7 +48,7 @@ struct WorkspaceShelfStartPage: View {
             VStack(alignment: .leading, spacing: 24) {
                 field
                 if query.isEmpty {
-                    if !offers.tabs.isEmpty { cards }
+                    if !offers.items.isEmpty { cards }
                     if !outputs.rows.isEmpty { outputList }
                 } else {
                     results
@@ -149,22 +156,22 @@ struct WorkspaceShelfStartPage: View {
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 104, maximum: 180), spacing: 10)], alignment: .leading, spacing: 10
             ) {
-                ForEach(offers.tabs) { tab in
-                    Button { actions.open(tab) } label: { card(tab) }.buttonStyle(.plain)
+                ForEach(offers.items, id: \.self) { item in
+                    Button { actions.open(item) } label: { card(item) }.buttonStyle(.plain)
                 }
             }
         }
     }
 
-    private func card(_ tab: WorkspaceShelfTab) -> some View {
+    private func card(_ item: WorkspaceCanvasItem) -> some View {
         let shape = RoundedRectangle(cornerRadius: Stanford.radiusLarge)
         return VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: tab.symbolName)
+            Image(systemName: item.tileSymbolName)
                 .font(Stanford.ui(16))
                 .foregroundStyle(Stanford.interactive)
                 .frame(height: 18)
                 .accessibilityHidden(true)
-            Text(tab.title)
+            Text(item.tileTitle)
                 .font(Stanford.ui(14, weight: .medium))
                 .foregroundStyle(Stanford.black)
         }
