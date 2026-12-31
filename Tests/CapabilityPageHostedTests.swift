@@ -71,8 +71,8 @@ struct CapabilityPageHostedTests {
 
         /// Puts `text` in the field, and leaves the keyboard there.
         func type(_ text: String, over old: String) async throws {
-            try await CapabilityPageHostedTests.settle { field(holding: old) != nil }
-            let field = try #require(field(holding: old))
+            try await CapabilityPageHostedTests.settle { self.field(holding: old) != nil }
+            let field = try #require(self.field(holding: old))
             #expect(window.makeFirstResponder(field))
             let editor = try #require(window.firstResponder as? NSTextView)
             editor.selectAll(nil)
