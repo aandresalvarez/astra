@@ -65,7 +65,7 @@ enum SidebarTaskIndexInvalidation {
         let signature = tasks.reduce(into: 0) { acc, task in
             var hasher = Hasher()
             hasher.combine(task.id)
-            hasher.combine(task.workspace.map { signature(for: $0, known: &workspaces) })
+            hasher.combine(task.workspace.map { workspaceSignature(of: $0, known: &workspaces) })
             hasher.combine(task.status.rawValue)
             hasher.combine(task.title)
             hasher.combine(task.isPinned)
@@ -83,7 +83,7 @@ enum SidebarTaskIndexInvalidation {
         return signature
     }
 
-    private static func signature(for workspace: Workspace, known: inout [ObjectIdentifier: Int]) -> Int {
+    private static func workspaceSignature(of workspace: Workspace, known: inout [ObjectIdentifier: Int]) -> Int {
         let key = ObjectIdentifier(workspace)
         if let signature = known[key] { return signature }
         var hasher = Hasher()

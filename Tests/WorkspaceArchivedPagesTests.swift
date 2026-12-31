@@ -92,17 +92,18 @@ struct WorkspaceArchivedPagesTests {
         #expect(presentation(app: app(.published)) == .workspaceApp)
     }
 
-    @Test("A window opens in a workspace in use, and in the archived one only when a person left it there")
+    @Test("A window opens in a workspace in use, and in an archived one only when there is no other")
     func restoredWorkspace() {
         let other = Workspace(name: "Zulu", primaryPath: "/tmp/example/zulu")
-        func restored(last: Workspace?) -> Workspace? {
+        func restored(last: Workspace?, among workspaces: [Workspace]) -> Workspace? {
             ContentWorkspaceSelectionResolver.restoredWorkspace(
-                workspaces: [workspace, other], currentSelection: nil,
+                workspaces: workspaces, currentSelection: nil,
                 lastSelectedWorkspaceID: last?.id.uuidString ?? "", lastSelectedWorkspacePath: last?.primaryPath ?? ""
             )
         }
-        #expect(restored(last: nil) === other)
-        #expect(restored(last: workspace) === workspace)
+        #expect(restored(last: nil, among: [workspace, other]) === other)
+        #expect(restored(last: workspace, among: [workspace, other]) === other)
+        #expect(restored(last: workspace, among: [workspace]) === workspace)
     }
 
     // MARK: The header
@@ -173,10 +174,8 @@ struct WorkspaceArchivedPagesTests {
 
     @Test("An empty board does not invite to a first task")
     func emptyBoard() {
-        for category in [KanbanCategory.review, .done] {
-            #expect(KanbanBoardPage.emptyText(for: category, isBoardEmpty: true, isArchived: true)
-                == "No tasks in this workspace")
-        }
+        #expect(KanbanBoardPage.emptyText(for: .review, isBoardEmpty: true, isArchived: true) == "No tasks in this workspace")
+        #expect(KanbanBoardPage.emptyText(for: .done, isBoardEmpty: true, isArchived: true) == "No closed tasks")
         #expect(KanbanBoardPage.emptyText(for: .review, isBoardEmpty: true) != "No tasks in this workspace")
     }
 

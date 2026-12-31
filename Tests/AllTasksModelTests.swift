@@ -210,7 +210,10 @@ struct AllTasksModelTests {
 
         try await wait { hasRow("Deleted") && hasRow("Goes with its workspace") }
         #expect(model.allTasks?.needsYouTaskIDs == [deleted.persistentModelID])
-        TaskPinning.set(true, for: kept, in: context)
+        // Not `TaskPinning`: the mirror it asks for cannot be written without a
+        // folder, and it would wait on for the tests that count what waits.
+        kept.isPinned = true
+        try context.save()
         try await wait { model.allTasks?.sections.first { $0.group == .pinned }?.rows.map(\.title) == ["Kept"] }
 
         let id = deleted.persistentModelID
