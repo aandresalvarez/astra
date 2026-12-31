@@ -95,7 +95,7 @@ struct WorkspaceTileColorPicker: View {
                 }
                 .padding(4)
                 .overlay {
-                    Circle().strokeBorder(isSelected ? Color.primary : .clear, lineWidth: 1.5)
+                    Circle().strokeBorder(isSelected ? Color.primary : .clear, lineWidth: Stanford.strokeFocusWidth)
                 }
                 .contentShape(Rectangle())
         }
