@@ -173,7 +173,9 @@ final class ShelfMarkdownSession: ObservableObject {
 
     init(documentLoader: any ShelfDocumentLoading = DefaultShelfDocumentLoader()) {
         self.documentLoader = documentLoader
-        Self.registry.add(self)
+        // The table reads its older members while it adds one. Without its own
+        // pool that keeps a closed one in memory until the turn ends.
+        autoreleasepool { Self.registry.add(self) }
     }
 
     var selectedDocument: ShelfMarkdownDocument? {
