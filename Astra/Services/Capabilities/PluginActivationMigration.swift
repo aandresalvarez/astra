@@ -16,8 +16,8 @@ import ASTRAPersistence
 ///   migrates against (its version and `PluginDefinitionDigest`).
 /// - A plugin-origin connector stays a row and becomes an account: a
 ///   workspace-owned one is bound to its workspace's activation, a shared one
-///   to every activation of its plugin. Credentials stored only under the
-///   stable namespace are copied into the row's own. An account holding a
+///   where a person turned it on (`admittedTargets`). Credentials stored only
+///   under the stable namespace are copied into the row's own. An account holding a
 ///   value this build can't read (a rebuilt ad-hoc ASTRA can't read what an
 ///   earlier build saved) is bound with its legacy slots as they are and
 ///   reported as awaiting re-entry; the rest of the pass goes on without it,
@@ -223,13 +223,18 @@ enum PluginActivationMigration {
             let defined = packagesByID[pluginID] != nil
             let legacyValues = account.credentialNamespaceID == nil && !account.credentialKeys.isEmpty
             guard unbound || !defined || legacyValues else { continue }
+            // One a pass would leave as it is needs no pass at every launch.
+            let ofPlugin = storeActivations.filter { $0.1.pluginID == pluginID }
+            if defined, !legacyValues, accountStep(for: account, among: ofPlugin, arriving: [],
+                isUnclaimed: unbound && account.credentialNamespaceID == nil,
+                workspaces: workspaces, packagesByID: packagesByID, connectors: connectors) == .leave { continue }
             // Only now, with nothing else pending, read the vault: the same
             // reads the pass would make before it deferred the account.
             guard legacyValues, !ConnectorCredentialEditor.unreadableKeys(of: account, vault: vault).isEmpty else {
                 return (true, [])
             }
-            if defined, bindingTargets(of: account, among: storeActivations.filter { $0.1.pluginID == pluginID },
-                packagesByID: packagesByID, connectors: connectors)
+            if defined, admittedTargets(of: account, among: bindingTargets(of: account, among: ofPlugin,
+                packagesByID: packagesByID, connectors: connectors), arriving: [], isUnclaimed: false)
                 .contains(where: { !isBound(account, componentID: $0.2, on: $0.1) }) {
                 return (true, [])
             }
@@ -259,6 +264,49 @@ enum PluginActivationMigration {
                 connectors: connectors, packagesByID: packagesByID) }
                 .map { ($0.0, $0.1, componentID) }
         }
+    }
+
+    private enum AccountStep: Equatable { case bind, release, leave }
+
+    /// The targets a pass may really bind. A shared account is on where a
+    /// person turned it on, never because the plugin is there too: a target
+    /// counts only where the account is bound already, or where the
+    /// workspace lists it.
+    ///
+    /// Rows from before there were activations are the exception, and move as
+    /// they always did: there, an enabled plugin was all that said its shared
+    /// account was in use. Such an activation is `arriving` in this pass, and
+    /// such an account is bound nowhere and has no private credential slot
+    /// (`isUnclaimed`).
+    private static func admittedTargets(
+        of account: Connector, among targets: [(Workspace, PluginActivation, String)],
+        arriving: Set<UUID>, isUnclaimed: Bool
+    ) -> [(Workspace, PluginActivation, String)] {
+        guard account.isGlobal else { return targets }
+        let id = account.id.uuidString
+        return targets.filter { workspace, activation, _ in
+            activation.bindings.contains { !$0.isDeleted && $0.account?.id == account.id }
+                || WorkspaceCapabilityActivation.state(of: workspace).globalConnectorIDs.contains(id)
+                || (isUnclaimed && arriving.contains(activation.id))
+        }
+    }
+
+    /// What a pass does with an account whose plugin is defined. `leave`: a
+    /// shared account that is on nowhere, because the last workspace that
+    /// used it was deleted or switched it off, stays the plugin's and stays
+    /// off until a person turns it on.
+    private static func accountStep(
+        for account: Connector, among activations: [(Workspace, PluginActivation)], arriving: Set<UUID>, isUnclaimed: Bool,
+        workspaces: [Workspace], packagesByID: [String: PluginPackage], connectors: [Connector]
+    ) -> AccountStep {
+        let targets = bindingTargets(of: account, among: activations, packagesByID: packagesByID, connectors: connectors)
+        guard targets.isEmpty else {
+            return admittedTargets(of: account, among: targets, arriving: arriving, isUnclaimed: isUnclaimed).isEmpty ? .leave : .bind
+        }
+        let id = account.id.uuidString
+        let isParked = account.isGlobal && !isUnclaimed && !account.accountBindings.contains { !$0.isDeleted }
+            && !workspaces.contains { WorkspaceCapabilityActivation.state(of: $0).globalConnectorIDs.contains(id) }
+        return isParked ? .leave : .release
     }
 
     private static func isBound(_ account: Connector, componentID: String, on activation: PluginActivation) -> Bool {
@@ -320,6 +368,13 @@ enum PluginActivationMigration {
         // rollback() doesn't restore array-backed state (legacy and global
         // memberships, activation records): a failed run puts it back.
         let restoreState = PluginUpdateService.captureState(of: workspaces)
+        // Read before this pass makes or seeds any, and before it gives an
+        // account its credential slot.
+        let settledIDs = Set(workspaces.flatMap(WorkspaceCapabilityActivation.activations(of:))
+            .filter { !$0.knownComponentIDs.isEmpty }.map(\.id))
+        let unclaimedIDs = Set(connectors.filter { account in
+            account.credentialNamespaceID == nil && !account.accountBindings.contains { !$0.isDeleted }
+        }.map(\.id))
 
         do {
             for workspace in workspaces {
@@ -379,6 +434,7 @@ enum PluginActivationMigration {
                 guard isPluginOrigin(skill), skill.isGlobal else { return false }
                 return workspaces.contains { usesOnItsOwn($0, trimmed(skill.originPackageID), \.globalSkillIDs, skill.id) }
             }.map(\.id))
+            let arrivingIDs = Set(activationsByPlugin.values.joined().map(\.1.id)).subtracting(settledIDs)
             var accountsToDetach: [Connector] = []
             // Original V20 selections take precedence; V19 falls back to the
             // oldest account when it has no recorded service default.
@@ -395,12 +451,17 @@ enum PluginActivationMigration {
                     if releasable { CapabilityResourceOrigin.releaseProvenance(of: connector) }
                     continue
                 }
-                let bindings = bindingTargets(of: connector, among: activationsByPlugin[pluginID] ?? [],
-                    packagesByID: packagesByID, connectors: connectors)
-                guard !bindings.isEmpty else {
-                    if releasable { CapabilityResourceOrigin.releaseProvenance(of: connector) }
+                let ofPlugin = activationsByPlugin[pluginID] ?? []
+                let isUnclaimed = unclaimedIDs.contains(connector.id)
+                let found = bindingTargets(of: connector, among: ofPlugin, packagesByID: packagesByID, connectors: connectors)
+                guard !found.isEmpty else {
+                    if releasable, accountStep(for: connector, among: ofPlugin, arriving: arrivingIDs, isUnclaimed: isUnclaimed,
+                        workspaces: workspaces, packagesByID: packagesByID, connectors: connectors) == .release {
+                        CapabilityResourceOrigin.releaseProvenance(of: connector)
+                    }
                     continue
                 }
+                let bindings = admittedTargets(of: connector, among: found, arriving: arrivingIDs, isUnclaimed: isUnclaimed)
                 if let owner = connector.skill, !independentSkillIDs.contains(owner.id) {
                     accountsToDetach.append(connector)
                 }

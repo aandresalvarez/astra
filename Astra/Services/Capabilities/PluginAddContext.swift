@@ -35,9 +35,7 @@ enum PluginAddContext {
               saved.primaryPath == workspace.primaryPath else {
             throw PluginOperations.OperationError.workspaceChanged
         }
-        let before = Dictionary(try owned.fetch(FetchDescriptor<Workspace>()).map {
-            ($0.id, WorkspaceCapabilityActivation.snapshot($0))
-        }, uniquingKeysWith: { first, _ in first })
+        let before = try graph(in: owned)
         do {
             let result = try body(saved, owned)
             try refreshCommittedGraph(before: before, into: context)
@@ -50,13 +48,57 @@ enum PluginAddContext {
         }
     }
 
-    private static func refreshCommittedGraph(before: [UUID: WorkspaceCapabilityActivation.Snapshot],
-        into context: ModelContext) throws {
+    /// The same for an edit of one account, which no single workspace owns.
+    static func perform<Result>(account id: UUID, context: ModelContext,
+        _ body: (Connector, ModelContext) throws -> Result) throws -> Result {
+        var query = FetchDescriptor<Connector>(predicate: #Predicate { $0.id == id })
+        query.fetchLimit = 2
+        guard context.hasChanges else {
+            let rows = try context.fetch(query)
+            guard rows.count == 1, let account = rows.first, !account.isDeleted else { throw CapabilityConnectionError.gone }
+            return try body(account, context)
+        }
+        let pending = context.insertedModelsArray + context.changedModelsArray + context.deletedModelsArray
+        guard !pending.contains(where: isPluginEdit) else { throw PluginOperations.OperationError.pendingEdits }
+        let owned = ModelContext(context.container)
+        owned.autosaveEnabled = false
+        let rows = try owned.fetch(query)
+        guard rows.count == 1, let account = rows.first else { throw CapabilityConnectionError.gone }
+        let before = try graph(in: owned)
+        // A fetch merges what was saved into the row the window shows. The
+        // activations of the workspaces change only when the account goes.
+        func refresh() throws {
+            try refreshCommittedGraph(before: before, into: context)
+            _ = try context.fetch(FetchDescriptor<Connector>())
+        }
+        do {
+            let result = try body(account, owned)
+            try refresh()
+            return result
+        } catch {
+            try? refresh()
+            throw error
+        }
+    }
+
+    private struct SavedState: Equatable {
+        let activation: WorkspaceCapabilityActivation.Snapshot
+        /// An account shared to turn it on elsewhere leaves its workspace's
+        /// own list, which no activation records.
+        let connectorIDs: Set<UUID>
+    }
+
+    private static func graph(in context: ModelContext) throws -> [UUID: SavedState] {
+        Dictionary(try context.fetch(FetchDescriptor<Workspace>()).map {
+            ($0.id, SavedState(activation: WorkspaceCapabilityActivation.snapshot($0), connectorIDs: Set($0.connectors.map(\.id))))
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private static func refreshCommittedGraph(before: [UUID: SavedState], into context: ModelContext) throws {
         let saved = ModelContext(context.container)
         saved.autosaveEnabled = false
-        let changed = try saved.fetch(FetchDescriptor<Workspace>()).filter {
-            before[$0.id] != WorkspaceCapabilityActivation.snapshot($0)
-        }
+        let after = try graph(in: saved)
+        let changed = try saved.fetch(FetchDescriptor<Workspace>()).filter { before[$0.id] != after[$0.id] }
         guard !changed.isEmpty else { return }
         let dirtyIDs = Set(context.changedModelsArray.compactMap { ($0 as? Workspace)?.id })
         let visible = try context.fetch(FetchDescriptor<Workspace>())

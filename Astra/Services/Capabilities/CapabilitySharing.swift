@@ -6,8 +6,7 @@ import ASTRAPersistence
 @MainActor
 enum CapabilitySharing {
     static func promoteToShared(_ connector: Connector, in workspace: Workspace?) {
-        connector.isGlobal = true
-        connector.workspace = nil
+        ConnectionSwitch.share(connector)
         if let workspace {
             // An account a plugin binds here stays in scope through its
             // binding: listed, it would stay on with the plugin off, as a
@@ -21,11 +20,14 @@ enum CapabilitySharing {
     }
 
     static func enableShared(_ connector: Connector, in workspace: Workspace) {
+        // Turning it on is the person's word, whichever switch they used.
+        ConnectionSwitch.setOff(false, accountID: connector.id, in: workspace)
         WorkspaceCapabilityActivation.mutate(workspace) { $0.enableGlobalConnector(connector.id.uuidString) }
         workspace.updatedAt = Date()
     }
 
     static func disableShared(_ connector: Connector, in workspace: Workspace) {
+        ConnectionSwitch.dropSpentMarks(in: workspace)
         WorkspaceCapabilityActivation.mutate(workspace) { $0.globalConnectorIDs.removeAll { $0 == connector.id.uuidString } }
         workspace.updatedAt = Date()
     }

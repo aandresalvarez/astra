@@ -87,16 +87,16 @@ struct WorkspaceComposerPage: View {
 
     private var idleLayout: ChatPanelIdleLayout {
         guard section != .tasks else {
-            return .page(above: AnyView(WorkspaceTasksPageBoard(
+            return .page(above: AnyView(withNotice(WorkspaceTasksPageBoard(
                 workspace: workspace,
                 onOpenTask: onOpenTask,
                 onDeleteTask: onDeleteTask,
                 onSetDoneState: onSetDoneState,
                 onSetManyDone: onSetManyDone
-            )))
+            ))))
         }
         return .page(
-            above: AnyView(WorkspaceOverviewHeading(prompt: prompt)),
+            above: AnyView(withNotice(WorkspaceOverviewHeading(prompt: prompt))),
             below: AnyView(WorkspaceOverviewSummary(
                 workspace: workspace,
                 capabilityRows: capabilityRows,
@@ -104,6 +104,15 @@ struct WorkspaceComposerPage: View {
                 onOpenTask: onOpenTask
             ))
         )
+    }
+
+    /// What a capability needs from the person is said right above the composer:
+    /// it matters for what they are about to ask.
+    private func withNotice(_ page: some View) -> some View {
+        VStack(spacing: 0) {
+            page
+            CapabilityRepairComposerNotice(workspace: workspace)
+        }
     }
 }
 

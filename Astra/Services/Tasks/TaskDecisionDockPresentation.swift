@@ -698,12 +698,18 @@ struct TaskDecisionDockPresentation: Equatable {
         )
     }
 
+    /// Whether it says only that the last run failed. A question, a review or a
+    /// budget comes before that, and nothing else may take its place.
+    var isAboutFailedRun: Bool { id == Self.failedID || id == Self.repairID }
+    private static let failedID = "failed"
+    private static let repairID = "repair-required"
+
     /// The run stopped because a plugin needs the person (a CLI sign-in
     /// expired). The repair leads; Resume picks the same session back up.
     private static func repairPresentation(_ context: Context, repair: RepairAction) -> TaskDecisionDockPresentation {
         let canResume = context.canResume && context.hasProviderSession
         return TaskDecisionDockPresentation(
-            id: "repair-required",
+            id: repairID,
             icon: "key.fill",
             tone: .attention,
             title: repair.title,
@@ -729,7 +735,7 @@ struct TaskDecisionDockPresentation: Equatable {
         }
         let overBudget = context.status == .budgetExceeded
         return TaskDecisionDockPresentation(
-            id: overBudget ? "budget-exceeded" : "failed",
+            id: overBudget ? "budget-exceeded" : failedID,
             icon: overBudget ? "speedometer" : "exclamationmark.triangle.fill",
             tone: .failed,
             title: overBudget ? "Budget exceeded" : "Run stopped",

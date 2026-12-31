@@ -387,7 +387,8 @@ enum AgentRuntimeLaunchPreflight {
             run: run,
             modelContext: modelContext,
             reason: "connector_preflight_failed",
-            payload: message
+            payload: message,
+            capabilityStop: .connection(issue, connectors: connectors, workspace: task.workspace)
         )
         return AgentRuntimeLaunchPreflightResult(
             status: .connectorPreflightFailed,
@@ -842,7 +843,8 @@ enum AgentRuntimeLaunchPreflight {
                 run: run,
                 modelContext: modelContext,
                 reason: TaskRunStopReason.credentialProjectionRequired.rawValue,
-                payload: report.userMessage
+                payload: report.userMessage,
+                capabilityStop: .containerSignIn
             )
             return AgentRuntimeLaunchPreflightResult(
                 status: .credentialProjectionFailed,
@@ -1275,7 +1277,8 @@ enum AgentRuntimeLaunchPreflight {
                 run: run,
                 modelContext: modelContext,
                 reason: "mcp_server_executable_missing",
-                payload: detail
+                payload: detail,
+                capabilityStop: .programs(mcpIssues, packages: packages)
             )
             return AgentRuntimeLaunchPreflightResult(
                 status: .capabilityRuntimeResourcesMissing,
@@ -1293,7 +1296,9 @@ enum AgentRuntimeLaunchPreflight {
             run: run,
             modelContext: modelContext,
             reason: "capability_runtime_resources_missing",
-            payload: CapabilityRuntimeIntegrityService.userMessage(for: issues)
+            payload: CapabilityRuntimeIntegrityService.userMessage(for: issues),
+            capabilityStop: .resources(issues, packages: packages, statuses: prerequisiteStatuses,
+                connectors: resolutionSnapshot.fullInventory.connectors)
         )
         return AgentRuntimeLaunchPreflightResult(
             status: .capabilityRuntimeResourcesMissing,
@@ -1546,7 +1551,8 @@ enum AgentRuntimeLaunchPreflight {
         modelContext: ModelContext,
         reason: String,
         payload: String,
-        launchBlock: TaskRunLaunchBlockPayload? = nil
+        launchBlock: TaskRunLaunchBlockPayload? = nil,
+        capabilityStop: CapabilityStopPayload? = nil
     ) {
         run.status = .failed
         run.typedStopReason = TaskRunStopReason.custom(reason)
@@ -1559,6 +1565,14 @@ enum AgentRuntimeLaunchPreflight {
                 task: task,
                 eventType: TaskEventTypes.System.runtimeLaunchBlocked,
                 payload: launchBlock,
+                run: run
+            ))
+        }
+        if let capabilityStop {
+            modelContext.insert(TaskEvent.structuredPayloadEvent(
+                task: task,
+                eventType: TaskEventTypes.System.runtimeLaunchBlocked,
+                payload: capabilityStop,
                 run: run
             ))
         }

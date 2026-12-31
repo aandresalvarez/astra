@@ -45,8 +45,8 @@ struct ContentView: View {
     @EnvironmentObject var feedbackRouter: FeedbackReportRouter
     @EnvironmentObject var crashOfferService: FeedbackCrashOfferService
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Query(sort: \Workspace.name) private var workspaces: [Workspace]
-    @StateObject private var sceneSelection = SceneSelectionModel()
+    @Query(sort: \Workspace.name) var workspaces: [Workspace]
+    @StateObject var sceneSelection = SceneSelectionModel()
     @State var taskOpenResponsivenessScope = UUID()
     @State var screenTransitionCoordinator = ScreenTransitionCoordinator()
     @State private var showingConfigure = false
@@ -137,6 +137,7 @@ struct ContentView: View {
     @State private var workspaceCapabilityRows = WorkspaceShellCapabilityRows()
     @State private var workspaceActivity = WorkspaceBarActivityModel()
     @State private var allTasksState = AllTasksPageState()
+    @State var capabilityPages = CapabilityPagesState()
     /// The open folders of each tree, and the document of each Files page.
     @State var workspaceFiles = WorkspaceFilesStore()
     @State var taskDetailsModel = TaskDetailsModel()
@@ -216,7 +217,7 @@ struct ContentView: View {
 
     var usesWorkspaceShell: Bool { workspaceNavigation.isEnabled }
 
-    var isAllTasksOpen: Bool { usesWorkspaceShell && sceneSelection.globalPage == .allTasks }
+    var openGlobalPage: WorkspaceGlobalPage? { usesWorkspaceShell ? sceneSelection.globalPage : nil }
 
     /// Moves the owners of the sidebar and of the selection to the other
     /// navigation. Both keep what they remember for the one that leaves.
@@ -613,12 +614,13 @@ struct ContentView: View {
             activityModel: workspaceActivity,
             workspaces: workspaces.filter(\.isLive),
             selectedWorkspace: selectedWorkspace,
-            isAllTasksOpen: isAllTasksOpen,
+            globalPage: openGlobalPage,
             isNarrow: presentation.isBarNarrow,
             onShowNames: { presentation.toggle() },
             onOpenWorkspace: { selectWorkspaceFromSidebar($0) },
             onSearch: { isSearchActive.toggle() },
             onOpenAllTasks: openAllTasks,
+            onOpenAllCapabilities: openAllCapabilities,
             onNewWorkspace: { createWorkspace() },
             onImportWorkspace: importWorkspace,
             onNewTask: { startComposingTask(in: $0) },
@@ -678,8 +680,11 @@ struct ContentView: View {
     private var detailColumn: some View {
         if !usesWorkspaceShell {
             detailArea
-        } else if isAllTasksOpen {
-            allTasksColumn
+        } else if let page = openGlobalPage {
+            switch page {
+            case .allTasks: allTasksColumn
+            case .allCapabilities: allCapabilitiesColumn
+            }
         } else if let workspace = sceneCoordinator.workspace(for: selectedWorkspaceApp) ?? effectiveWorkspace {
             workspaceShellDetail { panels in
                 WorkspaceShellHeader(
@@ -783,6 +788,8 @@ struct ContentView: View {
             composerDrafts: composerDrafts,
             contextDrafts: .shared,
             capabilityRows: workspaceCapabilityRows,
+            capabilities: workspaceCapabilityRoutes,
+            openedCapability: openedCapability,
             files: workspaceFiles,
             documents: workspaceDocuments,
             onOpenGeneratedFile: openGeneratedFile,
@@ -1078,7 +1085,7 @@ struct ContentView: View {
     // searchHotkey so it registers without threading a button through the detail
     // view hierarchy; only active when a workspace is selected.
     private var newWorkspaceAppHotkey: some View {
-        Button(action: { if effectiveWorkspace != nil, !isAllTasksOpen { startWorkspaceAppStudio() } }) {
+        Button(action: { if effectiveWorkspace != nil, openGlobalPage == nil { startWorkspaceAppStudio() } }) {
             Color.clear.frame(width: 0, height: 0)
         }
         .buttonStyle(.plain)
@@ -1165,7 +1172,7 @@ struct ContentView: View {
         }
     }
 
-    private var topNoticeBanners: some View {
+    var topNoticeBanners: some View {
         TopNoticeBannersView(
             recoveryNotice: recoveryNotice,
             updateBlockNotice: updateBlockNotice,
@@ -1195,6 +1202,12 @@ struct ContentView: View {
             .modifier(WorkspaceShellTitleRemoval(isOn: usesWorkspaceShell))
             .background { workspaceShellHotkeys }
             .environment(\.usesWorkspaceShell, usesWorkspaceShell)
+            .environment(\.capabilityAttention, shellCapabilityAttention)
+            .environment(\.openCapabilitiesPage, openCapabilitiesPage)
+            .environment(capabilityDirectory)
+            .onChange(of: showsCapabilities, initial: true) {
+                if showsCapabilities { capabilityDirectory.start(modelContext: modelContext) }
+            }
             .onChange(of: usesWorkspaceShell) { applyWorkspaceNavigation() }
     }
 
@@ -1203,7 +1216,7 @@ struct ContentView: View {
     private var workspaceShellHotkeys: some View {
         if usesWorkspaceShell { hiddenHotkey("s", modifiers: [.command, .option]) { presentation.toggle() } }
         // All tasks has a New task button of its own, which asks for the workspace.
-        if usesWorkspaceShell, !isAllTasksOpen, effectiveWorkspace != nil {
+        if usesWorkspaceShell, openGlobalPage != .allTasks, effectiveWorkspace != nil {
             hiddenHotkey("n", modifiers: .command) { startComposingTask() }
         }
     }
@@ -1249,7 +1262,8 @@ struct ContentView: View {
             }
     }
 
-    var body: some View {
+    /// What follows the open task and the shelf, in its own layer for the compiler.
+    private var rootLayoutWithTaskObservers: some View {
         rootLayoutWithNewTaskSwitcher
         .modifier(ScreenTransitionReadinessObserver(coordinator: screenTransitionCoordinator))
         .onChange(of: selectedTaskCanvasSignature) {
@@ -1289,7 +1303,12 @@ struct ContentView: View {
         .onReceive(currentBrowserSession.$engine) { engine in
             browserToolbarEngine = engine
         }
-        .sheet(isPresented: $showingConfigure) {
+    }
+
+    /// The sheets and alerts of the window, in their own layer for the compiler.
+    private var rootLayoutWithSheets: some View {
+        rootLayoutWithTaskObservers
+        .sheet(isPresented: $showingConfigure, onDismiss: capabilityEditorClosed) {
             if let ws = effectiveWorkspace {
                 ConfigureView(
                     workspace: ws,
@@ -1411,6 +1430,11 @@ struct ContentView: View {
                 secondaryButton: .cancel()
             )
         }
+    }
+
+    /// What starts, stops and follows the window, in its own layer for the compiler.
+    private var rootLayoutWithLifecycle: some View {
+        rootLayoutWithSheets
         .id(uiScale)
         .onAppear {
             applyWorkspaceNavigation()
@@ -1445,9 +1469,18 @@ struct ContentView: View {
         .onChange(of: selectedTaskUnreadSignature) {
             markSelectedTaskReadIfNeeded()
         }
-        // Nil with today's sidebar: it never asked about unsaved text.
-        .environment(\.workspaceDocumentStore, usesWorkspaceShell ? markdownSessionStore : nil)
         .background { if usesWorkspaceShell { WorkspaceWindowCloseQuestion(documents: markdownSessionStore) } }
+    }
+
+    /// Nil with today's sidebar: it never asked about unsaved text.
+    private var documentsThatAskBeforeClosing: ShelfMarkdownSessionStore? {
+        guard usesWorkspaceShell else { return nil }
+        return markdownSessionStore
+    }
+
+    var body: some View {
+        rootLayoutWithLifecycle
+        .environment(\.workspaceDocumentStore, documentsThatAskBeforeClosing)
         .environment(\.preflightCache, runtime.preflightCache)
         // Publish window-scoped actions so File menu commands (New /
         // Import Workspace) can invoke them. See ASTRAApp.swift
@@ -1482,7 +1515,7 @@ struct ContentView: View {
         refreshUpdateSafetyHooks()
     }
 
-    private func openCapabilitiesManager() {
+    func openCapabilitiesManager() {
         openConfigureTab(.capabilities, itemID: nil)
     }
 
@@ -1493,7 +1526,7 @@ struct ContentView: View {
         showingConfigure = true
     }
 
-    private func openConfigureTab(_ tab: ConfigureTab, itemID: UUID?) {
+    func openConfigureTab(_ tab: ConfigureTab, itemID: UUID?) {
         configureInitialTab = tab
         configureFocusItemID = itemID
         configureFocusCapabilityPackageID = nil
@@ -1695,7 +1728,7 @@ struct ContentView: View {
     }
 
     func canPresentWorkspaceCanvasItem(_ item: WorkspaceCanvasItem) -> Bool {
-        guard !isAllTasksOpen else { return false }
+        guard openGlobalPage == nil else { return false }
         return shelfAvailabilityPolicy.canPresent(item.shelfID, in: shelfAvailabilityContext)
     }
 
@@ -1983,9 +2016,10 @@ struct ContentView: View {
 
     private func workspaceHasQueryCapability(_ workspace: Workspace?) -> Bool {
         guard let workspace else { return false }
-        return workspace.enabledCapabilityIDs.contains("gcloud-workflow")
-            || workspace.installedPluginIDSet.contains("gcloud-workflow")
-            || workspace.connectors.contains { connector in
+        let hasCloudCommands: Bool = workspace.enabledCapabilityIDs.contains("gcloud-workflow")
+            && workspace.installedPluginIDSet.contains("gcloud-workflow")
+        return hasCloudCommands
+            || ConnectionSwitch.onAccounts(in: workspace).contains { connector in
                 let serviceType = connector.serviceType.lowercased()
                 return serviceType == "gcloud" || serviceType == "bigquery" || serviceType == "database"
             }
@@ -2365,7 +2399,7 @@ struct ContentView: View {
         navigateWorkspace { sceneSelection.openWorkspace(workspace) }
     }
 
-    private func openWorkspaceSection(
+    func openWorkspaceSection(
         _ section: WorkspaceSection, in workspace: Workspace? = nil, startsWithCursor: Bool = false
     ) {
         navigateWorkspace {
@@ -2378,7 +2412,7 @@ struct ContentView: View {
         navigateWorkspace { sceneSelection.openAllTasks() }
     }
 
-    private func navigateWorkspace(_ intent: () -> Void) {
+    func navigateWorkspace(_ intent: () -> Void) {
         let wasComposingWorkspaceApp = isComposingWorkspaceApp
         applySceneSelectionIntent(intent)
         clearWorkspaceAppSurfaceSideEffects(wasComposing: wasComposingWorkspaceApp)

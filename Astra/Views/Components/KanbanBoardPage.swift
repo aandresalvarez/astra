@@ -22,6 +22,7 @@ struct KanbanBoardPage: View {
     static let density = KanbanBoardDensity.spacious
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.capabilityAttention) private var attention
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var today = Date()
@@ -37,10 +38,11 @@ struct KanbanBoardPage: View {
     private var animation: Animation? { reduceMotion ? nil : .snappy(duration: 0.18) }
 
     var body: some View {
+        let stops = attention?.stops.byTask ?? [:]
         let content = cache.content(for: tasks, context: KanbanPageContent.Context(
             now: today,
             busy: Set(activities.keys),
-            asking: Set(activities.lazy.filter { $0.value.waitsForDecision }.map(\.key)),
+            asking: Set(activities.lazy.filter { $0.value.waitsForDecision }.map(\.key)).union(stops.keys),
             reopened: reopened
         ))
         columns(content)
@@ -91,6 +93,7 @@ struct KanbanBoardPage: View {
                         emptyText: Self.emptyText(for: lane.category, isBoardEmpty: content.isEmpty),
                         waitingTexts: lane.category == .review ? waitingTexts.texts : [:],
                         activities: lane.category == .review ? activities : [:],
+                        stops: lane.category == .review ? attention?.stops.byTask ?? [:] : [:],
                         actions: actions,
                         drag: drag,
                         dropGeometry: dropGeometry,

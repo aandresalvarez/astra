@@ -100,6 +100,7 @@ struct TaskMainView: View {
 
     @Environment(\.modelContext) var modelContext
     @Environment(\.usesWorkspaceShell) private var usesWorkspaceShell
+    @Environment(\.capabilityAttention) private var capabilityAttention
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.taskChatUnobscuredWidth) private var taskChatUnobscuredWidth
     /// Typed text, slash selection and eligibility verdict. Not `@State`
@@ -351,11 +352,16 @@ struct TaskMainView: View {
     private var taskPresentation: some View {
         let dockPresentation = taskDecisionDockPresentation
         let decisionDockVisible = dockPresentation != nil
+        let stop = capabilityAttention?.stop(of: task, runID: latestRun?.id, behind: dockPresentation)
 
         return VStack(spacing: 0) {
             mainContent(decisionDockVisible: decisionDockVisible)
                 .frame(maxHeight: .infinity, alignment: .top)
 
+            if let stop {
+                CapabilityRepairTaskNotice(stop: stop, task: task) { onRetryTask?(task) } onResume: { onResumeTask?(task) }
+                    .taskChatContainerFrame(unobscuredWidth: taskChatUnobscuredWidth)
+            }
             composerView(decisionDockPresentation: dockPresentation)
         }
         .navigationTitle("")
@@ -4108,6 +4114,8 @@ struct TaskMainView: View {
     private func composerView(
         decisionDockPresentation: TaskDecisionDockPresentation?
     ) -> some View {
+        let stop = capabilityAttention?.stop(of: task, runID: latestRun?.id, behind: decisionDockPresentation)
+        let dock = stop == nil ? decisionDockPresentation : nil
         let composerShape = RoundedRectangle(cornerRadius: Stanford.radiusLarge, style: .continuous)
         // Read here, in `body`, and captured by the readers below: a change to
         // any of them re-runs this view, which hands the readers new values.
@@ -4127,14 +4135,14 @@ struct TaskMainView: View {
             runtimeReadinessStates: runtimeReadinessStates,
             taskStatus: task.status,
             taskStatusOverride: composerTaskStatusOverride,
-            showsTaskStatusPill: decisionDockPresentation == nil,
+            showsTaskStatusPill: dock == nil && capabilityAttention?.stop(of: task, runID: latestRun?.id) == nil,
             isRunning: task.status == .running || isPlanning,
             // Set per keystroke by `composing(...)` in the reader below.
             hasInput: false,
             onAttachFile: { attachFile() },
             onPasteClipboard: { smartPaste() },
             onSend: { sendMessage() },
-            onStop: (decisionDockPresentation != nil || onCancelTask == nil) ? nil : { onCancelTask?(task) },
+            onStop: (dock != nil || onCancelTask == nil) ? nil : { onCancelTask?(task) },
             onModelChange: { task.model = $0 },
             onReasoningEffortChange: { task.reasoningEffort = $0 },
             onRuntimeChange: { runtime, requestedModel in
@@ -4213,8 +4221,8 @@ struct TaskMainView: View {
 
         return VStack(spacing: 0) {
             VStack(spacing: 0) {
-                if let decisionDockPresentation {
-                    taskDecisionDock(decisionDockPresentation)
+                if let dock {
+                    taskDecisionDock(dock)
                         .padding(.horizontal, TaskComposerPresentation.decisionDockHorizontalPadding)
                         .padding(.top, TaskComposerPresentation.decisionDockTopPadding)
                         .padding(.bottom, TaskComposerPresentation.decisionDockBottomPadding)

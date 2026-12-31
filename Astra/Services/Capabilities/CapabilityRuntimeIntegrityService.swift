@@ -85,6 +85,7 @@ enum CapabilityRuntimeIntegrityService {
             scope: requestedScope
         )
         let availableConnectors = availableConnectors(for: task)
+        let switchedOff = task.workspace.map(ConnectionSwitch.offAccountIDs(in:)) ?? []
         let launchConnectorIDs = Set(resolvedConnectors.map(\.id))
 
         let contractIssues = PluginQueuedContractValidation.issues(in: workspace, packages: packages)
@@ -143,6 +144,7 @@ enum CapabilityRuntimeIntegrityService {
                 reachableConnectors: reachableConnectors,
                 launchConnectorIDs: launchConnectorIDs,
                 availableConnectors: availableConnectors,
+                switchedOffComponentIDs: switchedOffComponentIDs(of: package, for: task, off: switchedOff),
                 reachableTools: reachableTools,
                 enabledBrowserAdapters: enabledBrowserAdapters,
                 prerequisiteStatuses: prerequisiteStatuses,
@@ -195,6 +197,7 @@ enum CapabilityRuntimeIntegrityService {
         reachableConnectors: [Connector],
         launchConnectorIDs: Set<UUID>,
         availableConnectors: [Connector],
+        switchedOffComponentIDs: Set<String>,
         reachableTools: [LocalTool],
         enabledBrowserAdapters: Set<String>,
         prerequisiteStatuses: [String: HealthStatus],
@@ -226,6 +229,9 @@ enum CapabilityRuntimeIntegrityService {
                 CapabilityRuntimeResourceMatcher.connectorMatches(pluginConnector, connector: $0)
             }
             if matches.isEmpty {
+                // The person switched every account of it off here: the run
+                // goes without it, and that is no reason to stop the run.
+                if switchedOffComponentIDs.contains(CapabilityResourceOrigin.componentID(for: pluginConnector)) { continue }
                 issues.append(issue(
                     package: package,
                     source: source,
@@ -617,6 +623,13 @@ enum CapabilityRuntimeIntegrityService {
 
         var seen = Set<UUID>()
         return (connectorSkills + toolSkills).filter { seen.insert($0.id).inserted }
+    }
+
+    private static func switchedOffComponentIDs(of package: PluginPackage, for task: AgentTask, off: Set<UUID>) -> Set<String> {
+        guard !off.isEmpty, let workspace = task.workspace,
+              let activation = WorkspaceCapabilityActivation.activation(for: package.id, in: workspace) else { return [] }
+        return Set(package.connectors.map { CapabilityResourceOrigin.componentID(for: $0) }
+            .filter { ConnectionSwitch.isWhollyOff(componentID: $0, on: activation, off: off) })
     }
 
     private static func availableConnectors(for task: AgentTask) -> [Connector] {

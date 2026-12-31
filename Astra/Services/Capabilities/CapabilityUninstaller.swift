@@ -206,7 +206,11 @@ struct CapabilityUninstaller {
                 let activation = WorkspaceCapabilityActivation.activation(for: package.id, in: workspace)
                 if let activation {
                     activationSecretSkillIDs += PluginRuntimeProjection.secretNamespaces(of: activation, package: package)
+                    // Read before anything goes.
+                    let switchedOff = ConnectionSwitch.switchedOffAccountIDs(in: workspace)
                     WorkspaceCapabilityActivation.retire(activation, in: workspace, source: removedSource)
+                    RetainedConnections.record(activation, source: removedSource, switchedOff: switchedOff, in: workspace)
+                    ConnectionSwitch.setAside(switchedOff, of: activation, in: workspace)
                 }
                 let hadPendingImport = WorkspaceCapabilityActivation.pendingImport(pluginID: package.id, in: workspace) != nil
                 WorkspaceCapabilityActivation.dropPendingImport(pluginID: package.id, in: workspace)

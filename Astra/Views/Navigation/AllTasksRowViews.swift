@@ -213,7 +213,7 @@ struct AllTasksRowView: View, Equatable {
     private var isEmphasized: Bool { isNewResult || row.group == .needsYou }
 
     private var state: WorkspaceHeaderTaskState {
-        row.liveState ?? .resolve(status: row.status, isDone: row.isDone)
+        row.liveState ?? .resolve(status: row.status, isDone: row.isDone, stop: row.stop)
     }
 
     /// Color is for what is different. A task that finished well or waits for

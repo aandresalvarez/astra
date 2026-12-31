@@ -9,10 +9,10 @@ import ASTRAModels
 /// `RightPanelPresentationModel` owns the tabs, and the session of the workspace
 /// owns the documents. What is here moves both together.
 extension ContentView {
-    /// Whose shelf the window shows. Nil on All tasks and in a window with
-    /// nothing open: there is no shelf there, and no button for one.
+    /// Whose shelf the window shows. Nil on a page over all workspaces and in a
+    /// window with nothing open: there is no shelf there, and no button for one.
     var shelfOwner: ShelfFilesOwner? {
-        guard usesWorkspaceShell, !isAllTasksOpen else { return nil }
+        guard usesWorkspaceShell, openGlobalPage == nil else { return nil }
         guard let workspace = effectiveWorkspace else { return selectedTask == nil ? nil : .unscoped }
         return workspace.isLive ? ShelfFilesOwner(id: workspace.id, ownerID: workspace.persistentModelID) : nil
     }

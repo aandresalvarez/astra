@@ -16,6 +16,16 @@ enum SceneSelectionSurface: Equatable {
 enum WorkspaceGlobalPage: Hashable, Sendable {
     /// The tasks of every workspace.
     case allTasks
+    /// What ASTRA can use, and the accounts and keys for it.
+    case allCapabilities
+
+    /// For the measurements of a change of screen.
+    var screenName: String {
+        switch self {
+        case .allTasks: "all_tasks"
+        case .allCapabilities: "all_capabilities"
+        }
+    }
 }
 
 struct SceneSelectionApplyResult: Equatable {
@@ -163,11 +173,16 @@ final class SceneSelectionModel: ObservableObject {
 
     /// Shows the tasks of every workspace, in place of the open task, app or
     /// composer. The selected workspace and its page stay for the way back.
-    func openAllTasks() {
+    func openAllTasks() { openGlobalPage(.allTasks) }
+
+    /// Shows what ASTRA can use, in the same way.
+    func openAllCapabilities() { openGlobalPage(.allCapabilities) }
+
+    private func openGlobalPage(_ page: WorkspaceGlobalPage) {
         guard usesWorkspaceSections else { return }
         selectedTask = nil
         clearTransientSurfaces()
-        globalPage = .allTasks
+        globalPage = page
         workspaceIDBehindGlobalPage = selectedWorkspace?.isLive == true ? selectedWorkspace?.id : nil
     }
 

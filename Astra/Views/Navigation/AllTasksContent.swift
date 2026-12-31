@@ -49,8 +49,11 @@ struct AllTasksRow: Equatable, Identifiable {
     let workspace: Workspace?
     let date: Date
     let isPinned: Bool
-    /// What a saved message of the task asks the person.
+    /// What a saved message of the task asks the person, or what a capability
+    /// needs from them.
     var decision: String?
+    /// Set for a task that stopped because of a capability.
+    var stop: CapabilityStop?
 }
 
 struct AllTasksSection: Equatable, Identifiable {
@@ -71,6 +74,7 @@ struct AllTasksContent: Equatable {
     init(
         tasks: [AgentTask],
         activities: [PersistentIdentifier: TaskActivityPresentation],
+        stops: [PersistentIdentifier: CapabilityStop] = [:],
         now: Date = Date(),
         calendar: Calendar = .current
     ) {
@@ -89,8 +93,10 @@ struct AllTasksContent: Equatable {
             let isDone = task.isDone
             let isPinned = task.isPinned
             let date = TaskLastActivity.date(of: task)
+            let stop = stops[id]
             guard let group = Self.group(
-                of: task, activity: activity, isDone: isDone, isPinned: isPinned, isOld: date < oldest
+                of: task, activity: activity, isBlocked: stop != nil,
+                isDone: isDone, isPinned: isPinned, isOld: date < oldest
             ) else { continue }
             let status = task.status
             let workspace: AllTasksRow.Workspace? = task.workspace.flatMap { workspace in
@@ -102,6 +108,7 @@ struct AllTasksContent: Equatable {
                 return value
             }
             let isRunning = group == .running
+            let shownStop = group == .needsYou && activity?.decisionText == nil ? stop : nil
             groups[group, default: []].append((
                 row: AllTasksRow(
                     id: id,
@@ -115,7 +122,8 @@ struct AllTasksContent: Equatable {
                     // page shows minutes, so it must not change more often.
                     date: isRunning ? Self.minute(of: date) : date,
                     isPinned: isPinned,
-                    decision: activity?.decisionText
+                    decision: activity?.decisionText ?? shownStop?.sentence,
+                    stop: shownStop
                 ),
                 // For the same reason running tasks go by the start of their
                 // work: by the date they would change places all the time.
@@ -135,11 +143,12 @@ struct AllTasksContent: Equatable {
 
     /// Nil for a task that has no place here: a draft becomes a task when it is sent.
     private static func group(
-        of task: AgentTask, activity: TaskActivityPresentation?, isDone: Bool, isPinned: Bool, isOld: Bool
+        of task: AgentTask, activity: TaskActivityPresentation?, isBlocked: Bool,
+        isDone: Bool, isPinned: Bool, isOld: Bool
     ) -> AllTasksGroup? {
         // Before the rules about drafts and closed tasks: the bar counts a
         // closed task while a message sent to it runs, and so must the page.
-        switch WorkspaceBarTaskState(task: task, activity: activity) {
+        switch WorkspaceBarTaskState(task: task, activity: activity, isBlocked: isBlocked) {
         case .needsYou: return .needsYou
         case .running: return .running
         case .waiting: return .queued

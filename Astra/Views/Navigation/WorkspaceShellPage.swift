@@ -30,6 +30,10 @@ struct WorkspaceShellPages {
     let composerDrafts: WorkspaceComposerDraftStore
     let contextDrafts: WorkspaceContextDraftStore
     let capabilityRows: WorkspaceShellCapabilityRows
+    let capabilities: WorkspaceCapabilityRoutes
+    /// The row of the Capabilities page to unfold: a connection's ID, or the ID
+    /// of a package.
+    let openedCapability: String?
     let files: WorkspaceFilesStore
     let documents: ShelfMarkdownSession
     let onOpenGeneratedFile: (String) -> Void
@@ -109,7 +113,9 @@ struct WorkspaceShellPage: View {
                 onOpenWorkspaceApp: onOpenWorkspaceApp,
                 onNewSchedule: onNewSchedule,
                 onEditSchedule: onEditSchedule,
-                capabilityRows: pages.capabilityRows
+                capabilityRows: pages.capabilityRows,
+                capabilityRoutes: pages.capabilities,
+                openedCapability: pages.openedCapability
             )
         }
     }

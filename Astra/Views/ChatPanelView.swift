@@ -1882,7 +1882,7 @@ struct ChatPanelView: View {
             """
 
         case "/connector":
-            let existingConnectors = (ws.connectors.map { "\($0.name) (\($0.serviceType))" }).joined(separator: ", ")
+            let existingConnectors = (ConnectionSwitch.onAccounts(in: ws).map { "\($0.name) (\($0.serviceType))" }).joined(separator: ", ")
             return """
             The user wants to create a new Connector for their workspace. Connectors provide authentication and configuration \
             for external services like Jira, GitHub, Slack, databases, REST APIs, etc. Have a natural conversation to understand what they need.

@@ -25,7 +25,8 @@ struct KanbanPageContent {
         var now = Date()
         /// Tasks that a waiting message is about to run again.
         var busy: Set<PersistentIdentifier> = []
-        /// The ones among them whose message waits for a decision of the person.
+        /// The ones among them whose message waits for a decision of the person,
+        /// and the ones that stopped because of a capability.
         var asking: Set<PersistentIdentifier> = []
         /// Tasks that the person put back in Review on this page. One that went
         /// straight into the closed fold would seem lost.
@@ -98,7 +99,7 @@ struct KanbanPageContent {
     }
 
     private static func folds(_ task: AgentTask, context: Context, oldest: Date) -> Bool {
-        guard ReviewRank(task: task) == .rest, TaskLastActivity.date(of: task) < oldest else { return false }
+        guard ReviewRank(task: task, asking: context.asking) == .rest, TaskLastActivity.date(of: task) < oldest else { return false }
         let id = task.persistentModelID
         return !context.busy.contains(id) && !context.reopened.contains(id)
     }
@@ -185,13 +186,14 @@ struct KanbanPageCardLine: Equatable {
         task: AgentTask,
         category: KanbanCategory,
         activity: TaskActivityPresentation? = nil,
+        stop: CapabilityStop? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) {
         let last = TaskLastActivity.date(of: task)
         isFromRoutine = task.originScheduleID != nil
         state = category == .review
-            ? .resolve(status: task.status, isDone: task.isDone, activity: activity)
+            ? .resolve(status: task.status, isDone: task.isDone, activity: activity, stop: stop)
             : nil
         age = TaskLastActivity.daysLabel(for: last, now: now, calendar: calendar)
         date = Formatters.fullDate(last)

@@ -39,4 +39,37 @@ extension TaskExecutionLaunchSnapshotApplicator {
             state.globalConnectorIDs = inventory.sharedConnectorIDs
         }
     }
+
+    /// Takes the accounts a person switched off in `live`, one by one, out of
+    /// `copy`, the launch workspace. Such a connection gives no access to a
+    /// run that has not started, also one that was sent, or approved, while it
+    /// was on: what a request froze says how its run is set up, not that it
+    /// may still use an account the person took away since.
+    ///
+    /// Only those (`ConnectionSwitch.switchedOffAccountIDs`). A capability
+    /// turned off as a whole, a shared account taken off the workspace's
+    /// list, and a deleted account leave the run as it was submitted.
+    ///
+    /// A bound account stays bound and is marked off, so its component reads
+    /// as switched off and not as one that lacks its account. Any other one
+    /// leaves the copy. Skills, tools and definitions stay as submitted.
+    static func withholdSwitchedOffAccounts(from copy: Workspace, live: Workspace, skills: [Skill]) {
+        guard copy.modelContext == nil else { return }
+        let switchedOff = ConnectionSwitch.switchedOffAccountIDs(in: live)
+        guard !switchedOff.isEmpty else { return }
+        let copiedSkills = skills + copy.skills
+        let off = switchedOff.intersection(
+            ConnectionSwitch.onAccountIDs(in: copy).union(copiedSkills.flatMap(\.connectors).map(\.id)))
+        guard !off.isEmpty else { return }
+        let bound = Set(WorkspaceCapabilityActivation.activations(of: copy).flatMap(ConnectionSwitch.boundAccountIDs(on:)))
+        for id in off.intersection(bound) { ConnectionSwitch.setOff(true, accountID: id, in: copy) }
+        let leaving = off.subtracting(bound)
+        for skill in copiedSkills where skill.connectors.contains(where: { leaving.contains($0.id) }) {
+            skill.connectors.removeAll { leaving.contains($0.id) }
+        }
+        copy.connectors.removeAll { leaving.contains($0.id) }
+        WorkspaceCapabilityActivation.mutate(copy) { state in
+            state.globalConnectorIDs.removeAll { UUID(uuidString: $0).map(off.contains) == true }
+        }
+    }
 }

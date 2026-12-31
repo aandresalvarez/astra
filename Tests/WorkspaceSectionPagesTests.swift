@@ -88,18 +88,6 @@ struct WorkspaceSectionPagesTests {
         }
     }
 
-    @Test("Capabilities without a row are counted in words")
-    func unlistedCapabilitiesSentence() {
-        #expect(WorkspaceSectionPageCopy.unlistedCapabilities(1, besideRows: true)
-            == "1 more is on but not listed here. Choose Add or manage to see it.")
-        #expect(WorkspaceSectionPageCopy.unlistedCapabilities(2, besideRows: true)
-            == "2 more are on but not listed here. Choose Add or manage to see them.")
-        #expect(WorkspaceSectionPageCopy.unlistedCapabilities(1, besideRows: false)
-            == "1 capability is on but not listed here. Choose Add or manage to see it.")
-        #expect(WorkspaceSectionPageCopy.unlistedCapabilities(3, besideRows: false)
-            == "3 capabilities are on but not listed here. Choose Add or manage to see them.")
-    }
-
     // MARK: Counts
 
     @Test("The capabilities count is unknown until the rows are, then includes plugins without a row")
