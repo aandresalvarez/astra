@@ -108,16 +108,23 @@ struct RoutineThreadTests {
         let first = fixture.run(of: routine, answer: "One", at: hour(1))
         fixture.deliver(first, of: routine)
         fixture.add("A reply", to: first, at: hour(2))
+        // The app saves a run before its agent starts, so no answer comes
+        // while one is not saved.
+        try fixture.context.save()
         fixture.deliver(first, of: routine)
         #expect(routine.runResults.count == 1)
         #expect(!first.isDone)
 
         // An answer that comes meanwhile does not end what goes on there.
         first.status = status
+        try fixture.context.save()
         let second = fixture.run(of: routine, answer: "Two", at: hour(3))
         fixture.deliver(second, of: routine)
         #expect(first.status == status)
-        #expect(first.runs.count == 3)
+        #expect(first.runs.sorted { $0.startedAt < $1.startedAt }.map(\.output) == ["One", "A reply", "Two"])
+        let id = first.id
+        let stored = try ModelContext(fixture.container).fetch(FetchDescriptor<TaskRun>(sortBy: [SortDescriptor(\.startedAt)]))
+        #expect(stored.filter { $0.task?.id == id }.map(\.output) == ["One", "A reply", "Two"])
         await fixture.finish()
     }
 
