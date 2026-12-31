@@ -119,8 +119,8 @@ struct CapabilityMakingTests {
         #expect(env.library.stagedPackage(id: package.id) == nil)
         #expect(!PluginUpdateService.awaitsReview(installed, records: CapabilityApprovalStore().records()))
         for workspace in workspaces {
-            let activation = try #require(activation(package, workspace))
-            #expect(activation.isEnabled && activation.recordedVersion == "1.0.1" && !activation.awaitingUpdate)
+            let row = try #require(activation(package, workspace))
+            #expect(row.isEnabled && row.recordedVersion == "1.0.1" && !row.awaitingUpdate)
             #expect(PluginRuntimeProjection.runnable([installed], in: workspace).map(\.version) == ["1.0.1"])
         }
     }
