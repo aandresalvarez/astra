@@ -48,6 +48,13 @@ struct CapabilityPageActions {
     /// nobody opened yet: the list speaks for all of them.
     var checkWorkspaces: () async -> Void = {}
 
+    /// What the page of a new capability asks a server, this Mac and an agent.
+    var formTools = CapabilityNewTools()
+    /// Adds or changes the capability of a form, and gives its ID. Nil when it
+    /// failed; the page then says why.
+    var save: (_ form: CapabilityForm, _ route: CapabilityRoute) async -> String? = { _, _ in nil }
+    var addFile: (CapabilityFilePreview) -> Void = { _ in }
+
     /// The workspace that something starts in: the one the person came from,
     /// or the last one on screen. Each of them can be archived.
     func startWorkspace(from origin: UUID?) -> UUID? {
@@ -274,6 +281,45 @@ extension CapabilityPageActions {
             if let needsKey = answer.needsKey { attention?.connectionChecked(id, needsKey: needsKey) }
         }
         actions.checkWorkspaces = { await attention?.checkAll(workspaces.compactMap { workspace($0.id) }) }
+
+        actions.formTools = .live
+        actions.save = { form, route in
+            var saved: String?
+            await work.onForm(form, at: route) {
+                // The definitions are files, so they are read off the main actor.
+                // Also the hidden ones: their names and IDs are taken too.
+                let installed = await Task.detached(priority: .userInitiated) {
+                    CapabilityRuntimeResourceMatcher.packageDefinitions(library: CapabilityLibrary())
+                }.value
+                guard let home = editorWorkspace().flatMap(workspace) else { throw CapabilityPageProblem.noWorkspace }
+                if form.isOutdated(by: installed), let name = form.editing?.name {
+                    // The page can be behind what is on the disk. It then follows.
+                    directory.reload()
+                    throw CapabilityMakingError.changedMeanwhile(name)
+                }
+                let package = try form.package(installed: installed)
+                let making = CapabilityMaking(modelContext: modelContext, service: service)
+                if form.editing == nil {
+                    saved = try await making.add(package, from: home)
+                } else {
+                    try await making.change(package, from: home)
+                    saved = package.id
+                }
+            }
+            return saved
+        }
+        actions.addFile = { file in
+            Task {
+                await work.onFile(file, read: { await file.readAgain() }) { file in
+                    guard let home = editorWorkspace().flatMap(workspace) else { throw CapabilityPageProblem.noWorkspace }
+                    let result = try service.importPlugin(
+                        file.report, workspace: home, modelContext: modelContext, traceID: AuditTrace.make("capability-import")
+                    )
+                    state.fileAdded(as: result.package.id)
+                    if result.staged { work.review(result.package.id, by: service) }
+                }
+            }
+        }
         return actions
     }
 
@@ -281,6 +327,13 @@ extension CapabilityPageActions {
     static func editorClosed(modelContext: ModelContext) {
         CapabilityCatalogActionService().editorClosed(modelContext: modelContext)
     }
+}
+
+/// What only a page can say about a change it asked for.
+enum CapabilityPageProblem: LocalizedError {
+    case noWorkspace
+
+    var errorDescription: String? { "Add a workspace first." }
 }
 
 /// Runs a change, and says where its failure shows.
@@ -312,6 +365,47 @@ struct CapabilityPageWork {
             if failure.mayBeSaved { state.failure = failure }
             return failure.message
         }
+    }
+
+    /// For a form, which takes a moment. Someone who went to another page
+    /// meanwhile reads there which capability it is about.
+    func onForm(_ form: CapabilityForm, at route: CapabilityRoute, _ change: () async throws -> Void) async {
+        state.failure = nil
+        do {
+            try await change()
+        } catch {
+            var failure = failure(of: error)
+            if state.route != route {
+                failure = CapabilityFailure(
+                    message: failure.mayBeSaved
+                        ? failure.message : CapabilityNewWords.notSaved(form, because: failure.message),
+                    mayBeSaved: failure.mayBeSaved
+                )
+            }
+            // Nobody may be looking at these pages now.
+            failure.isLate = true
+            state.failure = failure
+        }
+    }
+
+    /// For a file. Its page can be open for a long time, so it is read and
+    /// checked again first, and added only as the person read it.
+    func onFile(
+        _ file: CapabilityFilePreview, read: () async -> CapabilityFilePreview, add: (CapabilityFilePreview) throws -> Void
+    ) async {
+        guard state.startAdding(file) else { return }
+        state.failure = nil
+        let now = await read()
+        // The person canceled it, or opened another one.
+        guard state.addedFile == file.id else { return }
+        state.stopAdding()
+        guard now.isSame(as: file) else { return state.reviewAgain(now) }
+        onPage { try add(now) }
+    }
+
+    /// Asks about a new version of an approved capability.
+    func review(_ id: String, by service: CapabilityCatalogActionService) {
+        onPage { state.stagedReview = try service.reviewStaged(id: id) }
     }
 
     private func failure(of error: Error) -> CapabilityFailure {

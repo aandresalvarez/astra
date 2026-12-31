@@ -29,7 +29,16 @@ struct CapabilityPageTitle<Trailing: View>: View {
     let detail: String
     @ViewBuilder let trailing: () -> Trailing
 
+    @Environment(\.capabilityPageDone) private var done
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            titleRow
+            if let done { CapabilityDoneNote(text: done) }
+        }
+    }
+
+    private var titleRow: some View {
         HStack(spacing: 16) {
             CapabilityLogoTile(mark, size: size)
             VStack(alignment: .leading, spacing: 2) {
@@ -43,6 +52,56 @@ struct CapabilityPageTitle<Trailing: View>: View {
             Spacer(minLength: 8)
             HStack(spacing: 12) { trailing() }
         }
+    }
+}
+
+/// What the person just did, under the title of the page it led to. The next
+/// move takes it away.
+private struct CapabilityDoneNote: View {
+    let text: String
+
+    var body: some View {
+        CapabilityNewNote(text, mark: .good).onAppear { AccessibilityNotification.Announcement(text).post() }
+    }
+}
+
+private struct CapabilityPageDoneKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+extension EnvironmentValues {
+    /// For the title of the open page.
+    var capabilityPageDone: String? {
+        get { self[CapabilityPageDoneKey.self] }
+        set { self[CapabilityPageDoneKey.self] = newValue }
+    }
+}
+
+/// The text that tasks read, for a person to read too.
+struct CapabilityInstructionsPart: View {
+    let text: String
+    let detail: String
+
+    var body: some View {
+        CapabilityPart("What tasks should know", detail: detail) {
+            ScrollView { CapabilityInstructionsText(text: text).padding(.vertical, 14) }
+                .frame(maxHeight: 320)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct CapabilityInstructionsText: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(Stanford.ui(15))
+            .lineSpacing(3)
+            .foregroundStyle(Stanford.black)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

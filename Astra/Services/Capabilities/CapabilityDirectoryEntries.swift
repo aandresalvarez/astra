@@ -95,6 +95,9 @@ struct CapabilityEntry: Identifiable, Equatable, Sendable {
     /// False when this Mac has no definition of it any more.
     var isInstalled = true
     var canRemove = false
+    /// Whether "Edit" can change it (`CapabilityForm.canEdit`). One that a
+    /// source installed is changed in its source.
+    var canEdit = false
     /// The names of its skills, tools and MCP servers.
     var includes: [String] = []
 
@@ -251,6 +254,7 @@ enum CapabilityDirectoryBuilder {
             connections: connections.sorted { ($0.name.localizedLowercase, $0.id.uuidString) < ($1.name.localizedLowercase, $1.id.uuidString) },
             onIn: uses.filter { $0.enabled.contains(package.id) }.map(\.place),
             isInstalled: isInstalled, canRemove: !isShipped,
+            canEdit: isInstalled && catalog.sources[package.id] == nil && CapabilityForm.canEdit(package),
             includes: package.skills.map(\.name) + package.localTools.map(\.name) + package.mcpServers.map(\.displayName)
         )
     }

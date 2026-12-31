@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import ASTRACore
 
 /// Where "All capabilities" is: the list, or a page behind it.
 enum CapabilityRoute: Hashable, Sendable {
@@ -9,12 +10,20 @@ enum CapabilityRoute: Hashable, Sendable {
     /// The connection, and the package it belongs to.
     case connection(UUID, of: String)
     case newConnection(of: String)
+    /// A new capability. With a server first, for someone who was given the
+    /// address or the command of one.
+    case new(startsWithServer: Bool)
+    /// The change of one that the person made.
+    case edit(String)
+    /// What a file brings, before it is added.
+    case file
 
-    /// The package the page is about. Nil in the list.
+    /// The package the page is about. Nil in the list, and for one that is not
+    /// added yet.
     var packageID: String? {
         switch self {
-        case .list: nil
-        case .capability(let id), .connection(_, of: let id), .newConnection(of: let id): id
+        case .list, .new, .file: nil
+        case .capability(let id), .connection(_, of: let id), .newConnection(of: let id), .edit(let id): id
         }
     }
 
@@ -22,16 +31,16 @@ enum CapabilityRoute: Hashable, Sendable {
     var parent: CapabilityRoute? {
         switch self {
         case .list: nil
-        case .capability: .list
-        case .connection(_, of: let id), .newConnection(of: let id): .capability(id)
+        case .capability, .new, .file: .list
+        case .connection(_, of: let id), .newConnection(of: let id), .edit(let id): .capability(id)
         }
     }
 
     /// The row that the workspace's page unfolds when the person goes back.
     var openedInWorkspace: String? {
         switch self {
-        case .list: nil
-        case .capability(let id), .newConnection(of: let id): id
+        case .list, .new, .file: nil
+        case .capability(let id), .newConnection(of: let id), .edit(let id): id
         case .connection(let id, of: _): id.uuidString
         }
     }
@@ -104,6 +113,20 @@ final class CapabilityPagesState {
     var lateFailure: CapabilityFailure? { failure?.isLate == true ? failure : nil }
     /// A way to add a capability, while its panel is open.
     var addition: AllCapabilitiesAddition?
+    /// A new version of an approved capability that waits for the person.
+    var stagedReview: PluginStagedReview?
+    /// What a file brings, until it is added or canceled.
+    private(set) var file: CapabilityFilePreview?
+    /// The preview that the person asked to add. The file is read once more
+    /// before that.
+    private(set) var addedFile: CapabilityFilePreview.ID?
+    /// What the person just did, on the page it led to. The next move takes it
+    /// away.
+    private(set) var done: String?
+    /// What is typed on the pages of a new capability and of a change, until it
+    /// is saved or canceled: a look at another page does not lose it. Not
+    /// observed, because a page makes its own while it is drawn.
+    @ObservationIgnored private var forms: [CapabilityRoute: CapabilityNewModel] = [:]
     var editor: CapabilityEditorRequest?
     private(set) var openedRow: OpenedRow?
     /// The capability whose page was open before the list: the list shows it.
@@ -144,6 +167,7 @@ final class CapabilityPagesState {
     func startPage() {
         newConnection = nil
         newCapability = nil
+        done = nil
         visit += 1
     }
 
@@ -153,10 +177,12 @@ final class CapabilityPagesState {
         newConnection = connection
     }
 
-    /// Shows a capability that was just added.
-    func showNewCapability(_ id: String) {
-        show(.capability(id))
+    /// Shows a capability that was just added, or the page of its first
+    /// connection.
+    func showNewCapability(_ id: String, connects: Bool = false, saying done: String? = nil) {
+        show(connects ? .newConnection(of: id) : .capability(id))
         newCapability = id
+        self.done = done
     }
 
     var isWaitingForNew: Bool { newConnection != nil || newCapability != nil }
@@ -167,6 +193,114 @@ final class CapabilityPagesState {
         newConnection = nil
         newCapability = nil
     }
+
+    // MARK: What is typed, and the file
+
+    /// A way of the menu "Add".
+    func add(_ way: AllCapabilitiesAddition) {
+        switch way {
+        case .create: show(.new(startsWithServer: false))
+        case .server: show(.new(startsWithServer: true))
+        case .file, .source: addition = way
+        }
+    }
+
+    /// The form of a page, as the person left it. `package` is the one that they
+    /// change.
+    func form(
+        at route: CapabilityRoute, editing package: PluginPackage? = nil, tools: CapabilityNewTools = CapabilityNewTools()
+    ) -> CapabilityNewModel {
+        if let kept = forms[route] { return kept }
+        let form = if let package {
+            CapabilityForm(editing: package)
+        } else {
+            CapabilityForm(startsWithServer: route == .new(startsWithServer: true))
+        }
+        let made = CapabilityNewModel(form, tools: tools)
+        forms[route] = made
+        return made
+    }
+
+    /// Whether the page of a change has something that only the person has. It
+    /// stays so until they save or cancel, also when they take a word back.
+    func holdsText(at route: CapabilityRoute) -> Bool {
+        forms[route].map { $0.isChanged || $0.conflict != nil } ?? false
+    }
+
+    /// The person gives up what they typed.
+    func cancelForm(at route: CapabilityRoute) {
+        forgetForm(at: route)
+        if self.route == route { goUp() }
+    }
+
+    /// It is saved, as the capability `id`. Someone who went to another page
+    /// meanwhile stays there.
+    func formSaved(at route: CapabilityRoute, as id: String) {
+        let form = forms[route]?.form
+        let connects = form?.connectsAnAccount == true
+        let server = form?.need == .server ? form?.serverFinding?.server : nil
+        let keys = CapabilityNewWords.keys(of: server.map { [$0] } ?? [])
+        forgetForm(at: route)
+        guard self.route == route else { return }
+        if case .edit = route {
+            show(.capability(id))
+            done = CapabilityNewWords.saved
+        } else {
+            showNewCapability(id, connects: connects, saying: CapabilityNewWords.added(connects: connects, keys: keys))
+        }
+    }
+
+    private func forgetForm(at route: CapabilityRoute) {
+        forms[route]?.stop()
+        forms[route] = nil
+    }
+
+    /// Opens what a file brings, for the person to read.
+    func review(_ file: CapabilityFilePreview) {
+        self.file = file
+        addedFile = nil
+        show(.file)
+    }
+
+    func cancelFile() {
+        file = nil
+        addedFile = nil
+        if route == .file { goUp() }
+    }
+
+    /// False when it is being added already, or is not the open one any more.
+    func startAdding(_ file: CapabilityFilePreview) -> Bool {
+        guard self.file?.id == file.id, addedFile != file.id else { return false }
+        addedFile = file.id
+        return true
+    }
+
+    func stopAdding() { addedFile = nil }
+
+    /// It is not what the person read, so they read it again before it is added.
+    func reviewAgain(_ file: CapabilityFilePreview) {
+        guard route == .file else {
+            self.file = nil
+            addedFile = nil
+            failure = CapabilityFailure(message: CapabilityFileWords.notAdded(file.name), isLate: true)
+            return
+        }
+        review(file)
+        failure = CapabilityFailure(message: CapabilityFileWords.changed)
+    }
+
+    /// The file is added, as the capability `id`. The page of one that was here
+    /// before says by itself what comes next.
+    func fileAdded(as id: String) {
+        let connects = file?.connectsAnAccount == true
+        let isNew = file?.replaced == nil
+        file = nil
+        addedFile = nil
+        guard route == .file else { return }
+        showNewCapability(id, saying: isNew ? CapabilityNewWords.added(connects: connects) : nil)
+    }
+
+    // MARK: What went wrong
 
     /// A field could not save what was in it when its page closed.
     func failedLate(_ message: String, of field: String) {

@@ -48,6 +48,20 @@ struct AllCapabilitiesContentTests {
         #expect(!AllCapabilitiesContent.sections(from: [jira], matching: "   ").isEmpty)
     }
 
+    @Test("Only what this person wrote is by them, and not what a source brings under the same name")
+    func byYou() {
+        let yours = Fixture.entry(Fixture.package(author: "Sam Example"), source: "Sam Example")
+        #expect(AllCapabilitiesContent.isByYou(yours, you: ["Sam Example", "sam"]))
+        #expect(!AllCapabilitiesContent.isByYou(yours, you: ["Alex Example"]))
+        let fromASource = Fixture.entry(Fixture.package(author: "Sam Example"), source: "example-capabilities")
+        #expect(!AllCapabilitiesContent.isByYou(fromASource, you: ["Sam Example"]))
+        #expect(!AllCapabilitiesContent.isByYou(Fixture.entry(Fixture.package(author: ""), source: ""), you: [""]))
+
+        let written = Fixture.entry(Fixture.package(author: NSUserName()), source: NSUserName())
+        #expect(CapabilityPage.instructionsDetail(of: written) == "Written by you")
+        #expect(CapabilityPage.instructionsDetail(of: Fixture.entry()) != "Written by you")
+    }
+
     @Test("The line under a capability says where it is used, or who made it")
     func lines() {
         func line(_ entry: CapabilityEntry) -> String { AllCapabilitiesContent.line(for: entry) }
@@ -55,6 +69,7 @@ struct AllCapabilitiesContentTests {
         let two = one + [Fixture.connection(2, name: "Support Jira")]
         #expect(line(Fixture.entry()) == "By example-capabilities")
         #expect(line(Fixture.entry(source: "")) == "By an unknown author")
+        #expect(line(Fixture.entry(Fixture.package(author: NSUserName()), source: NSUserName())) == "By you")
         #expect(line(Fixture.entry(onIn: Fixture.places(1...1))) == "On in 1 workspace")
         #expect(line(Fixture.entry(onIn: Fixture.places(1...4))) == "On in 4 workspaces")
         #expect(line(Fixture.entry(kinds: [Fixture.jira], onIn: Fixture.places(1...2))) == "Not set up")

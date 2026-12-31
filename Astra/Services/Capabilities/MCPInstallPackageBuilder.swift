@@ -141,6 +141,10 @@ enum MCPInstallPackageBuilder {
         return docker
     }
 
+    /// The text of a skill that only declares keys. Nobody wrote it.
+    static let environmentInstructions =
+        "Use this capability's MCP servers with the environment variables the imported configuration explicitly declared."
+
     private static func environmentDeclarationSkills(for servers: [PluginMCPServer]) -> [PluginSkill] {
         let keys = orderedUnique(servers.flatMap(\.environmentKeys))
         guard !keys.isEmpty else { return [] }
@@ -152,7 +156,7 @@ enum MCPInstallPackageBuilder {
                 allowedTools: [],
                 disallowedTools: [],
                 customTools: [],
-                behaviorInstructions: "Use this capability's MCP servers with the environment variables the imported configuration explicitly declared.",
+                behaviorInstructions: environmentInstructions,
                 environmentKeys: keys,
                 environmentValues: Array(repeating: "", count: keys.count)
             )

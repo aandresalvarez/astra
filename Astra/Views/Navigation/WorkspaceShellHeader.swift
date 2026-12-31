@@ -34,6 +34,8 @@ struct WorkspaceShellHeader: View, Equatable {
     /// Capabilities page.
     let capabilityRows: WorkspaceShellCapabilityRows
     let contextDrafts: WorkspaceContextDraftStore
+    /// Which page of its routines a workspace shows, and what is not saved there.
+    let routines: RoutinePagesState?
     let actions: WorkspaceShellHeaderActions
 
     // Both types keep plain IDs of their workspace and task.
@@ -50,6 +52,7 @@ struct WorkspaceShellHeader: View, Equatable {
         activityModel: WorkspaceBarActivityModel,
         capabilityRows: WorkspaceShellCapabilityRows,
         contextDrafts: WorkspaceContextDraftStore,
+        routines: RoutinePagesState? = nil,
         actions: WorkspaceShellHeaderActions
     ) {
         inputs = Inputs(
@@ -63,6 +66,7 @@ struct WorkspaceShellHeader: View, Equatable {
         self.activityModel = activityModel
         self.capabilityRows = capabilityRows
         self.contextDrafts = contextDrafts
+        self.routines = routines
         self.actions = actions
         _apps = WorkspacePageQueries.apps(of: workspace)
         _turnRequests = WorkspaceBarActivityFeed.liveRequests()
@@ -97,9 +101,10 @@ struct WorkspaceShellHeader: View, Equatable {
     private var row: some View {
         let task = openTask?.isLive == true ? openTask : nil
         let activity = task.flatMap { activityModel.activity(of: $0, requests: turnRequests) }
+        let model = model(task: task, activity: activity)
         return WorkspaceHeaderRow(
-            model: model(task: task, activity: activity),
-            actions: rowActions(task: task),
+            model: model,
+            actions: rowActions(task: task, routine: model.openRoutine),
             taskMenu: { renameTask in
                 WorkspaceShellTaskControlsSlot()
                     .environment(\.workspaceShellTaskMenu, workspace.isArchived ? nil : task.map {
@@ -125,6 +130,10 @@ struct WorkspaceShellHeader: View, Equatable {
         ).bySection
         model.counts[.tasks] = activityModel.taskCount(in: workspace.id)
         if contextDrafts.hasUnsavedChanges(in: workspace.id) { model.editedSections = [.context] }
+        if let routines {
+            if routines.hasUnsavedText(in: workspace) { model.editedSections.insert(.routines) }
+            if task == nil, inputs.section == .routines { model.openRoutine = openRoutine(in: routines) }
+        }
         if attention?.problems(in: workspace).isEmpty == false { model.brokenSections = [.capabilities] }
         model.openTask = task.map { WorkspaceHeaderTask(task: $0, activity: activity, stop: attention?.stops[$0]) }
         if workspace.isArchived, let state = model.openTask?.state { model.openTask?.state = state.asRecord }
@@ -132,9 +141,20 @@ struct WorkspaceShellHeader: View, Equatable {
         return model
     }
 
+    /// The page of routines keeps `runs` up to date while it is on screen, so
+    /// nothing is read here.
+    private func openRoutine(in routines: RoutinePagesState) -> WorkspaceHeaderRoutine? {
+        WorkspaceHeaderRoutine(
+            routines.openPage(in: workspace),
+            isArchived: workspace.isArchived,
+            isRunning: routines.runs.isRunning,
+            isStopped: { RoutineStop.current(of: $0, in: workspace, state: routines, attention: attention) != nil }
+        )
+    }
+
     /// What opens something is there for every workspace, and the rest only for
     /// one in use.
-    private func rowActions(task: AgentTask?) -> WorkspaceHeaderActions {
+    private func rowActions(task: AgentTask?, routine: WorkspaceHeaderRoutine?) -> WorkspaceHeaderActions {
         var row = WorkspaceHeaderActions(openSection: actions.openSection, newTask: actions.newTask)
         if let url = WorkspaceFinderDestination.url(for: workspace.primaryPath) {
             row.openWorkspaceFolder = { NSWorkspace.shared.open(url) }
@@ -154,6 +174,7 @@ struct WorkspaceShellHeader: View, Equatable {
         row.editWorkspaceDetails = { actions.editWorkspace(workspace) }
         row.toggleWorkspaceStar = toggleStar
         row.archiveWorkspace = { actions.archiveWorkspace(workspace) }
+        if let id = routine?.id { row.runRoutine = { actions.runRoutine(id) } }
         guard let task else { return row }
         row.toggleTaskDone = { actions.toggleTaskDone(task) }
         row.renameTask = { rename(task, to: $0) }
@@ -192,6 +213,8 @@ struct WorkspaceShellHeaderActions {
     var cancelQueuedMessage: (AgentTask, UUID) -> Void
     var retryTask: (AgentTask) -> Void
     var deleteTask: (AgentTask) -> Void
+    /// Runs a routine of the workspace on screen once, now.
+    var runRoutine: (UUID) -> Void = { _ in }
 }
 
 /// The row without a workspace: it keeps its height, moves the window and holds

@@ -2,8 +2,6 @@ import SwiftData
 import SwiftUI
 import ASTRAModels
 
-// MARK: - Apps
-
 /// The Apps page with the apps of its workspace.
 struct WorkspaceAppsQueryPage: View {
     let workspace: Workspace
@@ -98,93 +96,5 @@ struct WorkspaceAppsPage: View {
         .controlSize(.large)
         .fixedSize()
         .help("Build an app, or open the menu to import one")
-    }
-}
-
-// MARK: - Routines
-
-struct WorkspaceRoutinesPage: View {
-    let workspace: Workspace
-    let onNew: (() -> Void)?
-    let onEdit: ((TaskSchedule) -> Void)?
-    @Environment(\.isWorkspaceArchived) private var isArchived
-
-    var body: some View {
-        if workspace.isLive { liveBody } else { Color.clear }
-    }
-
-    private var liveBody: some View {
-        let routines = WorkspaceRoutineList.sorted(workspace)
-        let copy = WorkspaceSectionPageCopy.routines
-
-        return WorkspacePage {
-            WorkspacePageHeader(
-                title: copy.title, detail: copy.detail(isEmpty: routines.isEmpty, isArchived: isArchived)
-            ) {
-                if let onNew, !isArchived {
-                    WorkspaceSectionAddButton(title: copy.addTitle, action: onNew)
-                }
-            }
-            if !routines.isEmpty {
-                WorkspacePageCard {
-                    ForEach(routines) { routine in
-                        WorkspaceRoutineRow(
-                            routine: routine,
-                            isFirst: routine.id == routines.first?.id,
-                            onEdit: { onEdit?(routine) }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct WorkspaceRoutineRow: View {
-    let routine: TaskSchedule
-    let isFirst: Bool
-    let onEdit: () -> Void
-    @Environment(\.isWorkspaceArchived) private var isArchived
-
-    var body: some View {
-        WorkspaceSectionRow(
-            isFirst: isFirst,
-            symbolName: WorkspaceSection.routines.symbolName,
-            title: routine.name,
-            detail: routine.frequencySummary,
-            isDimmed: !routine.isEnabled,
-            onOpen: onEdit
-        ) {
-            HStack(spacing: 12) {
-                if routine.fireCount > 0 {
-                    Text("\(routine.fireCount) \(routine.fireCount == 1 ? "run" : "runs")")
-                        .font(Stanford.ui(13))
-                        .foregroundStyle(Stanford.textSecondary)
-                        .lineLimit(1)
-                }
-                if !isArchived {
-                    toggle
-                } else if !routine.isEnabled {
-                    // The ones that were on run again after the restore.
-                    Text("Off")
-                        .font(Stanford.ui(13))
-                        .foregroundStyle(Stanford.textSecondary)
-                }
-            }
-        }
-    }
-
-    private var toggle: some View {
-        Toggle(isOn: Binding(
-            get: { routine.isEnabled },
-            set: { _ in WorkspaceRoutineList.toggle(routine) }
-        )) {
-            Text(routine.name)
-        }
-        .labelsHidden()
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .tint(Stanford.lagunita)
-        .help(routine.isEnabled ? "Turn off" : "Turn on")
     }
 }

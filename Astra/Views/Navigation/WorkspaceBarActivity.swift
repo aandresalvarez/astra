@@ -266,7 +266,7 @@ final class WorkspaceBarActivityModel {
         // By object first. There are far fewer workspaces than tasks, and each
         // read of a stored property costs.
         var counts: [ObjectIdentifier: (workspace: Workspace, tasks: Int)] = [:]
-        for task in tasks where !TaskHygiene.isHiddenFromBoard(task) {
+        for task in WorkspaceTasksPageContent.boardTasks(tasks) {
             guard let workspace = task.workspace else { continue }
             counts[ObjectIdentifier(workspace), default: (workspace, 0)].tasks += 1
         }

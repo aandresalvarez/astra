@@ -452,8 +452,10 @@ struct ScheduleEditorView: View {
                 name = s.name
                 routineDescription = s.routineDescription
                 goal = s.routineInstructions
-                runtimeID = s.resolvedRuntimeID.rawValue
-                model = s.model
+                // A routine that uses the agent of new tasks shows the one of today.
+                let agent = RoutineRunAgent(for: s)
+                runtimeID = agent.runtime.rawValue
+                model = agent.model
                 tokenBudget = s.tokenBudget
                 scheduleType = s.scheduleType
                 onceDate = s.nextFireDate
@@ -692,12 +694,19 @@ struct ScheduleEditorView: View {
         s.routineDescription = routineDescription.trimmingCharacters(in: .whitespacesAndNewlines)
         s.routineInstructions = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedRuntime = AgentRuntimeAdapterRegistry.registeredRuntime(rawValue: runtimeID)
-        s.runtimeID = resolvedRuntime.rawValue
-        s.model = RuntimeModelAvailability.normalizedModel(
+        let resolvedModel = RuntimeModelAvailability.normalizedModel(
             model,
             for: resolvedRuntime,
             cache: runtimeModelCache
         )
+        // One that uses the agent of new tasks goes on with it, unless the
+        // person chose another one here.
+        let isAsInNewTasks = schedule?.agent == .asInNewTasks
+            && RoutineRunAgent.ofNewTask().isSameAgent(resolvedRuntime, model: resolvedModel)
+        if !isAsInNewTasks {
+            s.runtimeID = resolvedRuntime.rawValue
+            s.model = resolvedModel
+        }
         s.tokenBudget = tokenBudget
         s.scheduleType = scheduleType
         s.intervalSeconds = intervalSeconds

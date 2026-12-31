@@ -9,7 +9,7 @@ struct CapabilityPagesServiceRuleTests {
     /// The two files that hold the service. The others get closures.
     private let filesWithTheService: Set<String> = ["CapabilityPageActions.swift", "AllCapabilitiesAdding.swift"]
     private let prefixes = ["AllCapabilities", "CapabilityPage", "CapabilityPieces", "CapabilityFields", "CapabilityRoutes",
-                            "CapabilitySwitchRow", "CapabilityGuide", "ConnectionPage"]
+                            "CapabilitySwitchRow", "CapabilityGuide", "ConnectionPage", "CapabilityNew", "CapabilityFile"]
     private let forbidden = [
         "CapabilityInstaller(", "CapabilityUninstaller(", "CapabilityPackageCreationService(",
         "CapabilityActivationDisabler(", ".save(package:", "WorkspaceCapabilityActivation.mutate",

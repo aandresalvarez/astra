@@ -16,8 +16,8 @@ struct TaskDetailsActions {
     /// Goes to a task the column made, for example to answer the comments of a
     /// pull request.
     var showTaskCreated: (AgentTask) -> Void = { _ in }
-    /// Starts a new routine from the open task. When nil, the column opens the
-    /// routine editor itself, filled in as "Convert to Routine" does.
+    /// Starts a new routine from the open task. When nil, the column has no row
+    /// for it.
     var repeatTask: (() -> Void)?
     /// Opens a remote server to change it. When nil, a server is only a fact.
     var editServer: ((SSHConnection) -> Void)?

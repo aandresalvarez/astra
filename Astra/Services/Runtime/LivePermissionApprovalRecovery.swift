@@ -175,8 +175,6 @@ enum LivePermissionApprovalRecovery {
                                 autoExportWorkspaces: Bool, recoveringRestart: Bool,
                                 acknowledgedPermissionRequestIDs: Set<String> = [],
                                 persist: (() throws -> Void)? = nil) throws -> Int {
-        // Validate every commit before creating any newer turn request. Recovery
-        // itself must not make another approval of the same binding look stale.
         let ownership = recoveringRestart ? RuntimeStartupRecoveryOwnership(context: modelContext) : nil
         defer { withExtendedLifetime(ownership) {} }
         var groups: [BindingKey: [PendingApproval]] = [:]
@@ -186,11 +184,10 @@ enum LivePermissionApprovalRecovery {
                   !task.events.contains(where: { $0.run?.id == event.run?.id
                       && $0.type == TaskEventTypes.System.runtimeReconciliationRequired.rawValue }),
                   !(recoveringRestart && event.run.map { RuntimeTurnSettlementService.hasUnsettledResult(task: task, run: $0) } == true),
+                  !(recoveringRestart && wasDecided(event, in: task)),
                   let data = event.payload.data(using: .utf8),
                   let commit = try? JSONDecoder().decode(Commit.self, from: data),
-                  TaskPermissionContinuation.runtime(forRunID: commit.binding.runID, task: task) == commit.runtime,
-                  (try? TaskPermissionContinuation.isCurrent(commit.binding, task: task, modelContext: modelContext,
-                      recoveringRestart: recoveringRestart)) == true else { continue }
+                  TaskPermissionContinuation.runtime(forRunID: commit.binding.runID, task: task) == commit.runtime else { continue }
             let delivered = acknowledgedPermissionRequestIDs.contains(commit.requestID)
                 || event.run.map { hasDeliveryReceipt(requestID: commit.requestID, task: task, run: $0, after: event.timestamp) } == true
             let key = BindingKey(taskID: task.id, runID: commit.binding.runID,
@@ -198,11 +195,19 @@ enum LivePermissionApprovalRecovery {
                 runtime: commit.runtime.rawValue)
             groups[key, default: []].append(PendingApproval(task: task, commit: commit, delivered: delivered))
         }
+        // Delivery decides whether recovery is necessary, not which
+        // already-approved authority belongs to this originating turn. It is
+        // looked at first: almost every approval of the past was delivered.
+        // Every group is validated before any newer turn request is created.
+        // Recovery itself must not make another approval look stale.
+        let undelivered = groups.values.filter { group in
+            guard group.contains(where: { !$0.delivered }), let first = group.first else { return false }
+            return (try? TaskPermissionContinuation.isCurrent(first.commit.binding, task: first.task, modelContext: modelContext,
+                recoveringRestart: recoveringRestart)) == true
+        }
         var submitted = 0
-        for group in groups.values {
-            // Delivery decides whether recovery is necessary, not which
-            // already-approved authority belongs to this originating turn.
-            guard group.contains(where: { !$0.delivered }), let first = group.first else { continue }
+        for group in undelivered {
+            guard let first = group.first else { continue }
             let task = first.task
             let commit = first.commit
             var binding = commit.binding
@@ -237,5 +242,15 @@ enum LivePermissionApprovalRecovery {
             }
         }
         return submitted
+    }
+
+    /// The settlement of a turn decides about its approvals in the same save as
+    /// its verdict. What it left out was stopped, closed or replaced then, also
+    /// when an answer of a routine has opened the task again since.
+    private static func wasDecided(_ approval: TaskEvent, in task: AgentTask) -> Bool {
+        guard let run = approval.run, let settled = TaskEventTypeLookup.first(
+            ofType: TaskEventTypes.System.runtimeTurnSettled.rawValue, task: task, run: run
+        ) else { return false }
+        return settled.timestamp >= approval.timestamp
     }
 }

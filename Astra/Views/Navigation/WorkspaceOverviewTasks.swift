@@ -40,7 +40,8 @@ struct WorkspaceOverviewLatestTasks: Equatable {
     /// In an archived workspace nothing waits, so the order is only by date.
     init(tasks: [AgentTask], stops: [PersistentIdentifier: CapabilityStop] = [:], isArchived: Bool = false) {
         var latest: [Candidate] = []
-        for task in tasks {
+        let merged = RoutineMergedRuns(in: tasks)
+        for task in tasks where !merged.contains(task) {
             if !TaskHygiene.isHiddenFromBoard(task) {
                 total += 1
             } else if !Self.isSavedConversation(task) {

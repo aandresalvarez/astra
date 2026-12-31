@@ -35,19 +35,22 @@ struct WorkspaceHeaderRow<TaskMenu: View, Trailing: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             slots
         }
-        .padding(.leading, model.openTask == nil ? 16 : 10)
+        .padding(.leading, model.openTask == nil && model.openRoutine == nil ? 16 : 10)
         .padding(.trailing, 14)
         .frame(height: WorkspacePageLayout.headerHeight)
         // Over the color and under the buttons: what is left of the row moves
         // the window, as its title bar would.
         .background { WorkspaceShellDragArea() }
+        .background { if model.openTask == nil, model.openRoutine != nil { backToRoutines } }
         .backgroundPreferenceValue(WorkspaceHeaderPanel.Anchors.self, panels)
         .background(Stanford.cardBackground, ignoresSafeAreaEdges: .top)
         // Not a `Divider`: that one turns vertical when the row sits in an `HStack`.
         .overlay(alignment: .bottom) {
             Rectangle().fill(Stanford.separator).frame(height: 1)
         }
-        .onChange(of: PanelOwner(workspaceID: model.workspaceID, taskID: model.openTask?.id)) {
+        .onChange(of: PanelOwner(
+            workspaceID: model.workspaceID, taskID: model.openTask?.id, routine: model.openRoutine.map { $0.id }
+        )) {
             // A list left open would come back by itself with the next task.
             openPanel = nil
             isRenamingTask = false
@@ -66,6 +69,18 @@ struct WorkspaceHeaderRow<TaskMenu: View, Trailing: View>: View {
     private struct PanelOwner: Equatable {
         let workspaceID: UUID
         let taskID: WorkspaceHeaderTask.ID?
+        /// The inner nil is a new routine.
+        let routine: UUID??
+    }
+
+    /// ⌘[ for the crumb "Routines". The fitted part builds the crumb once for
+    /// each step, and the key must have one owner.
+    private var backToRoutines: some View {
+        Button { actions.openSection(.routines) } label: { Color.clear.frame(width: 0, height: 0) }
+            .buttonStyle(.plain)
+            .keyboardShortcut("[", modifiers: .command)
+            .opacity(0)
+            .accessibilityHidden(true)
     }
 
     private var slots: some View {

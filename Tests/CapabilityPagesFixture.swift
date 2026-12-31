@@ -19,10 +19,12 @@ enum CapabilityPagesFixture {
     }
 
     /// A capability that somebody else wrote.
-    static func package(_ id: String = "example-notes", name: String = "Meeting notes") -> PluginPackage {
+    static func package(
+        _ id: String = "example-notes", name: String = "Meeting notes", author: String = "example-capabilities"
+    ) -> PluginPackage {
         PluginPackage(
             id: id, name: name, icon: "text.bubble", description: "Search the notes of your meetings",
-            author: "example-capabilities", category: "Example", tags: [], version: "2.1", skills: [], connectors: [],
+            author: author, category: "Example", tags: [], version: "2.1", skills: [], connectors: [],
             localTools: [], templates: []
         )
     }

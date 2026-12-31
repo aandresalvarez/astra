@@ -54,6 +54,7 @@ extension ContentView {
                     openChangedFile: openWorkspaceFileInShelf,
                     openRoutine: beginEditingSchedule,
                     showTaskCreated: handleTaskCreated,
+                    repeatTask: repeatOpenTask,
                     editServer: beginEditingSSHConnection
                 )
             )

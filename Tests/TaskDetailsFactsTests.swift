@@ -279,9 +279,11 @@ struct TaskDetailsFactsTests {
         let started = try #require(TaskDetailsRoutine(task: task, schedules: fixture.workspace.schedules))
         #expect(started.schedule === origin)
         #expect(started.startsThisTask)
-        #expect(started.detail == "Daily at 09:00")
+        // The same words as on its page.
+        let when = RoutineWords().when(RoutineTiming(origin))
+        #expect(started.detail == when)
         origin.isEnabled = false
-        #expect(started.detail == "Daily at 09:00 · Off")
+        #expect(started.detail == "\(when) · Off")
     }
 
     @Test("A deleted routine leaves the way to make a new one")

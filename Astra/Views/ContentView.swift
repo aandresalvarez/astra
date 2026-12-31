@@ -143,6 +143,7 @@ struct ContentView: View {
     @State var workspaceActivity = WorkspaceBarActivityModel()
     @State private var allTasksState = AllTasksPageState()
     @State var capabilityPages = CapabilityPagesState()
+    @State var routinePages = RoutinePagesState()
     /// The open folders of each tree, and the document of each Files page.
     @State var workspaceFiles = WorkspaceFilesStore()
     @State var taskDetailsModel = TaskDetailsModel()
@@ -708,6 +709,7 @@ struct ContentView: View {
                     activityModel: workspaceActivity,
                     capabilityRows: workspaceCapabilityRows,
                     contextDrafts: .shared,
+                    routines: routinePages,
                     actions: workspaceShellHeaderActions(isDetailsShown: panels.showsDetails)
                 )
             }
@@ -797,7 +799,8 @@ struct ContentView: View {
                 runtime.taskQueue.cancelTurnRequest(id: requestID, workspace: task.workspace, modelContext: modelContext)
             },
             retryTask: retryTask,
-            deleteTask: requestDeleteTask
+            deleteTask: requestDeleteTask,
+            runRoutine: runRoutine
         )
     }
 
@@ -813,6 +816,8 @@ struct ContentView: View {
             capabilityRows: workspaceCapabilityRows,
             capabilities: workspaceCapabilityRoutes,
             openedCapability: openedCapability,
+            routines: routinePages,
+            routineActions: routinePageActions,
             files: workspaceFiles,
             documents: workspaceDocuments,
             onOpenGeneratedFile: openGeneratedFile,
@@ -1231,6 +1236,7 @@ struct ContentView: View {
             .environment(\.usesWorkspaceShell, usesWorkspaceShell)
             .environment(\.capabilityAttention, shellCapabilityAttention)
             .environment(\.openCapabilitiesPage, openCapabilitiesPage)
+            .environment(\.repeatOpenTask, repeatOpenTask)
             .environment(capabilityDirectory)
             .modifier(CapabilityDirectoryFeed(
                 isShown: showsCapabilities, workspaces: workspaces,
@@ -1594,10 +1600,12 @@ struct ContentView: View {
 
     private func showNewSchedule() {
         guard !startsNothing(in: effectiveWorkspace) else { return }
+        guard !usesWorkspaceShell else { return openNewRoutine() }
         showingNewSchedule = ScheduleCreationGate.canPresent(effectiveWorkspace: effectiveWorkspace)
     }
 
     func beginEditingSchedule(_ schedule: TaskSchedule) {
+        guard !usesWorkspaceShell else { return openRoutine(schedule) }
         editingSchedule = schedule
     }
 
@@ -2440,6 +2448,8 @@ struct ContentView: View {
         navigateWorkspace {
             sceneSelection.openSection(section, in: workspace, startsWithCursor: startsWithCursor)
         }
+        // A click on the section shows the list, also from the page of a routine.
+        if section == .routines, let id = sceneSelection.selectedWorkspace?.id { routinePages.showList(in: id) }
     }
 
     private func openAllTasks() {
@@ -3030,7 +3040,9 @@ struct ContentView: View {
             return
         }
 
-        let linkedSchedules = coordinator.activeSameThreadSchedules(for: task)
+        // A person who read today's answer closes the task. The next answer of its
+        // routine opens it again, so the pages of routines ask nothing here.
+        let linkedSchedules = usesWorkspaceShell ? [] : coordinator.activeSameThreadSchedules(for: task)
         guard !linkedSchedules.isEmpty else {
             coordinator.setDoneState(task, to: true)
             refreshRunningTaskCount()
@@ -4008,9 +4020,7 @@ private struct ContentDetailContentView: View {
                     onStartMCPInstallReview: onStartMCPInstallReview,
                     onConfigure: onConfigure,
                     onManageCapabilities: onManageCapabilities,
-                    onOpenWorkspaceApp: onOpenWorkspaceApp,
-                    onNewSchedule: onNewSchedule,
-                    onEditSchedule: onEditSchedule
+                    onOpenWorkspaceApp: onOpenWorkspaceApp
                 )
             } else if let workspace = effectiveWorkspace {
                 WorkspaceHomeContainerView(

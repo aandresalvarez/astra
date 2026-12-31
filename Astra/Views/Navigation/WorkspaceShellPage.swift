@@ -34,6 +34,8 @@ struct WorkspaceShellPages {
     /// The row of the Capabilities page to unfold: a connection's ID, or the ID
     /// of a package.
     let openedCapability: String?
+    let routines: RoutinePagesState
+    let routineActions: RoutinePageActions
     let files: WorkspaceFilesStore
     let documents: ShelfMarkdownSession
     let onOpenGeneratedFile: (String) -> Void
@@ -61,8 +63,6 @@ struct WorkspaceShellPage: View {
     let onConfigure: () -> Void
     let onManageCapabilities: () -> Void
     let onOpenWorkspaceApp: ((WorkspaceApp) -> Void)?
-    let onNewSchedule: () -> Void
-    let onEditSchedule: (TaskSchedule) -> Void
     @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
@@ -120,8 +120,8 @@ struct WorkspaceShellPage: View {
                 onConfigure: onConfigure,
                 onManageCapabilities: onManageCapabilities,
                 onOpenWorkspaceApp: onOpenWorkspaceApp,
-                onNewSchedule: onNewSchedule,
-                onEditSchedule: onEditSchedule,
+                routines: pages.routines,
+                routineActions: pages.routineActions,
                 capabilityRows: pages.capabilityRows,
                 capabilityRoutes: pages.capabilities,
                 openedCapability: pages.openedCapability

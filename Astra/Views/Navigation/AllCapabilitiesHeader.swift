@@ -20,7 +20,8 @@ struct AllCapabilitiesHeader: View, Equatable {
         let crumbs = AllCapabilitiesCrumb.crumbs(
             for: state.route,
             capability: { directory.entry($0)?.name },
-            connection: { directory.connection($0)?.name }
+            connection: { directory.connection($0)?.name },
+            file: state.file?.name
         )
         HStack(spacing: 12) {
             if crumbs.count > 1 {
@@ -41,7 +42,7 @@ struct AllCapabilitiesHeader: View, Equatable {
             Spacer(minLength: 8)
             if state.route == .list {
                 AllCapabilitiesFindField(state: state)
-                AllCapabilitiesAddMenu(canAdd: canAdd) { state.addition = $0 }
+                AllCapabilitiesAddMenu(canAdd: canAdd, onChoose: state.add)
             }
             WorkspaceShellTrailingSlot()
         }
@@ -104,7 +105,7 @@ struct AllCapabilitiesCrumb: Equatable, Identifiable {
     let route: CapabilityRoute?
 
     static func crumbs(
-        for route: CapabilityRoute, capability: (String) -> String?, connection: (UUID) -> String?
+        for route: CapabilityRoute, capability: (String) -> String?, connection: (UUID) -> String?, file: String? = nil
     ) -> [AllCapabilitiesCrumb] {
         var routes: [CapabilityRoute] = []
         var next: CapabilityRoute? = route
@@ -118,6 +119,9 @@ struct AllCapabilitiesCrumb: Equatable, Identifiable {
             case .capability(let id): capability(id) ?? "Capability"
             case .connection(let id, of: _): connection(id) ?? "Connection"
             case .newConnection: "New connection"
+            case .new: CapabilityNewWords.newTitle
+            case .edit: "Edit"
+            case .file: file ?? "File"
             }
             return AllCapabilitiesCrumb(id: index, title: title, route: step == route ? nil : step)
         }
@@ -175,7 +179,9 @@ private struct AllCapabilitiesFindField: View {
     }
 }
 
-/// The ways to get a capability that is not in the list.
+/// The ways to get a capability that is not in the list. The first two are
+/// pages, a file is chosen in a panel of the system, and the sources are one of
+/// today's panels.
 enum AllCapabilitiesAddition: String, Identifiable, CaseIterable, Sendable {
     case create, server, file, source
 

@@ -70,11 +70,14 @@ struct WorkspaceSectionPagesTests {
     func everyPageSaysOneSentence() throws {
         for section in Self.listSections {
             let copy = try #require(WorkspaceSectionPageCopy(section))
+            // Routines say when they run, and what happens to a late one. With
+            // no routine that is as true, and examples say what one can do.
+            let isRoutines = section == .routines
             for sentence in [copy.detail(isEmpty: false), copy.detail(isEmpty: true)] {
                 #expect(sentence.hasSuffix("."), "\(section): \(sentence)")
-                #expect(sentence.filter { $0 == "." }.count == 1, "\(section): \(sentence)")
+                #expect(sentence.filter { $0 == "." }.count == (isRoutines ? 2 : 1), "\(section): \(sentence)")
             }
-            #expect(copy.detail(isEmpty: true) != copy.detail(isEmpty: false), "\(section)")
+            #expect((copy.detail(isEmpty: true) == copy.detail(isEmpty: false)) == isRoutines, "\(section)")
             #expect(!copy.addTitle.isEmpty, "\(section)")
         }
     }

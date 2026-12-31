@@ -254,7 +254,12 @@ struct TaskDetailsRoutine {
         }
     }
 
-    var detail: String { schedule.isEnabled ? schedule.frequencySummary : "\(schedule.frequencySummary) · Off" }
+    /// The words that its page has for its times.
+    @MainActor
+    var detail: String {
+        let when = RoutineWords().when(RoutineTiming(schedule))
+        return schedule.isEnabled ? when : "\(when) · Off"
+    }
 
     var help: String {
         startsThisTask ? "Open the routine that starts this task" : "Open the routine made from this task"

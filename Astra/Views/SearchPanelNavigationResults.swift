@@ -19,6 +19,8 @@ extension SearchPanelOverlayResults {
             fields: fields(query: query.isEmpty ? nil : query, taskCount: tasks.count, workspaceCount: workspaces.count),
             resultFields: { ["result_count": PerformanceTelemetryFields.count($0.rows.count)] }
         ) {
+            // The answer of a merged run is found in the task that grows.
+            let tasks = RoutineMergedRuns.leftOut(of: tasks.filter(\.isLive))
             let sections = query.isEmpty
                 ? latest(of: tasks, archive: SearchPanelArchive(workspaces))
                 : matches(for: query, tasks: tasks, workspaces: workspaces)
@@ -32,7 +34,7 @@ extension SearchPanelOverlayResults {
     private static func latest(of tasks: [AgentTask], archive: SearchPanelArchive) -> [SearchPanelList.Section] {
         var pinned = NewestTasks(limit: pinnedLimit)
         var recent = NewestTasks(limit: recentLimit)
-        for task in tasks where task.isLive && !archive.holds(task) {
+        for task in tasks where !archive.holds(task) {
             var entry: NewestTasks.Entry? = .init(task: task, date: TaskLastActivity.date(of: task))
             // One that finds no place among the pinned ones is still recent.
             if task.isPinned, !task.isDone { entry = entry.flatMap { pinned.insert($0) } }
@@ -91,7 +93,7 @@ extension SearchPanelOverlayResults {
         _ query: String, in tasks: [AgentTask], archive: SearchPanelArchive
     ) -> [AgentTask] {
         var inUse: [AgentTask] = [], archived: [AgentTask] = []
-        for task in tasks where task.isLive {
+        for task in tasks {
             if archive.holds(task) { archived.append(task) } else { inUse.append(task) }
         }
         let found = matchingTasks(query, in: inUse, limit: taskLimit)

@@ -15,8 +15,10 @@ struct WorkspaceSectionPage: View {
     let onConfigure: () -> Void
     var onManageCapabilities: (() -> Void)?
     var onOpenWorkspaceApp: ((WorkspaceApp) -> Void)?
-    var onNewSchedule: (() -> Void)?
-    var onEditSchedule: ((TaskSchedule) -> Void)?
+    /// Which page of its routines the workspace shows, and what the pages ask
+    /// of the window.
+    let routines: RoutinePagesState
+    var routineActions = RoutinePageActions()
     /// Rows that the window already loads for the header's count. Without them
     /// the Capabilities page loads its own.
     var capabilityRows: WorkspaceShellCapabilityRows?
@@ -55,7 +57,9 @@ struct WorkspaceSectionPage: View {
         case .apps:
             WorkspaceAppsQueryPage(workspace: workspace, onNewApp: onNewApp, onOpen: onOpenWorkspaceApp)
         case .routines:
-            WorkspaceRoutinesPage(workspace: workspace, onNew: onNewSchedule, onEdit: onEditSchedule)
+            RoutinePages(
+                workspace: workspace, state: routines, capabilityRows: capabilityRows, actions: routineActions
+            )
         case .overview, .tasks, .files, .context:
             // These have views of their own.
             Color.clear
@@ -66,7 +70,8 @@ struct WorkspaceSectionPage: View {
 /// The words at the top of a page.
 struct WorkspaceSectionPageCopy: Equatable {
     let title: String
-    /// What the page holds, in one sentence.
+    /// What the page holds, in one sentence. Routines have two: when they run,
+    /// and what happens to a late one.
     let detail: String
     /// Takes the place of `detail` while there is nothing to list. It says what
     /// the button does, never that something is missing: with no list below,
@@ -123,12 +128,15 @@ struct WorkspaceSectionPageCopy: Equatable {
     )
     static let routines = WorkspaceSectionPageCopy(
         title: "Work that repeats in this workspace",
-        detail: "Routines run while ASTRA is open, and a late one starts when you open ASTRA.",
-        emptyDetail: "Describe work that repeats, and ASTRA starts it on a schedule.",
+        detail: routinesRun,
+        // The examples below say what one can do.
+        emptyDetail: routinesRun,
         archivedDetail: "Stopped, because this workspace is archived.",
         archivedEmptyDetail: "This workspace has no routines.",
-        addTitle: "New routine"
+        addTitle: RoutinePageText.newTitle
     )
+    private static let routinesRun =
+        "Routines run while ASTRA is open. A routine that is late runs when you open ASTRA."
 }
 
 /// The numbers beside the sections in the header, from values the window has
