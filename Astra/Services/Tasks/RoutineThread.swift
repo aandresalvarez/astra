@@ -229,12 +229,14 @@ enum RoutineThread {
     private static let lookedAtKey = "routines.closedTasksLookedAt"
 
     private static func closedTasksWithoutMark(of routine: TaskSchedule) -> FetchDescriptor<AgentTask> {
-        let routineID = routine.id
+        // The compiler of the CI gives up on these four with a plain `UUID`.
+        let routineID: UUID? = routine.id
         let owner = routine.workspace?.persistentModelID
-        return FetchDescriptor<AgentTask>(predicate: #Predicate<AgentTask> {
-            $0.originScheduleID == routineID && $0.isDone == true && $0.chainedFromID == nil
-                && $0.workspace?.persistentModelID == owner
-        })
+        let predicate = #Predicate<AgentTask> { task in
+            task.isDone && task.originScheduleID == routineID && task.chainedFromID == nil
+                && task.workspace?.persistentModelID == owner
+        }
+        return FetchDescriptor(predicate: predicate)
     }
 
     private static func mark(_ tasks: [AgentTask], addedTo growing: AgentTask) -> Int {
