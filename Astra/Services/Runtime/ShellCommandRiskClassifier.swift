@@ -74,11 +74,14 @@ enum ShellCommandRiskClassifier {
         // a shell only inside its text is not taken for more than it is.
         if content?.contains("<<") != true,
            let commands = BrowserShellText.pageCommands(in: BrowserShellText.restored(segment)), commands.count == 1 {
-            return browserApprovalGrants(words: commands[0])
+            return browserApprovalGrants(words: commands[0], content: content ?? BrowserShellText.restored(segment))
         }
         guard let assessment = assessment(forShellSegment: segment) else { return nil }
         if assessment.executable == BrowserBridgeMCPProjection.toolCommand {
-            let grants = browserApprovalGrants(command: strippingBenignRedirections(segment))
+            let plain = BrowserShellText.restored(strippingBenignRedirections(segment))
+            let grants = browserApprovalGrants(
+                words: RuntimeSandboxDenialDiagnostics.shellWords(in: plain), content: content ?? BrowserShellText.restored(segment)
+            )
             // The text of a file that the command writes can have the words of
             // a change. To allow the file is not to allow the change.
             return content?.contains("<<") == true ? Array(grants.prefix(1)) : grants
@@ -95,19 +98,28 @@ enum ShellCommandRiskClassifier {
     /// The grants of one `astra-browser` command, from a shell or from the tool.
     /// The page compares the second one with what reaches it (`TaskPageChanges`).
     static func browserApprovalGrants(command: String) -> [PermissionGrant] {
-        browserApprovalGrants(words: RuntimeSandboxDenialDiagnostics.shellWords(in: BrowserShellText.restored(command)))
+        // The question names one command, so a text with more allows none.
+        let commands = BrowserShellText.exactCommands(in: command)
+        return browserApprovalGrants(
+            words: BrowserShellText.toolWords(in: command), content: command, exact: commands.count == 1 ? commands : []
+        )
     }
 
-    private static func browserApprovalGrants(words: [String]) -> [PermissionGrant] {
+    /// `words` can have lost capital letters and spaces on the way, so the exact
+    /// ones come from the text that the person read.
+    private static func browserApprovalGrants(words: [String], content: String, exact: [[String]]? = nil) -> [PermissionGrant] {
         let tool = BrowserBridgeMCPProjection.toolCommand
         let words = words.dropFirst()
         // The name goes into a pattern, so a `*` in it must not get there.
         let name = (words.first ?? "").lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
         guard !name.isEmpty else { return [] }
-        return [
-            .shellCommand(executable: tool, pattern: "\(name) *"),
-            .shellCommand(executable: tool, pattern: contentGrantPrefix + BrowserCommandKey.key(of: Array(words)))
-        ]
+        let rough = BrowserShellText.rough(words)
+        let exact = (exact ?? BrowserShellText.exactCommands(in: content)).map { Array($0.dropFirst()) }
+            .filter { BrowserShellText.rough($0) == rough }
+            .map { PermissionGrant.shellCommand(executable: tool, pattern: contentGrantPrefix + BrowserCommandKey.key(of: $0)) }
+        // The page lets none of these through, and another text asks again.
+        return [.shellCommand(executable: tool, pattern: "\(name) *")]
+            + (exact.isEmpty ? [contentGrant(executable: tool, segment: content)] : exact)
     }
 
     /// Names a command's content without repeating it: its words, as the

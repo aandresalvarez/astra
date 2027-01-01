@@ -97,7 +97,73 @@ struct TaskPageChangesTests {
         }
     }
 
+    @Test("A command that differs in one sign is another one", arguments: [
+        (#"fill --selector '#note' --text "Don't send""#, ["fill", "--selector", "#note", "--text", "Dont send"]),
+        ("click --selector '#Review'", ["click", "--selector", "#review"]),
+        ("fill --text 'a  b'", ["fill", "--text", "a b"]), ("fill --text 'a\nb'", ["fill", "--text", "a b"]),
+        (#"fill --text 'C:\dir'"#, ["fill", "--text", "C:dir"]), ("fill --text ' a'", ["fill", "--text", "a"])
+    ])
+    func oneSign(approved: String, other: [String]) {
+        for tool in ["Bash", Self.tool] {
+            let keys = TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: "astra-browser " + approved, toolName: tool)))
+            #expect(keys.count == 1 && !keys.contains(BrowserCommandKey.key(of: other)), "\(approved)")
+        }
+    }
+
+    @Test("The key of a command says where each word ends")
+    func wordEnds() {
+        let all = [["a", "bc"], ["ab", "c"], ["abc"], ["a\u{1F}bc"], ["1:a2:bc"], ["a", "bc", ""], ["a", "", "bc"], ["A", "bc"]]
+        #expect(Set(all.map(BrowserCommandKey.key(of:))).count == all.count)
+    }
+
+    @Test("The words of a command are what the shell makes of its text", arguments: [
+        (#"astra-browser fill --text "C:\dir \"a\" \$5""#, [["fill", "--text", #"C:\dir "a" $5"#]]),
+        ("astra-browser click \\\n  --label 'Save It' | head -5", [["click", "--label", "Save It"]]),
+        ("cd /tmp && A='x y' /opt/astra-browser click --label A >/dev/null 2>&1; astra-browser click --label a", [["click", "--label", "A"], ["click", "--label", "a"]]),
+        ("if astra-browser click --label OK; then echo done; fi # astra-browser click", [["click", "--label", "OK"]]),
+        ("astra-browser fill --text Fix#2 --label '' &> /dev/null", [["fill", "--text", "Fix#2", "--label", ""]]),
+        ("astra-browser fill --text \"$NOTE\"; astra-browser fill --text `date`; echo astra-browser click", []),
+        ("astra-browser fill --text 'not closed", []), ("astra-browser fill --text <(date)", []),
+        (#"astra-browser fill --text "100$ a month" --label US$"#, [["fill", "--text", "100$ a month", "--label", "US$"]]),
+        (#"PATH="$PWD:$PATH" "$TOOLS/astra-browser" click --label Save"#, [["click", "--label", "Save"]]),
+        ("OUT=`astra-browser click --label Save`; (astra-browser page); X=$(astra-browser trace)", [["click", "--label", "Save"], ["page"], ["trace"]]),
+        (#"T="$(echo "it's")"; printf $'it\'s\n'; astra-browser click --label Save"#, [["click", "--label", "Save"]]),
+        (#"OUT=`astra-browser text 'C:\\dir'`; X=`astra-browser text "\$5"`"#, [["text", #"C:\dir"#]]),
+        // Words that are only text, and that no shell runs.
+        (#"echo "$(echo "a; astra-browser click --label Pay; b")""#, []),
+        (#"astra-browser fill --text $'it\'s; astra-browser click --label Pay; echo \'ok'"#, []),
+        ("astra-browser text '5'>/dev/null", [["text", "5"]]), (#"astra-browser text "a[href$=x]""#, [])
+    ] as [(String, [[String]])])
+    func exactWords(text: String, commands: [[String]]) {
+        #expect(BrowserShellText.exactCommands(in: text).map { Array($0.dropFirst()) } == commands, "\(text)")
+    }
+
+    @Test("A call of the browser tool with a second command in it allows neither")
+    func toolWithTwoCommands() {
+        let words = [["click", "--label", "ok"], ["click", "--label", "OK"]]
+        let command = AgentRuntimePolicyGuard.browserCommand(fromInput: ["command": "click --label 'ok'; astra-browser click --label 'OK'"])
+        let keys = TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: command, toolName: Self.tool)))
+        #expect(keys.isDisjoint(with: words.map(BrowserCommandKey.key(of:))))
+    }
+
+    @Test("An approved text of several commands lets exactly those through, and one that the shell fills in none")
+    func severalCommands() {
+        func keys(_ command: String) -> Set<String> {
+            TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: command, toolName: "Bash")))
+        }
+        #expect(keys("A=1 /opt/astra-browser click --label 'Save  It' && astra-browser fill --text 'Don''t' | head -5")
+            == [BrowserCommandKey.key(of: ["click", "--label", "Save  It"]), BrowserCommandKey.key(of: ["fill", "--text", "Dont"])])
+        #expect(keys("astra-browser click --label OK; astra-browser click --label ok")
+            == [BrowserCommandKey.key(of: ["click", "--label", "OK"]), BrowserCommandKey.key(of: ["click", "--label", "ok"])])
+        // It still asks for each text, and the page lets nothing through.
+        let filled = keys("astra-browser fill --text \"$NOTE\"")
+        #expect(filled.count == 1 && filled != keys("astra-browser fill --text \"$OTHER\""))
+        #expect(!filled.contains(BrowserCommandKey.key(of: ["fill", "--text", "$NOTE"])))
+    }
+
     @Test("An approved text reaches the page, whatever signs it has", arguments: [
+        ("fill --selector '#Review' --text \"Don't  send\"", ["fill", "--selector", "#Review", "--text", "Don't  send"]),
+        ("fill --text \"C:\\dir\"", ["fill", "--text", "C:\\dir"]), ("fill --text '\u{301}a'", ["fill", "--text", "\u{301}a"]),
         ("fill --text \"Say \\\"hi\\\"\" 2>&1", ["fill", "--text", "Say \"hi\""]), ("fill --text 'use 2>&1 here'", ["fill", "--text", "use 2>&1 here"]),
         ("fill --text 'it'\\''s late' 2>&1", ["fill", "--text", "it's late"]),
         ("fill --label Note --text ''", ["fill", "--label", "Note", "--text", ""]), ("fill --text 'a; b'\"'\"'c'", ["fill", "--text", "a; b'c"]),

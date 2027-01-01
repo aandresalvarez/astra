@@ -78,7 +78,7 @@ struct TaskPageQuestion: Hashable, Sendable {
     /// and so is one that opens a page: the person does not see that page yet.
     static func command(of request: PermissionRequest?) -> [String]? {
         guard case .shell(let command, let tool?) = request else { return nil }
-        if AgentRuntimePolicyGuard.isBrowserBridgeTool(tool) { return RuntimeSandboxDenialDiagnostics.shellWords(in: command) }
+        if AgentRuntimePolicyGuard.isBrowserBridgeTool(tool) { return BrowserShellText.toolWords(in: command) }
         guard ProviderToolSemantics.isShellTool(tool),
               let commands = BrowserShellText.pageCommands(in: command)?.filter({ $0.count > 1 }),
               !commands.contains(where: { ShelfBrowserBridgeCommandRouter.commandOpensPage($0[1]) }) else { return nil }
