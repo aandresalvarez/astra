@@ -82,6 +82,34 @@ struct TaskPageChangesTests {
         }
     }
 
+    /// The card shows the start of a text. What follows in it must not become an
+    /// option, or another button, when the words come again without the quotes.
+    @Test("An approved text stays one text", arguments: [
+        ("click --label 'Cancel the order --selector #pay'", ["click", "--label", "Cancel", "the", "order", "--selector", "#pay"]),
+        ("click --label \"Delete draft\"", ["click", "--label", "Delete", "draft"]),
+        ("click --label Delete draft", ["click", "--label", "Delete draft"]),
+        ("click --label Cancel --selector '' '#pay'", ["click", "--label", "Cancel", "--selector", "#pay"])
+    ])
+    func words(approved: String, sent: [String]) {
+        for tool in ["Bash", Self.tool] {
+            let keys = TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: "astra-browser " + approved, toolName: tool)))
+            #expect(keys.count == 1 && !keys.contains(BrowserCommandKey.key(of: sent)))
+        }
+    }
+
+    @Test("An approved text reaches the page, whatever signs it has", arguments: [
+        ("fill --text \"Say \\\"hi\\\"\" 2>&1", ["fill", "--text", "Say \"hi\""]), ("fill --text 'use 2>&1 here'", ["fill", "--text", "use 2>&1 here"]),
+        ("fill --text 'it'\\''s late' 2>&1", ["fill", "--text", "it's late"]),
+        ("fill --label Note --text ''", ["fill", "--label", "Note", "--text", ""]), ("fill --text 'a; b'\"'\"'c'", ["fill", "--text", "a; b'c"]),
+        ("fill --text 'Año “2027”\nend' 2>/dev/null", ["fill", "--text", "Año “2027”\nend"]), ("fill --text 'a > b && c | d'", ["fill", "--text", "a > b && c | d"])
+    ])
+    func signs(approved: String, sent: [String]) {
+        for tool in ["Bash", "run_command"] {
+            let keys = TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: "astra-browser " + approved, toolName: tool)))
+            #expect(keys == [BrowserCommandKey.key(of: sent)], "\(approved)")
+        }
+    }
+
     @Test("A separator in the text of the browser is text, and everywhere else it still ends a command")
     func separators() {
         for (command, isText) in [

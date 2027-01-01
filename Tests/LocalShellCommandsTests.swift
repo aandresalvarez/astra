@@ -60,7 +60,7 @@ struct LocalShellCommandsTests {
             "xcodebuild -scheme App -destination 'platform=macOS' build", "docker compose up -d", "docker compose -f dev.yml logs api", "docker image ls",
             "set -euo pipefail\nOUT=.astra/tasks/x/open_prs.tsv\nmkdir -p \"$(dirname \"$OUT\")\"\ngh search prs --author @me",
             "echo \"today is `date`\"", "cd \"$(git rev-parse --show-toplevel)\" && swift build", "diff <(sort a.txt) <(sort b.txt)",
-            "echo $((1 + 2))", "cat <<EOF > notes.md\nbuilt at $(date)\nEOF", "NODE_ENV=test npm test"
+            "echo $((1 + 2))", "echo $(( (1 + 2) * 3 ))", "echo $(( \"$n\" + 1 ))", "cat <<EOF > notes.md\nbuilt at $(date)\nEOF", "NODE_ENV=test npm test"
         ]
     )
     func localWork(command: String) {
@@ -70,6 +70,9 @@ struct LocalShellCommandsTests {
     @Test(
         "Anything else is not local",
         arguments: [
+            // Signs that the shell reads one by one, and subshells that look like arithmetic.
+            "echo a\r\ngit push", "echo 'a'\u{301}\ngit push\necho '''", "echo <((git push))", "echo >((git push))",
+            "echo $((git push) | cat)", "echo $((git push; : [))", "echo $((git push); (ls))", "echo $((echo '('; git push) | cat \\))",
             // Writes outside the machine.
             "git push origin main", "git push --dry-run origin main", "git send-pack git@github.com:o/r.git main",
             "gh pr create --fill", "gh pr merge 12", "gh issue comment 3 --body hi", "gh workflow run deploy.yml",

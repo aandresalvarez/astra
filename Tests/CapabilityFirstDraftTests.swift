@@ -60,6 +60,55 @@ struct CapabilityFirstDraftTests {
         #expect(CapabilityFirstDraftError.failed.errorDescription?.isEmpty == false)
     }
 
+    private func models(
+        after failure: AgentUtilityRunResult, asking model: String, listed: [String: String] = [:]
+    ) async -> (asked: [String], text: String?) {
+        let calls = Calls()
+        let draft = CapabilityFirstDraft(
+            configuration: AgentUtilityRuntimeConfiguration(
+                runtime: .antigravityCLI, model: model, claudePath: "/usr/bin/true", copilotPath: "/usr/bin/true", project: .asUsual
+            ),
+            folder: "/example",
+            listed: { _ in listed },
+            runner: { _, _, configuration in
+                #expect(configuration.timeoutSeconds >= 180, "A model that thinks for long is not cut off")
+                await calls.add(configuration.model, "")
+                return await calls.prompts.count == 1 ? failure : .init(exitCode: 0, output: "Count the files.", error: "")
+            }
+        )
+        let text = try? await write(draft)
+        return (await calls.prompts, text)
+    }
+
+    @Test("A model that only another agent has is replaced by the agent's own, once")
+    func otherModel() async {
+        let own = AgentRuntimeAdapterRegistry.defaultModel(for: .antigravityCLI)
+        let unknown = AgentUtilityRunResult(
+            exitCode: 1, output: "",
+            error: #"error: invalid model selection (--model "example-small-9"): model example-small-9 is not recognized"#
+        )
+        let replaced = await models(after: unknown, asking: "example-small-9")
+        #expect(replaced.asked == ["example-small-9", own])
+        #expect(replaced.text == "Count the files.")
+
+        let quick = await models(after: unknown, asking: "example-small-9", listed: [own: "Example (XHigh)", "example-low": "Example (Low)"])
+        #expect(quick.asked == ["example-small-9", "example-low"])
+
+        let sameModel = await models(after: unknown, asking: own)
+        #expect(sameModel.asked == [own] && sameModel.text == nil)
+
+        let signedOut = await models(after: .init(exitCode: 1, output: "", error: "Login required"), asking: "example-small-9")
+        #expect(signedOut.asked == ["example-small-9"] && signedOut.text == nil)
+    }
+
+    @Test("The least thinking of the same model is used where the agent lists it", arguments: [
+        ("a-high", "a-low"), ("A (High)", "a-low"), ("a-low", "a-low"), ("b-high", "b-high"), ("c", "c"), ("Unknown (High)", "Unknown (High)")
+    ])
+    func quickModel(_ model: String, _ expected: String) {
+        let listed = ["a-high": "A (High)", "a-low": "A (Low)", "b-high": "B (High)", "c": "C"]
+        #expect(CapabilityFirstDraft.quick(model, among: listed) == expected)
+    }
+
     @Test("A stopped draft gives nothing back")
     func stopped() async {
         let work = Task { () -> String in

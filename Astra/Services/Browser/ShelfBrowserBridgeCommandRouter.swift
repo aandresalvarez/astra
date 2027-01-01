@@ -427,19 +427,28 @@ enum ShelfBrowserBridgeCommandRouter {
     /// rather than reading or navigating it, by the bridge's own risk levels.
     /// A name the bridge does not register counts as a change.
     static func commandChangesPage(_ name: String) -> Bool {
-        !readOrNavigationCommandNames.contains(normalizedCommandName(name))
+        let name = normalizedCommandName(name)
+        return !readCommandNames.contains(name) && !navigationCommandNames.contains(name)
     }
 
-    private static let readOrNavigationCommandNames: Set<String> = {
-        // CLI-only spellings of read commands (`astra-browser page`, `help`).
-        var names: Set<String> = ["help", "h", "page", "read", "analyse", "pageread"]
-        for spec in registeredCommands
-        where ["read-only", "navigation"].contains(BrowserBridgeActionMetadata.riskLevel(for: spec.path)) {
+    /// Whether the command shows another page.
+    static func commandOpensPage(_ name: String) -> Bool {
+        navigationCommandNames.contains(normalizedCommandName(name))
+    }
+
+    // CLI-only spellings of read commands (`astra-browser page`, `help`).
+    private static let readCommandNames = commandNames(riskLevel: "read-only")
+        .union(["help", "h", "page", "read", "analyse", "pageread"])
+    private static let navigationCommandNames = commandNames(riskLevel: "navigation")
+
+    private static func commandNames(riskLevel: String) -> Set<String> {
+        var names: Set<String> = []
+        for spec in registeredCommands where BrowserBridgeActionMetadata.riskLevel(for: spec.path) == riskLevel {
             names.insert(normalizedCommandName(String(spec.path.dropFirst())))
             names.formUnion(spec.batchAliases.map(normalizedCommandName))
         }
         return names
-    }()
+    }
 
     private static func normalizedCommandName(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().filter { $0 != "-" && $0 != "_" }
