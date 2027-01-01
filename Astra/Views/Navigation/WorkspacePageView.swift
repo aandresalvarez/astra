@@ -31,7 +31,7 @@ struct WorkspacePageView: View {
                 if use?.isOwn == true, use?.state == .working {
                     // Only a sign: the person can still scroll and click here.
                     Rectangle()
-                        .strokeBorder(Stanford.interactive, lineWidth: 2)
+                        .strokeBorder(Stanford.interactive, lineWidth: Stanford.strokeFocusWidth)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }

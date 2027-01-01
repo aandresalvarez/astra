@@ -64,7 +64,7 @@ struct TaskPageChip: View {
         .background { Capsule().fill(state.isGiven ? tint.opacity(0.10) : .clear) }
         .overlay {
             Capsule().strokeBorder(
-                state.isGiven ? tint.opacity(0.4) : Color.primary.opacity(0.28),
+                state.isGiven ? tint.opacity(Stanford.strokeFocus) : Color.primary.opacity(Stanford.strokeActive),
                 style: StrokeStyle(lineWidth: 1, dash: state.isGiven ? [] : [3, 3])
             )
         }
