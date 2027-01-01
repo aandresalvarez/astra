@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import JavaScriptCore
 import SwiftData
@@ -408,18 +409,37 @@ struct TaskPageChangesTests {
         #expect(!first.isInSamePlace(as: try control(row: "a1", href: "https://example.org/2")))
     }
 
-    @Test("The number of a row stands for all of its text, also of a long one")
-    func longRows() throws {
+    @Test("A row is known by all of its text")
+    func rows() throws {
         #expect(BrowserAutomationScripts.snapshotScript.contains(BrowserAutomationScripts.rowScript))
         let context = try #require(JSContext())
-        context.evaluateScript(BrowserAutomationScripts.rowScript + """
-        const inRow = (row) => ({ closest: () => row });
-        const long = "x".repeat(5000), first = { textContent: long + " record 1" };
-        """)
-        func value(_ script: String) -> Bool { context.evaluateScript(script)?.toBool() == true }
-        #expect(value("rowOf(inRow(first)) !== '' && rowOf(inRow(first)) === rowOf(inRow({ textContent: long + '\\n  record 1 ' }))"))
-        #expect(!value("rowOf(inRow(first)) === rowOf(inRow({ textContent: long + ' record 2' }))"))
-        #expect(value("rowOf(inRow(null)) === ''"))
+        let whole = JSStringCreateWithCFString(BrowserAutomationScripts.snapshotScript as CFString)
+        defer { JSStringRelease(whole) }
+        #expect(JSCheckScriptSyntax(context.jsGlobalContextRef, whole, nil, 1, nil))
+        context.evaluateScript(BrowserAutomationScripts.rowScript)
+        let rowOf = try #require(context.evaluateScript("(text) => rowOf({ closest: () => text === null ? null : { textContent: text } })"))
+        func row(_ text: String?) throws -> String { try #require(rowOf.call(withArguments: [text as Any? ?? NSNull()])?.toString()) }
+        let long = String(repeating: "x", count: 5_000)
+        #expect(try row(long + " record 1") == row(long + "\n  record 1 "))
+        #expect(try row(long + " record 1") != row(long + " record 2"))
+        #expect(try row("Account aaF Delete") != row("Account afa Delete"))
+        #expect(try row(nil).isEmpty && row("").count == 32)
+        #expect(context.exception == nil)
+    }
+
+    /// A page can have any text, and its end falls at each place of a block.
+    @Test("The digest of a row is SHA-256")
+    func digest() throws {
+        let context = try #require(JSContext())
+        context.evaluateScript(BrowserAutomationScripts.digestScript)
+        let digestOf = try #require(context.evaluateScript("digestOf"))
+        let signs = Array("aZ 9ñ漢🙂\u{301}\u{1}")
+        for length in Array(0...140) + [1_000, 70_001] {
+            let text = String((0..<length).map { signs[($0 * 7 + length) % signs.count] })
+            let bytes = Data(text.utf16.flatMap { [UInt8($0 >> 8), UInt8($0 & 255)] })
+            let expected = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            #expect(digestOf.call(withArguments: [text])?.toString() == expected, "\(length)")
+        }
         #expect(context.exception == nil)
     }
 

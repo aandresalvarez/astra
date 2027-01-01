@@ -330,20 +330,53 @@ enum BrowserAutomationScripts {
         """
     }
 
-    /// A short number for the row that a control is in. It stands for all the text
-    /// of the row: two records can differ only at its end. Many controls can be in
-    /// one long row, so each row is read once.
-    static let rowScript = """
+    /// The SHA-256 of a text, as UTF-16. The one of the browser
+    /// (`crypto.subtle`) answers later, and only in a page that came over https.
+    static let digestScript = """
+    const primes = [];
+    for (let n = 2; primes.length < 64; n++) if (primes.every((prime) => n % prime)) primes.push(n);
+    const rootBits = (n, power) => (Math.pow(n, power) * 4294967296) | 0;
+    const turned = (bits, by) => (bits >>> by) | (bits << (32 - by));
+    const roundKeys = primes.map((n) => rootBits(n, 1 / 3));
+    const digestOf = (text) => {
+      const bits = text.length * 16, words = new Int32Array(Math.ceil((bits + 65) / 512) * 16);
+      for (let i = 0; i < text.length; i++) words[i >> 1] |= text.charCodeAt(i) << (i % 2 ? 0 : 16);
+      words[text.length >> 1] |= 0x8000 << (text.length % 2 ? 0 : 16);
+      words[words.length - 2] = Math.floor(bits / 4294967296);
+      words[words.length - 1] = bits;
+      let sum = primes.slice(0, 8).map((n) => rootBits(n, 1 / 2));
+      const w = new Int32Array(64);
+      for (let start = 0; start < words.length; start += 16) {
+        let [a, b, c, d, e, f, g, h] = sum;
+        for (let i = 0; i < 64; i++) {
+          if (i < 16) {
+            w[i] = words[start + i];
+          } else {
+            const x = w[i - 15], y = w[i - 2];
+            w[i] = w[i - 16] + w[i - 7] + (turned(x, 7) ^ turned(x, 18) ^ (x >>> 3)) + (turned(y, 17) ^ turned(y, 19) ^ (y >>> 10));
+          }
+          const one = (h + (turned(e, 6) ^ turned(e, 11) ^ turned(e, 25)) + ((e & f) ^ (~e & g)) + roundKeys[i] + w[i]) | 0;
+          const two = ((turned(a, 2) ^ turned(a, 13) ^ turned(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+          h = g; g = f; f = e; e = (d + one) | 0;
+          d = c; c = b; b = a; a = (one + two) | 0;
+        }
+        sum = [a, b, c, d, e, f, g, h].map((value, i) => (value + sum[i]) | 0);
+      }
+      return sum.map((value) => (value >>> 0).toString(16).padStart(8, "0")).join("");
+    };
+    """
+
+    /// Stands for the row that a control is in, by all the text of the row: two
+    /// records can differ in one letter at its end. Many controls can be in one
+    /// long row, so each row is read once. Half of the digest is enough, and the
+    /// agent reads it with each control.
+    static let rowScript = digestScript + "\n" + """
     const knownRows = new Map();
     const rowOf = (el) => {
       const row = el.closest("tr, li, [role=row], [role=listitem]");
       if (!row) return "";
       if (!knownRows.has(row)) {
-        let sum = 5381;
-        for (const letter of String(row.textContent || "").replace(/\\s+/g, " ").trim()) {
-          sum = ((sum * 33) ^ letter.codePointAt(0)) >>> 0;
-        }
-        knownRows.set(row, sum.toString(36));
+        knownRows.set(row, digestOf(String(row.textContent || "").replace(/\\s+/g, " ").trim()).slice(0, 32));
       }
       return knownRows.get(row);
     };
