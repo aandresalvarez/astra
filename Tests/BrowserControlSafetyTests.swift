@@ -1420,7 +1420,6 @@ struct BrowserControlSafetyTests {
     @Test("Browser status summary reports readiness and last failures")
     func browserStatusSummaryReportsReadinessAndLastFailures() {
         let ready = BrowserBridgeStatusSummary.build(
-            bridgeEnabled: true,
             hasEndpoint: true,
             backend: "controlled Chromium",
             controlledState: "running",
@@ -1430,7 +1429,6 @@ struct BrowserControlSafetyTests {
             lastFailure: nil
         )
         let failing = BrowserBridgeStatusSummary.build(
-            bridgeEnabled: true,
             hasEndpoint: true,
             backend: "controlled Chromium",
             controlledState: "running",
@@ -1439,23 +1437,22 @@ struct BrowserControlSafetyTests {
             activeAdapterCount: 1,
             lastFailure: "stale_analysis"
         )
-        let disabled = BrowserBridgeStatusSummary.build(
-            bridgeEnabled: false,
+        let starting = BrowserBridgeStatusSummary.build(
             hasEndpoint: false,
             backend: "embedded WebKit",
             controlledState: "stopped",
             controlledRunning: false,
             hasDebugPort: false,
             activeAdapterCount: 0,
-            lastFailure: "stale_analysis"
+            lastFailure: nil
         )
 
         #expect(ready["readiness"] as? String == "ready")
         #expect(ready["debugPort"] as? String == "available")
         #expect(failing["readiness"] as? String == "needs_attention")
         #expect(failing["lastFailure"] as? String == "stale_analysis")
-        #expect(disabled["readiness"] as? String == "disabled")
-        #expect(disabled["bridge"] as? String == "disabled")
+        #expect(starting["readiness"] as? String == "degraded")
+        #expect(starting["bridge"] as? String == "starting")
     }
 
     @Test("Browser recovery hints attach top-level next command")

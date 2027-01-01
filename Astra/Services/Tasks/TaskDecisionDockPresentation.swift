@@ -110,6 +110,8 @@ struct TaskDecisionDockPresentation: Equatable {
         /// Nothing is paused: the run is over and the request only asks to unseal
         /// a connector for the next one.
         var runtimePermissionIsOffer: Bool = false
+        /// The person does it on the page, and the answer only lets the agent go on.
+        var runtimePermissionIsForPerson: Bool = false
         var hasGitPublishRequest: Bool = false
         var githubReviewPath: String?
         /// Destinations of the connector mutations waiting for review, e.g.
@@ -401,7 +403,9 @@ struct TaskDecisionDockPresentation: Equatable {
             return (allowForTask, allowOnce)
         }
         let allowOnce = context.canApprove && !context.runtimePermissionIsOffer
-            ? action(.allowOnce, title: "Allow once & continue", systemImage: "lock.open.fill")
+            ? context.runtimePermissionIsForPerson
+                ? action(.allowOnce, title: "Continue", systemImage: "arrow.right")
+                : action(.allowOnce, title: "Allow once & continue", systemImage: "lock.open.fill")
             : nil
         let allowSimilar = context.canApproveSimilarRuntimePermission
             ? action(
@@ -698,12 +702,18 @@ struct TaskDecisionDockPresentation: Equatable {
         )
     }
 
+    /// Whether it says only that the last run failed. A question, a review or a
+    /// budget comes before that, and nothing else may take its place.
+    var isAboutFailedRun: Bool { id == Self.failedID || id == Self.repairID }
+    private static let failedID = "failed"
+    private static let repairID = "repair-required"
+
     /// The run stopped because a plugin needs the person (a CLI sign-in
     /// expired). The repair leads; Resume picks the same session back up.
     private static func repairPresentation(_ context: Context, repair: RepairAction) -> TaskDecisionDockPresentation {
         let canResume = context.canResume && context.hasProviderSession
         return TaskDecisionDockPresentation(
-            id: "repair-required",
+            id: repairID,
             icon: "key.fill",
             tone: .attention,
             title: repair.title,
@@ -729,7 +739,7 @@ struct TaskDecisionDockPresentation: Equatable {
         }
         let overBudget = context.status == .budgetExceeded
         return TaskDecisionDockPresentation(
-            id: overBudget ? "budget-exceeded" : "failed",
+            id: overBudget ? "budget-exceeded" : failedID,
             icon: overBudget ? "speedometer" : "exclamationmark.triangle.fill",
             tone: .failed,
             title: overBudget ? "Budget exceeded" : "Run stopped",
@@ -852,7 +862,7 @@ struct TaskDecisionDockPresentation: Equatable {
             icon: "checkmark.circle.fill",
             tone: .closed,
             title: "Task closed",
-            summary: "Reopen it here if you need to continue with this task.",
+            summary: "Reopen it if you need to continue with this task.",
             metrics: metrics(context),
             details: details(context),
             primaryAction: context.canToggleDone ? action(.reopenTask, title: TaskPresentationState.reopenTaskActionTitle, systemImage: "arrow.uturn.backward") : nil,

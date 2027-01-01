@@ -3,8 +3,8 @@ import Testing
 import WorkspaceToolSupport
 @testable import ASTRA
 
-/// The rail's Remote jobs box: task-scoped, present only while the selected
-/// task has SSH jobs, one row per job, and a status read from the record.
+/// The remote jobs in the details of a task: one row per SSH job that the task
+/// registered, and a status read from the record.
 @Suite("Workspace Rail Remote Jobs")
 struct WorkspaceRailRemoteJobsTests {
     private typealias Rail = WorkspaceRailSectionPresentation
@@ -24,55 +24,28 @@ struct WorkspaceRailRemoteJobsTests {
         return job
     }
 
-    private func boxes(_ jobs: Rail.RemoteJobFacts) -> [Rail.Box] {
-        Rail.boxes(
-            environment: Rail.EnvironmentFacts(primaryPath: "/tmp/w"),
-            context: Rail.ContextFacts(),
-            capabilities: [],
-            remoteJobs: jobs,
-            outputs: Rail.OutputFacts(files: [Rail.OutputFile(path: "/tmp/task/out.md")])
-        )
+    @Test("a task without remote jobs has no row")
+    func noJobsNoRow() {
+        #expect(Rail.remoteJobRows(Rail.RemoteJobFacts()).isEmpty)
     }
 
-    @Test("a task without remote jobs has no Remote jobs box")
-    func noJobsNoBox() {
-        #expect(Rail.remoteJobsBox(Rail.RemoteJobFacts()) == nil)
-        #expect(boxes(Rail.RemoteJobFacts()).map(\.section) == [.environment, .context, .outputs])
-    }
-
-    @Test("jobs get one expandable row each, between Capabilities and Outputs, with no add")
-    func jobsMakeRows() throws {
+    @Test("jobs get one row each, in the order of the journal")
+    func jobsMakeRows() {
         let facts = Jobs.facts(jobs: [
             record("a", label: "q02 SAS run", cancelled: true, fence: .legacySealed),
             record("b", label: "q02 SAS run attempt 2", status: .running)
         ], checkError: nil)
-        let built = boxes(facts)
-        #expect(built.map(\.section) == [.environment, .context, .remoteJobs, .outputs])
-
-        let box = try #require(built.first { $0.section == .remoteJobs })
-        #expect(box.title == "Remote jobs")
-        #expect(box.rows.map(\.kind) == [.remoteJob(id: "a"), .remoteJob(id: "b")])
-        #expect(box.rows.map(\.title) == ["q02 SAS run", "q02 SAS run attempt 2"])
-        #expect(box.rows.map(\.value) == ["Launch blocked", "Running"])
-        #expect(box.rows.map(\.isExpandable) == [true, true])
-        #expect(box.addActions.isEmpty)
-        #expect(Rail.railAddActions(for: built) == Rail.railAddActions(for: boxes(Rail.RemoteJobFacts())))
-    }
-
-    @Test("the collapsed line counts jobs per status in first-seen order")
-    func collapsedSummary() {
-        let blocked = Rail.RemoteJob(id: "a", label: "x", status: "Launch blocked")
-        #expect(Rail.remoteJobsSummary(.init(jobs: [blocked, .init(id: "b", label: "y", status: "Launch blocked")])) == "2 launch blocked")
-        #expect(Rail.remoteJobsSummary(.init(jobs: [
-            .init(id: "a", label: "x", status: "Running"), .init(id: "b", label: "y", status: "Failed")
-        ])) == "1 running · 1 failed")
+        let rows = Rail.remoteJobRows(facts)
+        #expect(rows.map(\.kind) == [.remoteJob(id: "a"), .remoteJob(id: "b")])
+        #expect(rows.map(\.title) == ["q02 SAS run", "q02 SAS run attempt 2"])
+        #expect(rows.map(\.value) == ["Launch blocked", "Running"])
     }
 
     @Test("a failed check with no listed job still has a row to live on")
-    func checkFailureWithoutJobs() throws {
-        let box = try #require(Rail.remoteJobsBox(Jobs.facts(jobs: [], checkError: "Remote job check failed")))
-        #expect(box.rows.map(\.kind) == [.remoteJobsCheckFailed])
-        #expect(box.collapsedSummary == "Last check failed")
+    func checkFailureWithoutJobs() {
+        let rows = Rail.remoteJobRows(Jobs.facts(jobs: [], checkError: "Remote job check failed"))
+        #expect(rows.map(\.kind) == [.remoteJobsCheckFailed])
+        #expect(rows.map(\.title) == ["Last check failed"])
     }
 
     @Test("status reads the cancellation first: blocked, then pending, then the job's own status")
@@ -98,7 +71,7 @@ struct WorkspaceRailRemoteJobsTests {
         var seenB = b
         seenB.lastVerifiedAt = Date(timeIntervalSince1970: 9)
         let ids = { (jobs: [RemoteWorkspaceJobRecord]) in jobs.map(\.jobID) }
-        // An empty folder first: before, this published [] and the box vanished.
+        // An empty folder first: publishing [] here would empty the list.
         #expect(ids(RemoteWorkspaceJobMonitor.interimJobs(observed: [], current: [], previous: [a, b, c])) == ["a", "b", "c"])
         let midway = RemoteWorkspaceJobMonitor.interimJobs(observed: [a], current: [seenB], previous: [a, b, c])
         #expect(ids(midway) == ["a", "b", "c"])
@@ -114,18 +87,16 @@ struct WorkspaceRailRemoteJobsTests {
         #expect(jobs[1].cancellationRequestedAt != nil)
     }
 
-    @Test("a box of settled jobs starts collapsed; an open job or a failed check opens it")
-    func settledBoxStartsCollapsed() throws {
-        let settled = Jobs.facts(jobs: [record("a", cancelled: true, fence: .legacySealed), record("b", status: .succeeded)], checkError: nil)
-        #expect(settled.jobs.map(\.isSettled) == [true, true])
-        #expect(try #require(Rail.remoteJobsBox(settled)).startsCollapsed)
-        let open = Jobs.facts(jobs: [record("a", cancelled: true, fence: .legacySealed), record("b", status: .running)], checkError: nil)
-        #expect(try #require(Rail.remoteJobsBox(open)).startsCollapsed == false)
-        let failed = Jobs.facts(jobs: [record("a", status: .succeeded)], checkError: "Remote job check failed")
-        #expect(try #require(Rail.remoteJobsBox(failed)).startsCollapsed == false)
+    @Test("a job is settled when no automatic check is left for it")
+    func settledJobs() {
+        func settled(_ jobs: [RemoteWorkspaceJobRecord], awaited: Bool = false) -> [Bool] {
+            Jobs.facts(jobs: jobs, checkError: nil, awaited: awaited).jobs.map(\.isSettled)
+        }
+        let blocked = record("a", cancelled: true, fence: .legacySealed)
+        #expect(settled([blocked, record("b", status: .succeeded)]) == [true, true])
+        #expect(settled([blocked, record("b", status: .running)]) == [true, false])
         // Another request waits on a fresh check of it: still being checked.
-        let awaited = Jobs.facts(jobs: [record("a", cancelled: true, fence: .legacySealed)], checkError: nil, awaited: true)
-        #expect(try #require(Rail.remoteJobsBox(awaited)).startsCollapsed == false)
+        #expect(settled([blocked], awaited: true) == [false])
     }
 
     @Test("an unlabeled job is named by its connection")

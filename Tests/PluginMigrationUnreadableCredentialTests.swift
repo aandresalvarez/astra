@@ -169,8 +169,8 @@ struct PluginMigrationUnreadableCredentialTests {
         }
     }
 
-    @Test("An unreadable shared account bound in one workspace is bound where another turns its plugin on")
-    func unreadableSharedAccountBindsInAnotherWorkspace() throws {
+    @Test("An unreadable shared account bound in one workspace is bound in another only where that one lists it")
+    func unreadableSharedAccountBindsWhereItIsListed() throws {
         try withLegacyAccounts { legacy in
             let env = legacy.env
             // Both accounts shared: neither is the first workspace's own.
@@ -191,8 +191,8 @@ struct PluginMigrationUnreadableCredentialTests {
             #expect(!PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
                 vault: legacy.vault))
 
-            // The second workspace turns the plugin on: the pass would bind
-            // the account there too, and binding reads no value.
+            // The second workspace turns the plugin on. That says nothing
+            // about an account of the first: no pass may turn it on there.
             WorkspaceCapabilityActivation.mutate(second) { state in
                 state.recordInstalledPlugin(id: legacy.package.id, version: legacy.package.version)
                 state.enableCapability(legacy.package.id)
@@ -201,11 +201,21 @@ struct PluginMigrationUnreadableCredentialTests {
             WorkspaceCapabilityActivation.setKnownComponents(PluginRuntimeProjection.componentIDs(of: legacy.package),
                 on: activation)
             try env.context.save()
+            #expect(!PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault))
+            #expect(try PluginActivationMigration.migrate(modelContext: env.context, packages: [legacy.package],
+                vault: legacy.vault).accountsBound == 0)
+            #expect(activation.accounts(forComponent: legacy.component).isEmpty)
+
+            // Its own list naming them does, and binding reads no value.
+            WorkspaceCapabilityActivation.mutate(second) { state in
+                for account in [legacy.readable, legacy.unreadable] { state.enableGlobalConnector(account.id.uuidString) }
+            }
+            try env.context.save()
             #expect(PluginActivationMigration.needsMigration(modelContext: env.context, packages: [legacy.package],
                 vault: legacy.vault))
             let bound = try PluginActivationMigration.migrate(modelContext: env.context, packages: [legacy.package],
                 vault: legacy.vault)
-            // Each shared account: a pass binds every one it would.
             #expect(bound.accountsBound == 2)
             #expect(activation.accounts(forComponent: legacy.component).map(\.id).contains(legacy.unreadable.id))
             #expect(legacy.unreadable.credentialNamespaceID == nil)

@@ -436,8 +436,8 @@ struct PluginsSurfaceTests {
     }
 
     /// Docker Desktop stopping or a logout in Terminal fires no ASTRA event:
-    /// both mounted surfaces rescan when ASTRA comes back to the front, once
-    /// per burst of focus flips.
+    /// the surface rescans when ASTRA comes back to the front, once per burst of
+    /// focus flips.
     @Test("Coming back to ASTRA rescans prerequisite health, at most once per interval")
     func activationRescansHealthThrottled() throws {
         var throttle = PrerequisiteActivationRescan()
@@ -448,8 +448,6 @@ struct PluginsSurfaceTests {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let surface = try String(contentsOf: root.appendingPathComponent("Astra/Views/Capabilities/PluginsSurfaceView.swift"), encoding: .utf8)
         #expect(surface.contains(".rescansPrerequisitesOnActivation { credentialRefresh += 1; refreshStatuses() }"))
-        let rail = try String(contentsOf: root.appendingPathComponent("Astra/Views/WorkspaceRightRailView.swift"), encoding: .utf8)
-        #expect(rail.contains(".rescansPrerequisitesOnActivation { refreshCapabilityPrerequisiteStatuses() }"))
     }
 
     @Test("A repair that runs nothing shows its guidance before Check; one with a command shows the command")

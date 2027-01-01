@@ -88,7 +88,7 @@ extension ChatPanelView {
     }
 
     func performTaskCreation(_ action: @escaping @MainActor () async throws -> Void) {
-        guard !isPreparingWorktree, !isThinking else { return }
+        guard !isPreparingWorktree, !isThinking, !refusesArchivedWorkspace() else { return }
         refreshWorktreeBinding()
         guard canSubmitWorktreeSelection else {
             // Still looking the repository up: nothing is wrong, and it is over in a moment.
@@ -97,6 +97,14 @@ extension ChatPanelView {
         }
         taskCreationError = nil
         taskCreation.start(action, onError: reportTaskCreationError)
+    }
+
+    /// An archived workspace shows no composer. One that was on screen when the
+    /// workspace was archived says why it starts nothing.
+    func refusesArchivedWorkspace() -> Bool {
+        guard workspace?.isArchived == true else { return false }
+        taskCreationError = WorkspaceArchivedError().errorDescription
+        return true
     }
 
     func prepareTaskCheckout(_ task: AgentTask) async throws {

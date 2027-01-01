@@ -5,7 +5,7 @@ import ASTRACore
 
 extension Notification.Name {
     /// Posted after the approval store persists a record, so live UI that caches
-    /// approval state (the workspace right rail reads records once into `@State`
+    /// approval state (the capability rows of a workspace read the records once,
     /// to stay off the per-body filesystem path) can refresh instead of going
     /// stale until it is recreated.
     static let capabilityApprovalsChanged = Notification.Name("astra.capabilityApprovalsChanged")

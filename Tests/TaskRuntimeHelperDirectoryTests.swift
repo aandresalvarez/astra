@@ -346,15 +346,18 @@ struct TaskRuntimeHelperDirectoryTests {
         for deletesWorkspace in [false, true] {
             let f = try Fixture(); defer { f.cleanup() }
             let other = try Fixture(); defer { other.cleanup() }
-            for path in [f.helpers, other.helpers] { try TaskRuntimeHelperDirectory.write("#!/bin/sh\n", to: path + "/ssh") }
+            // Asked before the deletion: afterwards the path needs a workspace
+            // that is gone, and reading it can end the run on macOS 15.
+            let (helpers, kept) = (f.helpers, other.helpers)
+            for path in [helpers, kept] { try TaskRuntimeHelperDirectory.write("#!/bin/sh\n", to: path + "/ssh") }
             let coordinator = TaskLifecycleCoordinator(modelContext: f.modelContext, taskQueue: TaskQueue(poolSize: 0))
             if deletesWorkspace {
                 #expect(coordinator.deleteWorkspace(f.workspace, existingWorkspaces: [f.workspace]).persisted)
             } else {
                 #expect(coordinator.deleteTask(f.task))
             }
-            #expect(!FileManager.default.fileExists(atPath: f.helpers))
-            #expect(FileManager.default.fileExists(atPath: other.helpers))
+            #expect(!FileManager.default.fileExists(atPath: helpers))
+            #expect(FileManager.default.fileExists(atPath: kept))
         }
     }
 

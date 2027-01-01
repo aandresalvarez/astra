@@ -2289,13 +2289,6 @@ struct WorkspacePersistenceTests {
         #expect(replacedSchedule.isEnabled == false)
     }
 
-    @Test("schedule editor saves preserve existing enabled state")
-    func scheduleEditorSavesPreserveExistingEnabledState() {
-        #expect(ScheduleEditorPersistencePolicy.enabledStateAfterSave(existingIsEnabled: false) == false)
-        #expect(ScheduleEditorPersistencePolicy.enabledStateAfterSave(existingIsEnabled: true) == true)
-        #expect(ScheduleEditorPersistencePolicy.enabledStateAfterSave(existingIsEnabled: nil) == true)
-    }
-
     @Test("auto-export skip launch flags are recognized")
     func autoExportSkipLaunchFlagsAreRecognized() {
         #expect(WorkspacePersistenceCoordinator.shouldSkipAutoExport(

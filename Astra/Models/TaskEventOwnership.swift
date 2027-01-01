@@ -153,10 +153,36 @@ public enum TaskEventOwnership {
         // Deletions that did not go through `delete(_:in:)`. A notification
         // cannot stop the save, so if the events cannot be read here they
         // stay behind; that failure is logged as a fault.
-        for model in context.deletedModelsArray {
-            guard let task = model as? AgentTask, let events = eventsToDelete(of: task, in: context) else { continue }
+        let deleted = context.deletedModelsArray
+        let tasks = deleted.compactMap { $0 as? AgentTask }
+        guard !tasks.isEmpty else { return }
+        let gone = Set(deleted.lazy.compactMap { ($0 as? TaskEvent)?.persistentModelID })
+        let movedIn = Set(context.changedModelsArray.lazy.compactMap { ($0 as? TaskEvent)?.task?.persistentModelID })
+        for task in tasks where movedIn.contains(task.persistentModelID) || !hasOnlyDeletedEvents(task, gone, in: context) {
+            guard let events = eventsToDelete(of: task, in: context) else { continue }
             for event in events where !event.isDeleted { context.delete(event) }
         }
+    }
+
+    /// Whether every event the store has for `task` is in `gone`, the events
+    /// this context is about to delete. `delete(_:in:)` leaves it that way.
+    ///
+    /// Asked first because a plain fetch goes through all the pending changes:
+    /// for a workspace with 600 tasks and 36,000 events, one fetch per task
+    /// held the main thread for 17 s. The identifiers of the stored rows do
+    /// not, and they make no objects.
+    private static func hasOnlyDeletedEvents(
+        _ task: AgentTask, _ gone: Set<PersistentIdentifier>, in context: ModelContext
+    ) -> Bool {
+        let owner = task.persistentModelID
+        var descriptor = FetchDescriptor<TaskEvent>(
+            predicate: TaskOwnerPredicate.usesRelationshipIndex(for: owner, in: context)
+                ? TaskOwnerPredicate.events(ownedBy: owner)
+                : #Predicate<TaskEvent> { $0.task?.persistentModelID == owner }
+        )
+        descriptor.includePendingChanges = false
+        guard let stored = try? context.fetchIdentifiers(descriptor) else { return false }
+        return stored.allSatisfy(gone.contains)
     }
 
     /// Inserts the events attached to `task` while it had no model context.

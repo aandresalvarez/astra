@@ -75,6 +75,20 @@ struct CapabilityInstaller {
         self.heldCredentialOverride = heldCredential
     }
 
+    /// What an Add that turns on ONE connection does with the accounts: it
+    /// binds the chosen one and switches the others off, in the same save.
+    /// `apply` returns the accounts it changed. After a failed save, `undo`
+    /// comes before the rollback, `restore` puts back what it changed outside
+    /// this workspace, with the rest of the saved graph, and `discard` drops
+    /// keys it had stored.
+    struct ConnectionChoice {
+        let apply: @MainActor (PluginActivation, Workspace, ModelContext) throws -> [Connector]
+        var completed: @MainActor () -> Void = {}
+        var undo: @MainActor () -> Void = {}
+        var restore: @MainActor () -> Void = {}
+        var discard: @MainActor () -> Void = {}
+    }
+
     @discardableResult
     func install(
         _ package: PluginPackage,
@@ -90,7 +104,8 @@ struct CapabilityInstaller {
         approvalStore: CapabilityApprovalStore = CapabilityApprovalStore(),
         pendingApproval: CapabilityApprovalRecord? = nil,
         fileOperation: PluginFileOperationContext? = nil,
-        mutationPermit: PluginMutationScope.Permit? = nil
+        mutationPermit: PluginMutationScope.Permit? = nil,
+        connections: ConnectionChoice? = nil
     ) throws -> InstallationResult {
         try PluginActivationAdmission.requireNoUnrelatedEditsForAdd(in: workspace, modelContext: modelContext)
         guard let mutationPermit else {
@@ -100,7 +115,8 @@ struct CapabilityInstaller {
                     credentialInputs: credentialInputs, configInputs: configInputs, baseURLOverrides: baseURLOverrides,
                     allowCredentialUserInteraction: allowCredentialUserInteraction, policyContext: policyContext,
                     traceID: traceID, announceCatalogMutation: announceCatalogMutation, approvalStore: approvalStore,
-                    pendingApproval: pendingApproval, fileOperation: fileOperation, mutationPermit: permit)
+                    pendingApproval: pendingApproval, fileOperation: fileOperation, mutationPermit: permit,
+                    connections: connections)
             }
         }
         try PluginMutationScope.perform(pluginID: package.id, library: library, store: sourceStore, modelContext: modelContext, permit: mutationPermit) { _ in }
@@ -139,7 +155,8 @@ struct CapabilityInstaller {
                 try enable(package, in: workspace, modelContext: modelContext,
                     credentialInputs: credentialInputs, configInputs: configInputs, baseURLOverrides: baseURLOverrides,
                     allowCredentialUserInteraction: allowCredentialUserInteraction, policyContext: effectivePolicyContext,
-                    auditSource: "install", traceID: traceID, fileCommit: files, sourceOverride: operation?.plannedSource, mutationPermit: mutationPermit)
+                    auditSource: "install", traceID: traceID, fileCommit: files, sourceOverride: operation?.plannedSource,
+                    mutationPermit: mutationPermit, connections: connections)
             }
         }
         var installedFields = [
@@ -179,7 +196,8 @@ struct CapabilityInstaller {
         rewriteMirror: (@MainActor (Workspace) -> Bool)? = nil,
         fileCommit: PluginFileCommit? = nil,
         sourceOverride: PluginInstalledCopy? = nil,
-        mutationPermit: PluginMutationScope.Permit? = nil
+        mutationPermit: PluginMutationScope.Permit? = nil,
+        connections: ConnectionChoice? = nil
     ) throws -> InstallationResult {
         let enteredWithSavedState = !modelContext.hasChanges
         try PluginActivationAdmission.requireNoUnrelatedEditsForAdd(in: workspace, modelContext: modelContext)
@@ -189,7 +207,8 @@ struct CapabilityInstaller {
                     credentialInputs: credentialInputs, configInputs: configInputs, baseURLOverrides: baseURLOverrides,
                     allowCredentialUserInteraction: allowCredentialUserInteraction, policyContext: policyContext,
                     auditSource: auditSource, traceID: traceID, persist: persist, exportMirror: exportMirror,
-                    rewriteMirror: rewriteMirror, fileCommit: fileCommit, sourceOverride: sourceOverride, mutationPermit: permit)
+                    rewriteMirror: rewriteMirror, fileCommit: fileCommit, sourceOverride: sourceOverride, mutationPermit: permit,
+                    connections: connections)
             }
         }
         try PluginMutationScope.perform(pluginID: package.id, library: library, store: sourceStore, modelContext: modelContext, permit: mutationPermit) { _ in }
@@ -278,11 +297,13 @@ struct CapabilityInstaller {
             // before reconciling derives anything from them, the rows the
             // migration kept while it was missing included.
             let componentIDs = PluginRuntimeProjection.componentIDs(of: package)
-            // The accounts its components created here before a Remove come
-            // back bound, stamped again, rather than as duplicates: only to a
-            // copy from the source the removed one came from (T5).
+            // The accounts its components had here before a Remove come back
+            // bound, off if they were off, and stamped again if it created
+            // them, rather than as duplicates: only to a copy from the source
+            // the removed one came from (T5).
             let addingFrom = (sourceOverride ?? sourceStore.installedCopy(of: library.installedPackage(id: package.id))).source
-            let retainedAccounts = WorkspaceCapabilityActivation.retainedAccounts(of: package.id, in: workspace, addingFrom: addingFrom)
+            let retainedConnections = try RetainedConnections.connections(
+                of: package.id, in: workspace, addingFrom: addingFrom, modelContext: modelContext)
             // So do its templates' IDs: a schedule names one, and only the
             // same source's copy may be what it runs.
             let retainedTemplateIDs = WorkspaceCapabilityActivation.retainedTemplateIDs(of: package.id, in: workspace, addingFrom: addingFrom)
@@ -301,14 +322,17 @@ struct CapabilityInstaller {
                 prepared.publish(on: activation)
             }
             let retainedRenames = PluginUpdateService.renames(in: package)
-            for retained in retainedAccounts {
+            for retained in retainedConnections {
                 let componentID = retainedRenames[retained.componentID] ?? retained.componentID
                 guard componentIDs.contains(componentID),
                       !activation.accounts(forComponent: componentID).contains(where: { $0.id == retained.account.id }) else { continue }
-                CapabilityResourceOrigin.stamp(retained.account, package: package, componentID: componentID)
+                if retained.isCreatedByPlugin {
+                    CapabilityResourceOrigin.stamp(retained.account, package: package, componentID: componentID)
+                }
                 WorkspaceCapabilityActivation.bind(
                     retained.account, toComponent: componentID, of: activation, isDefault: retained.isDefault
                 )
+                if retained.isOff { ConnectionSwitch.setOff(true, accountID: retained.account.id, on: activation) }
             }
             for (other, _) in pendingSnapshots {
                 guard let otherActivation = WorkspaceCapabilityActivation.activation(for: package.id, in: other) else { continue }
@@ -344,6 +368,9 @@ struct CapabilityInstaller {
             // scope only if the workspace lists it on its own, since a
             // binding never turned it on there (`bindingOnlyAccountIDs`).
             let declaredConnectors = Set(package.connectors.map { CapabilityResourceOrigin.componentID(for: $0) })
+            ConnectionSwitch.setAsideOffAccounts(of: activation,
+                componentIDs: Set(activation.bindings.filter { !$0.isDeleted }.map(\.componentID)).subtracting(declaredConnectors),
+                in: workspace)
             for binding in activation.bindings where !binding.isDeleted && !declaredConnectors.contains(binding.componentID) {
                 if let account = binding.account {
                     WorkspaceCapabilityActivation.unbind(account, from: activation, componentID: binding.componentID)
@@ -375,8 +402,16 @@ struct CapabilityInstaller {
                 appendUnique(projectedID, to: &skillIDs)
             }
 
+            let chosenAccounts = try connections?.apply(activation, workspace, modelContext) ?? []
             for pluginConnector in package.connectors {
                 let componentID = CapabilityResourceOrigin.componentID(for: pluginConnector)
+                if connections != nil {
+                    // The person chose the accounts: none is made or changed.
+                    for account in activation.accounts(forComponent: componentID) where !account.isDeleted {
+                        appendUnique(account.id, to: &connectorIDs)
+                    }
+                    continue
+                }
                 // This component's own inputs over the shared ones: two
                 // connectors with one name or field key never trade values.
                 let ownConfigInputs = PluginSetupInputs.view(configInputs, component: componentID)
@@ -449,10 +484,13 @@ struct CapabilityInstaller {
                         // shared one stays bound wherever else it serves.
                         WorkspaceCapabilityActivation.unbind(bound, from: activation, componentID: componentID)
                     }
+                    // Values entered at Add are for an account to use here.
+                    if let bound { ConnectionSwitch.setOff(false, accountID: bound.id, in: workspace) }
                 }
                 WorkspaceCapabilityActivation.bind(account, toComponent: componentID, of: activation, isDefault: inheritsDefault, createdAt: boundAge)
                 appendUnique(account.id, to: &connectorIDs)
             }
+            ConnectionSwitch.dropSpentMarks(in: workspace)
 
             for pluginTool in package.localTools {
                 let componentID = CapabilityResourceOrigin.componentID(for: pluginTool)
@@ -473,7 +511,8 @@ struct CapabilityInstaller {
             // Discovery is part of admission to the commit, never a best
             // effort: unknown mirror owners cannot be recorded as an empty set.
             let mirroring = try WorkspaceConfigManager.workspacesMirroring(
-                accountIDs: reconciliation.changedAccountIDs.union(stagedAccountCredentials.map(\.accountID)),
+                accountIDs: reconciliation.changedAccountIDs.union(stagedAccountCredentials.map(\.accountID))
+                    .union(chosenAccounts.map(\.id)),
                 among: try modelContext.fetch(FetchDescriptor<Workspace>()), modelContext: modelContext
             )
             let mirrored = [workspace] + pendingSnapshots.map(\.0) + mirroring
@@ -504,6 +543,7 @@ struct CapabilityInstaller {
             }
             stagedGeneration?.completed(keeping: Set(PluginRuntimeProjection.secretNamespaces(of: activation, package: nil)))
             stagedAccountCredentials.forEach { $0.completed() }
+            connections?.completed()
             // Compatibility notification for callers observing adopted rows.
             // Recovery already wrote every affected mirror from saved state.
             if let exportMirror { for (other, _) in pendingSnapshots { exportMirror(other) } }
@@ -536,10 +576,12 @@ struct CapabilityInstaller {
             // saved keychain credentials against unsaved/orphaned records.
             // rollback() drops the inserted resources; restore() undoes the
             // membership-array mutations it does not revert.
+            connections?.undo()
             modelContext.rollback()
             restoreReconciled()
             WorkspaceCapabilityActivation.restore(membershipSnapshot, to: workspace)
             for (other, snapshot) in pendingSnapshots { WorkspaceCapabilityActivation.restore(snapshot, to: other) }
+            connections?.restore()
             if enteredWithSavedState { PluginSavedStateRollback.finish(in: modelContext) }
             // Private account generations are discarded as a whole below. Only
             // legacy/nonparticipant writes require compensating individual keys.
@@ -564,6 +606,7 @@ struct CapabilityInstaller {
             // touching any credential the saved activation still references.
             stagedGeneration?.discard()
             stagedAccountCredentials.forEach { $0.discard() }
+            connections?.discard()
             var fields = capabilityFields(for: package, workspace: workspace, source: auditSource)
             if let traceID { fields["trace_id"] = traceID }
             fields["result"] = "enable_failed_rolled_back"

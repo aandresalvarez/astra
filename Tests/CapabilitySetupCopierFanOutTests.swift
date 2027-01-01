@@ -384,6 +384,13 @@ struct CopyableCapabilitySetupKeyTests {
         // Keyed by the component it was copied from.
         let token = PluginSetupInputs.key("REDCAP_API_TOKEN", component: package.connectors[0].setupComponentID)
         #expect(resolved.first?.inputs.credentialInputs[token] == "tok-abc")
+
+        // An archived workspace is no source to copy from.
+        source.archivedAt = Date()
+        #expect(CopyableCapabilitySetupResolver.installSources(
+            for: package, excluding: destination.id, sources: [source, destination, empty], connectors: [global],
+            copier: CapabilitySetupCopier(secretStore: store)
+        ).isEmpty)
     }
 
     /// Two callers keying on the same rows for different packages must not

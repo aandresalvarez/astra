@@ -1047,7 +1047,7 @@ struct NewTaskWorktreeIsolationTests {
         let selected = fixture.root.appendingPathComponent("App-side", isDirectory: true)
         try fixture.git(["worktree", "add", "--quiet", "-b", "side", selected.path], at: repository)
 
-        // What the Repository card does when the user picks another checkout.
+        // What the details of the task do when the user picks another checkout.
         draft.executionRootPath = selected.path
 
         let access = TaskWorkspaceAccess(task: draft)

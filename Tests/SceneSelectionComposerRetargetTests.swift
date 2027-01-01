@@ -6,30 +6,6 @@ import ASTRAModels
 @MainActor
 @Suite("SceneSelectionModel composer retarget")
 struct SceneSelectionComposerRetargetTests {
-    @Test("Workspace configuration opens home for an empty workspace instead of the implicit composer")
-    func configurationOpensEmptyWorkspaceHome() {
-        let empty = workspace("Empty configuration")
-        let model = SceneSelectionModel()
-        model.composeTask(workspace: empty)
-        model.openWorkspaceConfiguration(empty)
-        #expect(model.isShowingWorkspaceConfiguration)
-        #expect(!model.isComposingTask)
-        #expect(model.newTaskComposerWorkspaceID == nil)
-    }
-
-    @Test("Configuration intent is cleared when composing or restoring an empty workspace")
-    func configurationDoesNotReplaceOtherWorkspaceIntents() {
-        let empty = workspace("Empty configuration")
-        let model = SceneSelectionModel()
-        model.openWorkspaceConfiguration(empty)
-        model.composeTask(workspace: empty)
-        #expect(!model.isShowingWorkspaceConfiguration)
-        #expect(model.newTaskComposerWorkspaceID == empty.id)
-        model.openWorkspaceConfiguration(empty)
-        model.restoreWorkspace(empty)
-        #expect(!model.isShowingWorkspaceConfiguration)
-        #expect(model.newTaskComposerWorkspaceID == empty.id)
-    }
 
     @Test("Retargeting moves the open composer to another workspace")
     func retargetKeepsComposerOpen() {
@@ -63,12 +39,12 @@ struct SceneSelectionComposerRetargetTests {
         #expect(model.activeSurface == .workspace(third.id))
     }
 
-    @Test("Retargeting from the implicit composer of an empty workspace starts composing")
+    @Test("Retargeting from the composer of a page starts composing")
     func retargetEstablishesComposition() {
         let first = workspace("First")
         let second = workspace("Second")
         let model = SceneSelectionModel()
-        // A workspace with no tasks shows the composer while isComposingTask is false.
+        // Overview shows the composer while isComposingTask is false.
         model.openWorkspace(first)
         #expect(!model.isComposingTask)
 
@@ -105,44 +81,6 @@ struct SceneSelectionComposerRetargetTests {
         #expect(model.activeSurface == .taskComposer(first.id))
     }
 
-    // MARK: - Sidebar target
-
-    @Test("The sidebar target covers the implicit composer of an empty workspace")
-    func targetIncludesTheImplicitComposer() {
-        let empty = workspace("Empty")
-        let model = SceneSelectionModel()
-
-        model.openWorkspace(empty)
-
-        #expect(!model.isComposingTask)
-        #expect(model.newTaskComposerWorkspaceID == empty.id)
-    }
-
-    @Test("The sidebar target is the workspace being composed in, and nil on workspace home")
-    func targetFollowsTheComposer() {
-        let busy = workspace("Busy")
-        busy.tasks.append(AgentTask(title: "Existing", goal: "Existing", workspace: busy))
-        let model = SceneSelectionModel()
-
-        model.openWorkspace(busy)
-        #expect(model.newTaskComposerWorkspaceID == nil)
-
-        model.composeTask(workspace: busy)
-        #expect(model.newTaskComposerWorkspaceID == busy.id)
-    }
-
-    @Test("The sidebar target is nil while a task is open or when nothing is selected")
-    func targetIsNilElsewhere() {
-        let first = workspace("First")
-        let task = AgentTask(title: "Open", goal: "Open", workspace: first)
-        let model = SceneSelectionModel()
-        #expect(model.newTaskComposerWorkspaceID == nil)
-
-        model.openTask(task)
-
-        #expect(model.newTaskComposerWorkspaceID == nil)
-    }
-
     // MARK: - Create / import from the switcher
 
     @Test("A workspace imported from the switcher keeps the composer open on it")
@@ -163,7 +101,7 @@ struct SceneSelectionComposerRetargetTests {
         #expect(model.activeSurface == .taskComposer(imported.id))
     }
 
-    @Test("A workspace created from the implicit composer of an empty workspace also keeps composing")
+    @Test("A workspace created from the composer of a page also keeps composing")
     func createdWorkspaceKeepsTheImplicitComposer() {
         let first = workspace("First")
         let created = workspace("Created")

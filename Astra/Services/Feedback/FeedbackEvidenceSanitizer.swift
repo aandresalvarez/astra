@@ -28,6 +28,15 @@ enum FeedbackEvidenceSanitizer {
         }
     }
 
+    private static let knownKeyPattern =
+        #"(?i)\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b"#
+
+    /// Keys that show by their first letters what they are. Also for a check of
+    /// text that must have no key in it (`MCPServerKeys`).
+    // The pattern is a fixed string literal; compilation cannot fail at runtime.
+    // swiftlint:disable:next force_try
+    static let knownKeys = try! NSRegularExpression(pattern: knownKeyPattern)
+
     // Rules shared between free-form text sanitization and URL path sanitization.
     // None of these assume filesystem-path shape, so they are safe to run against a
     // URL path component (e.g. a browser evidence route) without mistaking an
@@ -61,7 +70,7 @@ enum FeedbackEvidenceSanitizer {
             // Includes bare Google API keys (AIza + 35 chars = 39 total), which are
             // one character short of the generic 40+ char fallback below and would
             // otherwise survive sanitization when not emitted as `api_key=...`.
-            pattern: #"(?i)\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b"#,
+            pattern: knownKeyPattern,
             replacement: "[redacted-secret]",
             category: .secret,
             options: []

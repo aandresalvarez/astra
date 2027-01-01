@@ -40,7 +40,11 @@ enum SecretEntryPresentation {
 /// a bare `SecureField`, so the behaviour cannot drift between screens;
 /// `SecretEntryFitnessTests` fails the build if one reappears.
 struct SecretEntryField: View {
+    /// `plain`: the screen draws the box, and the eye is inside of it.
+    enum Look { case bordered, plain }
+
     private let prompt: String
+    private let look: Look
     private let hidesValuesNotTyped: Bool
     @Binding private var text: String
     @State private var isRevealed: Bool
@@ -54,9 +58,11 @@ struct SecretEntryField: View {
         _ prompt: String,
         text: Binding<String>,
         startsRevealed: Bool = SecretEntryPresentation.startsRevealed,
-        hidesValuesNotTyped: Bool = true
+        hidesValuesNotTyped: Bool = true,
+        look: Look = .bordered
     ) {
         self.prompt = prompt
+        self.look = look
         self.hidesValuesNotTyped = hidesValuesNotTyped
         self._text = text
         let prefilled = hidesValuesNotTyped && !text.wrappedValue.isEmpty
@@ -65,8 +71,7 @@ struct SecretEntryField: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            field
-                .textFieldStyle(.roundedBorder)
+            styledField
                 // A visible value is otherwise open to spelling correction and
                 // text replacement, which would silently rewrite a token or an
                 // address; `SecureField` never allowed either.
@@ -96,12 +101,25 @@ struct SecretEntryField: View {
         }
     }
 
+    /// Nil: the system writes the prompt in its own color.
+    private var styledPrompt: Text? {
+        look == .plain ? Text(prompt).foregroundStyle(Stanford.textTertiary) : nil
+    }
+
+    @ViewBuilder
+    private var styledField: some View {
+        switch look {
+        case .bordered: field.textFieldStyle(.roundedBorder)
+        case .plain: field.textFieldStyle(.plain)
+        }
+    }
+
     @ViewBuilder
     private var field: some View {
         if isRevealed {
-            TextField(prompt, text: $text)
+            TextField(prompt, text: $text, prompt: styledPrompt)
         } else {
-            SecureField(prompt, text: $text)
+            SecureField(prompt, text: $text, prompt: styledPrompt)
         }
     }
 }

@@ -16,11 +16,12 @@ final class TaskScheduler {
     /// Floor to avoid a hot loop when a schedule is already due or microseconds away.
     private static let minSleepSeconds: TimeInterval = 0.5
 
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "MMM d, h:mm a"
-        return f
-    }()
+    /// Where a run reads the agent of new tasks (`RoutineRunAgent`).
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
 
     /// Start the scheduler loop. Call once on app launch.
     @MainActor
@@ -30,6 +31,10 @@ final class TaskScheduler {
         AppLogger.audit(.schedulerStarted, category: "Scheduler")
 
         checkTask = Task { @MainActor in
+            // One that is stopped before its first pass must not read the store:
+            // it can be closed by then. The marking does not suspend, so nothing
+            // can stop it halfway.
+            if !Task.isCancelled { RoutineThread.markRunsMergedBefore(in: modelContext, defaults: defaults) }
             while !Task.isCancelled {
                 // One fetch per tick, shared by firing and the sleep
                 // computation, so the loop doesn't hit SwiftData twice on the
@@ -61,7 +66,9 @@ final class TaskScheduler {
         modelContext: ModelContext,
         taskQueue: TaskQueue
     ) {
-        for schedule in schedules where schedule.nextFireDate <= now {
+        // In an archived workspace a routine keeps its date and does not run;
+        // `restoreWorkspace` moves it on to its next time.
+        for schedule in schedules where schedule.nextFireDate <= now && schedule.workspace?.isArchived != true {
             fireSchedule(schedule, modelContext: modelContext, taskQueue: taskQueue)
         }
     }
@@ -106,35 +113,93 @@ final class TaskScheduler {
         )
     }
 
+    /// The run that the clock starts. It moves the routine to its next time.
     @MainActor
     func fireSchedule(_ schedule: TaskSchedule, modelContext: ModelContext, taskQueue: TaskQueue) {
-        let task: AgentTask
-        let runtime = schedule.resolvedRuntimeID
+        startRun(of: schedule, startedBy: .clock, modelContext: modelContext, taskQueue: taskQueue)
+    }
 
-        if let templateID = schedule.templateID,
-           let template = schedule.workspace?.templates.first(where: { $0.id == templateID }) {
-            let variables = schedule.templateSubstitutionVariables
-            let resolvedGoal = template.resolveGoal(template.mainGoal, with: variables)
-            task = AgentTask(
-                title: "\(schedule.name) — \(Self.dateFormatter.string(from: Date()))",
-                goal: resolvedGoal,
-                workspace: schedule.workspace,
-                tokenBudget: schedule.tokenBudget,
-                model: schedule.model,
-                runtime: runtime
-            )
-        } else {
-            task = AgentTask(
-                title: "\(schedule.name) — \(Self.dateFormatter.string(from: Date()))",
-                goal: schedule.effectiveGoal,
-                workspace: schedule.workspace,
-                tokenBudget: schedule.tokenBudget,
-                model: schedule.model,
-                runtime: runtime
-            )
+    enum RunStart: String {
+        case clock
+        /// "Run now": the next time of the routine stays as it is.
+        case person
+    }
+
+    /// The one way to make and submit the task of a run. False when it could
+    /// not be saved: the routine is then as it was, and there is no task.
+    @MainActor
+    @discardableResult
+    func startRun(
+        of schedule: TaskSchedule,
+        startedBy start: RunStart,
+        modelContext: ModelContext,
+        taskQueue: TaskQueue,
+        persist: (() throws -> Void)? = nil
+    ) -> Bool {
+        let task = makeTask(for: schedule, modelContext: modelContext)
+        let before = (
+            lastFiredAt: schedule.lastFiredAt, fireCount: schedule.fireCount, nextFireDate: schedule.nextFireDate,
+            isEnabled: schedule.isEnabled, updatedAt: schedule.updatedAt
+        )
+        guard case .success(let submission) = ExecutionRequestSubmissionService.submitScheduled(
+            scheduleID: schedule.id,
+            for: task,
+            into: modelContext,
+            persist: persist,
+            prepare: {
+                let now = Date()
+                schedule.lastFiredAt = now
+                schedule.fireCount += 1
+                switch start {
+                case .clock: schedule.advanceNextFireDate()
+                case .person: schedule.updatedAt = now
+                }
+            },
+            rollback: {
+                schedule.lastFiredAt = before.lastFiredAt
+                schedule.fireCount = before.fireCount
+                schedule.nextFireDate = before.nextFireDate
+                schedule.isEnabled = before.isEnabled
+                schedule.updatedAt = before.updatedAt
+            }
+        ) else {
+            if !TaskEventOwnership.delete(task, in: modelContext) {
+                TaskStateMachine.failUnsubmittedTask(task, modelContext: modelContext)
+            }
+            AppLogger.audit(.taskFailed, category: "Scheduler", taskID: task.id, fields: [
+                "operation": "scheduled_execution_submission",
+                "schedule_id": schedule.id.uuidString,
+                "started_by": start.rawValue
+            ], level: .error)
+            return false
         }
 
-        task.reasoningEffort = schedule.reasoningEffort
+        AppLogger.audit(.scheduleFired, category: "Scheduler", taskID: task.id, fields: [
+            "schedule_id": schedule.id.uuidString,
+            "workspace_id": schedule.workspace?.id.uuidString ?? "none",
+            "started_by": start.rawValue
+        ])
+
+        taskQueue.signalExecutionRequest(
+            id: submission.requestID,
+            task: task,
+            modelContext: modelContext
+        )
+        return true
+    }
+
+    @MainActor
+    private func makeTask(for schedule: TaskSchedule, modelContext: ModelContext) -> AgentTask {
+        let agent = RoutineRunAgent(for: schedule, defaults: defaults)
+        let task = AgentTask(
+            title: RoutineThread.title(for: schedule, at: Date(), in: modelContext),
+            goal: schedule.templateText ?? schedule.effectiveGoal,
+            workspace: schedule.workspace,
+            tokenBudget: schedule.tokenBudget,
+            model: agent.model,
+            runtime: agent.runtime
+        )
+        task.reasoningEffort = agent.reasoningEffort
 
         for path in schedule.routinePaths where !task.inputs.contains(path) {
             task.inputs.append(path)
@@ -144,71 +209,39 @@ final class TaskScheduler {
         task.originScheduleID = schedule.id
         modelContext.insert(task)
 
-        if schedule.workspace != nil {
+        if let workspace = schedule.workspace {
             let globalDescriptor = FetchDescriptor<Skill>(predicate: #Predicate { $0.isGlobal == true })
             let globals = (try? modelContext.fetch(globalDescriptor)) ?? []
-            for skill in AgentTask.storableSkills(Self.resolvedSkills(for: schedule, globalSkills: globals), in: task.workspace) {
+            // An older routine without a choice never had skills, and keeps it so.
+            let skills = schedule.agent == .asInNewTasks && schedule.namedSkillIDs.isEmpty
+                ? Self.skillsOfNewTask(text: task.goal, inputs: task.inputs, in: workspace, globalSkills: globals)
+                : Self.resolvedSkills(for: schedule, globalSkills: globals)
+            for skill in AgentTask.storableSkills(skills, in: task.workspace) {
                 task.skills.append(skill)
             }
         }
+        return task
+    }
 
-        let previousLastFiredAt = schedule.lastFiredAt
-        let previousFireCount = schedule.fireCount
-        let previousNextFireDate = schedule.nextFireDate
-        guard case .success(let submission) = ExecutionRequestSubmissionService.submitScheduled(
-            scheduleID: schedule.id,
-            for: task,
-            into: modelContext,
-            prepare: {
-                schedule.lastFiredAt = Date()
-                schedule.fireCount += 1
-                schedule.advanceNextFireDate()
-            },
-            rollback: {
-                schedule.lastFiredAt = previousLastFiredAt
-                schedule.fireCount = previousFireCount
-                schedule.nextFireDate = previousNextFireDate
-            }
-        ) else {
-            if !TaskEventOwnership.delete(task, in: modelContext) {
-                TaskStateMachine.failUnsubmittedTask(task, modelContext: modelContext)
-            }
-            AppLogger.audit(.taskFailed, category: "Scheduler", taskID: task.id, fields: [
-                "operation": "scheduled_execution_submission",
-                "schedule_id": schedule.id.uuidString
-            ], level: .error)
-            return
-        }
+    // MARK: - What a run can use
 
-        AppLogger.audit(.scheduleFired, category: "Scheduler", taskID: task.id, fields: [
-            "schedule_id": schedule.id.uuidString,
-            "workspace_id": schedule.workspace?.id.uuidString ?? "none"
-        ])
-
-        taskQueue.signalExecutionRequest(
-            id: submission.requestID,
-            task: task,
-            modelContext: modelContext
+    /// What the composer attaches to a new task with this text: the skills of
+    /// the workspace that the text asks for. The ones of a plugin reach a run
+    /// by themselves, but one that a person wrote for the workspace does not.
+    static func skillsOfNewTask(
+        text: String, inputs: [String], in workspace: Workspace, globalSkills: [Skill]
+    ) -> [Skill] {
+        ComposerTaskProjection.scopedSkills(
+            WorkspaceCapabilities(workspace: workspace, globalSkills: globalSkills).composerSkills,
+            forTaskText: text, inputs: inputs, workspace: workspace
         )
     }
 
     static func resolvedSkills(for schedule: TaskSchedule, globalSkills: [Skill]) -> [Skill] {
         guard let workspace = schedule.workspace else { return [] }
 
-        let effectiveSkillIDs: [String]
-        if !schedule.skillIDs.isEmpty {
-            effectiveSkillIDs = schedule.skillIDs
-        } else if let templateID = schedule.templateID,
-                  let template = workspace.templates.first(where: { $0.id == templateID }),
-                  !template.defaultSkillIDs.isEmpty {
-            effectiveSkillIDs = template.defaultSkillIDs
-        } else {
-            effectiveSkillIDs = []
-        }
-
-        guard !effectiveSkillIDs.isEmpty else { return [] }
-
-        let idSet = Set(effectiveSkillIDs)
+        let idSet = Set(schedule.namedSkillIDs)
+        guard !idSet.isEmpty else { return [] }
         return WorkspaceCapabilities.routineSkills(in: workspace, globalSkills: globalSkills)
             .filter { idSet.contains($0.id.uuidString) }
     }

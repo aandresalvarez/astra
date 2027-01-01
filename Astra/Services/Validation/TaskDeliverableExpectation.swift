@@ -16,7 +16,7 @@ enum TaskDeliverableExpectation {
         }
 
         return StandaloneArtifactRequestPolicy.requiresArtifact(in: [
-            persistentDeliverableText(from: task.title),
+            persistentDeliverableText(from: DeliverableTypedText.title(task.title, besides: task.goal)),
             persistentDeliverableText(from: task.goal),
             persistentDeliverableText(from: task.inputs.joined(separator: DeliverableCommandText.instructionBoundary)),
             persistentDeliverableText(from: task.acceptanceCriteria.joined(separator: DeliverableCommandText.instructionBoundary))
@@ -233,7 +233,7 @@ enum TaskDeliverableExpectation {
 
     static func requiredOutputFilenames(_ task: AgentTask) -> Set<String> {
         let fields = [
-            deliverableRelevantText(from: task.title),
+            deliverableRelevantText(from: DeliverableTypedText.title(task.title, besides: task.goal)),
             deliverableRelevantText(from: task.goal),
             deliverableRelevantText(from: task.inputs.joined(separator: DeliverableCommandText.instructionBoundary)),
             deliverableRelevantText(from: task.acceptanceCriteria.joined(separator: DeliverableCommandText.instructionBoundary))
@@ -603,9 +603,9 @@ enum TaskDeliverableExpectation {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "" }
         if let embeddedGoal = embeddedGoalText(from: text) {
-            return embeddedGoal
+            return DeliverableTypedText.removing(from: embeddedGoal)
         }
-        return removingRuntimeInstructionLines(from: text)
+        return DeliverableTypedText.removing(from: removingRuntimeInstructionLines(from: text))
     }
 
     private static func embeddedGoalText(from text: String) -> String? {

@@ -871,6 +871,10 @@ final class AgentRuntimeProcessRunner {
             return blockedResult
         }
         requestChannels = .init(relay: plan.workspaceCommandRelay, broker: hostControlBrokerSessionManager, browsers: browserBridgeRegistry, owner: .init(task), runID: runID)
+        // Here and nowhere else a launch takes the address of a page: previews make plans too.
+        let pageRun = browserBridgeRegistry.runBegan(of: .init(task), runID: runID, environment: plan.environment,
+            pageChanges: .init(manifest: permissionManifest))
+        defer { browserBridgeRegistry.runEnded(pageRun) }
         let result = await endingUnusedWorkspaceContainer(runProcess(
             adapter: adapter,
             plan: plan,
@@ -889,7 +893,7 @@ final class AgentRuntimeProcessRunner {
             reportedUsageBaseline: executionPolicy.providerSessionUsageBaseline,
             estimatedInputTokens: Self.estimatedLaunchInputTokens(prompt: prompt, runtime: adapter.id),
             localDockerEndpoint: executionPolicy.localDockerEndpoint,
-            onInteractiveAsk: onInteractiveAsk,
+            onInteractiveAsk: onInteractiveAsk.map { browserBridgeRegistry.tellingPage(of: pageRun, $0) },
             onLine: onLine
         ), plan: plan, taskID: task.id, localEndpoint: executionPolicy.localDockerEndpoint)
         await releaseWriterIfStopped(writerLease)
@@ -981,6 +985,8 @@ final class AgentRuntimeProcessRunner {
         var nativeSessionFailure: String?
         let inspectedAsk: ((AgentInteractiveAskRequest) async -> InteractiveAskOutcome)? = onInteractiveAsk.map { ask in
             { request in
+                // ASTRA answers a look at a page by itself: nobody waits.
+                if let command = request.browserCommand, LocalShellCommands.isLocal(command) { return await ask(request) }
                 await MainActor.run { owner?.waitingForInput(true) }
                 let result = await ask(request)
                 await MainActor.run { owner?.waitingForInput(false) }
@@ -1654,9 +1660,11 @@ final class AgentRuntimeProcessRunner {
         let requiredEngineExport = requiredEngine?.isEmpty == false
             ? "\nexport \(BrowserAutomationEngineRequirement.environmentKey)=\(shellSingleQuoted(requiredEngine!))"
             : ""
+        let pageKey = ShelfBrowserBridgeRegistry.pageVariable
+        let pageExport = taskEnv[pageKey] == "1" ? "\nexport \(pageKey)=1" : ""
         let script = """
         #!/bin/sh
-        export ASTRA_BROWSER_URL=\(shellSingleQuoted(endpoint))\(requiredEngineExport)
+        export ASTRA_BROWSER_URL=\(shellSingleQuoted(endpoint))\(requiredEngineExport)\(pageExport)
         exec \(shellSingleQuoted(realToolPath)) "$@"
         """
 
@@ -1895,7 +1903,7 @@ final class AgentRuntimeProcessRunner {
         var taskEnv = capabilityScope.resolver.resolvedEnvironmentVariables
         BrokeredConnectorEnvironment.strip(from: &taskEnv, capabilityScope: capabilityScope)
         if capabilityScope.exposesBrowserBridge ||
-            TaskCapabilityResolver.shouldExposeBrowserBridge(for: task, contextText: contextText) {
+            TaskCapabilityResolver.shouldExposeBrowserBridge(for: task) {
             for (key, value) in ShelfBrowserBridgeRegistry.shared.environmentVariables(for: task.id, ownerID: ShelfBrowserOwner(task).modelID) {
                 guard isBrowserBridgeEnvKeyAllowed(key) else {
                     AppLogger.audit(.capabilityChatContext, category: "Capabilities", taskID: task.id, fields: [

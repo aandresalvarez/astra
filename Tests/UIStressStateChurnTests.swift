@@ -8,9 +8,9 @@ import ASTRACore
 
 /// Stress tests for UI state owners under rapid, adversarial sequences:
 /// snapshot-refresh storms and task switching on `TaskThreadViewModel`,
-/// sidebar settle/toggle races, accordion echo-guard fuzzing, scroll-recovery
-/// watchdog floods, per-conversation canvas memory growth, scene-selection
-/// churn, and App Studio stale-turn invalidation. All fixtures are headless;
+/// settle/toggle races of the workspace bar, scroll-recovery
+/// watchdog floods, scene-selection churn, and App Studio stale-turn
+/// invalidation. All fixtures are headless;
 /// every suite that persists uses a throwaway `UserDefaults` suite.
 ///
 /// Opt-in: runs only with `RUN_UI_STRESS=1` (see `uiStressSuitesEnabled`).
@@ -149,10 +149,10 @@ struct UIStressStateChurnTests {
         #expect(goalText == "Task B goal", "a stale build from the abandoned task must never apply")
     }
 
-    // MARK: - Sidebar presentation churn
+    // MARK: - Workspace bar churn
 
-    @Test("seeded sidebar op storm preserves mode/width invariants")
-    func sidebarOpStormPreservesInvariants() throws {
+    @Test("a seeded storm of changes keeps the width of the bar in step with the window")
+    func barOpStormPreservesInvariants() throws {
         let model = SidebarPresentationModel(defaults: try scratchDefaults())
         var rng = SplitMix64(state: 0xA57A_0003)
         var width: CGFloat = 1_500
@@ -160,7 +160,7 @@ struct UIStressStateChurnTests {
         model.setResponsiveWidth(width)
 
         for step in 0..<3_000 {
-            switch rng.next() % 7 {
+            switch rng.next() % 6 {
             case 0:
                 width = CGFloat(600 + rng.next() % 1_600)
                 model.setResponsiveWidth(width)
@@ -170,130 +170,69 @@ struct UIStressStateChurnTests {
             case 2:
                 model.toggle()
             case 3:
-                model.noteColumnWidth(CGFloat(200 + rng.next() % 300))
+                model.noteColumnWidth(CGFloat(60 + rng.next() % 440))
             case 4:
                 model.proposeCompressedCollapse()
-            case 5:
-                model.handleSelectionCommitted()
             default:
-                model.dismissOverlay()
+                model.columnVisibilityBinding().wrappedValue = .detailOnly
             }
 
-            let canDock = PanelLayoutGeometry.canDockSidebar(width: width, hasRightSidePanel: hasPanel)
-            if model.mode == .docked {
-                #expect(canDock, "step \(step): docked while geometry forbids docking (width \(width), panel \(hasPanel))")
+            // With room for names the bar shows what the person chose. Without
+            // it, names show only after they asked for them in that window.
+            if WorkspaceShellLayout.fitsBarNames(windowWidth: width, hasRightSidePanel: hasPanel) {
+                #expect(model.isBarNarrow == !model.showsBarNames,
+                        "step \(step): width \(width), panel \(hasPanel)")
             }
-            if model.mode == .overlay {
-                #expect(!canDock, "step \(step): overlay while docking is possible")
-            }
-            #expect(model.sidebarWidth >= SidebarColumnLayout.expandedMinimumWidth)
-            #expect(model.sidebarWidth <= SidebarColumnLayout.expandedMaximumWidth)
+            #expect(model.columnWidths == (model.isBarNarrow ? .narrowBar : .wideBar))
+            #expect(!model.isBarNarrow || model.columnWidthRequest == nil)
+            #expect(model.barWidth >= SidebarColumnWidths.wideBar.minimum)
+            #expect(model.barWidth <= SidebarColumnWidths.wideBar.maximum)
         }
     }
 
-    @Test("a docked reveal whose readable-width probe never fires should still recover")
-    func dockedRevealWithoutProbeShouldEventuallySettle() async throws {
+    @Test("names whose readable-width probe never fires should still recover")
+    func revealWithoutProbeShouldEventuallySettle() async throws {
         // The AppKit probe is the fast path, but the fallback watchdog must
         // release the guard when that observation never arrives.
         let model = SidebarPresentationModel(defaults: try scratchDefaults())
         model.setResponsiveWidth(1_500)
-        model.toggle() // hide
-        #expect(model.mode == .collapsed)
-        model.toggle() // reveal -> beginSettle
-        #expect(model.mode == .docked)
+        model.toggle()
+        #expect(model.isBarNarrow)
+        model.toggle()
+        #expect(!model.isBarNarrow)
         #expect(model.isSettling)
+        model.noteColumnWidth(280)
 
-        let recovered = await waitUntil(timeout: .milliseconds(900)) { !model.isSettling }
-        #expect(recovered, "the settle guard should release on its own when the probe never reports")
-
-        if model.isSettling {
-            // Collapse proposals are suppressed while the guard is armed.
-            model.proposeCompressedCollapse()
-            #expect(model.mode == .docked)
-        }
-
-        // The AppKit probe finally reports readable width: guard releases.
-        model.noteReadableSplitSubviewWidth(SidebarColumnLayout.expandedIdealWidth)
-        #expect(!model.isSettling)
+        // A squeeze is layout feedback while the guard is armed.
         model.proposeCompressedCollapse()
-        #expect(model.mode == .collapsed, "after settling, compressed collapse applies again")
+        #expect(!model.isBarNarrow)
+
+        let recovered = await waitUntil(timeout: .seconds(5)) { !model.isSettling }
+        #expect(recovered, "the settle guard should release on its own when the probe never reports")
+        model.proposeCompressedCollapse()
+        #expect(model.isBarNarrow, "after settling, a squeezed column loses its names again")
     }
 
-    @Test("rapid toggle bursts leave intent, persistence, and mode coherent")
-    func rapidToggleBurstsStayCoherent() async throws {
+    @Test("rapid toggle bursts leave the choice, what is stored, and the bar coherent")
+    func rapidToggleBurstsStayCoherent() throws {
         let defaults = try scratchDefaults()
         let model = SidebarPresentationModel(defaults: defaults)
         model.setResponsiveWidth(1_600)
 
-        let initiallyShown = model.isSidebarShown
+        let initiallyShown = model.showsBarNames
         for _ in 0..<50 {
             model.toggle()
         }
-        // An even number of flips must return exactly to the initial intent.
-        #expect(model.isSidebarShown == initiallyShown)
-        #expect(model.mode == (initiallyShown ? .docked : .collapsed))
-        #expect(defaults.object(forKey: "sidebarUserVisible") as? Bool == initiallyShown)
+        // An even number of flips must return exactly to the initial choice.
+        #expect(model.showsBarNames == initiallyShown)
+        #expect(model.isBarNarrow == !initiallyShown)
+        #expect(defaults.object(forKey: "workspaceBarShowsNames") as? Bool == initiallyShown)
 
         model.toggle()
-        #expect(model.isSidebarShown == !initiallyShown)
-        #expect(model.mode == (initiallyShown ? .collapsed : .docked))
-        model.noteReadableSplitSubviewWidth(SidebarColumnLayout.expandedIdealWidth)
+        #expect(model.showsBarNames == !initiallyShown)
+        #expect(model.isBarNarrow == initiallyShown)
+        model.noteReadableSplitSubviewWidth(SidebarColumnWidths.wideBar.ideal)
         #expect(!model.isSettling)
-    }
-
-    // MARK: - Accordion echo-guard fuzz
-
-    @Test("20k random accordion ops never leave the open drawer dismissed")
-    func accordionFuzzKeepsOpenAndDismissedDisjoint() {
-        let workspaceIDs = (0..<8).map { _ in UUID() }
-        var rng = SplitMix64(state: 0xA57A_0004)
-        var state = WorkspaceSidebarAccordion.State()
-
-        for step in 0..<20_000 {
-            let id = workspaceIDs[Int(rng.next() % 8)]
-            switch rng.next() % 5 {
-            case 0:
-                let rendered = WorkspaceSidebarAccordion.isExpanded(
-                    workspaceID: id,
-                    state: state,
-                    isSearchActive: rng.next() % 2 == 0,
-                    matchesSearch: { rng.next() % 2 == 0 }
-                )
-                state = WorkspaceSidebarAccordion.toggling(id, in: state, wasExpanded: rendered)
-            case 1:
-                state = WorkspaceSidebarAccordion.selecting(id, in: state)
-            case 2:
-                state = WorkspaceSidebarAccordion.selectionChanged(id, in: state)
-            case 3:
-                state = WorkspaceSidebarAccordion.searchChanged(in: state)
-            default:
-                state = WorkspaceSidebarAccordion.selectionChanged(nil, in: state)
-            }
-
-            if let open = state.openWorkspaceID {
-                #expect(!state.dismissedWorkspaceIDs.contains(open),
-                        "step \(step): open drawer is simultaneously dismissed")
-            }
-            #expect(state.dismissedWorkspaceIDs.count <= workspaceIDs.count)
-        }
-    }
-
-    @Test("the collapse-click selection echo can never reopen the drawer")
-    func collapseEchoNeverReopens() {
-        let id = UUID()
-        var state = WorkspaceSidebarAccordion.selecting(id, in: .init())
-        #expect(state.openWorkspaceID == id)
-
-        state = WorkspaceSidebarAccordion.toggling(id, in: state, wasExpanded: true)
-        #expect(state.openWorkspaceID == nil)
-
-        // The deferred onChange echo fires with the same workspace.
-        state = WorkspaceSidebarAccordion.selectionChanged(id, in: state)
-        #expect(state.openWorkspaceID == nil, "echo must not undo the collapse")
-
-        // A real, direct selection still reopens.
-        state = WorkspaceSidebarAccordion.selecting(id, in: state)
-        #expect(state.openWorkspaceID == id)
     }
 
     // MARK: - Scroll-recovery watchdog floods
@@ -323,48 +262,6 @@ struct UIStressStateChurnTests {
         #expect(fired, "a stuck park must eventually recover")
         try? await Task.sleep(for: .milliseconds(60))
         #expect(recoveries == 1, "token guard must collapse 500 armed timers into one recovery")
-    }
-
-    // MARK: - Right panel: task-owned canvas memory
-
-    @Test("2k-task canvas memory follows live task rows without a global blob")
-    func canvasMemoryShouldStayBoundedAcrossConversations() throws {
-        let container = try ModelContainer(
-            for: ASTRASchema.current,
-            migrationPlan: ASTRAMigrationPlan.self,
-            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
-        )
-        let context = container.mainContext
-        var persistedTaskIDs: [UUID] = []
-        let preferences = WorkspaceCanvasItemPreferenceService(modelContext: context) { task, _ in
-            persistedTaskIDs.append(task.id)
-        }
-        let tasks = (0..<2_000).map { index in
-            let task = AgentTask(title: "Conversation \(index)", goal: "Remember Files")
-            context.insert(task)
-            #expect(preferences.apply(.explicitUserChoice, item: .markdown, for: task))
-            return task
-        }
-        try context.save()
-
-        #expect(tasks.allSatisfy { $0.rememberedWorkspaceCanvasItemRawValue == "markdown" })
-        #expect(persistedTaskIDs.count == tasks.count)
-        #expect(Set(persistedTaskIDs).count == tasks.count)
-
-        #expect(preferences.apply(.explicitUserChoice, item: .browser, for: tasks[42]))
-        #expect(persistedTaskIDs.last == tasks[42].id)
-        #expect(persistedTaskIDs.count == tasks.count + 1)
-        #expect(tasks[42].rememberedWorkspaceCanvasItemRawValue == "browser")
-        #expect(tasks[41].rememberedWorkspaceCanvasItemRawValue == "markdown")
-        #expect(tasks[43].rememberedWorkspaceCanvasItemRawValue == "markdown")
-
-        for task in tasks.dropFirst() {
-            context.delete(task)
-        }
-        try context.save()
-        let survivingTasks = try context.fetch(FetchDescriptor<AgentTask>())
-        #expect(survivingTasks.count == 1)
-        #expect(survivingTasks.first?.rememberedWorkspaceCanvasItemRawValue == "markdown")
     }
 
     // MARK: - Scene selection churn

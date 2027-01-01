@@ -257,6 +257,33 @@ struct ConnectorMutationSendWhenProposedTests {
                 "returned to the agent, never left for a send from the dock")
     }
 
+    /// Nobody is asked in Auto, so the agent is told, and proposes it again
+    /// once the connection is on.
+    @Test("Auto does not send through a connection turned off after the run launched")
+    func autoRefusesAConnectionThatWasTurnedOff() async throws {
+        let fixture = try Fixture()
+        let workspace = try #require(fixture.task.workspace)
+        fixture.connector.isGlobal = true
+        CapabilitySharing.enableShared(fixture.connector, in: workspace)
+        try fixture.context.save()
+        let sender = Sender()
+        let staged = try fixture.stage()
+        try PluginOperations.turnOffConnection(
+            fixture.connector.id, of: CapabilityConnectionFixture.definition(id: "issues"), in: workspace, modelContext: fixture.context,
+            rewriteMirror: { _ in true }
+        )
+
+        let outcome = await fixture.handler(level: .autonomous, sender: sender).sendStagedConnectorMutation(staged.request)
+
+        guard case let .refused(message) = outcome else {
+            Issue.record("Expected a refusal, got \(outcome)")
+            return
+        }
+        #expect(message.contains("Jira is turned off in Auto") && message.contains("propose it again"), "\(message)")
+        #expect(sender.requests.isEmpty)
+        #expect(ConnectorMutationRequirementResolver.pendingMutations(task: fixture.task).isEmpty)
+    }
+
     /// The broker reads with the credential the run launched with. A token
     /// replaced since then is another account, and Auto does not send this
     /// run's proposal under it; nor when the run projected no credential.

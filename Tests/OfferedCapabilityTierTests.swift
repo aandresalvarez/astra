@@ -305,8 +305,7 @@ struct OfferedCapabilityTierTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: false,
-            isEnabled: true
+            isPresented: false
         )
 
         // "/bin/copilot-not-present" has no --additional-mcp-config, so this
@@ -614,14 +613,14 @@ struct OfferedCapabilityTierTests {
         // With --additional-mcp-config the bridge rides the browser MCP tool,
         // so every part of the block describes something the run received.
         let carried = prompt(for: fixture.task, supportsAdditionalMCPConfig: true)
-        #expect(carried.contains("Shelf Browser Session:"))
+        #expect(carried.contains(ShelfBrowserPagePrompt.title))
         #expect(carried.contains("Bridge endpoint: \(BrowserFixture.endpoint)"))
         #expect(carried.contains("`\(BrowserBridgeMCPProjection.toolCommand) actions`"))
 
         // Without it the launch drops the bridge, so the endpoint and the
         // catalog both describe a route the process never got.
         let dropped = prompt(for: fixture.task, supportsAdditionalMCPConfig: false)
-        #expect(!dropped.contains("Shelf Browser Session:"))
+        #expect(!dropped.contains(ShelfBrowserPagePrompt.title))
         #expect(!dropped.contains(BrowserFixture.endpoint))
         #expect(!dropped.contains("`\(BrowserBridgeMCPProjection.toolCommand) actions`"))
 
@@ -706,8 +705,7 @@ struct OfferedCapabilityTierTests {
                 taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-                isPresented: true,
-                isEnabled: true
+                isPresented: true
             )
         }
     }

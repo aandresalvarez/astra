@@ -106,6 +106,7 @@ struct WorkspaceCanvasPanelView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isWorkspaceArchived) private var isWorkspaceArchived
     @AppStorage(AppStorageKeys.skipPermissions) private var skipPermissions = false
     @State private var draftPlan: TaskPlan?
     @State private var lastPlanSignature = ""
@@ -171,7 +172,7 @@ struct WorkspaceCanvasPanelView: View {
     }
 
     private var canEditPlan: Bool {
-        guard !isTaskRunning else { return false }
+        guard !isTaskRunning, !isWorkspaceArchived else { return false }
         switch planState.lifecycleStatus {
         case .none, .completed, .cancelled:
             return false
@@ -367,8 +368,11 @@ struct WorkspaceCanvasPanelView: View {
                 }
             }
             metaSeparator
-            permissionModePill
-            metaSeparator
+            // The mode belongs to the next step, and an archived plan has none.
+            if !isWorkspaceArchived {
+                permissionModePill
+                metaSeparator
+            }
             Text(planLifecycleLabel)
                 .font(Stanford.caption(10).weight(.semibold))
         }
@@ -421,6 +425,7 @@ struct WorkspaceCanvasPanelView: View {
     }
 
     private var approvalNoticeText: String? {
+        guard !isWorkspaceArchived else { return nil }
         switch planState.lifecycleStatus {
         case .approved:
             if canEditPlan {

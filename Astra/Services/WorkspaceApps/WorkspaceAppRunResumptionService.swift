@@ -82,24 +82,21 @@ struct WorkspaceAppRunResumptionService {
             }
 
             let allCompleted = tasks.count == barrier.count && tasks.allSatisfy { $0.status == .completed }
+            let owner = workspace(id: run.workspaceID, modelContext: modelContext)
             guard allCompleted else {
                 // A task ended terminal-but-not-completed (failed/cancelled/budget) or was
                 // removed -> the barrier can never be satisfied. Fail the run instead of
                 // stranding it in .waiting forever, surfacing why.
-                run.status = .failed
-                run.completedAt = Date()
-                run.errorMessage = barrierFailureMessage(barrier: barrier, tasks: tasks)
-                // Immediate best-effort durable save (matches the prior `try? save()`):
-                // the failed status must stick, or the next sweep would re-evaluate this
-                // run's barrier forever. The coordinator also refreshes the workspace
-                // mirror, which carries run state.
-                WorkspacePersistenceCoordinator.saveAndAutoExport(
-                    workspace: workspace(id: run.workspaceID, modelContext: modelContext),
-                    modelContext: modelContext
-                )
+                end(run, barrierFailureMessage(barrier: barrier, tasks: tasks), in: owner, modelContext: modelContext)
                 continue
             }
-            guard let workspace = workspace(id: run.workspaceID, modelContext: modelContext),
+            // What archiving stopped stays stopped: otherwise the run would go
+            // on by itself after a restore.
+            guard owner?.isArchived != true else {
+                end(run, "Stopped: the workspace was archived.", in: owner, modelContext: modelContext)
+                continue
+            }
+            guard let workspace = owner,
                   let app = workspaceApp(id: run.appID, modelContext: modelContext),
                   let manifest = manifest(for: app, workspace: workspace) else {
                 continue
@@ -119,6 +116,17 @@ struct WorkspaceAppRunResumptionService {
             }
         }
         return results
+    }
+
+    /// Immediate best-effort durable save: the failed status must stick, or the
+    /// next sweep would re-evaluate this run's barrier forever. The coordinator
+    /// also refreshes the workspace mirror, which carries run state.
+    @MainActor
+    private func end(_ run: WorkspaceAppRun, _ reason: String, in workspace: Workspace?, modelContext: ModelContext) {
+        run.status = .failed
+        run.completedAt = Date()
+        run.errorMessage = reason
+        WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: workspace, modelContext: modelContext)
     }
 
     private func barrierTaskIDs(for run: WorkspaceAppRun) -> [UUID] {

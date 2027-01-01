@@ -280,6 +280,23 @@ struct WorkspaceImportOrchestratorTests {
         #expect(result.imported.last?.skills.count == 3)
     }
 
+    @Test("an import says that capabilities changed: a replaced workspace looks the same in a window")
+    @MainActor
+    func importIsAnnounced() throws {
+        let root = try makeTemporaryDirectory(named: "Announced")
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        try writeWorkspaceConfig(name: "Announced", primaryPath: root.path, to: root)
+        let container = try makeWorkspaceImportContainer()
+        let recorder = WorkspaceCapabilityEventRecorder()
+        recorder.start()
+
+        let result = WorkspaceImportOrchestrator(modelContext: container.mainContext, taskQueue: TaskQueue())
+            .importWorkspaces(from: [root], existingWorkspaces: []) { _, _ in .skip }
+
+        #expect(result.imported.count == 1)
+        #expect(recorder.changes.contains(.global))
+    }
+
     @Test("a parent Workspaces folder's children share an account only when the person confirmed it")
     @MainActor
     func batchImportSharesAccountsOnlyWhenConfirmed() throws {

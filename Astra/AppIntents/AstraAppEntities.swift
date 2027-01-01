@@ -10,22 +10,24 @@ struct AstraWorkspaceEntity: AppEntity {
     let id: UUID
     let name: String
     let primaryPath: String
+    let isArchived: Bool
 
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(
             title: "\(name)",
-            subtitle: "\(primaryPath)"
+            subtitle: isArchived ? "Archived" : "\(primaryPath)"
         )
     }
 
-    init(id: UUID, name: String, primaryPath: String) {
+    init(id: UUID, name: String, primaryPath: String, isArchived: Bool) {
         self.id = id
         self.name = name
         self.primaryPath = primaryPath
+        self.isArchived = isArchived
     }
 
     init(record: AstraWorkspaceIntentRecord) {
-        self.init(id: record.id, name: record.name, primaryPath: record.primaryPath)
+        self.init(id: record.id, name: record.name, primaryPath: record.primaryPath, isArchived: record.isArchived)
     }
 }
 
@@ -39,21 +41,12 @@ struct AstraWorkspaceEntityQuery: EntityStringQuery, EnumerableEntityQuery {
     }
 
     func entities(matching string: String) async throws -> [AstraWorkspaceEntity] {
-        let needle = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let records = try await workspaceRecords()
-        guard !needle.isEmpty else {
-            return records.map(AstraWorkspaceEntity.init(record:))
-        }
-        return records
-            .filter { record in
-                record.name.lowercased().contains(needle)
-                    || record.primaryPath.lowercased().contains(needle)
-            }
+        AstraWorkspaceIntentRules.matching(string, in: try await workspaceRecords())
             .map(AstraWorkspaceEntity.init(record:))
     }
 
     func allEntities() async throws -> [AstraWorkspaceEntity] {
-        try await workspaceRecords().map(AstraWorkspaceEntity.init(record:))
+        AstraWorkspaceIntentRules.offered(try await workspaceRecords()).map(AstraWorkspaceEntity.init(record:))
     }
 
     func suggestedEntities() async throws -> [AstraWorkspaceEntity] {
@@ -113,22 +106,12 @@ struct AstraTaskEntityQuery: EntityStringQuery, EnumerableEntityQuery {
     }
 
     func entities(matching string: String) async throws -> [AstraTaskEntity] {
-        let needle = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let records = try await taskRecords()
-        guard !needle.isEmpty else {
-            return records.map(AstraTaskEntity.init(record:))
-        }
-        return records
-            .filter { record in
-                record.title.lowercased().contains(needle)
-                    || record.workspaceName.lowercased().contains(needle)
-                    || record.status.rawValue.lowercased().contains(needle)
-            }
+        AstraWorkspaceIntentRules.matching(string, in: try await taskRecords())
             .map(AstraTaskEntity.init(record:))
     }
 
     func allEntities() async throws -> [AstraTaskEntity] {
-        try await taskRecords().map(AstraTaskEntity.init(record:))
+        AstraWorkspaceIntentRules.offered(try await taskRecords()).map(AstraTaskEntity.init(record:))
     }
 
     func suggestedEntities() async throws -> [AstraTaskEntity] {

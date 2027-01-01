@@ -13,7 +13,7 @@ import ASTRACore
 /// from a cleaned name reaches the library.
 ///
 /// The setup and repair UI shows a source's hints too: a prerequisite's
-/// purpose, install hint and sign-in hint (the rail, the health message, a
+/// purpose, install hint and sign-in hint (the pages, the health message, a
 /// rejected repair's own guidance), and a connector's field hints and
 /// notes, so they are cleaned here as well. `AccountDisplayName` is the
 /// sibling rule for a name a workspace file gives an account.

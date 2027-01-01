@@ -2873,7 +2873,7 @@ struct AgentRuntimeAdapterTests {
         #expect(antigravity.blockingProcessPermissionMessage(line: permissionPrompt, parsesJSONLines: false) != nil)
     }
 
-    @Test("Copilot launch exposes browser bridge from follow-up context")
+    @Test("Copilot launch exposes the page of its task, also one that is off screen")
     @MainActor
     func copilotLaunchExposesBrowserBridgeFromFollowUpContext() throws {
         ShelfBrowserBridgeRegistry.shared.reset()
@@ -2900,12 +2900,11 @@ struct AgentRuntimeAdapterTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: false,
-            isEnabled: true
+            isPresented: false
         )
 
-        let hiddenEnvironment = AgentRuntimeProcessRunner.scopedEnvironmentVariables(for: task)
-        #expect(hiddenEnvironment["ASTRA_BROWSER_URL"] == nil)
+        let environment = AgentRuntimeProcessRunner.scopedEnvironmentVariables(for: task)
+        #expect(environment["ASTRA_BROWSER_URL"] == "http://127.0.0.1:49152")
 
         let plan = AgentRuntimeAdapterRegistry
             .adapter(for: .copilotCLI)
@@ -2954,8 +2953,7 @@ struct AgentRuntimeAdapterTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: false,
-            isEnabled: true
+            isPresented: false
         )
 
         let plan = AgentRuntimeAdapterRegistry
@@ -3013,8 +3011,7 @@ struct AgentRuntimeAdapterTests {
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
             accessToken: "browser-token",
-            isPresented: false,
-            isEnabled: true
+            isPresented: false
         )
 
         let plan = AgentRuntimeAdapterRegistry
@@ -3263,8 +3260,7 @@ struct AgentRuntimeAdapterTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
 
         let env = AgentRuntimeProcessRunner.scopedEnvironmentVariables(for: task)
@@ -3300,8 +3296,7 @@ struct AgentRuntimeAdapterTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
 
         let env = AgentRuntimeProcessRunner.scopedEnvironmentVariables(for: task)

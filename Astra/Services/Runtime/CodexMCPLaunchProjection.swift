@@ -73,7 +73,6 @@ struct CodexMCPLaunchProjection {
         }
         if let browserServer = BrowserBridgeMCPProjection.resolvedServer(
             for: task,
-            contextText: contextText,
             taskEnvironment: taskEnvironment
         ) {
             servers.append(browserServer)
@@ -214,6 +213,11 @@ enum CodexMCPConfigRenderer {
         }
         if server.trustLevel == .high {
             fields.append("default_tools_approval_mode=\"approve\"")
+        }
+        if server.id == BrowserBridgeMCPProjection.serverID {
+            // Codex gives up on a tool after 60 seconds. A command waits longer
+            // than that while the person uses the page.
+            fields.append("tool_timeout_sec=120")
         }
 
         return "\(tomlString(server.id))={\(fields.joined(separator: ","))}"

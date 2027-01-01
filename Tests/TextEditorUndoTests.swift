@@ -4,8 +4,9 @@ import Testing
 @testable import ASTRA
 
 /// Undo and redo in every plain-text editor that edits through a binding: the
-/// workspace instructions, the query in the Query shelf, and the file in the
-/// Files shelf.
+/// query in the Query shelf, the file in the Files shelf, and what tasks should
+/// know of a new capability. `WorkspaceContextEditorTests` has the instructions
+/// of a workspace.
 @Suite("Text editor undo", .serialized)
 @MainActor
 struct TextEditorUndoTests {
@@ -107,6 +108,34 @@ struct TextEditorUndoTests {
         #expect(fixture.model.text == "XYHello")
     }
 
+    @Test("A first draft arrives as one step, so undo takes it away and redo brings it back")
+    func firstDraftIsOneStep() throws {
+        let draft = "Count the files of each partner.\nSay which one is missing."
+        let fixture = try TextEditorUndoFixture(text: "") { text, _ in
+            CapabilityNewTextEditor(label: "Text", prompt: "Write here", minimumLines: 3, text: text, firstDraft: draft)
+        }
+        defer { fixture.tearDown() }
+        fixture.model.text = draft
+        fixture.settle()
+        #expect(fixture.textView.string == draft)
+
+        fixture.perform("undo:")
+        #expect(fixture.textView.string.isEmpty && fixture.model.text.isEmpty)
+        fixture.perform("redo:")
+        #expect(fixture.textView.string == draft && fixture.model.text == draft)
+    }
+
+    @Test("A first draft that was there before the page opened is no step of typing")
+    func firstDraftFromBefore() throws {
+        let draft = "Count the files of each partner."
+        let fixture = try TextEditorUndoFixture(text: draft) { text, _ in
+            CapabilityNewTextEditor(label: "Text", prompt: "Write here", minimumLines: 3, text: text, firstDraft: draft)
+        }
+        defer { fixture.tearDown() }
+        #expect(fixture.textView.string == draft)
+        #expect(!fixture.undoManager.canUndo)
+    }
+
     @Test("SQL styling follows the text through undo and redo")
     func sqlHighlightingFollowsUndoAndRedo() throws {
         let fixture = try Editor.shelfQuery.makeFixture(text: "SELEC")
@@ -125,15 +154,11 @@ struct TextEditorUndoTests {
     }
 
     enum Editor: CaseIterable, Sendable {
-        case workspaceInstructions, shelfQuery, shelfFile
+        case shelfQuery, shelfFile, newCapability
 
         @MainActor
         func makeFixture(text: String) throws -> TextEditorUndoFixture {
             switch self {
-            case .workspaceInstructions:
-                try TextEditorUndoFixture(text: text) { text, _ in
-                    WorkspaceInstructionEditorView(text: text, controller: nil)
-                }
             case .shelfQuery:
                 try TextEditorUndoFixture(text: text) { text, _ in
                     SQLQueryEditorView(text: text)
@@ -141,6 +166,11 @@ struct TextEditorUndoTests {
             case .shelfFile:
                 try TextEditorUndoFixture(text: text) { text, model in
                     ShelfTextEditorView(text: text, isEditable: model.isEditable, wrapLines: true)
+                }
+            case .newCapability:
+                try TextEditorUndoFixture(text: text) { text, model in
+                    CapabilityNewTextEditor(label: "Text", prompt: "Write here", minimumLines: 3, text: text)
+                        .disabled(!model.isEditable)
                 }
             }
         }

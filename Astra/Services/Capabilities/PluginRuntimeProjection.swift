@@ -87,6 +87,9 @@ struct PluginRuntimeProjection {
         var bindingOwners: [UUID: [(spec: PluginConnector, package: PluginPackage)]] = [:]
         var owners: [UUID: Set<UUID>] = [:]
         var projectedBindings: [AccountBinding] = []
+        // Read once, from every activation here: an account two plugins bind
+        // is off for both when either one's switch says so.
+        let switchedOff = ConnectionSwitch.offAccountIDs(in: workspace)
 
         for activation in WorkspaceCapabilityActivation.activations(of: workspace) where activation.isEnabled {
             guard let package = packagesByID[activation.pluginID], !awaitsUpdate(activation, to: package) else { continue }
@@ -117,7 +120,7 @@ struct PluginRuntimeProjection {
                                 tools.append(TaskExecutionLaunchSnapshotApplicator.detachedLocalTool(tool, skill: copy))
                             }
                             for connector in SkillAttachmentVisibility.connectors(of: row, in: workspace)
-                            where seenConnectorIDs.insert(connector.id).inserted {
+                            where !switchedOff.contains(connector.id) && seenConnectorIDs.insert(connector.id).inserted {
                                 let accountCopy = TaskExecutionLaunchSnapshotApplicator.detachedConnector(connector, skill: copy)
                                 // A later binding may claim this attachment. Keep
                                 // its canonical copy in the final filtering pass.
@@ -140,11 +143,14 @@ struct PluginRuntimeProjection {
                 guard !overridden.contains(componentID) else { continue }
                 // An account whose sign-in method this definition withdrew
                 // stays bound, but nothing runs with it until it reconnects.
-                let accounts = activation.accounts(forComponent: componentID)
+                let bound = activation.accounts(forComponent: componentID)
                     .filter { !$0.isDeleted && !Self.signsInWithWithdrawnMethod($0, spec: spec, package: package) }
-                if accounts.isEmpty {
+                if bound.isEmpty {
                     unbound[package.id, default: []].append(componentID)
                 }
+                // One that is switched off here is still this component's
+                // account, so the component needs none; no run gets it.
+                let accounts = bound.filter { !switchedOff.contains($0.id) }
                 if let primarySkill {
                     for account in accounts { owners[account.id, default: []].insert(primarySkill.id) }
                 }
@@ -196,6 +202,7 @@ struct PluginRuntimeProjection {
         }
         for (id, entry) in copies {
             retainDeclaredKeys(of: entry.account, on: entry.copy, bindings: bindingOwners[id] ?? [], creator: creator)
+            if bindingOwners[id] != nil { ConnectionSwitch.overlayProjects(on: entry.copy, in: workspace) }
         }
         return PluginRuntimeProjection(
             skills: skills,

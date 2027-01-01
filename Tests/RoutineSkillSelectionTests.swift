@@ -136,17 +136,15 @@ struct RoutineSkillSelectionTests {
             .contains { $0.name == "Catalog Skill" })
     }
 
-    @Test("The routine editors' render path resolves against their loaded catalog")
-    func editorRenderPathsUseTheLoadedCatalog() throws {
+    @Test("The template editor's render path resolves against its loaded catalog")
+    func editorRenderPathUsesTheLoadedCatalog() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        for file in ["Astra/Views/ScheduleEditorView.swift", "Astra/Views/ConfigureView.swift"] {
-            let source = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
-            // Every call names the catalog: the library-backed overload scans
-            // the plugin library on each `body` pass.
-            let calls = source.components(separatedBy: "WorkspaceCapabilities.routineSkills(").dropFirst()
-            #expect(!calls.isEmpty, "\(file)")
-            #expect(calls.allSatisfy { $0.prefix(while: { $0 != "\n" }).contains("catalog:") }, "\(file)")
-            #expect(source.contains("RoutineSkillCatalog.load("), "\(file)")
-        }
+        let source = try String(contentsOf: root.appendingPathComponent("Astra/Views/ConfigureView.swift"), encoding: .utf8)
+        // Every call names the catalog: the library-backed overload scans the
+        // plugin library on each `body` pass.
+        let calls = source.components(separatedBy: "WorkspaceCapabilities.routineSkills(").dropFirst()
+        #expect(!calls.isEmpty)
+        #expect(calls.allSatisfy { $0.prefix(while: { $0 != "\n" }).contains("catalog:") })
+        #expect(source.contains("RoutineSkillCatalog.load("))
     }
 }

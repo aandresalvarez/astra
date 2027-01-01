@@ -114,7 +114,7 @@ enum CopyableCapabilitySetupResolver {
         // blindness this reporting was added to remove.
         defer { AstraSecureKeychainStore.logPendingKeychainFailure(scope: "capability_install") }
         return sources.compactMap { sourceWorkspace in
-            guard sourceWorkspace.id != excludedWorkspaceID else { return nil }
+            guard sourceWorkspace.id != excludedWorkspaceID, !sourceWorkspace.isArchived else { return nil }
             let inputs = copier.installationInputs(
                 for: package,
                 from: sourceWorkspace,
@@ -148,6 +148,8 @@ enum CopyableCapabilitySetupResolver {
         let globalConnectors = connectors.filter(\.isGlobal)
         defer { AstraSecureKeychainStore.logPendingKeychainFailure(scope: "workspace_setup") }
         return sources.compactMap { workspace in
+            // An archived workspace is not in use: its keys stay unread.
+            guard !workspace.isArchived else { return nil }
             let summary = copier.copySetup(from: workspace, globalConnectors: globalConnectors)
             guard !summary.selectedPackageIDs.isEmpty, !summary.inputsByPackageID.isEmpty else {
                 return nil

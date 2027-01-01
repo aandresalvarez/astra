@@ -167,6 +167,56 @@ struct WorkspaceAppActionExecutorConnectorReadTests {
         ]
         #expect(writeClient.records == expectedRecords)
     }
+
+    @MainActor
+    @Test("A workspace that is archived during a step gets no further step")
+    func archivedDuringAStep() async throws {
+        let fixture = try WorkspaceAppActionExecutorTests.makePublishedApp(permissionMode: .readOnly)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        var manifest = fixture.manifest
+        manifest.actions.append(WorkspaceAppActionSpec(
+            id: "readTwice", type: "pipeline.run", label: "Read Twice", steps: ["readWarehouse", "readWarehouse"]
+        ))
+        let client = CapturingWorkspaceAppCapabilitySourceClient(rows: [["participant_id": .text("P-001")]])
+        client.duringRead = { @MainActor in fixture.workspace.archivedAt = Date() }
+        let executor = WorkspaceAppActionExecutor(
+            sourceResolver: WorkspaceAppSourceResolver(asyncCapabilityClient: client),
+            readPolicy: WorkspaceAppReadPolicy(
+                rateLimiter: WorkspaceAppConnectorReadRateLimiter(maxPerWindow: 10, window: 60)
+            )
+        )
+
+        await #expect(throws: WorkspaceArchivedError()) {
+            try await executor.executeAsync(
+                actionID: "readTwice", app: fixture.app, workspace: fixture.workspace, manifest: manifest,
+                dependencyBindings: [WorkspaceAppActionExecutorTests.warehouseBinding(for: fixture)],
+                modelContext: fixture.context
+            )
+        }
+        #expect(client.asyncReadCount == 1)
+        #expect(try fixture.context.fetch(FetchDescriptor<WorkspaceAppRun>()).map(\.status) == [.failed])
+    }
+
+    @MainActor
+    @Test("A run that waited when its workspace was archived does not go on after the restore")
+    func waitingRunEndsWithTheArchive() async throws {
+        let fixture = try WorkspaceAppActionExecutorTests.makePublishedApp(permissionMode: .preApproved)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let suspended = try WorkspaceAppActionExecutor().execute(
+            actionID: "awaitQueryPipeline", app: fixture.app, workspace: fixture.workspace,
+            manifest: fixture.manifest, modelContext: fixture.context
+        )
+        let taskID = try #require(suspended.run.linkedTaskID)
+        try #require(try fixture.context.fetch(FetchDescriptor<AgentTask>()).first { $0.id == taskID }).status = .completed
+        fixture.workspace.archivedAt = Date()
+        try fixture.context.save()
+
+        #expect(await WorkspaceAppRunResumptionService().resumeCompletedRuns(modelContext: fixture.context).isEmpty)
+        #expect(suspended.run.status == .failed)
+        fixture.workspace.archivedAt = nil
+        #expect(await WorkspaceAppRunResumptionService().resumeCompletedRuns(modelContext: fixture.context).isEmpty)
+        #expect(suspended.run.status == .failed)
+    }
 }
 
 private final class CapturingWorkspaceAppCapabilitySourceClient:
@@ -179,6 +229,7 @@ private final class CapturingWorkspaceAppCapabilitySourceClient:
     private var limits: [Int] = []
     private var syncReads = 0
     private var asyncReads = 0
+    var duringRead: (@Sendable () async -> Void)?
 
     init(rows: [[String: WorkspaceAppStorageValue]]) {
         self.rows = rows
@@ -222,6 +273,7 @@ private final class CapturingWorkspaceAppCapabilitySourceClient:
         input: WorkspaceAppSourceResolutionInput
     ) async throws -> [[String: WorkspaceAppStorageValue]] {
         record(input.limit, async: true)
+        await duringRead?()
         return rows
     }
 

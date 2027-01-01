@@ -77,8 +77,6 @@ struct ImportedTaskHistoryIsolationTests {
         #expect(TaskThreadSnapshotCacheKey(task: original, maxRuns: 50)
             != TaskThreadSnapshotCacheKey(task: copy, maxRuns: 50))
         #expect(TaskCanvasRefreshSignature(task: original) != TaskCanvasRefreshSignature(task: copy))
-        #expect(WorkspaceCanvasItemSelectionTransition.itemAfterTaskSelectionChange(currentItem: .plan,
-            previousTaskID: original.id, nextTaskID: copy.id, isComposingTask: false, ownerChanged: true) == nil)
     }
 
     @Test("Opening either imported copy reads only its own conversation")

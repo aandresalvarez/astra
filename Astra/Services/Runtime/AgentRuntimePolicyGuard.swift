@@ -164,7 +164,8 @@ struct AgentRuntimePolicyGuard: Sendable {
     func disposition(
         toolName rawTool: String,
         command rawCommand: String?,
-        path rawPath: String? = nil
+        path rawPath: String? = nil,
+        browserCommand: String? = nil
     ) -> CommandDisposition {
         // Don't special-case an empty tool name: pass it through so
         // validateObservedAction returns its "unnamed tool use" deny, instead
@@ -195,7 +196,7 @@ struct AgentRuntimePolicyGuard: Sendable {
             path: (path?.isEmpty == false) ? path : nil,
             summary: command ?? path
         )
-        guard let violation = validateObservedAction(observed, request: nil) else {
+        guard let violation = validateObservedAction(observed, request: nil, browserCommand: browserCommand) else {
             return .allowed
         }
         return violation.requiresApproval ? .ask : .denied
@@ -206,15 +207,17 @@ struct AgentRuntimePolicyGuard: Sendable {
         guard let observed = adapter.observedEvent(from: parsed) else {
             return nil
         }
+        var browserCommand: String?
+        if case .toolUse(let name, _, let input) = parsed, isBrowserTool(name) {
+            browserCommand = Self.browserCommand(fromInput: input)
+        }
         if manifest.providerRender.usesBroadProviderPermissions {
-            return validateBroadPermissionInvariant(observed)
+            // Broad for the provider is not Auto for the person: the page still
+            // refuses a change that nobody approved, so ASTRA asks about it.
+            return validateBroadPermissionInvariant(observed) ?? browserCommand.flatMap(externalBrowserActionApprovalViolation)
         }
         let request = adapter.permissionRequest(from: parsed)
             ?? PermissionBroker.permissionRequest(from: observed)
-        var browserCommand: String?
-        if case .toolUse(let name, _, let input) = parsed, Self.isBrowserBridgeTool(name) {
-            browserCommand = Self.browserCommand(fromInput: input)
-        }
 
         switch observed.kind {
         case .toolUse, .fileChange, .networkAccess:
@@ -262,6 +265,12 @@ struct AgentRuntimePolicyGuard: Sendable {
                 return validateWorkspaceShellCommand(command, toolName: toolName)
             }
             return nil
+        }
+
+        if isBrowserTool(toolName) {
+            return validateBrowserTool(
+                browserCommand ?? Self.browserCommand(fromInput: observed.command.map { ["command": $0] }), toolName: toolName
+            )
         }
 
         // The container's commands from the provider's shell follow the rules
@@ -376,8 +385,20 @@ struct AgentRuntimePolicyGuard: Sendable {
 
         if !matchesAllowedTool,
            requiresApproval(toolName: toolName, command: observed.command) {
+            // Some agents reach the page only through a shell. Reading it asks
+            // no more there than with the browser tool, unless a rule says so.
+            if isShellTool(toolName), let command = observed.command, let reads = BrowserShellText.pageReads(in: command) {
+                let plain = reads.map { $0.joined(separator: " ") }
+                if let denied = plain.lazy.compactMap({ deniedPageCommand($0, toolName: toolName) }).first
+                    ?? reads.lazy.compactMap({ validatePageAddress($0, toolName: toolName) }).first { return denied }
+                // A control of the page leads to an address that is not in the text.
+                let isHidden = hasAddressRules && reads.contains {
+                    $0.count > 1 && $0[1].lowercased() != "navigate" && ShelfBrowserBridgeCommandRouter.commandOpensPage($0[1])
+                }
+                if !isHidden, !([command] + plain).contains(where: { ruleAsksBefore($0, toolName: toolName) }) { return nil }
+            }
             return AgentRuntimePolicyViolation(
-                reason: "The tool or command is configured as ask-first by the effective ASTRA policy",
+                reason: Self.askFirstRule,
                 toolName: toolName,
                 detail: observed.summary,
                 requiresApproval: true,
@@ -427,15 +448,69 @@ struct AgentRuntimePolicyGuard: Sendable {
            let violation = externalCommandApprovalViolation(command: command, toolName: toolName, request: request) {
             return violation
         }
-        if Self.isBrowserBridgeTool(toolName),
-           let violation = externalBrowserActionApprovalViolation(
-               equivalent: browserCommand ?? Self.browserCommand(fromInput: observed.command.map { ["command": $0] }),
-               toolName: toolName
-           ) {
-            return violation
-        }
 
         return nil
+    }
+
+    /// The browser tool under the rules of the run. It runs no shell, so the
+    /// commands that a shell may run say nothing about it; the ones that are
+    /// denied hold for it too.
+    private func validateBrowserTool(_ command: String, toolName: String) -> AgentRuntimePolicyViolation? {
+        if let denied = deniedPageCommand(command, toolName: toolName) { return denied }
+        let names = [toolName, BrowserBridgeMCPProjection.providerToolPermission]
+        guard names.contains(where: { toolMatches($0, command: nil, candidates: effectiveAllowedToolCandidates) })
+                || effectiveAllowedToolCandidates.contains(where: Self.isBrowserBridgeTool) else {
+            return AgentRuntimePolicyViolation(
+                reason: "The tool is not in the provider allow-list for this run", toolName: toolName, detail: command
+            )
+        }
+        return validatePageAddress(RuntimeSandboxDenialDiagnostics.shellWords(in: command), toolName: toolName)
+            ?? externalBrowserActionApprovalViolation(command)
+    }
+
+    /// A rule that denies the browser tool, or the command, holds both ways.
+    private func deniedPageCommand(_ command: String, toolName: String) -> AgentRuntimePolicyViolation? {
+        let names = [toolName, BrowserBridgeMCPProjection.providerToolPermission]
+        if names.contains(where: { toolMatches($0, command: command, candidates: manifest.providerRender.deniedTools) }) {
+            return AgentRuntimePolicyViolation(
+                reason: "The tool is explicitly denied by the effective ASTRA policy", toolName: toolName, detail: command
+            )
+        }
+        return validateDeniedShellCommand(command: command, toolName: toolName)
+    }
+
+    /// A rule about this command, and not only about every shell.
+    private func ruleAsksBefore(_ command: String, toolName: String) -> Bool {
+        let asked = manifest.providerRender.askFirstTools
+        return matchesAnyShellPattern(command, patterns: manifest.providerRender.askFirstShellPatterns)
+            || toolMatches(toolName, command: command, candidates: asked.filter { $0.contains("(") })
+            || toolMatches(BrowserBridgeMCPProjection.providerToolPermission, command: command, candidates: asked)
+    }
+
+    /// Whether the person wants to be asked before this command of the browser
+    /// also when it only reads. A rule about every shell does not say that.
+    private func pageRuleAsks(before command: String) -> Bool {
+        let render = manifest.providerRender, tool = BrowserBridgeMCPProjection.toolCommand
+        let tools = render.askFirstTools.filter {
+            Self.normalizedToolName(String($0.prefix { $0 != "(" })) != "bash" || $0.contains(tool)
+        }
+        return tools.contains(where: Self.isBrowserBridgeTool)
+            || toolMatches(BrowserBridgeMCPProjection.providerToolPermission, command: command, candidates: tools)
+            || matchesAnyShellPattern(command, patterns: render.askFirstShellPatterns.filter { $0.contains(tool) })
+    }
+
+    private var hasAddressRules: Bool {
+        !manifest.providerRender.allowedURLPatterns.isEmpty || !manifest.providerRender.deniedURLPatterns.isEmpty
+    }
+
+    /// The address that the page would open, under the rules for addresses. Read
+    /// from the words as `astra-browser` and the page read them.
+    private func validatePageAddress(_ words: [String], toolName: String) -> AgentRuntimePolicyViolation? {
+        guard hasAddressRules, words.count > 1, words[1].lowercased() == "navigate" else { return nil }
+        let arguments = (try? BrowserToolCommandParser.sanitizedArguments(Array(words.dropFirst()))) ?? []
+        var rest = BrowserToolArgumentCursor(Array(arguments.dropFirst()))
+        let address = BrowserToolCommandParser.navigateTarget(from: &rest).flatMap(BrowserBridgeNavigationPolicy.normalizedProviderURL)
+        return validateNetwork(urls: address.map { [$0.absoluteString] } ?? [], toolName: toolName)
     }
 
     /// Ask and Custom ask before acting outside ASTRA (`ExternalActionPolicy`).
@@ -448,13 +523,16 @@ struct AgentRuntimePolicyGuard: Sendable {
         toolName: String,
         request: PermissionRequest?
     ) -> AgentRuntimePolicyViolation? {
-        guard ExternalActionPolicy.asksUser(for: .agentCommand, level: manifest.policyLevel),
-              let pending = unapprovedExternalCommand(command) else {
-            return nil
-        }
-        let request = request ?? PermissionRequest.shell(command: pending, toolName: toolName)
+        guard ExternalActionPolicy.asksUser(for: .agentCommand, level: manifest.policyLevel) else { return nil }
+        // A rule about the browser tool holds in a shell too, also when the
+        // agent puts the words in quotes.
+        let isRule = command.contains(BrowserBridgeMCPProjection.toolCommand) && !commandApprovedByGrant(command)
+            && ([command] + BrowserShellText.exactCommands(in: command).map { $0.joined(separator: " ") }).contains(where: pageRuleAsks)
+        guard isRule || unapprovedExternalCommand(command) != nil else { return nil }
+        let request = request ?? PermissionRequest.shell(command: command, toolName: toolName)
         return AgentRuntimePolicyViolation(
-            reason: "The command is not on ASTRA's list of local work, so it asks first at this permission level",
+            reason: isRule ? Self.askFirstRule
+                : "The command is not on ASTRA's list of local work, so it asks first at this permission level",
             toolName: toolName,
             detail: command,
             violationCategory: "external_command_requires_approval",
@@ -508,29 +586,33 @@ struct AgentRuntimePolicyGuard: Sendable {
         return externalCommandApprovalViolation(command: command, toolName: toolName, request: nil)
     }
 
+    private static let askFirstRule = "The tool or command is configured as ask-first by the effective ASTRA policy"
+
     /// The browser MCP tool runs the same bridge commands as `astra-browser`,
     /// so a page change asks at Ask and Custom even when a rule allows the
     /// tool. It is judged, asked about, and approved as that CLI command, its
     /// arguments included, so the card shows what will be changed and one
     /// approved click is not every later click: MCP tools carry no grant of
     /// their own, and one approval then covers both transports.
-    private func externalBrowserActionApprovalViolation(
-        equivalent: String,
-        toolName: String
-    ) -> AgentRuntimePolicyViolation? {
+    private func externalBrowserActionApprovalViolation(_ equivalent: String) -> AgentRuntimePolicyViolation? {
+        // One name for the tool, whatever this provider calls it.
+        let toolName = BrowserBridgeMCPProjection.providerToolPermission
+        let request = PermissionRequest.shell(command: equivalent, toolName: toolName)
+        let grants = PermissionBroker.approvalGrants(for: request)
+        let changesPage = !LocalShellCommands.isLocal(equivalent)
         guard ExternalActionPolicy.asksUser(for: .agentCommand, level: manifest.policyLevel),
-              let pending = unapprovedExternalCommand(equivalent) else {
+              changesPage || pageRuleAsks(before: equivalent),
+              grants.isEmpty || !Set(grants).isSubset(of: Set(manifest.approvalGrants)) else {
             return nil
         }
-        let request = PermissionRequest.shell(command: pending, toolName: toolName)
         return AgentRuntimePolicyViolation(
-            reason: "The browser action changes a page, which asks first at this permission level",
+            reason: changesPage ? "The browser action changes a page, which asks first at this permission level" : Self.askFirstRule,
             toolName: toolName,
             detail: equivalent,
             violationCategory: "external_command_requires_approval",
             requiresApproval: true,
             permissionRequest: request,
-            approvalGrants: PermissionBroker.approvalGrants(for: request)
+            approvalGrants: grants
         )
     }
 
@@ -545,8 +627,12 @@ struct AgentRuntimePolicyGuard: Sendable {
             return ([tool, command] + [browserArgumentWords(input?["arguments"])].compactMap { $0 }).joined(separator: " ")
         }
         if let summary = (input?["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           summary.hasPrefix(tool + " ") {
-            return summary
+           !summary.isEmpty {
+            if summary.hasPrefix(tool + " ") { return summary }
+            // Codex and Copilot give the whole input of a tool as JSON.
+            if let object = try? JSONSerialization.jsonObject(with: Data(summary.utf8)) as? [String: Any], object["command"] != nil {
+                return browserCommand(fromInput: object)
+            }
         }
         return tool + " unreadable-call"
     }
@@ -577,6 +663,15 @@ struct AgentRuntimePolicyGuard: Sendable {
             }
             return "--\(key) \(quoted(text))"
         }.joined(separator: " ")
+    }
+
+    /// Codex reports a tool without its server. A plain `browser` is this one
+    /// only in a run that has it.
+    private func isBrowserTool(_ tool: String) -> Bool {
+        if Self.isBrowserBridgeTool(tool) { return true }
+        return manifest.providerID == .codexCLI
+            && tool.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == BrowserBridgeMCPProjection.toolName
+            && effectiveAllowedToolCandidates.contains(where: Self.isBrowserBridgeTool)
     }
 
     static func isBrowserBridgeTool(_ tool: String) -> Bool {
@@ -1425,7 +1520,7 @@ struct AgentRuntimePolicyGuard: Sendable {
 
     private static func actionableShellSegments(_ command: String) -> [String] {
         let semanticCommand = ProviderToolSemantics.semanticShellCommand(command)
-        let separatorsNormalized = shellSegmentSeparatorsNormalized(semanticCommand)
+        let separatorsNormalized = shellSegmentSeparatorsNormalized(BrowserShellText.hidingSeparators(in: semanticCommand))
         let rawSegments = separatorsNormalized
             .split(whereSeparator: { $0.isNewline || $0 == ";" })
             .map(String.init)

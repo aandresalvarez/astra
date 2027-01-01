@@ -8,7 +8,7 @@ import Testing
 struct ShelfBrowserLifetimeTests {
     @Test("Readiness stops immediately after cancellation or a known reservation")
     func readinessDoesNotSpinAfterCancellation() async {
-        let session = ShelfBrowserSession()
+        let session = ShelfBrowserSession.pageForTesting()
         defer { session.teardown() }
         // Every look at the browser republishes the address, so count looks, not
         // seconds: a busy main actor makes a look late, it never adds one. Both
@@ -32,110 +32,87 @@ struct ShelfBrowserLifetimeTests {
         #expect(looks - looksBeforeReservation <= 2)
     }
 
-    @Test("A shared browser revokes credentials on A to B to A")
-    func sharedRotation() async throws {
-        let f = try BrowserOwnerFixture(registry: ShelfBrowserBridgeRegistry())
-        let store = ShelfBrowserSessionStore(sessionFactory: { ShelfBrowserSession(registry: f.registry) })
-        let shared = f.session(store, f.a, pinned: false)
-        defer { shared.teardown() }
-        let old = try await f.waitForEnvironment(f.a)
-        #expect(f.session(store, f.b, pinned: false) === shared)
-        let current = try await f.waitForEnvironment(f.b)
+    @Test("A page revokes credentials on A to B to A")
+    func pageRotation() async throws {
+        let f = try TaskPageFixture()
+        defer { f.close() }
+        let page = f.page()
+        #expect(f.pages.give(page, to: f.a))
+        let old = try await f.tasks.waitForEnvironment(f.tasks.a)
+        #expect(f.pages.give(page, to: f.b))
+        let current = try await f.tasks.waitForEnvironment(f.tasks.b)
         #expect(old["ASTRA_BROWSER_TOKEN"] != current["ASTRA_BROWSER_TOKEN"])
-        #expect(f.environment(f.a).isEmpty)
+        #expect(f.tasks.environment(f.tasks.a).isEmpty)
         #expect(try await get(current, token: old["ASTRA_BROWSER_TOKEN"]).status == 403)
         #expect(try await get(current).status == 200)
-        #expect(f.session(store, f.a, pinned: false) === shared)
-        let returned = try await f.waitForEnvironment(f.a)
+        #expect(f.pages.give(page, to: f.a))
+        let returned = try await f.tasks.waitForEnvironment(f.tasks.a)
         #expect(returned["ASTRA_BROWSER_TOKEN"] != old["ASTRA_BROWSER_TOKEN"])
         #expect(try await get(returned, token: current["ASTRA_BROWSER_TOKEN"]).status == 403)
     }
 
-    @Test("An authenticated request queued before rebinding cannot execute for the new owner")
+    @Test("An authenticated request queued before the page moved cannot execute for the new owner")
     func queuedRequest() async throws {
-        let f = try BrowserOwnerFixture(registry: ShelfBrowserBridgeRegistry())
-        let session = ShelfBrowserSession()
-        defer { session.teardown() }
-        session.bindToTask(f.a.id, ownerID: f.a.persistentModelID)
-        let queuedRoute = session.makeBridgeRoute()
-        session.bindToTask(f.b.id, ownerID: f.b.persistentModelID)
+        let f = try TaskPageFixture()
+        defer { f.close() }
+        let page = f.page()
+        #expect(f.pages.give(page, to: f.a))
+        let queuedRoute = page.makeBridgeRoute()
+        #expect(f.pages.give(page, to: f.b))
         let request = BrowserBridgeRequest(method: "GET", path: "/health", headers: [:], queryItems: [:], body: Data())
         let response = await queuedRoute(request)
-        #expect(response.statusCode == 409)
-        #expect(String(decoding: response.body, as: UTF8.self).contains("browser_session_changed"))
-        session.bindToTask(f.a.id, ownerID: f.a.persistentModelID)
+        #expect(response.statusCode == 409 && response.error == TaskPageAnswers.pageGone)
+        #expect(f.pages.give(page, to: f.a))
         #expect(await queuedRoute(request).statusCode == 409)
     }
 
-    @Test("A real HTTP request holds its old session until completion while another owner continues")
-    func inFlightReplacement() async throws {
-        let f = try BrowserOwnerFixture(registry: ShelfBrowserBridgeRegistry())
-        let store = ShelfBrowserSessionStore(sessionFactory: { ShelfBrowserSession(registry: f.registry) })
-        let old = f.session(store, f.a, pinned: false)
-        let gate = SuspendedBrowserCommand()
+    @Test("A real HTTP request holds its closed page until completion while another task continues")
+    func closedDuringRequest() async throws {
+        let f = try TaskPageFixture()
+        defer { f.close() }
+        let old = f.page(), next = f.page()
+        let gate = SuspendedPageCommand()
         old.bridgeCommandHandlerForTesting = { _ in
             await gate.pause()
-            return .json(["owner": old.boundOwner == ShelfBrowserOwner(f.a) ? "A" : "WRONG"])
+            return .json(["owner": "A"])
         }
-        let oldEnv = try await f.waitForEnvironment(f.a)
+        #expect(f.pages.give(old, to: f.a) && f.pages.give(next, to: f.b))
+        let oldEnv = try await f.tasks.waitForEnvironment(f.tasks.a)
         let request = Task { try await get(oldEnv) }
         await gate.waitForStart()
-        #expect(old.inFlightBridgeRequests == 1 && !old.isEvictable)
-        let next = f.session(store, f.b, pinned: false)
-        defer { old.teardown(); next.teardown() }
-        #expect(next !== old && next.ownershipNotice != nil)
-        #expect(old.boundOwner == ShelfBrowserOwner(f.a))
-        let nextEnv = try await f.waitForEnvironment(f.b)
+        #expect(old.inFlightBridgeRequests == 1)
+        old.teardown()
+        #expect(old.inFlightBridgeRequests == 1 && f.tasks.environment(f.tasks.a).isEmpty)
+        let nextEnv = try await f.tasks.waitForEnvironment(f.tasks.b)
         #expect(try await get(nextEnv).status == 200)
         #expect(try await get(nextEnv, token: oldEnv["ASTRA_BROWSER_TOKEN"]).status == 403)
         await gate.resume()
         let result = try await request.value
-        #expect(result.status == 200 && result.body.contains("A"))
+        #expect(result.status == 409 && result.body.contains(TaskPageAnswers.pageGone))
         #expect(old.inFlightBridgeRequests == 0 && old.bridgeEndpoint == nil)
         old.publishBridgeState() // late observation cannot resurrect retired authority
-        #expect(f.environment(f.a).isEmpty)
-        #expect(f.environment(f.b)["ASTRA_BROWSER_TOKEN"] == nextEnv["ASTRA_BROWSER_TOKEN"])
+        #expect(f.tasks.environment(f.tasks.a).isEmpty)
+        #expect(f.tasks.environment(f.tasks.b)["ASTRA_BROWSER_TOKEN"] == nextEnv["ASTRA_BROWSER_TOKEN"])
     }
 
-    @Test("Queued UI work is fenced before it starts and running UI work drains")
+    @Test("Queued UI work is fenced before it starts when the page closes")
     func queuedUIWork() async throws {
-        let f = try BrowserOwnerFixture(registry: ShelfBrowserBridgeRegistry())
-        let store = ShelfBrowserSessionStore(sessionFactory: { ShelfBrowserSession(registry: f.registry) })
-        let old = f.session(store, f.a, pinned: false)
+        let page = ShelfBrowserSession.pageForTesting()
         var executed = false
-        let work = old.enqueueOwnedOperation { executed = true }
-        let next = f.session(store, f.b, pinned: false)
-        defer { old.teardown(); next.teardown() }
+        let work = page.enqueueOwnedOperation { executed = true }
+        page.teardown()
         await work.value
-        #expect(!executed && next !== old)
-        #expect(old.inFlightBridgeRequests == 0)
-    }
-
-    @Test("Pin and unpin select one launch session and preserve it while the panel is hidden")
-    func pinTransitions() async throws {
-        let f = try BrowserOwnerFixture(registry: ShelfBrowserBridgeRegistry())
-        let store = ShelfBrowserSessionStore(sessionFactory: { ShelfBrowserSession(registry: f.registry) })
-        let pinned = f.session(store, f.a)
-        let original = try await f.waitForEnvironment(f.a)
-        let shared = f.session(store, f.a, pinned: false)
-        defer { pinned.teardown(); shared.teardown() }
-        let unpinned = try await f.waitForEnvironment(f.a)
-        #expect(original["ASTRA_BROWSER_TOKEN"] != unpinned["ASTRA_BROWSER_TOKEN"])
-        store.setPresented(false, taskID: f.a.id, pinnedToTask: false, taskOwnerID: f.a.persistentModelID)
-        #expect(f.environment(f.a)["ASTRA_BROWSER_TOKEN"] == unpinned["ASTRA_BROWSER_TOKEN"])
-        #expect(f.session(store, f.a) === pinned)
-        #expect(f.environment(f.a)["ASTRA_BROWSER_TOKEN"] == original["ASTRA_BROWSER_TOKEN"])
-        shared.teardown()
-        #expect(f.environment(f.a)["ASTRA_BROWSER_TOKEN"] == original["ASTRA_BROWSER_TOKEN"])
+        #expect(!executed && page.isClosed)
+        #expect(page.inFlightBridgeRequests == 0)
     }
 
     @Test("Stop revokes requests authenticated before MainActor admission and rotates the token")
     func stopRevokesQueuedAdmission() async throws {
-        let f = try BrowserOwnerFixture(registry: ShelfBrowserBridgeRegistry())
-        let store = ShelfBrowserSessionStore(sessionFactory: { ShelfBrowserSession(registry: f.registry) })
-        let session = f.session(store, f.a)
-        defer { session.teardown() }
-        let old = try await f.waitForEnvironment(f.a)
+        let f = try TaskPageFixture()
+        defer { f.close() }
+        let session = f.page()
+        #expect(f.pages.give(session, to: f.a))
+        let old = try await f.tasks.waitForEnvironment(f.tasks.a)
         let queued = session.makeBridgeRoute()
         var executed = false
         session.bridgeCommandHandlerForTesting = { _ in executed = true; return .json(["ok": true]) }
@@ -143,7 +120,7 @@ struct ShelfBrowserLifetimeTests {
         let request = BrowserBridgeRequest(method: "GET", path: "/health", headers: [:], queryItems: [:], body: Data())
         #expect(await queued(request).statusCode == 409)
         #expect(!executed)
-        let current = try await f.waitForEnvironment(f.a)
+        let current = try await f.tasks.waitForEnvironment(f.tasks.a)
         #expect(current["ASTRA_BROWSER_TOKEN"] != old["ASTRA_BROWSER_TOKEN"])
         #expect(try await get(current, token: old["ASTRA_BROWSER_TOKEN"]).status == 403)
     }
@@ -153,9 +130,11 @@ struct ShelfBrowserLifetimeTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("browser-cancel-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let controller = ControlledBrowserController(profilePath: root.path)
-        let session = ShelfBrowserSession()
-        defer { session.teardown() }
-        let gate = SuspendedBrowserCommand()
+        let f = try TaskPageFixture()
+        defer { f.close() }
+        let session = f.page()
+        #expect(f.pages.give(session, to: f.a))
+        let gate = SuspendedPageCommand()
         var sawCancellation = false
         session.bridgeCommandHandlerForTesting = { _ in
             await gate.pause()
@@ -182,17 +161,4 @@ struct ShelfBrowserLifetimeTests {
         let (data, response) = try await URLSession.shared.data(for: request)
         return (try #require((response as? HTTPURLResponse)?.statusCode), String(decoding: data, as: UTF8.self))
     }
-}
-
-private actor SuspendedBrowserCommand {
-    var continuation: CheckedContinuation<Void, Never>?
-    var started: CheckedContinuation<Void, Never>?
-    func pause() async {
-        await withCheckedContinuation { continuation = $0; started?.resume(); started = nil }
-    }
-    func waitForStart() async {
-        if continuation != nil { return }
-        await withCheckedContinuation { started = $0 }
-    }
-    func resume() { continuation?.resume(); continuation = nil }
 }

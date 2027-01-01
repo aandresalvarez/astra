@@ -152,6 +152,45 @@ struct ContentExternalRouteResolverTests {
         #expect(resolvedTask.id == task.id)
     }
 
+    @Test("an archived workspace opens from a route and starts nothing")
+    @MainActor
+    func archivedWorkspaceStartsNothing() throws {
+        let container = try makeExternalRouteContainer()
+        let context = container.mainContext
+        let workspace = Workspace(name: "Research", primaryPath: "/tmp/research-\(UUID().uuidString)")
+        workspace.archivedAt = Date()
+        let task = AgentTask(title: "Review", goal: "Review notes", workspace: workspace)
+        context.insert(workspace)
+        context.insert(task)
+        try context.save()
+
+        let resolver = makeResolver(context: context)
+        let starts: [AstraExternalRoute.Destination] = [
+            .createTask(workspaceID: workspace.id, goal: "Run", shouldRun: true),
+            .createTask(workspaceID: workspace.id, goal: "Draft", shouldRun: false),
+            .continueLatestUnfinishedTask(workspaceID: workspace.id)
+        ]
+        for destination in starts {
+            guard case .unresolved(let message) = resolver.resolve(
+                AstraExternalRoute(destination: destination), workspaces: [workspace]
+            ) else {
+                Issue.record("Expected a refusal for \(destination)")
+                continue
+            }
+            #expect(message == "This workspace is archived. Restore it in ASTRA first.")
+        }
+        #expect(try context.fetchCount(FetchDescriptor<AgentTask>()) == 1)
+
+        guard case .openWorkspace = resolver.resolve(
+            AstraExternalRoute(destination: .workspace(workspace.id)), workspaces: [workspace]
+        ), case .openTask = resolver.resolve(
+            AstraExternalRoute(destination: .task(task.id)), workspaces: [workspace]
+        ) else {
+            Issue.record("Expected the archived workspace and its task to open")
+            return
+        }
+    }
+
     @Test("create draft route inserts a draft task with draft messages")
     @MainActor
     func createDraftRouteInsertsDraftTask() throws {

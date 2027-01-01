@@ -52,6 +52,44 @@ struct TaskTextOnlyDeliverableTests {
         #expect(!TaskDeliverableExpectation.requiresDeliverableArtifact(task))
     }
 
+    @Test("Words to type into a field are not a deliverable", arguments: [
+        "Read the page I gave you. Then write \"South is missing files\" in the Note field and press Save note.",
+        "Write “the script is late” into the comment box.",
+        "Type 'report.csv' in the search bar and open the first result.",
+        "Enter \"new dashboard\" in the field.",
+        "Write \"The website of every partner was checked before the March delivery\" in the Note field."
+    ])
+    func typedWordsAreNotDeliverables(goal: String) {
+        // The titles a task starts with are the goal, cut with and without dots.
+        for title in [goal.count > 60 ? String(goal.prefix(57)) + "..." : goal, String(goal.prefix(60))] {
+            #expect(!TaskDeliverableExpectation.requiresDeliverableArtifact(AgentTask(title: title, goal: goal)))
+        }
+    }
+
+    @Test("A file asked for beside words to type stays owed", arguments: [
+        "Write \"Hello\" in the title field of a new HTML file.",
+        "Write \"done\" in the Note field and create a CSV file.",
+        "Write \"South\" in a file.",
+        "Write a script that types \"South\" in the Note field.",
+        "Create a \"Delivery\" dashboard."
+    ])
+    func filesBesideTypedWordsStayOwed(goal: String) {
+        #expect(TaskDeliverableExpectation.requiresDeliverableArtifact(AgentTask(title: "Task", goal: goal)))
+    }
+
+    @Test("Only the quoted words go, and only when they go into a field", arguments: [
+        ("Write \"a file\" in the Note field and save it.", "Write \"\" in the Note field and save it."),
+        ("Put \"notes.txt\" in the field folder.", "Put \"notes.txt\" in the field folder."),
+        ("Put \"notes.txt\" in the input folder.", "Put \"notes.txt\" in the input folder."),
+        ("Write \"notes.txt\" and fill the field.", "Write \"notes.txt\" and fill the field."),
+        ("Write \"config.json\" in the repo and add a field.", "Write \"config.json\" in the repo and add a field."),
+        ("Write \"notes.txt\" in the folder of the field.", "Write \"notes.txt\" in the folder of the field."),
+        ("Save \"notes.txt\" in the Note field.", "Save \"notes.txt\" in the Note field.")
+    ])
+    func typedWordsGoAlone(text: String, kept: String) {
+        #expect(DeliverableTypedText.removing(from: text) == kept)
+    }
+
     @Test("Creation requests retain their deliverable requirement", arguments: [
         "Build a local app so the team can install it.",
         "Generate a what-if dashboard.",

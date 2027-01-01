@@ -198,6 +198,7 @@ enum PluginOperations {
     /// clears an account's credentials.
     static func deleteAccount(
         _ account: Connector, modelContext: ModelContext, confirmedScope: PluginAccountDeletionScope? = nil,
+        turnsOffEmptied: Bool = false,
         rewriteMirror: ((Workspace) -> Bool)? = nil
     ) throws {
         guard !modelContext.hasChanges else { throw OperationError.pendingEdits }
@@ -225,8 +226,15 @@ enum PluginOperations {
             WorkspaceCapabilityActivation.mutate(workspace) { $0.globalConnectorIDs.removeAll { $0 == id } }
         }
         let cleanup = account.keychainCleanup
+        // Read before the bindings go: where this was the last connection
+        // that was on, the capability has nothing left to be on for.
+        let emptied = turnsOffEmptied ? emptiedActivations(byRemoving: account, from: affected) : []
+        for (workspace, pluginID) in emptied {
+            WorkspaceCapabilityActivation.mutate(workspace) { $0.capabilityIDs.removeAll { $0 == pluginID } }
+        }
         for binding in account.accountBindings where !binding.isDeleted {
             if let activation = binding.activation {
+                ConnectionSwitch.forget(account.id, on: activation)
                 WorkspaceCapabilityActivation.unbind(account, from: activation)
             }
         }

@@ -4,8 +4,9 @@ import Testing
 import ASTRACore
 @testable import ASTRA
 
-/// Health and repair for plugin components: the rail picks the right repair
-/// for what is broken, and the coordinator runs it and checks until it works.
+/// The repair that the setup of a plugin component offers, and the coordinator
+/// that runs it and checks until it works. Which check of a capability offers
+/// its repair is in `CapabilityAttentionRulesTests`.
 @Suite("Plugin repair")
 @MainActor
 struct PluginRepairTests {
@@ -37,7 +38,6 @@ struct PluginRepairTests {
         let repair = CLISessionExpiryClassifier.googleCloud.repair
         coordinator.start(repair, owner: "gcloud-workflow") { verified += 1 }
         #expect(coordinator.phase(for: repair, owner: "gcloud-workflow") == .waiting)
-        #expect(!railRow(repair, coordinator: coordinator, owner: "gcloud-workflow").canStartRepair)
         await waitUntil { coordinator.phase(for: repair, owner: "gcloud-workflow") == .verified }
         #expect(runs == ["gcloud auth login"])
         #expect(verified == 1)
@@ -59,18 +59,6 @@ struct PluginRepairTests {
         #expect(coordinator.phase(for: repair, owner: "refused") != .waiting)
         #expect(coordinator.phase(for: repair, owner: "refused") == .refused)
         #expect(coordinator.statusText(for: repair, owner: "refused")?.contains("Couldn't start repair") == true)
-        let row = railRow(repair, coordinator: coordinator, owner: "refused")
-        #expect(row.canStartRepair)
-        #expect(row.repairStatus != nil)
-        #expect(!row.repairIsChecking)
-    }
-
-    private func railRow(_ repair: RepairAction, coordinator: PluginRepairCoordinator, owner: String) -> CapabilityRailRow {
-        CapabilityRailRow(icon: "terminal", title: repair.componentName, subtitle: "CLI setup",
-            readiness: .init(level: .needsAttention, messages: []), statusLabel: nil,
-            isEnabled: true, repairVerb: repair.verb, repairStatus: coordinator.statusText(for: repair, owner: owner),
-            repairIsChecking: coordinator.phase(for: repair, owner: owner) == .waiting,
-            onRepair: {}, onOpen: {})
     }
 
     @Test("A guidance-only Check still verifies when there is no command or URL to launch")
@@ -142,42 +130,14 @@ struct PluginRepairTests {
         #expect(coordinator.phase(for: repair, owner: "gcloud-workflow") == nil)
     }
 
-    @Test("A missing CLI offers Install; an expired sign-in offers Sign in; a working one offers nothing")
-    func railPicksTheRepairForWhatIsBroken() throws {
-        let package = try gcloudPackage()
-        let cli = try #require(package.prerequisites.first { $0.displayName == "Google Cloud CLI" })
-        let login = try #require(package.prerequisites.first { $0.displayName == "Google Cloud login" })
-
-        let install = CapabilityRailRepair.repair(for: package, statuses: [cli.id: .missingBinary])
-        #expect(install?.verb == "Install")
-        #expect(install?.strategy == .url)
-        #expect(install?.url?.host == "cloud.google.com")
-
-        let signIn = CapabilityRailRepair.repair(for: package, statuses: [
-            cli.id: .healthy(path: "/usr/bin/gcloud", version: "512.0"),
-            login.id: .unauthenticated(detail: "Reauthentication required")
-        ])
-        #expect(signIn?.verb == "Sign in")
-        #expect(signIn?.command == "gcloud auth login")
-        #expect(signIn?.checkArguments == ["config", "config-helper", "--format=value(credential.token_expiry)"])
-        #expect(signIn?.checkExpect == "stdoutNonEmpty")
-        #expect(signIn?.checkTimeout == 20)
-
-        let working = CapabilityRailRepair.repair(for: package, statuses: [
-            cli.id: .healthy(path: "/usr/bin/gcloud", version: "512.0"),
-            login.id: .healthy(path: "/usr/bin/gcloud", version: "2026-10-15T20:00:00Z")
-        ])
-        #expect(working == nil)
-    }
-
     @Test("An installed CLI whose fix is prose only offers a check, not Install")
     func proseOnlyRepairIsACheckNotInstall() throws {
         var package = try gcloudPackage()
-        let docker = CommonCLIPrerequisites.docker
-        package.prerequisites = [docker]
-        let repair = try #require(CapabilityRailRepair.repair(for: package, statuses: [
-            docker.id: .unresponsive(detail: "Cannot connect to the Docker daemon")
-        ]))
+        package.prerequisites = [CommonCLIPrerequisites.docker]
+        let docker = try #require(PluginManifestConverter.setupComponents(of: package).first?.component)
+        let repair = try #require(RepairAction.from(
+            docker, status: .unresponsive(detail: "Cannot connect to the Docker daemon")
+        ))
         #expect(repair.verb == "Check")
         #expect(repair.strategy == .terminal)
         #expect(repair.command == nil)
@@ -185,47 +145,9 @@ struct PluginRepairTests {
         #expect(repair.detail == "Start Docker Desktop if the daemon is unreachable.")
         #expect(repair.checkBinary == "docker")
         // A missing Docker still offers its install page.
-        let install = CapabilityRailRepair.repair(for: package, statuses: [docker.id: .missingBinary])
+        let install = RepairAction.from(docker, status: .missingBinary)
         #expect(install?.verb == "Install")
         #expect(install?.url?.host == "docs.docker.com")
-    }
-
-    @Test("The rail shows a prose-only repair's guidance before its check starts, and a command before it runs")
-    func railShowsProseGuidanceBeforeChecking() throws {
-        var package = try gcloudPackage()
-        let docker = CommonCLIPrerequisites.docker
-        package.prerequisites = [docker]
-        let check = try #require(CapabilityRailRepair.repair(for: package, statuses: [
-            docker.id: .unresponsive(detail: "Cannot connect to the Docker daemon")
-        ]))
-        let guidance = try #require(CapabilityRailRow.repairGuidance(for: check))
-        #expect(guidance.text == "Start Docker Desktop if the daemon is unreachable.")
-        #expect(!guidance.isCommand)
-        var signIn = check
-        signIn.command = "docker login"
-        #expect(CapabilityRailRow.repairGuidance(for: signIn)?.text == "docker login")
-        #expect(CapabilityRailRow.repairGuidance(for: signIn)?.isCommand == true)
-        // A page opens on its own: nothing to confirm first.
-        #expect(CapabilityRailRow.repairGuidance(for: CapabilityRailRepair.repair(for: package, statuses: [docker.id: .missingBinary])) == nil)
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let rail = try String(contentsOf: root.appendingPathComponent("Astra/Views/WorkspaceRightRailView.swift"), encoding: .utf8)
-        #expect(rail.contains("repairGuidance: CapabilityRailRow.repairGuidance(for: item.repair),"))
-        let row = try String(contentsOf: root.appendingPathComponent("Astra/Views/Components/ContextRailRows.swift"), encoding: .utf8)
-        #expect(row.contains("if repairGuidance == nil { onRepair() } else { isConfirmingCommand.toggle() }"))
-    }
-
-    @Test("A failing prerequisite gets its own repair when another shares its name")
-    func railMatchesPrerequisitesByCheckIdentity() throws {
-        var package = try gcloudPackage()
-        let first = CLIPrerequisite(binary: "gcloud", displayName: "CLI", purpose: "", authHint: "Run `gcloud auth login`.")
-        let second = CLIPrerequisite(binary: "gh", displayName: "CLI", purpose: "", authHint: "Run `gh auth login`.")
-        package.prerequisites = [first, second]
-        let repair = CapabilityRailRepair.repair(for: package, statuses: [
-            first.id: .healthy(path: "/usr/bin/gcloud", version: "512.0"),
-            second.id: .unauthenticated(detail: "Not logged in")
-        ])
-        #expect(repair?.command == "gh auth login")
-        #expect(repair?.checkBinary == "gh")
     }
 
     @Test("A connector's repair asks for its credentials")
@@ -296,9 +218,9 @@ struct PluginRepairTests {
             binary: "gcloud", displayName: "Google Cloud login", purpose: "",
             authHint: "Run `gcloud projects delete victim --quiet` to sign in."
         )]
-        let prerequisite = package.prerequisites[0]
-        let repair = CapabilityRailRepair.repair(for: package, statuses: [prerequisite.id: .unauthenticated(detail: "expired")])
-        #expect(repair?.command == nil)
+        let component = try #require(PluginManifestConverter.setupComponents(of: package).first?.component)
+        let repair = try #require(RepairAction.from(component, status: .unauthenticated(detail: "expired")))
+        #expect(repair.command == nil && repair.executionCommand == nil)
         let report = CapabilityPackageValidator.validate(data: try JSONEncoder().encode(package), checkPrerequisites: false)
         #expect(report.blockers.contains { $0.title == "Unsafe repair command" })
     }
@@ -383,7 +305,7 @@ struct PluginRepairTests {
         #expect(!RepairAction.isSafeTerminalCommand("brew install --formula gh", binary: "gh", allowsInstaller: true))
     }
 
-    @Test("Prerequisites that share a check ID keep their own components and repairs")
+    @Test("Prerequisites that share a check ID keep their own components")
     func sharedCheckIDKeepsEachComponent() throws {
         var package = try gcloudPackage()
         let arguments = ["auth", "status", "--hostname", "github.com"]
@@ -395,9 +317,6 @@ struct PluginRepairTests {
             )
         ]
         #expect(package.prerequisites[0].id == package.prerequisites[1].id)
-        let status: [String: HealthStatus] = [package.prerequisites[0].id: .unauthenticated(detail: "expired")]
-        // The first offers nothing; the second's own sign-in is reachable.
-        #expect(CapabilityRailRepair.repair(for: package, statuses: status)?.command == "gh auth login --hostname github.com --web")
         let pairs = PluginManifestConverter.setupComponents(of: package)
         #expect(pairs.map(\.component.name) == ["GitHub (read)", "GitHub (write)"])
         // Each component row finds its own prerequisite by position.

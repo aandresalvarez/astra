@@ -90,8 +90,13 @@ enum RuntimeTurnSettlementRecoveryService {
                 }
             }
             RuntimeTurnSettlementService.dispatchChainedTask(task: task, run: run, modelContext: modelContext)
-            if let id = RuntimeTurnSettlementService.verdict(for: run, task: task)?.scheduleID {
+            // After its first turn a task can be the conversation of a person. Only
+            // the second way knows a run that went on from a reply in a task whose
+            // answer went where it goes before there were marks.
+            if task.runs.count == 1, let id = RuntimeTurnSettlementService.verdict(for: run, task: task)?.scheduleID {
                 taskQueue.routeScheduleResult(task: task, scheduleID: id, modelContext: modelContext)
+            } else {
+                taskQueue.routeRoutineRunThatWentOn(task, modelContext: modelContext)
             }
         }
     }

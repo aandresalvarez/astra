@@ -8,6 +8,7 @@ struct AstraWorkspaceIntentRecord: Equatable, Sendable {
     let name: String
     let primaryPath: String
     let icon: String
+    let isArchived: Bool
 }
 
 struct AstraTaskIntentRecord: Equatable, Sendable {
@@ -18,6 +19,8 @@ struct AstraTaskIntentRecord: Equatable, Sendable {
     let status: TaskStatus
     let isDone: Bool
     let updatedAt: Date
+    /// Its workspace is archived.
+    let isArchived: Bool
 }
 
 enum AstraIntentDataSource {
@@ -32,7 +35,8 @@ enum AstraIntentDataSource {
                 id: workspace.id,
                 name: workspace.name,
                 primaryPath: workspace.primaryPath,
-                icon: workspace.icon
+                icon: workspace.icon,
+                isArchived: workspace.isArchived
             )
         }
     }
@@ -44,14 +48,16 @@ enum AstraIntentDataSource {
             sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
         )
         return try context.fetch(descriptor).map { task in
-            AstraTaskIntentRecord(
+            let workspace = task.workspace
+            return AstraTaskIntentRecord(
                 id: task.id,
                 title: task.title,
-                workspaceID: task.workspace?.id,
-                workspaceName: task.workspace?.name ?? "No Workspace",
+                workspaceID: workspace?.id,
+                workspaceName: workspace?.name ?? "No Workspace",
                 status: task.status,
                 isDone: task.isDone,
-                updatedAt: task.updatedAt
+                updatedAt: task.updatedAt,
+                isArchived: workspace?.isArchived ?? false
             )
         }
     }

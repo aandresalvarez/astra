@@ -237,9 +237,13 @@ struct TaskCapabilityResolver {
             }
         }
 
+        // Whatever way an account got here, one that is switched off in this
+        // workspace goes no further: this list is what a run, its broker and
+        // its environment are built from.
+        let switchedOff = task.workspace.map(ConnectionSwitch.offAccountIDs(in:)) ?? []
         var seen = Set<UUID>()
         let unique = all
-            .filter { seen.insert($0.id).inserted }
+            .filter { !switchedOff.contains($0.id) && seen.insert($0.id).inserted }
             .filter(ConnectorSecurityPolicy.isRuntimeSafe)
         // Inventory ranking may use configuration/readiness, but never task
         // prose. Turn evidence is applied only after activation below.
@@ -610,7 +614,6 @@ struct TaskCapabilityResolver {
         let enabledPackageIDs = enabledCapabilityPackages().map(\.id)
         if Self.shouldExposeBrowserBridge(
             for: task,
-            contextText: contextText,
             shelfAvailabilityPolicy: shelfAvailabilityPolicy
         ),
            !tools.contains(where: { $0.command == "astra-browser" }) {
@@ -761,7 +764,7 @@ struct TaskCapabilityResolver {
             let inventory = resourceInventory
             let connectors = inventory.connectors
             var tools = inventory.localTools
-            if Self.shouldExposeBrowserBridge(for: task, contextText: "", shelfAvailabilityPolicy: shelfAvailabilityPolicy),
+            if Self.shouldExposeBrowserBridge(for: task, shelfAvailabilityPolicy: shelfAvailabilityPolicy),
                !tools.contains(where: { $0.command == "astra-browser" }) {
                 tools.append(Self.browserBridgeTool())
             }
@@ -994,7 +997,6 @@ struct TaskCapabilityResolver {
         guard !text.isEmpty else { return false }
         if shouldExposeBrowserBridge(
             for: task,
-            contextText: contextText,
             shelfAvailabilityPolicy: shelfAvailabilityPolicy
         ),
            browserIntentTerms.contains(where: { text.contains($0) }) {
@@ -1029,19 +1031,15 @@ struct TaskCapabilityResolver {
         return hasAction && hasTarget
     }
 
+    /// The page that the person gave to the task counts also when it is empty or
+    /// off screen, and whatever the turn is about.
     static func shouldExposeBrowserBridge(
         for task: AgentTask,
-        contextText: String = "",
         shelfAvailabilityPolicy: ShelfAvailabilityPolicy? = nil
     ) -> Bool {
         guard canPresentBrowserShelf(for: task, shelfAvailabilityPolicy: shelfAvailabilityPolicy) else { return false }
-        let state = ShelfBrowserBridgeRegistry.shared.promptState(for: task.id, ownerID: ShelfBrowserOwner(task).modelID)
-        guard state.isExposed else { return false }
-        if state.isPresented || state.hasCurrentURL {
-            return true
-        }
-        let text = searchableTaskText(task: task, contextText: contextText)
-        return explicitBrowserControlTerms.contains { text.contains($0) }
+        return ShelfBrowserBridgeRegistry.shared
+            .promptState(for: task.id, ownerID: ShelfBrowserOwner(task).modelID).isExposed
     }
 
     private static func canPresentBrowserShelf(
@@ -1282,27 +1280,6 @@ struct TaskCapabilityResolver {
         "document",
         "doc",
         "open "
-    ]
-
-    private static let explicitBrowserControlTerms: [String] = [
-        "browser",
-        "current site",
-        "current tab",
-        "click",
-        "fill",
-        "navigate",
-        "screenshot",
-        "read page",
-        "inspect page",
-        "use browser",
-        "open url",
-        "outlook",
-        "email",
-        "emails",
-        "mail",
-        "inbox",
-        "google docs",
-        "google drive"
     ]
 
     private static let artifactActionTerms: [String] = [

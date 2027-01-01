@@ -448,7 +448,7 @@ struct ContainerCredentialTrustTests {
         withExtendedLifetime(container) {}
     }
 
-    /// How the Environment box moves a task is in `WorkspaceDockerProblemTests`.
+    /// How Details moves a task is in `WorkspaceDockerProblemTests`.
     @Test("Not now stays with a task that is moved to another container, also once the project has a yes")
     func moveToAnotherContainer() async throws {
         let f = try Fixture(); defer { f.cleanup() }

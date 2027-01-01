@@ -9,6 +9,9 @@ final class AppRuntimeController {
     let taskScheduler: TaskScheduler
     let pluginCatalog: PluginCatalog
     let preflightCache: PreflightCache
+    let capabilityAttention: CapabilityAttentionModel
+    /// One for all windows: the store of the checks tells one listener.
+    let capabilityDirectory = CapabilityDirectory()
 
     private var hasStartedThreadTitleBackfill = false
     private var hasRunStoreMaintenance = false
@@ -24,6 +27,7 @@ final class AppRuntimeController {
         self.taskScheduler = taskScheduler ?? TaskScheduler()
         self.pluginCatalog = pluginCatalog ?? PluginCatalog()
         self.preflightCache = preflightCache ?? PreflightCache()
+        capabilityAttention = CapabilityAttentionModel(cache: self.preflightCache)
     }
 
     /// The one place a worker opts into the shared launch-readiness cache.

@@ -1307,7 +1307,7 @@ enum LogDiagnosticsService {
                 key: "capability.disabled",
                 title: "Capability was disabled",
                 signal: AuditEvent.capabilityDisabled.rawValue,
-                analysis: "A capability package was detached from the workspace. This is expected when the user disabled it from configuration or the right rail."
+                analysis: "A capability package was detached from the workspace. This is expected when the user disabled it in Workspace settings or on the Capabilities page."
             )
         }
 

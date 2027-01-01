@@ -1,18 +1,22 @@
 import SwiftUI
 import ASTRAModels
 
-/// The Environment box's `Run in a container…`: one field for an image name.
+/// "Run in a container…" beside a task: one field for an image name.
 /// ASTRA downloads the image when this Mac does not have it, checks it can run
 /// a shell, and saves it as the workspace's environment. Nothing else to set.
 struct RailContainerImageComposer: View {
     @ObservedObject var viewModel: WorkspaceDockerViewModel
     let workspace: Workspace
+    /// Which work will run in the image. It stays above the field, also during
+    /// a download, because the open task may not be part of it.
+    let scope: String
 
     @State private var imageName = ""
     @FocusState private var isFieldFocused: Bool
 
-    static let prompt = "Image, for example python:3.12"
-    static let idleHint = "ASTRA downloads it if needed and runs this workspace's commands inside it."
+    /// The field is too narrow for more words.
+    static let prompt = "python:3.12"
+    static let idleHint = "Name an image. ASTRA downloads it if this Mac does not have it."
 
     static func preparingHint(for image: String) -> String {
         "Getting \(image) ready. A first download can take a few minutes."
@@ -28,6 +32,10 @@ struct RailContainerImageComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            Text(scope)
+                .font(Stanford.ui(12))
+                .foregroundStyle(Stanford.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 TextField(Self.prompt, text: $imageName)
                     .font(Stanford.caption(12))
@@ -66,7 +74,9 @@ struct RailContainerImageComposer: View {
         }
         .onAppear {
             if let request { imageName = request.image }
-            isFieldFocused = true
+            // It can come back by itself, to say how a download went, and then
+            // the person is typing somewhere else.
+            isFieldFocused = request == nil
         }
     }
 

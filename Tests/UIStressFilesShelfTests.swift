@@ -11,34 +11,15 @@ import ASTRAPersistence
     .enabled(if: uiStressSuitesEnabled, "Set RUN_UI_STRESS=1 to run the UI stress suites")
 )
 struct UIStressFilesShelfTests {
-    @Test("Repeated docked shelf toggles never select a transcript-width animation")
-    func largeTranscriptShelfTogglePolicy() {
-        // The exact production repro had 270 conversation items. Exercise far
-        // more toggle decisions here so a future animation-policy regression
-        // is caught without relying on machine-specific render timing.
-        for _ in 0..<10_000 {
-            let opening = WorkspaceRightPanelTransitionMode.resolve(usesInspectorOverlay: false)
-            let closing = WorkspaceRightPanelTransitionMode.resolve(usesInspectorOverlay: false)
-            #expect(opening == .immediateDocked)
-            #expect(closing == .immediateDocked)
-            #expect(!opening.animatesPanel)
-            #expect(!closing.animatesPanel)
-        }
-    }
-
     @Test("Repeated wide shelf toggles keep the task proposal stable and chat responsive")
     func largeTranscriptShelfToggleWidthResponsiveness() {
         let shelfClosedViewport: CGFloat = 1_350
         let shelfOpenViewport: CGFloat = 650
-        let closedMode = WorkspaceRightPanelLayoutMode.resolve(
-            panel: nil,
-            usesInspectorOverlay: false,
-            detailPresentation: .existingTask
+        let closedMode = WorkspaceSidePanelLayoutMode.resolve(
+            sidePanels: WorkspaceSidePanelWidths(), detailPresentation: .existingTask
         )
-        let openMode = WorkspaceRightPanelLayoutMode.resolve(
-            panel: .canvas(.markdown),
-            usesInspectorOverlay: false,
-            detailPresentation: .existingTask
+        let openMode = WorkspaceSidePanelLayoutMode.resolve(
+            sidePanels: WorkspaceSidePanelWidths(shelf: 700), detailPresentation: .existingTask
         )
 
         for _ in 0..<10_000 {

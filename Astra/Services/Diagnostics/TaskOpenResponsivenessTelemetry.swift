@@ -132,7 +132,7 @@ struct TaskOpenResponsivenessTrace: Equatable {
     }
 }
 
-/// Correlates a sidebar task selection with the first visible task shell and
+/// Correlates a task selection with the first visible task shell and
 /// the first fully laid-out transcript. The interval signposts cross async
 /// boundaries, while completed results are mirrored into ASTRA's sanitized
 /// `Performance` log category for the in-app Logs window and diagnostics export.

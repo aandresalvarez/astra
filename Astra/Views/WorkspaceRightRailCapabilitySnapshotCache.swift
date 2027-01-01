@@ -9,7 +9,7 @@ struct CapabilityRailSnapshotSignature: Hashable {
     let installedPluginIDs: [String]
     let installedPluginVersions: [String]
     /// Each activation's revision, so a settings, binding or override change
-    /// refreshes the rail.
+    /// refreshes the rows.
     let activationRevisions: [String]
     let enabledGlobalSkillIDs: [String]
     let enabledGlobalConnectorIDs: [String]
@@ -23,7 +23,6 @@ struct CapabilityRailSnapshotSignature: Hashable {
     let packages: [CapabilityRailPackageSignature]
     let approvalRecords: [CapabilityRailApprovalSignature]
     let packPolicy: CapabilityRailPackPolicySignature
-    let prerequisiteStatuses: [CapabilityRailPrerequisiteStatusSignature]
 
     init(
         workspace: Workspace,
@@ -32,8 +31,7 @@ struct CapabilityRailSnapshotSignature: Hashable {
         globalTools: [LocalTool],
         packages: [PluginPackage],
         approvalRecords: [CapabilityApprovalRecord],
-        packPolicy: PackResolvedPolicy = .empty,
-        prerequisiteStatuses: [String: HealthStatus]
+        packPolicy: PackResolvedPolicy = .empty
     ) {
         workspaceID = workspace.id
         workspaceName = workspace.name
@@ -65,7 +63,6 @@ struct CapabilityRailSnapshotSignature: Hashable {
         self.packages = packages.map { CapabilityRailPackageSignature(package: $0, approvalRecords: approvalRecords) }.sorted()
         self.approvalRecords = approvalRecords.map(CapabilityRailApprovalSignature.init(record:)).sorted()
         self.packPolicy = CapabilityRailPackPolicySignature(policy: packPolicy)
-        self.prerequisiteStatuses = prerequisiteStatuses.map(CapabilityRailPrerequisiteStatusSignature.init(id:status:)).sorted()
     }
 }
 
@@ -313,89 +310,23 @@ struct CapabilityRailPackPolicyDiagnosticSignature: Hashable, Comparable {
     }
 }
 
-struct CapabilityRailPrerequisiteStatusSignature: Hashable, Comparable {
-    let id: String
-    let status: String
-
-    init(id: String, status: HealthStatus) {
-        self.id = id
-        self.status = Self.statusSignature(status)
-    }
-
-    static func < (lhs: CapabilityRailPrerequisiteStatusSignature, rhs: CapabilityRailPrerequisiteStatusSignature) -> Bool {
-        lhs.id < rhs.id
-    }
-
-    private static func statusSignature(_ status: HealthStatus) -> String {
-        switch status {
-        case .healthy(let path, let version):
-            "healthy:\(path):\(version)"
-        case .unverified(let path, let detail):
-            "unverified:\(path):\(detail)"
-        case .unauthenticated(let detail):
-            "unauthenticated:\(detail)"
-        case .authorizationRequired(let detail, let authorizationURL):
-            // Every associated value has to participate: a status that gains or loses its
-            // authorization URL is a different status, and dropping it here would serve a
-            // stale snapshot to any consumer that renders the Authorize affordance.
-            "authorizationRequired:\(detail):\(authorizationURL?.absoluteString ?? "")"
-        case .unresponsive(let detail):
-            "unresponsive:\(detail)"
-        case .missingBinary:
-            "missingBinary"
-        case .notChecked(let detail):
-            "notChecked:\(detail)"
-        }
-    }
-}
-
-struct CapabilityRailSnapshotCache {
-    private let capacity: Int
-    private var snapshots: [CapabilityRailSnapshotSignature: CapabilityRailSnapshot] = [:]
-    private var insertionOrder: [CapabilityRailSnapshotSignature] = []
-
-    init(capacity: Int = 16) {
-        self.capacity = max(1, capacity)
-    }
-
-    func matches(_ signature: CapabilityRailSnapshotSignature) -> Bool {
-        snapshots[signature] != nil
-    }
-
-    func snapshot(for signature: CapabilityRailSnapshotSignature) -> CapabilityRailSnapshot? {
-        snapshots[signature]
-    }
-
-    mutating func store(_ snapshot: CapabilityRailSnapshot, for signature: CapabilityRailSnapshotSignature) {
-        if snapshots[signature] == nil {
-            insertionOrder.append(signature)
-        }
-        snapshots[signature] = snapshot
-        while insertionOrder.count > capacity, let oldest = insertionOrder.first {
-            insertionOrder.removeFirst()
-            snapshots.removeValue(forKey: oldest)
-        }
-    }
-}
-
 struct CapabilityRailWorkspaceResourceIndex {
     let enabledCapabilityIDs: Set<String>
     let enabledGlobalSkillIDs: Set<String>
     let enabledGlobalConnectorIDs: Set<String>
     let enabledGlobalToolIDs: Set<String>
     let workspaceSkillIDs: Set<UUID>
-    let workspaceConnectorIDs: Set<UUID>
     let workspaceToolIDs: Set<UUID>
-    let activeConnectorIDs: Set<UUID>
+    /// Bound here and switched off: no task gets them, so they turn nothing on.
+    let switchedOffConnectorIDs: Set<UUID>
     let workspaceSkills: [Skill]
     let availableGlobalSkills: [Skill]
     let workspaceConnectors: [Connector]
     let availableGlobalConnectors: [Connector]
     let workspaceTools: [LocalTool]
     let availableGlobalTools: [LocalTool]
-    /// Installed plugins' activations: whether each is on and the rows it
-    /// uses (projected skills and tools, bound accounts), by plugin ID.
-    let activations: [String: CapabilityRailActivationResources]
+    /// Whether each installed plugin is on, by plugin ID.
+    let activations: [String: Bool]
 
     init(workspace: Workspace, capabilities: WorkspaceCapabilities) {
         enabledCapabilityIDs = Set(workspace.enabledCapabilityIDs)
@@ -409,79 +340,42 @@ struct CapabilityRailWorkspaceResourceIndex {
         workspaceTools = capabilities.workspaceTools
         availableGlobalTools = capabilities.availableGlobalTools
         workspaceSkillIDs = Set(workspaceSkills.map(\.id))
-        workspaceConnectorIDs = Set(workspaceConnectors.map(\.id))
         workspaceToolIDs = Set(workspaceTools.map(\.id))
-        activeConnectorIDs = Set(capabilities.activeConnectors.map(\.id))
-        let projection = capabilities.projection
-        var activations: [String: CapabilityRailActivationResources] = [:]
-        for activation in WorkspaceCapabilityActivation.activations(of: workspace) {
-            // An override row has no plugin provenance: it belongs to the
-            // activation that names it.
-            let overrides = Set(activation.overridingRowIDs.compactMap(UUID.init(uuidString:)))
-            activations[activation.pluginID] = CapabilityRailActivationResources(
-                record: activation,
-                isEnabled: activation.isEnabled,
-                skills: projection.skills.filter { $0.originPackageID == activation.pluginID || overrides.contains($0.id) },
-                tools: projection.tools.filter { $0.originPackageID == activation.pluginID || overrides.contains($0.id) },
-                accounts: activation.bindings.filter { !$0.isDeleted }.compactMap(\.account),
-                accountIDsByComponent: CapabilityPackageState.boundAccountIDs(of: activation)
-            )
-        }
-        self.activations = activations
+        switchedOffConnectorIDs = ConnectionSwitch.offAccountIDs(in: workspace)
+        activations = Dictionary(
+            WorkspaceCapabilityActivation.activations(of: workspace).map { ($0.pluginID, $0.isEnabled) },
+            uniquingKeysWith: { _, last in last }
+        )
     }
 }
 
-struct CapabilityRailActivationResources {
-    let record: PluginActivation
-    let isEnabled: Bool
-    let skills: [Skill]
-    let tools: [LocalTool]
-    let accounts: [Connector]
-    /// The accounts by connector component, so each component is checked
-    /// against its own (`CapabilityPackageState.connector(_:serves:boundAccountIDs:)`).
-    let accountIDsByComponent: [String: Set<UUID>]
-}
-
+/// Whether a package is on in a workspace. Its activation alone says so; a
+/// package without one is on when a row of it is.
 struct CapabilityRailPackageSnapshotState {
-    let linkedSkills: [Skill]
-    let linkedConnectors: [Connector]
-    let linkedTools: [LocalTool]
     let isEnabled: Bool
-    let readiness: CapabilityReadiness
 
     init(package: PluginPackage, index: CapabilityRailWorkspaceResourceIndex) {
-        let activation = index.activations[package.id]
-        let directSkills = activation?.skills ?? Self.directlyLinkedSkills(for: package, index: index)
-        let directConnectors = activation.map { Self.uniqueConnectors($0.accounts) }
-            ?? Self.directlyLinkedConnectors(for: package, index: index)
-        let directTools = activation?.tools ?? Self.directlyLinkedTools(for: package, index: index)
-        let resolvedLinkedSkills = Self.uniqueSkills(
-            directSkills + directConnectors.compactMap(\.skill) + directTools.compactMap(\.skill)
-        )
-        let resolvedLinkedConnectors = Self.uniqueConnectors(
-            directConnectors + resolvedLinkedSkills.flatMap(\.connectors)
-        )
-        let resolvedLinkedTools = Self.uniqueTools(
-            directTools + resolvedLinkedSkills.flatMap(\.localTools)
-        )
-        let resolvedIsEnabled = activation?.isEnabled ?? Self.isPackageEnabled(
-            package,
-            linkedSkills: resolvedLinkedSkills,
-            linkedConnectors: resolvedLinkedConnectors,
-            linkedTools: resolvedLinkedTools,
-            index: index
-        )
-        let resolvedReadiness = Self.readiness(
-            for: package,
-            isEnabled: resolvedIsEnabled,
-            linkedConnectors: resolvedLinkedConnectors,
-            index: index
-        )
-        linkedSkills = resolvedLinkedSkills
-        linkedConnectors = resolvedLinkedConnectors
-        linkedTools = resolvedLinkedTools
-        isEnabled = resolvedIsEnabled
-        readiness = resolvedReadiness
+        isEnabled = index.activations[package.id] ?? Self.isPackageEnabled(package, index: index)
+    }
+
+    private static func isPackageEnabled(
+        _ package: PluginPackage, index: CapabilityRailWorkspaceResourceIndex
+    ) -> Bool {
+        if index.enabledCapabilityIDs.contains(package.id) { return true }
+
+        let connectors = directlyLinkedConnectors(for: package, index: index)
+        let tools = directlyLinkedTools(for: package, index: index)
+        let linkedSkills = directlyLinkedSkills(for: package, index: index)
+            + connectors.compactMap(\.skill) + tools.compactMap(\.skill)
+        if linkedSkills.contains(where: { isSkillEnabled($0, index: index) }) { return true }
+        if isProjectedResourceCapability(package) { return false }
+
+        let linkedConnectors = connectors
+            + linkedSkills.flatMap(\.connectors).filter { !index.switchedOffConnectorIDs.contains($0.id) }
+        // As `CapabilityPackageState.isEnabled`: a workspace's own
+        // account outlives its plugin, so only a shared one counts.
+        return linkedConnectors.filter(\.isGlobal).contains { index.enabledGlobalConnectorIDs.contains($0.id.uuidString) }
+            || (tools + linkedSkills.flatMap(\.localTools)).contains { isToolEnabled($0, index: index) }
     }
 
     private static func directlyLinkedSkills(
@@ -492,17 +386,15 @@ struct CapabilityRailPackageSnapshotState {
         let originMatches = candidates.filter {
             CapabilityResourceOrigin.isOwnedBy($0, packageID: package.id)
         }
-        if !originMatches.isEmpty {
-            return uniqueSkills(originMatches)
-        }
+        if !originMatches.isEmpty { return originMatches }
 
         let packageSkillNames = Set(
             package.skills.map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) }
                 + [CapabilityRuntimeResourceMatcher.normalizedName(package.name)]
         )
-        return uniqueSkills(candidates.filter { skill in
+        return candidates.filter { skill in
             packageSkillNames.contains(CapabilityRuntimeResourceMatcher.normalizedName(skill.name))
-        })
+        }
     }
 
     private static func directlyLinkedConnectors(
@@ -513,17 +405,15 @@ struct CapabilityRailPackageSnapshotState {
         let originMatches = candidates.filter {
             CapabilityResourceOrigin.isOwnedBy($0, packageID: package.id)
         }
-        if !originMatches.isEmpty {
-            return uniqueConnectors(originMatches)
-        }
+        if !originMatches.isEmpty { return originMatches }
 
         let packageConnectorSpecs = package.connectors
         guard !packageConnectorSpecs.isEmpty else { return [] }
-        return uniqueConnectors(candidates.filter { connector in
+        return candidates.filter { connector in
             packageConnectorSpecs.contains {
                 CapabilityRuntimeResourceMatcher.connectorMatches($0, connector: connector)
             }
-        })
+        }
     }
 
     private static func directlyLinkedTools(
@@ -534,70 +424,15 @@ struct CapabilityRailPackageSnapshotState {
         let originMatches = candidates.filter {
             CapabilityResourceOrigin.isOwnedBy($0, packageID: package.id)
         }
-        if !originMatches.isEmpty {
-            return uniqueTools(originMatches)
-        }
+        if !originMatches.isEmpty { return originMatches }
 
         let packageToolSpecs = package.localTools
         guard !packageToolSpecs.isEmpty else { return [] }
-        return uniqueTools(candidates.filter { tool in
+        return candidates.filter { tool in
             packageToolSpecs.contains {
                 CapabilityRuntimeResourceMatcher.toolMatches($0, tool: tool)
             }
-        })
-    }
-
-    private static func isPackageEnabled(
-        _ package: PluginPackage,
-        linkedSkills: [Skill],
-        linkedConnectors: [Connector],
-        linkedTools: [LocalTool],
-        index: CapabilityRailWorkspaceResourceIndex
-    ) -> Bool {
-        if index.enabledCapabilityIDs.contains(package.id) {
-            return true
         }
-
-        if isProjectedResourceCapability(package) {
-            return linkedSkills.contains { isSkillEnabled($0, index: index) }
-        }
-
-        return linkedSkills.contains { isSkillEnabled($0, index: index) }
-            // As `CapabilityPackageState.isEnabled`: a workspace's own
-            // account outlives its plugin, so only a shared one counts.
-            || linkedConnectors.contains { $0.isGlobal && isConnectorEnabled($0, index: index) }
-            || linkedTools.contains { isToolEnabled($0, index: index) }
-    }
-
-    private static func readiness(
-        for package: PluginPackage,
-        isEnabled: Bool,
-        linkedConnectors: [Connector],
-        index: CapabilityRailWorkspaceResourceIndex
-    ) -> CapabilityReadiness {
-        guard isEnabled else { return .inactive }
-        // On, but awaiting Add of the installed definition: nothing of it
-        // runs (`CapabilityPackageState.readiness`).
-        if let activation = index.activations[package.id], activation.isEnabled,
-           PluginRuntimeProjection.awaitsUpdate(activation.record, to: package) {
-            return CapabilityReadiness(level: .needsAttention, messages: [PluginsSurfacePresentation.awaitsUpdateMessage])
-        }
-        let hasActivation = index.activations[package.id] != nil
-        let activeLinkedConnectors = linkedConnectors.filter { connector in
-            index.activeConnectorIDs.contains(connector.id)
-                || (!hasActivation && isConnectorEnabled(connector, index: index))
-        }
-        let messages = missingPackageConnectorMessages(
-            for: package,
-            activeLinkedConnectors: activeLinkedConnectors,
-            boundAccountIDs: index.activations[package.id]?.accountIDsByComponent
-        ) + activeLinkedConnectors.flatMap {
-            readinessMessages(for: $0, package: package, boundAccountIDs: index.activations[package.id]?.accountIDsByComponent)
-        }
-
-        return messages.isEmpty
-            ? .ready
-            : CapabilityReadiness(level: .needsAttention, messages: messages)
     }
 
     private static func isProjectedResourceCapability(_ package: PluginPackage) -> Bool {
@@ -612,76 +447,9 @@ struct CapabilityRailPackageSnapshotState {
             : index.workspaceSkillIDs.contains(skill.id)
     }
 
-    private static func isConnectorEnabled(_ connector: Connector, index: CapabilityRailWorkspaceResourceIndex) -> Bool {
-        connector.isGlobal
-            ? index.enabledGlobalConnectorIDs.contains(connector.id.uuidString)
-            : index.workspaceConnectorIDs.contains(connector.id)
-    }
-
     private static func isToolEnabled(_ tool: LocalTool, index: CapabilityRailWorkspaceResourceIndex) -> Bool {
         tool.isGlobal
             ? index.enabledGlobalToolIDs.contains(tool.id.uuidString)
             : index.workspaceToolIDs.contains(tool.id)
-    }
-
-    private static func readinessMessages(for connector: Connector, package: PluginPackage, boundAccountIDs: [String: Set<UUID>]?) -> [String] {
-        guard connector.authMethod != "none" else { return [] }
-        let name = connector.name.isEmpty ? "Connector" : connector.name
-        if connector.isStanfordOutlookMail {
-            var messages: [String] = []
-            if connector.outlookClientID.isEmpty {
-                messages.append("\(name): missing Microsoft client ID")
-            }
-            if !connector.hasConfiguredOutlookTenantDomain {
-                messages.append("\(name): missing tenant domain")
-            }
-            return messages
-        }
-
-        let required = PluginRuntimeProjection.requiredCredentialKeys(of: connector, package: package, boundAccountIDs: boundAccountIDs)
-        if required.isEmpty { return ["\(name): no credentials configured"] }
-        let requiredKeys = Set(required)
-        let missingKeys = connector.missingCredentialKeys().filter { requiredKeys.contains($0) }
-        if !missingKeys.isEmpty {
-            return ["\(name): missing Keychain value: \(missingKeys.joined(separator: ", "))"]
-        }
-
-        return []
-    }
-
-    private static func missingPackageConnectorMessages(
-        for package: PluginPackage,
-        activeLinkedConnectors: [Connector],
-        boundAccountIDs: [String: Set<UUID>]?
-    ) -> [String] {
-        package.connectors.compactMap { packageConnector in
-            let hasActiveConnector = activeLinkedConnectors.contains { connector in
-                CapabilityPackageState.connector(connector, serves: packageConnector, boundAccountIDs: boundAccountIDs)
-            }
-            guard !hasActiveConnector else { return nil }
-            let name = packageConnector.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            return "\(name.isEmpty ? package.name : name): connector not active for this workspace"
-        }
-    }
-
-    private static func uniqueSkills(_ skills: [Skill]) -> [Skill] {
-        var seen = Set<UUID>()
-        return skills
-            .filter { seen.insert($0.id).inserted }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    private static func uniqueConnectors(_ connectors: [Connector]) -> [Connector] {
-        var seen = Set<UUID>()
-        return connectors
-            .filter { seen.insert($0.id).inserted }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    private static func uniqueTools(_ tools: [LocalTool]) -> [LocalTool] {
-        var seen = Set<UUID>()
-        return tools
-            .filter { seen.insert($0.id).inserted }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 }

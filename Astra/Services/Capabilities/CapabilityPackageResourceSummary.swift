@@ -20,15 +20,6 @@ struct CapabilityPackageResourceSummary: Equatable {
         prerequisiteNames = Self.uniqueSorted(package.prerequisites.map(\.displayName))
     }
 
-    var declaredResourceCount: Int {
-        skillNames.count
-            + connectorNames.count
-            + localToolNames.count
-            + mcpServerNames.count
-            + browserAdapterNames.count
-            + templateNames.count
-    }
-
     var resourceCountsForCacheSignature: [Int] {
         [
             skillNames.count,

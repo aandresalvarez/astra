@@ -31,7 +31,7 @@ Only then should a pack reference it in `shelfDefaults`.
 4. Add the Core shelf ID and descriptor.
 5. Add the session or view model.
 6. Add the SwiftUI panel.
-7. Wire canvas presentation and close/restore behavior.
+7. Wire the tab: its title, its content and its offer in "New tab".
 8. Wire generated-file routing only if this shelf owns a file destination.
 9. Mark the shelf pack-addressable only after the behavior is stable.
 10. Add or update a pack manifest that references the new shelf.
@@ -54,14 +54,15 @@ Start with these files:
 | Pack manifest validation | `Astra/Services/Packs/AstraPackManifestValidator.swift` |
 | Canvas item mapping | `Astra/Views/WorkspaceCanvasItem.swift` |
 | Shelf to canvas mapping | `Astra/Views/WorkspaceCanvasItemShelfAdapter.swift` |
-| Canvas rendering switch | `Astra/Views/ContentView.swift` |
+| Tabs of a shelf | `Astra/Views/Navigation/WorkspaceShelfTabs.swift` |
+| Tab rendering switch | `Astra/Views/ContentView+WorkspaceShelf.swift` |
 | Optional file routing | `Astra/Services/Shelves/ShelfArtifactRouter.swift` |
 | Optional generated-file destination | `Astra/Services/Tasks/TaskGeneratedFiles.swift` |
 
 Existing panels are useful references:
 
-- `Astra/Views/ShelfMarkdownPanelView.swift`
-- `Astra/Views/ShelfBrowserPanelView.swift`
+- `Astra/Views/ShelfDocumentViewer.swift`, for the document of a tab and of the Files tab
+- `Astra/Views/Navigation/WorkspacePageView.swift`, for a page of the browser
 - `Astra/Views/ShelfQueryPanelView.swift`
 - `Astra/Views/ShelfWorkspaceAppPreviewView.swift`
 
@@ -112,10 +113,6 @@ ShelfDescriptor(
     id: .reviewQueue,
     title: "Review Queue",
     systemImage: "checklist",
-    minWidth: 420,
-    idealWidth: 560,
-    maxWidth: 1040,
-    closesWhenDraggedBelowMinimum: false,
     isPackAddressable: false,
     generatedFileDestination: nil
 )
@@ -134,7 +131,8 @@ already safe to expose through pack profiles. Flip it to `true` only after:
 ## Wire Presentation
 
 Add the new `WorkspaceCanvasItem` case and update the `ShelfID` mappings in
-`WorkspaceCanvasItemShelfAdapter`.
+`WorkspaceCanvasItemShelfAdapter`. Add its `WorkspaceShelfTab` too, with a title
+and a symbol in `WorkspaceShelfStrip`.
 
 Add a SwiftUI panel in `Astra/Views`:
 
@@ -160,10 +158,11 @@ Create focused collaborators instead of growing the view:
 - `ReviewQueuePresentation` for rows, sections, labels, and empty states
 - `ReviewQueuePolicy` for local affordance decisions
 
-Wire the panel in `ContentView.canvasContent(for:)`. The switch should remain a
-thin adapter from `WorkspaceCanvasItem` to the dedicated panel.
+Wire the panel in `ContentView.shelfPage(_:)`. The switch should remain a thin
+adapter from `WorkspaceShelfTab` to the dedicated panel. The width belongs to the
+shelf and not to the panel, so a panel must work at every width.
 
-## Availability And Restore Rules
+## Availability Rules
 
 Update `ShelfAvailabilityPolicy` when the shelf has specific preconditions.
 Prefer explicit context fields over hidden reads from global or view state.
@@ -171,15 +170,15 @@ Prefer explicit context fields over hidden reads from global or view state.
 Examples:
 
 - Plan requires an open task with plan content.
-- Browser requires an open task.
+- Files and Browser require a shelf. Every page of a workspace has one, and so
+  has an open task.
 - Query requires an open task and a query affordance.
 - App Preview requires App Studio composition.
 
-A new shelf should answer three questions:
+A new shelf should answer two questions:
 
-- Can the toolbar show the shelf button?
 - Can the shelf be presented right now?
-- Can a remembered shelf selection be restored?
+- What does its tab say when it stays open and its content is gone?
 
 Add tests in `ShelfAvailabilityPolicyTests`. If the shelf should be hidden by a
 pack profile, add or update profile tests that pass `disabledShelfIDs` into the
@@ -246,14 +245,12 @@ At minimum, add or update:
 
 - `ShelfRegistryTests`
   - descriptor exists for every `ShelfID`
-  - width, title, icon, `isPackAddressable`, and generated-file metadata are
+  - title, icon, `isPackAddressable`, and generated-file metadata are
     intentional
   - stable string IDs resolve
   - `WorkspaceCanvasItem` maps to the shelf ID
 - `ShelfAvailabilityPolicyTests`
-  - toolbar availability
   - presentability
-  - remembered selection restore behavior
   - hidden-shelf behavior
 - `TrustedShelfContributionTests`
   - pack can reference the shelf only when it is pack-addressable
@@ -306,7 +303,7 @@ ASTRA_CHANNEL=dev ./script/build_and_run.sh run
 Then manually validate in `ASTRA Dev`:
 
 - the shelf appears only when policy says it can
-- hiding the shelf through a pack removes the toolbar/presentation affordance
+- hiding the shelf through a pack closes its tab and takes it out of "New tab"
 - enabling the pack does not grant capabilities
 - generated files route correctly or fall back to the system opener
 - the shelf survives workspace switching, task switching, and app relaunch

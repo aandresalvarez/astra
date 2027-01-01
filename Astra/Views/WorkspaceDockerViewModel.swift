@@ -4,8 +4,8 @@ import ASTRACore
 import ASTRAModels
 import ASTRAPersistence
 
-/// The container row of the Environment box: where new work in a workspace, a
-/// draft, or a task's next retry runs.
+/// The container rows beside a task: where new work in a workspace, a draft,
+/// or a task's next retry runs.
 ///
 /// The workspace and the task hold the choice, the project's files say what a
 /// container is, and `WorkspaceContainerPreparer` says how far it is. This puts
@@ -18,15 +18,14 @@ final class WorkspaceDockerViewModel: ObservableObject {
     /// What the project's files define now, usable or not.
     @Published private(set) var candidates: [DockerWorkspaceCandidate] = []
     @Published private(set) var selectedEnvironment: WorkspaceExecutionEnvironment = .host
-    @Published private(set) var isRefreshing = false
     /// What the image composer shows, by workspace. It lives here because the
-    /// composer goes away when its box is collapsed and the download does not.
+    /// composer goes away with its column and the download does not.
     @Published private(set) var imageRequests: [UUID: ImageRequest] = [:]
     @Published private(set) var imageComposerWorkspaceID: UUID?
     /// The rows, or nil when nothing defines a container. Worked out when
     /// something changes and not while drawing, because it asks about files.
     @Published private(set) var presentation: WorkspaceContainerPresentation?
-    /// What the row calls the place in use, for the box's summary.
+    /// What the row calls the place in use, without how far it is.
     @Published private(set) var selectedTitle = "Host"
 
     enum ImageRequest: Equatable {
@@ -97,9 +96,9 @@ final class WorkspaceDockerViewModel: ObservableObject {
 
     // MARK: - Context
 
-    func setup(for workspace: Workspace, selectedTask: AgentTask? = nil, refreshInventory: Bool = true) {
+    func setup(for workspace: Workspace, selectedTask: AgentTask? = nil) {
         show(workspace, selectedTask: selectedTask)
-        if refreshInventory { Task { await refresh() } }
+        Task { await refresh() }
     }
 
     /// Shows a workspace without reading its files or asking Docker.
@@ -120,8 +119,6 @@ final class WorkspaceDockerViewModel: ObservableObject {
         guard let workspace else { return }
         let token = UUID()
         refreshToken = token
-        isRefreshing = true
-        defer { if refreshToken == token { isRefreshing = false } }
         let (primaryPath, additionalPaths, compose) = (workspace.primaryPath, workspace.additionalPaths, composeReader)
         let found = await Task.detached(priority: .userInitiated) {
             let found = await DockerWorkspaceDiscoveryService.candidates(
@@ -131,6 +128,8 @@ final class WorkspaceDockerViewModel: ObservableObject {
         }.value
         // A newer look at the files knows better than this one.
         guard self.workspace === workspace, refreshToken == token else { return }
+        // Nor are they any use to what was deleted in the meantime.
+        guard workspace.isLive, selectedTask?.isLive != false else { return }
         (candidates, stages) = found
         WorkspaceEnvironmentUpdateService.follow(definitions, workspace: workspace, draft: isPinned ? nil : selectedTask)
         syncSelectedEnvironment()
@@ -451,7 +450,7 @@ final class WorkspaceDockerViewModel: ObservableObject {
         )
     }
 
-    /// What the row says on its right, short enough for the rail: while the
+    /// What the row says on its right, short enough for the column: while the
     /// container is being made only how far it is, since the icon already says
     /// that it is a container.
     private func value(_ state: WorkspaceContainerPreparer.State?, problem: WorkspaceContainerPresentation.Problem?) -> String {
@@ -593,8 +592,8 @@ final class WorkspaceDockerViewModel: ObservableObject {
     /// `Run in a container…`: makes the image a person named this workspace's
     /// environment. Returns the reason when it could not, for the row that asked.
     ///
-    /// The workspace default always changes, because that is what the Environment
-    /// box describes for new work. A draft task follows it; a task that already
+    /// The workspace default always changes, because that is what Details
+    /// describes for new work. A draft task follows it; a task that already
     /// ran keeps the environment it is pinned to.
     func useImage(named reference: String) async -> String? {
         guard let workspace else { return "Open a workspace first." }

@@ -168,6 +168,43 @@ struct ConnectorMutationCoordinatorTests {
         }
     }
 
+    /// Approving a write does not turn its connection on again.
+    @Test("A connection turned off since is refused at review and at send, and the write can go once it is on again")
+    func switchedOffConnectionIsNotUsedUntilItIsOn() async throws {
+        let fixture = try Fixture()
+        let workspace = try #require(fixture.task.workspace)
+        let connector = fixture.connector
+        connector.isGlobal = true
+        CapabilitySharing.enableShared(connector, in: workspace)
+        let pending = try fixture.stageProposal()
+        try fixture.recordStagedEvent(pending)
+        let sender = RecordingSender(
+            response: ConnectorMutationHTTPResponse(statusCode: 201, body: #"{"key":"STAR-1"}"#)
+        )
+        let coordinator = fixture.coordinator(sender: sender)
+        let proposal = try coordinator.prepare(task: fixture.task, pending: pending)
+        // The sheet is open while the connection goes off.
+        try PluginOperations.turnOffConnection(
+            connector.id, of: CapabilityConnectionFixture.definition(id: "issues"), in: workspace, modelContext: fixture.context,
+            rewriteMirror: { _ in true }
+        )
+
+        let refusal = ConnectorMutationCoordinatorError.connectorTurnedOff(name: "Jira", workspace: "Commit", byAuto: false)
+        #expect(refusal.errorDescription == "Jira is turned off in Commit. Turn it on there to send this.")
+        #expect(!refusal.isTerminal)
+        #expect(throws: refusal) { try coordinator.prepare(task: fixture.task, pending: pending) }
+        await #expect(throws: refusal) { try await coordinator.send(task: fixture.task, proposal: proposal) }
+        #expect(sender.requests.isEmpty)
+        #expect(ConnectorMutationRequirementResolver.pendingMutations(task: fixture.task).map(\.stagedPayloadPath)
+            == [pending.stagedPayloadPath])
+
+        CapabilitySharing.enableShared(connector, in: workspace)
+        try fixture.context.save()
+        let reopened = try coordinator.prepare(task: fixture.task, pending: pending)
+        _ = try await coordinator.send(task: fixture.task, proposal: reopened)
+        #expect(sender.requests.count == 1)
+    }
+
     /// A connector pointed at loopback is a local test instance and the
     /// credential never leaves the machine. Refusing it here would diverge from
     /// every other caller of the same policy.

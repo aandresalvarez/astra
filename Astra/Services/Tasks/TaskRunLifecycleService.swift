@@ -5,14 +5,12 @@ import ASTRAPersistence
 
 enum TaskRunInterruptionSource {
     case userAction
-    case queueStopped
     case appRestart
     case supersededByNewRun
 
     var auditSource: String {
         switch self {
         case .userAction: return "user_action"
-        case .queueStopped: return "queue_stopped"
         case .appRestart: return "startup_recovery"
         case .supersededByNewRun: return "superseded_by_new_run"
         }
@@ -21,7 +19,7 @@ enum TaskRunInterruptionSource {
     var eventType: TaskEventType {
         switch self {
         case .appRestart, .supersededByNewRun: return TaskEventTypes.Task.interrupted
-        case .userAction, .queueStopped: return TaskEventTypes.Task.cancelled
+        case .userAction: return TaskEventTypes.Task.cancelled
         }
     }
 
@@ -29,8 +27,6 @@ enum TaskRunInterruptionSource {
         switch self {
         case .userAction:
             return "Task cancelled by user."
-        case .queueStopped:
-            return "Task cancelled because the running queue was stopped."
         case .appRestart:
             return "Task run was interrupted because ASTRA restarted before the worker finished."
         case .supersededByNewRun:
@@ -41,7 +37,6 @@ enum TaskRunInterruptionSource {
     var runStopReason: TaskRunStopReason {
         switch self {
         case .userAction: return .cancelled
-        case .queueStopped: return "queue_cancelled"
         case .appRestart: return .appRestarted
         case .supersededByNewRun: return .superseded
         }
@@ -49,14 +44,14 @@ enum TaskRunInterruptionSource {
 
     var alwaysCancelTask: Bool {
         switch self {
-        case .userAction, .queueStopped: return true
+        case .userAction: return true
         case .appRestart, .supersededByNewRun: return false
         }
     }
 
     var cancelsActiveTaskStatus: Bool {
         switch self {
-        case .userAction, .queueStopped, .appRestart: return true
+        case .userAction, .appRestart: return true
         case .supersededByNewRun: return false
         }
     }
@@ -108,26 +103,6 @@ enum TaskRunLifecycleService {
     }
 
     @discardableResult
-    static func cancelAllRunningTasks(
-        modelContext: ModelContext,
-        source: TaskRunInterruptionSource = .queueStopped,
-        at finishedAt: Date = Date()
-    ) -> TaskRunInterruptionSummary {
-        let tasks = fetchIncompleteTasks(modelContext: modelContext)
-        var summary = TaskRunInterruptionSummary()
-        for task in tasks where task.status == .running {
-            summary.add(finalizeInterruptedRuns(
-                for: task,
-                modelContext: modelContext,
-                source: source,
-                at: finishedAt
-            ))
-        }
-        persist(summary: summary, modelContext: modelContext)
-        return summary
-    }
-
-    @discardableResult
     static func recoverOrphanedRunningRuns(
         modelContext: ModelContext,
         at recoveredAt: Date = Date(),
@@ -140,6 +115,13 @@ enum TaskRunLifecycleService {
 
         for task in tasks {
             guard ownership.claim(task.id) else { continue }
+            // Archiving saves the turns as cancelled first and then the tasks.
+            // After a quit in between nothing would ever start this one, and it
+            // would say that it waits.
+            if task.status == .queued, WorkspaceArchiveGate.refuses(task) {
+                summary.add(cancelTask(task, modelContext: modelContext, source: .userAction, at: recoveredAt))
+                continue
+            }
             // A captured provider result belongs to local settlement recovery,
             // which must run before orphan cancellation can destroy its verdict.
             if task.runs.contains(where: { RuntimeTurnSettlementService.hasUnsettledResult(task: task, run: $0) }) { continue }
@@ -332,14 +314,15 @@ enum TaskRunLifecycleService {
 
     /// Tasks that may need interrupted-run recovery after a restart, narrowed
     /// to the open set so we never materialize and run-fault the entire task
-    /// history. Union of: tasks whose own status is orphaned (`running`), and
+    /// history. Union of: tasks whose own status is orphaned (`running`, or
+    /// `queued` in a workspace that was archived), and
     /// parents of any run still marked running. A `pendingUser` task with no
     /// running run is durable review state and must survive restart.
     private static func fetchOrphanRecoveryCandidates(modelContext: ModelContext) -> [AgentTask] {
         var candidates: [UUID: AgentTask] = [:]
 
         for task in fetchIncompleteTasks(modelContext: modelContext)
-        where task.status == .running {
+        where task.status == .running || (task.status == .queued && WorkspaceArchiveGate.refuses(task)) {
             candidates[task.id] = task
         }
 

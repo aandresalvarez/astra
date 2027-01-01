@@ -524,7 +524,7 @@ struct OnboardingWizardView: View {
                 Image(systemName: "lightbulb.fill")
                     .font(Stanford.ui(11))
                     .foregroundStyle(Stanford.illuminating)
-                Text("Tip: add or remove capabilities any time from Workspace Context.")
+                Text("Tip: add or remove capabilities any time on the Capabilities page of the workspace.")
                     .font(Stanford.caption(12))
                     .foregroundStyle(Stanford.coolGrey)
             }
@@ -598,7 +598,7 @@ struct OnboardingWizardView: View {
     private var firstWorkspaceCapabilitySummary: String {
         let names = OnboardingCapabilitySetup.selectedDisplayNames(from: workspaceDraft.selectedCapabilityIDs)
         if names.isEmpty {
-            return "None selected. Add capabilities later from Workspace Context."
+            return "None selected. Add capabilities later on the Capabilities page of the workspace."
         }
         return names.joined(separator: ", ")
     }

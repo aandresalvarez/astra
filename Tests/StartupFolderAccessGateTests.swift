@@ -224,7 +224,7 @@ struct StartupFolderAccessGateTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == ["closed", "file.txt"])
     }
 
-    @Test("The folders waited on are every stored workspace's")
+    @Test("The folders waited on are every stored workspace's, archived or not")
     func storedWorkspaceFolders() throws {
         let container = try ModelContainer(
             for: ASTRASchema.current, migrationPlan: ASTRAMigrationPlan.self,
@@ -235,8 +235,11 @@ struct StartupFolderAccessGateTests {
 
         context.insert(Workspace(name: "One", primaryPath: "/workspaces/one"))
         context.insert(Workspace(name: "Two", primaryPath: "/workspaces/two"))
+        let old = Workspace(name: "Old", primaryPath: "/workspaces/old")
+        old.archivedAt = Date()
+        context.insert(old)
         try context.save()
-        #expect(Set(StartupFolderAccessGate.workspaceFolders(in: context)) == ["/workspaces/one", "/workspaces/two"])
+        #expect(Set(StartupFolderAccessGate.workspaceFolders(in: context)) == ["/workspaces/one", "/workspaces/two", "/workspaces/old"])
     }
 
     @Test("The main window's content is not built while the gate is closed")

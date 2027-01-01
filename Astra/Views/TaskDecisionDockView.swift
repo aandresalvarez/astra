@@ -7,9 +7,9 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
     /// Opens the app-level diagnostics surface from the details footer.
     var onOpenDiagnostics: (() -> Void)?
     /// The full run-activity sections (tools, policy, technical output,
-    /// stats, …) injected by the owner. The dock's Details popover is the
-    /// single run inspector for the latest finished run — the thread no
-    /// longer renders a second "Details" disclosure for it.
+    /// stats, …) injected by the owner. The popover that opens from the status
+    /// is the single run inspector for the latest finished run — the thread no
+    /// longer renders a second disclosure for it.
     @ViewBuilder var extendedDetails: () -> ExtendedDetails
 
     var body: some View {
@@ -22,7 +22,13 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
     private var summaryRow: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: TaskComposerPresentation.decisionRowSpacing) {
-                leadingStatus(includeUtilities: true)
+                HStack(alignment: .center, spacing: 10) {
+                    status
+                    if hasUtilityActions {
+                        utilityActionsView
+                    }
+                }
+                .layoutPriority(1)
                 Spacer(minLength: 12)
                 if hasDecisionActions {
                     decisionActionsView
@@ -30,22 +36,17 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
             }
 
             VStack(alignment: .leading, spacing: 9) {
-                leadingStatus(includeUtilities: false)
-                actionRail
+                status
+                if hasUtilityActions || hasDecisionActions {
+                    actionRail
+                }
             }
         }
     }
 
-    /// The rail must carry the Details toggle in the compact (wrapped)
-    /// layouts: the thread renders no run-details disclosure while the dock
-    /// is visible, so this toggle is the only entry point to the inspector
-    /// at narrow widths.
     private var actionRail: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 10) {
-                if presentation.showsDetailsToggle {
-                    detailsToggle
-                }
                 if hasUtilityActions {
                     utilityActionsView
                 }
@@ -58,9 +59,6 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                if presentation.showsDetailsToggle {
-                    detailsToggle
-                }
                 if hasUtilityActions {
                     utilityActionsView
                 }
@@ -71,19 +69,40 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
         }
     }
 
-    private func leadingStatus(includeUtilities: Bool) -> some View {
-        HStack(alignment: .center, spacing: 10) {
+    /// The status opens the run details. The header already has a button named
+    /// Details, for the column beside the conversation, so the row has none. The
+    /// thread renders no run-details disclosure while the dock is visible: this
+    /// is the only way to the inspector, at every width.
+    @ViewBuilder
+    private var status: some View {
+        if presentation.showsDetailsToggle {
+            Button {
+                isExpanded.toggle()
+            } label: {
+                HStack(alignment: .center, spacing: 5) {
+                    statusTitleCluster
+                    Image(systemName: "chevron.down")
+                        .font(Stanford.ui(9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $isExpanded, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                detailsPopover
+            }
+            .help("\(presentation.summary)\nClick to see the run details.")
+            .accessibilityIdentifier("TaskDecisionDockDetailsToggle")
+            .accessibilityLabel(presentation.title)
+            .accessibilityValue(accessibilitySummary)
+            .accessibilityHint("Shows the run details")
+        } else {
             statusTitleCluster
-
-            if includeUtilities, presentation.showsDetailsToggle {
-                detailsToggle
-            }
-
-            if includeUtilities, hasUtilityActions {
-                utilityActionsView
-            }
+                .help(presentation.summary)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(presentation.title)
+                .accessibilityValue(accessibilitySummary)
         }
-        .layoutPriority(1)
     }
 
     /// One-line status cluster per the decision-dock spec: title plus compact
@@ -106,10 +125,6 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
                     .truncationMode(.tail)
             }
         }
-        .help(presentation.summary)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(presentation.title)
-        .accessibilityValue(accessibilitySummary)
     }
 
     private var summaryText: some View {
@@ -164,28 +179,6 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
             }
         }
         .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private var detailsToggle: some View {
-        Button {
-            isExpanded.toggle()
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "list.bullet.rectangle")
-                    .font(Stanford.ui(10, weight: .semibold))
-                    .frame(width: 11)
-                Text("Details")
-                    .font(Stanford.caption(11).weight(.semibold))
-            }
-            .foregroundStyle(toneColor)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .popover(isPresented: $isExpanded, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-            detailsPopover
-        }
-        .accessibilityIdentifier("TaskDecisionDockDetailsToggle")
-        .accessibilityLabel("Show run details")
     }
 
     private var detailsPopover: some View {

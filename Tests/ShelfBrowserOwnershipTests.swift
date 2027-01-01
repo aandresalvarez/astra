@@ -6,24 +6,9 @@ import ASTRAModels
 import ASTRAPersistence
 @testable import ASTRA
 
-@Suite("Browser sessions respect imported owners", .serialized)
+@Suite("Browser pages respect imported owners", .serialized)
 @MainActor
 struct ShelfBrowserOwnershipTests {
-    @Test("Imported copies keep pinned browsers and deletion separate")
-    func importedPinnedCopies() throws {
-        let f = try BrowserOwnerFixture()
-        let store = ShelfBrowserSessionStore()
-        let first = f.session(store, f.a)
-        let second = f.session(store, f.b)
-        defer { first.teardown(); second.teardown() }
-        #expect(first !== second)
-        #expect(first.boundOwner == ShelfBrowserOwner(f.a))
-        #expect(second.boundOwner == ShelfBrowserOwner(f.b))
-        store.releaseSession(for: f.a.id, ownerID: f.a.persistentModelID)
-        #expect(f.session(store, f.b) === second)
-        #expect(store.taskSessionCountForTesting == 1)
-    }
-
     @Test("Updates, ambiguity and teardown are scoped to a session instance")
     func registryOwnership() throws {
         let f = try BrowserOwnerFixture()
@@ -34,7 +19,7 @@ struct ShelfBrowserOwnershipTests {
         func publish(_ task: AgentTask, session: UUID, page: String) {
             registry.update(endpoint: "http://127.0.0.1:12345", currentURL: page, currentTitle: page,
                 taskID: task.id, taskOwnerID: task.persistentModelID, sessionID: session,
-                accessToken: page, isPresented: true, isEnabled: true)
+                accessToken: page, isPresented: true)
         }
         publish(f.a, session: a, page: "Owner A")
         publish(f.b, session: b, page: "Owner B")
@@ -59,7 +44,7 @@ struct ShelfBrowserOwnershipTests {
         f.a.runtimeID = runtime.rawValue
         registry.update(endpoint: "http://127.0.0.1:12345", currentURL: "https://example.com/owner-a",
             currentTitle: "Owner A", taskID: f.a.id, taskOwnerID: f.a.persistentModelID,
-            sessionID: UUID(), accessToken: "a-only", isPresented: true, isEnabled: true)
+            sessionID: UUID(), accessToken: "a-only", isPresented: true)
         let clone = TaskExecutionLaunchSnapshotApplicator.detachedTask(AgentTaskLaunchSnapshot(task: f.a), from: f.a)
         let nested = TaskExecutionLaunchSnapshotApplicator.detachedTask(AgentTaskLaunchSnapshot(task: clone), from: clone)
         #expect(clone.persistentModelID != f.a.persistentModelID)
@@ -73,8 +58,10 @@ struct ShelfBrowserOwnershipTests {
         }
         #expect(!TaskCapabilityResolver.shouldExposeBrowserBridge(for: f.b))
         #expect(AgentRuntimeProcessRunner.scopedEnvironmentVariables(for: f.b)["ASTRA_BROWSER_TOKEN"] == nil)
+        // It is told how a task gets a page, and nothing about the one of the other.
         #expect(ShelfBrowserPromptSection.sections(for: f.b, contextText: "Read the browser",
-            enabledBrowserAdapters: [], runtime: runtime, runtimeCapabilityProfile: nil).isEmpty)
+            enabledBrowserAdapters: [], runtime: runtime, runtimeCapabilityProfile: nil)
+            .allSatisfy { $0.text == ShelfBrowserPagePrompt.noPage })
     }
 
     @Test("Browser policy queries and caches use the actual row before applying limits")
@@ -127,9 +114,6 @@ struct BrowserOwnerFixture {
         for item in [workspace, copy] { container.mainContext.insert(item) }
         for item in [a, b] { container.mainContext.insert(item) }
         try container.mainContext.save()
-    }
-    func session(_ store: ShelfBrowserSessionStore, _ task: AgentTask, pinned: Bool = true) -> ShelfBrowserSession {
-        store.session(for: task.id, pinnedToTask: pinned, enabledBrowserAdapters: [], taskOwnerID: task.persistentModelID)
     }
     func environment(_ task: AgentTask) -> [String: String] {
         registry.environmentVariables(for: task.id, ownerID: ShelfBrowserOwner(task).modelID)

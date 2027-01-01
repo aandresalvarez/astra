@@ -708,27 +708,8 @@ struct MarkdownTextViewTests {
 struct ShelfMarkdownSessionTests {
 
     @MainActor
-    @Test("Markdown session store keeps task-pinned sessions separate from workspace session")
-    func markdownSessionStoreKeepsPinnedSessionsSeparateFromWorkspaceSession() {
-        let store = ShelfMarkdownSessionStore()
-        let taskID = UUID()
-        let workspaceID = UUID()
-
-        let shared = store.session(for: nil, workspaceID: workspaceID, pinnedToTask: false)
-        let sharedForTask = store.session(for: taskID, workspaceID: workspaceID, pinnedToTask: false)
-        let pinned = store.session(for: taskID, workspaceID: workspaceID, pinnedToTask: true)
-        let pinnedAgain = store.session(for: taskID, workspaceID: workspaceID, pinnedToTask: true)
-
-        #expect(shared === sharedForTask)
-        #expect(shared.boundTaskID == taskID)
-        #expect(pinned !== shared)
-        #expect(pinned === pinnedAgain)
-        #expect(pinned.boundTaskID == taskID)
-    }
-
-    @MainActor
     @Test("Markdown session store isolates open documents by workspace")
-    func markdownSessionStoreIsolatesOpenDocumentsByWorkspace() throws {
+    func markdownSessionStoreIsolatesOpenDocumentsByWorkspace() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("astra-markdown-workspace-sessions-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -742,25 +723,25 @@ struct ShelfMarkdownSessionTests {
         try "Second workspace".write(to: secondFile, atomically: true, encoding: .utf8)
 
         let store = ShelfMarkdownSessionStore()
-        let firstSession = store.session(for: nil, workspaceID: firstWorkspaceID, pinnedToTask: false)
-        firstSession.load(firstFile)
+        let firstSession = store.session(forWorkspaceID: firstWorkspaceID)
+        await firstSession.open(firstFile)
 
-        let secondSession = store.session(for: nil, workspaceID: secondWorkspaceID, pinnedToTask: false)
+        let secondSession = store.session(forWorkspaceID: secondWorkspaceID)
         #expect(secondSession !== firstSession)
         #expect(secondSession.documents.isEmpty)
-        #expect(secondSession.fileURL == nil)
+        #expect(secondSession.selectedDocument == nil)
 
-        secondSession.load(secondFile)
-        let restoredFirstSession = store.session(for: nil, workspaceID: firstWorkspaceID, pinnedToTask: false)
+        await secondSession.open(secondFile)
+        let restoredFirstSession = store.session(forWorkspaceID: firstWorkspaceID)
         #expect(restoredFirstSession === firstSession)
-        #expect(restoredFirstSession.fileURL == firstFile)
+        #expect(restoredFirstSession.selectedDocument?.fileURL == firstFile)
         #expect(restoredFirstSession.documents.map(\.fileURL) == [firstFile])
         #expect(secondSession.documents.map(\.fileURL) == [secondFile])
     }
 
     @MainActor
     @Test("Opening multiple Markdown files keeps them as selectable tabs")
-    func openingMultipleMarkdownFilesKeepsSelectableTabs() throws {
+    func openingMultipleMarkdownFilesKeepsSelectableTabs() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("astra-markdown-tabs-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -772,29 +753,29 @@ struct ShelfMarkdownSessionTests {
         try "# The Last Quarter".write(to: story, atomically: true, encoding: .utf8)
 
         let session = ShelfMarkdownSession()
-        session.load(summary)
-        session.load(story)
+        await session.open(summary)
+        await session.open(story)
 
         #expect(session.documents.map(\.fileURL) == [summary, story])
-        #expect(session.fileURL == story)
-        #expect(session.title == "warriors_story.md")
-        #expect(session.content.contains("The Last Quarter"))
+        #expect(session.selectedDocument?.fileURL == story)
+        #expect(session.selectedDocument?.title == "warriors_story.md")
+        #expect(session.selectedDocument?.content.contains("The Last Quarter") == true)
 
         session.selectDocument(summary.path)
 
-        #expect(session.fileURL == summary)
-        #expect(session.title == "summary.md")
-        #expect(session.content.contains("Summary"))
+        #expect(session.selectedDocument?.fileURL == summary)
+        #expect(session.selectedDocument?.title == "summary.md")
+        #expect(session.selectedDocument?.content.contains("Summary") == true)
 
-        session.load(story)
+        await session.open(story)
 
         #expect(session.documents.count == 2)
-        #expect(session.fileURL == story)
+        #expect(session.selectedDocument?.fileURL == story)
     }
 
     @MainActor
     @Test("Closing selected Markdown tab selects a neighboring file")
-    func closingSelectedMarkdownTabSelectsNeighbor() throws {
+    func closingSelectedMarkdownTabSelectsNeighbor() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("astra-markdown-close-tabs-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -806,343 +787,22 @@ struct ShelfMarkdownSessionTests {
         try "Second".write(to: second, atomically: true, encoding: .utf8)
 
         let session = ShelfMarkdownSession()
-        session.load(first)
-        session.load(second)
-        session.closeSelectedDocument()
+        await session.open(first)
+        await session.open(second)
+        session.closeDocument(second.path)
 
         #expect(session.documents.map(\.fileURL) == [first])
-        #expect(session.fileURL == first)
+        #expect(session.selectedDocument?.fileURL == first)
 
-        session.closeSelectedDocument()
+        session.closeDocument(first.path)
 
         #expect(session.documents.isEmpty)
-        #expect(session.fileURL == nil)
-        #expect(session.title == "Text")
-    }
-
-    @MainActor
-    @Test("Closing the last file suppresses preferred document restoration until a manual open")
-    func closingLastFileSuppressesPreferredDocumentRestoration() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("astra-markdown-explicit-close-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let preferred = root.appendingPathComponent("preferred.md")
-        let manuallyOpened = root.appendingPathComponent("manual.md")
-        try "Preferred".write(to: preferred, atomically: true, encoding: .utf8)
-        try "Manual".write(to: manuallyOpened, atomically: true, encoding: .utf8)
-
-        let session = ShelfMarkdownSession()
-        session.loadAutomaticallyIfAllowed(preferred)
-        #expect(session.fileURL == preferred)
-
-        session.closeSelectedDocument()
-        #expect(!session.loadAutomaticallyIfAllowed(preferred))
-        #expect(session.fileURL == nil)
-        #expect(session.documents.isEmpty)
-
-        session.load(manuallyOpened)
-        #expect(session.fileURL == manuallyOpened)
-        session.closeSelectedDocument()
-        #expect(!session.loadAutomaticallyIfAllowed(preferred))
-        #expect(session.fileURL == nil)
-    }
-
-    @MainActor
-    @Test("Closing a task's last file does not suppress the next task's preferred document")
-    func closingLastFileOnlySuppressesPreferredDocumentForCurrentTask() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("astra-markdown-task-scoped-close-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let firstPreferred = root.appendingPathComponent("first.md")
-        let secondPreferred = root.appendingPathComponent("second.md")
-        try "First".write(to: firstPreferred, atomically: true, encoding: .utf8)
-        try "Second".write(to: secondPreferred, atomically: true, encoding: .utf8)
-
-        let session = ShelfMarkdownSession()
-        session.bindToTask(UUID())
-        #expect(session.loadAutomaticallyIfAllowed(firstPreferred))
-        session.closeSelectedDocument()
-        #expect(!session.loadAutomaticallyIfAllowed(firstPreferred))
-
-        session.bindToTask(UUID())
-
-        #expect(session.loadAutomaticallyIfAllowed(secondPreferred))
-        #expect(session.fileURL == secondPreferred)
-    }
-
-    @MainActor
-    @Test("Returning to a task preserves its preferred document suppression")
-    func returningToTaskPreservesPreferredDocumentSuppression() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("astra-markdown-return-to-task-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let firstPreferred = root.appendingPathComponent("first.md")
-        let secondPreferred = root.appendingPathComponent("second.md")
-        try "First".write(to: firstPreferred, atomically: true, encoding: .utf8)
-        try "Second".write(to: secondPreferred, atomically: true, encoding: .utf8)
-
-        let firstTaskID = UUID()
-        let secondTaskID = UUID()
-        let session = ShelfMarkdownSession()
-        session.bindToTask(firstTaskID)
-        #expect(session.loadAutomaticallyIfAllowed(firstPreferred))
-        session.closeSelectedDocument()
-
-        session.bindToTask(secondTaskID)
-        #expect(session.loadAutomaticallyIfAllowed(secondPreferred))
-        session.closeSelectedDocument()
-
-        session.bindToTask(firstTaskID)
-
-        #expect(!session.loadAutomaticallyIfAllowed(firstPreferred))
-        #expect(session.fileURL == nil)
-    }
-
-    @MainActor
-    @Test("Returning to a suppressed task clears another task's selected document")
-    func returningToSuppressedTaskClearsAnotherTaskSelection() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("astra-markdown-suppressed-task-selection-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let firstPreferred = root.appendingPathComponent("first.md")
-        let secondPreferred = root.appendingPathComponent("second.md")
-        try "First".write(to: firstPreferred, atomically: true, encoding: .utf8)
-        try "Second".write(to: secondPreferred, atomically: true, encoding: .utf8)
-
-        let firstTaskID = UUID()
-        let secondTaskID = UUID()
-        let session = ShelfMarkdownSession()
-        session.bindToTask(firstTaskID)
-        #expect(session.loadAutomaticallyIfAllowed(firstPreferred))
-        session.closeSelectedDocument()
-
-        session.bindToTask(secondTaskID)
-        #expect(session.loadAutomaticallyIfAllowed(secondPreferred))
-        #expect(session.fileURL == secondPreferred)
-
-        session.bindToTask(firstTaskID)
-
-        #expect(!session.loadAutomaticallyIfAllowed(firstPreferred))
-        #expect(session.fileURL == nil)
-        #expect(session.documents.map(\.fileURL) == [secondPreferred])
-    }
-
-    @MainActor
-    @Test("Closing a task's file blocks its auto-load even while another task's document stays open")
-    func closingTaskFileBlocksAutoLoadWhileOtherDocumentsRemainOpen() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("astra-markdown-shared-close-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let firstPreferred = root.appendingPathComponent("first.md")
-        let secondPreferred = root.appendingPathComponent("second.md")
-        try "First".write(to: firstPreferred, atomically: true, encoding: .utf8)
-        try "Second".write(to: secondPreferred, atomically: true, encoding: .utf8)
-
-        let firstTaskID = UUID()
-        let secondTaskID = UUID()
-        let session = ShelfMarkdownSession()
-        session.bindToTask(secondTaskID)
-        #expect(session.loadAutomaticallyIfAllowed(secondPreferred))
-
-        session.bindToTask(firstTaskID)
-        #expect(session.loadAutomaticallyIfAllowed(firstPreferred))
-        session.closeSelectedDocument()
-
-        #expect(session.fileURL == secondPreferred)
-        #expect(!session.loadAutomaticallyIfAllowed(firstPreferred))
-
-        session.bindToTask(secondTaskID)
-        session.bindToTask(firstTaskID)
-
-        #expect(!session.loadAutomaticallyIfAllowed(firstPreferred))
-        #expect(session.fileURL == secondPreferred)
-    }
-
-    @MainActor
-    @Test("Closing the selected file suppresses its auto-load even with a same-task neighbor open")
-    func closingSelectedFileSuppressesAutoLoadWithNeighborOpen() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("astra-markdown-neighbor-close-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let preferred = root.appendingPathComponent("preferred.md")
-        let notes = root.appendingPathComponent("notes.md")
-        try "Preferred".write(to: preferred, atomically: true, encoding: .utf8)
-        try "Notes".write(to: notes, atomically: true, encoding: .utf8)
-
-        let taskID = UUID()
-        let session = ShelfMarkdownSession()
-        session.bindToTask(taskID)
-        #expect(session.loadAutomaticallyIfAllowed(preferred))
-        session.load(notes)
-        session.selectDocument(preferred.path)
-        session.closeSelectedDocument()
-
-        #expect(session.fileURL == notes)
-        #expect(!session.loadAutomaticallyIfAllowed(preferred))
-        #expect(session.fileURL == notes)
-    }
-
-    @MainActor
-    @Test("Closing an unselected tab dismisses it for the task that auto-loaded it")
-    func closingUnselectedTabDismissesItForItsOwnTask() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("astra-markdown-unselected-close-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let firstPreferred = root.appendingPathComponent("first.md")
-        let secondPreferred = root.appendingPathComponent("second.md")
-        try "First".write(to: firstPreferred, atomically: true, encoding: .utf8)
-        try "Second".write(to: secondPreferred, atomically: true, encoding: .utf8)
-
-        let firstTaskID = UUID()
-        let secondTaskID = UUID()
-        let session = ShelfMarkdownSession()
-        session.bindToTask(firstTaskID)
-        #expect(session.loadAutomaticallyIfAllowed(firstPreferred))
-
-        session.bindToTask(secondTaskID)
-        #expect(session.loadAutomaticallyIfAllowed(secondPreferred))
-        session.closeDocument(firstPreferred.path)
-
-        #expect(session.fileURL == secondPreferred)
-
-        session.bindToTask(firstTaskID)
-
-        #expect(!session.loadAutomaticallyIfAllowed(firstPreferred))
-        #expect(session.fileURL == nil)
-    }
-
-    @MainActor
-    @Test("Selecting an open document lifts a task's cleared shelf and new content flows again")
-    func selectingOpenDocumentLiftsClearedShelf() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("astra-markdown-select-lifts-clear-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let firstPreferred = root.appendingPathComponent("first.md")
-        let secondPreferred = root.appendingPathComponent("second.md")
-        let regenerated = root.appendingPathComponent("regenerated.md")
-        try "First".write(to: firstPreferred, atomically: true, encoding: .utf8)
-        try "Second".write(to: secondPreferred, atomically: true, encoding: .utf8)
-        try "Regenerated".write(to: regenerated, atomically: true, encoding: .utf8)
-
-        let firstTaskID = UUID()
-        let secondTaskID = UUID()
-        let session = ShelfMarkdownSession()
-        session.bindToTask(firstTaskID)
-        #expect(session.loadAutomaticallyIfAllowed(firstPreferred))
-        session.closeSelectedDocument()
-
-        session.bindToTask(secondTaskID)
-        #expect(session.loadAutomaticallyIfAllowed(secondPreferred))
-
-        session.bindToTask(firstTaskID)
-        #expect(session.fileURL == nil)
-        #expect(!session.loadAutomaticallyIfAllowed(regenerated))
-
-        session.selectDocument(secondPreferred.path)
-        #expect(session.fileURL == secondPreferred)
-
-        #expect(session.loadAutomaticallyIfAllowed(regenerated))
-        #expect(session.fileURL == regenerated)
-        #expect(!session.loadAutomaticallyIfAllowed(firstPreferred))
-    }
-
-    @MainActor
-    @Test("Manually reopening a dismissed document restores it and its task selection")
-    func manuallyReopeningDismissedDocumentRestoresSelection() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("astra-markdown-reopen-dismissed-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let preferred = root.appendingPathComponent("preferred.md")
-        try "Preferred".write(to: preferred, atomically: true, encoding: .utf8)
-
-        let firstTaskID = UUID()
-        let secondTaskID = UUID()
-        let session = ShelfMarkdownSession()
-        session.bindToTask(firstTaskID)
-        #expect(session.loadAutomaticallyIfAllowed(preferred))
-        session.closeSelectedDocument()
-        #expect(!session.loadAutomaticallyIfAllowed(preferred))
-
-        session.load(preferred)
-        #expect(session.fileURL == preferred)
-
-        session.bindToTask(secondTaskID)
-        session.bindToTask(firstTaskID)
-        #expect(session.fileURL == preferred)
-    }
-
-    @MainActor
-    @Test("An open preferred document does not steal selection from an explicitly chosen document")
-    func openPreferredDocumentDoesNotStealExplicitSelection() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("astra-markdown-no-selection-steal-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let preferred = root.appendingPathComponent("preferred.md")
-        let notes = root.appendingPathComponent("notes.md")
-        let fresh = root.appendingPathComponent("fresh.md")
-        try "Preferred".write(to: preferred, atomically: true, encoding: .utf8)
-        try "Notes".write(to: notes, atomically: true, encoding: .utf8)
-        try "Fresh".write(to: fresh, atomically: true, encoding: .utf8)
-
-        let taskID = UUID()
-        let otherTaskID = UUID()
-        let session = ShelfMarkdownSession()
-        session.bindToTask(taskID)
-        #expect(session.loadAutomaticallyIfAllowed(preferred))
-        session.load(notes)
-
-        session.bindToTask(otherTaskID)
-        session.bindToTask(taskID)
-
-        #expect(session.fileURL == notes)
-        #expect(!session.loadAutomaticallyIfAllowed(preferred))
-        #expect(session.fileURL == notes)
-
-        #expect(session.loadAutomaticallyIfAllowed(fresh))
-        #expect(session.fileURL == fresh)
-    }
-
-    @MainActor
-    @Test("Copying selected Markdown tab writes content to pasteboard")
-    func copyingSelectedMarkdownTabWritesContentToPasteboard() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("astra-markdown-copy-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let file = root.appendingPathComponent("story.md")
-        try "# Story\n\nFull text".write(to: file, atomically: true, encoding: .utf8)
-
-        let session = ShelfMarkdownSession()
-        session.load(file)
-        session.copyContentToPasteboard()
-
-        #expect(NSPasteboard.general.string(forType: .string) == "# Story\n\nFull text")
+        #expect(session.selectedDocument == nil)
     }
 
     @MainActor
     @Test("Saving selected text file persists edits and clears dirty state")
-    func savingSelectedTextFilePersistsEditsAndClearsDirtyState() throws {
+    func savingSelectedTextFilePersistsEditsAndClearsDirtyState() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("astra-text-save-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1152,26 +812,26 @@ struct ShelfMarkdownSessionTests {
         try "first draft".write(to: file, atomically: true, encoding: .utf8)
 
         let session = ShelfMarkdownSession()
-        session.load(file)
+        await session.open(file)
 
-        #expect(session.selectedDocumentKind == .text)
-        #expect(session.isSelectedDocumentDirty == false)
+        #expect(session.selectedDocument?.kind == .text)
+        #expect(session.selectedDocument?.isDirty == false)
 
-        session.updateSelectedContent("final draft\n")
+        session.updateContent("final draft\n", ofDocument: file.path)
 
-        #expect(session.content == "final draft\n")
-        #expect(session.isSelectedDocumentDirty == true)
+        #expect(session.selectedDocument?.content == "final draft\n")
+        #expect(session.selectedDocument?.isDirty == true)
 
-        session.saveSelectedDocument()
+        session.saveDocument(file.path)
 
         #expect(try String(contentsOf: file, encoding: .utf8) == "final draft\n")
-        #expect(session.isSelectedDocumentDirty == false)
-        #expect(session.errorMessage == nil)
+        #expect(session.selectedDocument?.isDirty == false)
+        #expect(session.selectedDocument?.errorMessage == nil)
     }
 
     @MainActor
     @Test("Files shelf infers Markdown and JSON document kinds")
-    func filesShelfInfersMarkdownAndJSONKinds() throws {
+    func filesShelfInfersMarkdownAndJSONKinds() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("astra-text-kinds-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1183,11 +843,11 @@ struct ShelfMarkdownSessionTests {
         try #"{"ok":true}"#.write(to: json, atomically: true, encoding: .utf8)
 
         let session = ShelfMarkdownSession()
-        session.load(quarto)
-        session.load(json)
+        await session.open(quarto)
+        await session.open(json)
 
         #expect(session.documents.map(\.kind) == [.markdown, .json])
-        #expect(session.selectedDocumentKind == .json)
+        #expect(session.selectedDocument?.kind == .json)
         #expect(session.documents.map(\.title) == ["report.qmd", "data.json"])
         #expect(session.selectedDocument?.formattedJSONContent?.contains(#""ok" : true"#) == true)
         #expect(session.selectedDocument?.jsonErrorMessage == nil)
@@ -1254,7 +914,7 @@ struct ShelfMarkdownSessionTests {
 
     @MainActor
     @Test("Files shelf marks readable large text files before preview")
-    func filesShelfMarksLargeReadableTextFilesBeforePreview() throws {
+    func filesShelfMarksLargeReadableTextFilesBeforePreview() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("astra-large-text-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1265,18 +925,18 @@ struct ShelfMarkdownSessionTests {
         try content.write(to: file, atomically: true, encoding: .utf8)
 
         let session = ShelfMarkdownSession()
-        session.load(file)
+        await session.open(file)
 
-        #expect(session.selectedDocumentKind == .text)
-        #expect(session.errorMessage == nil)
-        #expect(session.content == content)
+        #expect(session.selectedDocument?.kind == .text)
+        #expect(session.selectedDocument?.errorMessage == nil)
+        #expect(session.selectedDocument?.content == content)
         #expect(session.selectedDocument?.isLargePreview == true)
         #expect(session.selectedDocument?.fileByteSize ?? 0 >= ShelfMarkdownSession.largeTextPreviewBytes)
     }
 
     @MainActor
     @Test("Files shelf opens images and binary files as non editable previews")
-    func filesShelfOpensImagesAndBinaryFilesAsNonEditablePreviews() throws {
+    func filesShelfOpensImagesAndBinaryFilesAsNonEditablePreviews() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("astra-image-binary-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1302,25 +962,25 @@ struct ShelfMarkdownSessionTests {
         try Data([0, 159, 255, 0]).write(to: binaryFile)
 
         let session = ShelfMarkdownSession()
-        session.load(imageFile)
+        await session.open(imageFile)
 
-        #expect(session.selectedDocumentKind == .image)
+        #expect(session.selectedDocument?.kind == .image)
         #expect(session.selectedDocument?.imageSize.map { Int($0.width) } == 2)
         #expect(session.selectedDocument?.imageSize.map { Int($0.height) } == 1)
-        #expect(session.errorMessage == nil)
-        #expect(session.canSaveSelectedDocument == false)
+        #expect(session.selectedDocument?.errorMessage == nil)
+        #expect(session.selectedDocument?.canBeSaved == false)
 
-        session.load(binaryFile)
+        await session.open(binaryFile)
 
-        #expect(session.selectedDocumentKind == .unsupported)
-        #expect(session.content == "")
-        #expect(session.errorMessage == nil)
-        #expect(session.canSaveSelectedDocument == false)
+        #expect(session.selectedDocument?.kind == .unsupported)
+        #expect(session.selectedDocument?.content == "")
+        #expect(session.selectedDocument?.errorMessage == nil)
+        #expect(session.selectedDocument?.canBeSaved == false)
     }
 
     @MainActor
-    @Test("Reloading unchanged image file keeps the same preview without publishing")
-    func reloadingUnchangedImageFileKeepsSamePreviewWithoutPublishing() throws {
+    @Test("An unchanged image that comes back on screen keeps its preview without publishing")
+    func unchangedImageKeepsItsPreviewWithoutPublishing() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("astra-image-reload-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1343,7 +1003,7 @@ struct ShelfMarkdownSessionTests {
         try pngData.write(to: imageFile)
 
         let session = ShelfMarkdownSession()
-        session.load(imageFile)
+        await session.open(imageFile)
         let firstDocument = try #require(session.selectedDocument)
         let firstPreview = try #require(firstDocument.imagePreview)
         var publishCount = 0
@@ -1351,9 +1011,8 @@ struct ShelfMarkdownSessionTests {
             publishCount += 1
         }
 
-        withExtendedLifetime(cancellable) {
-            session.load(imageFile)
-        }
+        await session.refreshDocument(imageFile.path)
+        withExtendedLifetime(cancellable) {}
 
         let reloadedDocument = try #require(session.selectedDocument)
         #expect(publishCount == 0)
@@ -1364,33 +1023,8 @@ struct ShelfMarkdownSessionTests {
     }
 
     @MainActor
-    @Test("Reloading selected text file discards dirty edits and rereads disk")
-    func reloadingSelectedTextFileDiscardsDirtyEditsAndRereadsDisk() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("astra-text-reload-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let file = root.appendingPathComponent("notes.txt")
-        try "original".write(to: file, atomically: true, encoding: .utf8)
-
-        let session = ShelfMarkdownSession()
-        session.load(file)
-        session.updateSelectedContent("unsaved")
-        try "changed on disk".write(to: file, atomically: true, encoding: .utf8)
-
-        #expect(session.isSelectedDocumentDirty == true)
-
-        session.reload()
-
-        #expect(session.content == "changed on disk")
-        #expect(session.isSelectedDocumentDirty == false)
-        #expect(session.saveErrorMessage == nil)
-    }
-
-    @MainActor
     @Test("Failed save preserves dirty text and reports save error")
-    func failedSavePreservesDirtyTextAndReportsSaveError() throws {
+    func failedSavePreservesDirtyTextAndReportsSaveError() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("astra-text-save-failure-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1399,37 +1033,37 @@ struct ShelfMarkdownSessionTests {
         try "original".write(to: file, atomically: true, encoding: .utf8)
 
         let session = ShelfMarkdownSession()
-        session.load(file)
-        session.updateSelectedContent("unsaved edit")
+        await session.open(file)
+        session.updateContent("unsaved edit", ofDocument: file.path)
         try FileManager.default.removeItem(at: root)
 
-        session.saveSelectedDocument()
+        session.saveDocument(file.path)
 
-        #expect(session.content == "unsaved edit")
-        #expect(session.isSelectedDocumentDirty == true)
-        #expect(session.errorMessage == nil)
-        #expect(session.saveErrorMessage?.contains("Could not save notes.txt") == true)
+        #expect(session.selectedDocument?.content == "unsaved edit")
+        #expect(session.selectedDocument?.isDirty == true)
+        #expect(session.selectedDocument?.errorMessage == nil)
+        #expect(session.selectedDocument?.saveErrorMessage?.contains("Could not save notes.txt") == true)
 
-        session.updateSelectedContent("unsaved edit with follow-up")
+        session.updateContent("unsaved edit with follow-up", ofDocument: file.path)
 
-        #expect(session.saveErrorMessage == nil)
-        #expect(session.isSelectedDocumentDirty == true)
+        #expect(session.selectedDocument?.saveErrorMessage == nil)
+        #expect(session.selectedDocument?.isDirty == true)
     }
 
     @MainActor
     @Test("Unreadable selected file disables saving")
-    func unreadableSelectedFileDisablesSaving() {
+    func unreadableSelectedFileDisablesSaving() async {
         let file = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("astra-missing-text-\(UUID().uuidString).txt")
 
         let session = ShelfMarkdownSession()
-        session.load(file)
+        await session.open(file)
 
-        #expect(session.hasFile == true)
-        #expect(session.content == "")
-        #expect(session.errorMessage?.contains("Could not read") == true)
-        #expect(session.canSaveSelectedDocument == false)
-        #expect(session.isSelectedDocumentDirty == false)
+        #expect(session.selectedDocument != nil)
+        #expect(session.selectedDocument?.content == "")
+        #expect(session.selectedDocument?.errorMessage?.contains("Could not read") == true)
+        #expect(session.selectedDocument?.canBeSaved == false)
+        #expect(session.selectedDocument?.isDirty == false)
     }
 }
 
@@ -1440,7 +1074,7 @@ struct ShelfMarkdownSessionTests {
 struct ShelfBrowserSessionLazyWebKitTests {
     @Test("A freshly created session has not instantiated WebKit")
     func freshSessionDoesNotLoadWebKit() {
-        let session = ShelfBrowserSession()
+        let session = ShelfBrowserSession.pageForTesting()
         defer { session.teardown() }
         // The fix: constructing a session (which happens at app launch for the
         // off-screen browser shelf) must NOT spin up WebKit — doing so pulls in
@@ -1451,7 +1085,7 @@ struct ShelfBrowserSessionLazyWebKitTests {
 
     @Test("Accessing webView creates it on demand")
     func accessingWebViewCreatesItOnDemand() {
-        let session = ShelfBrowserSession()
+        let session = ShelfBrowserSession.pageForTesting()
         defer { session.teardown() }
         _ = session.webView
         #expect(session.isWebViewLoaded == true)

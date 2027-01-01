@@ -99,6 +99,9 @@ struct TaskMainView: View {
     var sshReloadTrigger: Int = 0
 
     @Environment(\.modelContext) var modelContext
+    @Environment(\.capabilityAttention) private var capabilityAttention
+    /// The conversation can then be read, and nothing in it starts or changes work.
+    @Environment(\.isWorkspaceArchived) private var isWorkspaceArchived
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.taskChatUnobscuredWidth) private var taskChatUnobscuredWidth
     /// Typed text, slash selection and eligibility verdict. Not `@State`
@@ -119,7 +122,7 @@ struct TaskMainView: View {
     @State private var expandedRunNetworkDetails: Set<UUID> = []
     @State private var expandedRunPolicyManifests: Set<UUID> = []
     @State private var expandedRunNotices: Set<UUID> = []
-    @State private var showScheduleEditor = false
+    @State private var wantsRoutineFromTask = false
     @State private var scheduleCreationTaskID: UUID?
     @State private var scheduleStatusMessage: TaskScopedStatusMessage?
     @State private var isShowingFilesPopover = false
@@ -350,20 +353,28 @@ struct TaskMainView: View {
     private var taskPresentation: some View {
         let dockPresentation = taskDecisionDockPresentation
         let decisionDockVisible = dockPresentation != nil
+        let stop = capabilityAttention?.stop(of: task, runID: latestRun?.id, behind: dockPresentation)
 
         return VStack(spacing: 0) {
             mainContent(decisionDockVisible: decisionDockVisible)
                 .frame(maxHeight: .infinity, alignment: .top)
 
-            composerView(decisionDockPresentation: dockPresentation)
+            if let stop {
+                CapabilityRepairTaskNotice(stop: stop, task: task) { onRetryTask?(task) } onResume: { onResumeTask?(task) }
+                    .taskChatContainerFrame(unobscuredWidth: taskChatUnobscuredWidth)
+            }
+            if isWorkspaceArchived {
+                WorkspaceArchivedTaskFooter(task: task)
+            } else {
+                composerView(decisionDockPresentation: dockPresentation)
+            }
         }
         .navigationTitle("")
         .navigationSubtitle("")
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                taskTitleToolbar(decisionDockVisible: decisionDockVisible)
-            }.astraWithoutSharedBackground()
-        }
+        .preference(
+            key: WorkspaceShellTaskControls.Key.self,
+            value: .init(view: AnyView(taskControlBar(decisionDockVisible: decisionDockVisible)))
+        )
         .environment(\.openURL, OpenURLAction { url in
             let destination = TaskGeneratedFiles.shelfDestination(for: url.path)
             guard let route = TaskGeneratedFileOpenRouter.route(
@@ -386,21 +397,7 @@ struct TaskMainView: View {
                 contextPreviewSheet(for: contextPreviewRequest(messageText: text))
             }
         }
-        .sheet(isPresented: $showScheduleEditor) {
-            if let ws = task.workspace {
-                ScheduleEditorView(
-                    workspace: ws,
-                    prefillName: task.title,
-                    prefillGoal: task.goal,
-                    prefillRuntimeID: task.resolvedRuntimeID.rawValue,
-                    prefillModel: task.model,
-                    prefillBudget: task.tokenBudget,
-                    prefillSkillIDs: Set(task.skills.map { $0.id.uuidString }),
-                    prefillConversationContext: scheduleConversationContext,
-                    prefillSourceTaskID: task.id
-                )
-            }
-        }
+        .modifier(TaskRoutineRequest(isRequested: $wantsRoutineFromTask))
         .sheet(isPresented: $showCheckpointBrowser) {
             TaskCheckpointBrowserSheet(
                 task: task,
@@ -839,32 +836,10 @@ struct TaskMainView: View {
 
     // MARK: - Header Actions
 
-    private func taskTitleToolbar(decisionDockVisible: Bool) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            taskTitleGroup
-            taskControlBar(decisionDockVisible: decisionDockVisible)
-        }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: 560, alignment: .leading)
-        .accessibilityElement(children: .contain)
-    }
-
-    private var taskTitleGroup: some View {
-        Text(task.title)
-            .font(Stanford.ui(14, weight: .semibold))
-            .foregroundStyle(Stanford.black)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .layoutPriority(1)
-            .frame(maxWidth: 420, alignment: .leading)
-    }
-
     private func taskControlBar(decisionDockVisible: Bool) -> some View {
         HStack(spacing: 6) {
             filesButton
-            // While the dock is visible its Details inspector owns the
+            // While the dock is visible its run details own the
             // diagnostics entry ("Open Diagnostics"); showing the header chip
             // too reads as a second diagnostics button.
             if diagnosticFileCount > 0, !decisionDockVisible {
@@ -1434,6 +1409,7 @@ struct TaskMainView: View {
 
     private var moreMenu: some View {
         Menu {
+            WorkspaceShellTaskMenuItems(place: .first)
             Section {
                 Button {
                     NSPasteboard.general.clearContents()
@@ -1488,25 +1464,12 @@ struct TaskMainView: View {
                 }
                 .disabled(currentThreadSnapshot.sortedRuns.isEmpty)
 
-                Button {
-                    showContextPreview = true
-                } label: {
-                    Label("Context Preview", systemImage: "doc.text.magnifyingglass")
-                }
-
-                Button {
-                    showCheckpointBrowser = true
-                } label: {
-                    Label("Checkpoints", systemImage: "clock.arrow.circlepath")
-                }
-                .disabled(currentThreadSnapshot.sortedRuns.isEmpty)
-
-                Button {
-                    showScheduleEditor = true
-                } label: {
-                    Label("Convert to Routine", systemImage: "arrow.triangle.2.circlepath")
-                }
+                TaskNewWorkMenuItems(
+                    hasRuns: !currentThreadSnapshot.sortedRuns.isEmpty, showsContextPreview: $showContextPreview,
+                    showsCheckpoints: $showCheckpointBrowser, wantsRoutine: $wantsRoutineFromTask
+                )
             }
+            WorkspaceShellTaskMenuItems(place: .last)
         } label: {
             Image(systemName: "ellipsis")
                 .font(Stanford.ui(13, weight: .semibold))
@@ -1585,7 +1548,7 @@ struct TaskMainView: View {
                     // this view: the view's state holds the selection, and a
                     // closure in it that held the view would keep the task's
                     // whole thread alive after the task is closed.
-                    conversationSelection.isReplyAvailable = task.status != .running
+                    conversationSelection.isReplyAvailable = isReplyAvailable
                     let draft = composerDraft
                     let replyFocus = $isComposerFocused
                     conversationSelection.onQuote = { selection in
@@ -1598,7 +1561,7 @@ struct TaskMainView: View {
                     conversationSelection.onQuote = nil
                 }
                 // The reply is closed to typing during a run.
-                .onChange(of: task.status) { conversationSelection.isReplyAvailable = task.status != .running }
+                .onChange(of: isReplyAvailable) { conversationSelection.isReplyAvailable = isReplyAvailable }
                 .overlay(alignment: .bottom) {
                     newActivityPill(proxy: proxy)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -2062,7 +2025,7 @@ struct TaskMainView: View {
                 MarkdownTextView(
                     text: text,
                     maxContentWidth: Stanford.chatParagraphMaxWidth,
-                    onSuggestedNextStep: pursueSuggestedNextStep
+                    onSuggestedNextStep: isWorkspaceArchived ? nil : pursueSuggestedNextStep
                 )
             }
             .padding(.horizontal, 14)
@@ -2098,7 +2061,7 @@ struct TaskMainView: View {
                 MarkdownTextView(
                     text: text,
                     maxContentWidth: Stanford.chatParagraphMaxWidth,
-                    onSuggestedNextStep: pursueSuggestedNextStep
+                    onSuggestedNextStep: isWorkspaceArchived ? nil : pursueSuggestedNextStep
                 )
             }
             .padding(.horizontal, 14)
@@ -2153,7 +2116,7 @@ struct TaskMainView: View {
                 } else {
                     CompletedAgentMarkdownView(
                         displayText: outputPresentation.displayText,
-                        onSuggestedNextStep: pursueSuggestedNextStep
+                        onSuggestedNextStep: isWorkspaceArchived ? nil : pursueSuggestedNextStep
                     )
                     .equatable()
                     if outputPresentation.hasMoreThanDisplayText {
@@ -2225,16 +2188,17 @@ struct TaskMainView: View {
                             .help("\(visibleFileChangeCount) changed files")
                         }
 
-                        Button {
-                            presentForkConfirmation(from: run)
-                        } label: {
-                            Image(systemName: "arrow.branch")
-                            .font(Stanford.ui(12))
+                        if !isWorkspaceArchived {
+                            Button {
+                                presentForkConfirmation(from: run)
+                            } label: {
+                                Image(systemName: "arrow.branch").font(Stanford.ui(12))
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Stanford.coolGrey.opacity(0.7))
+                            .disabled(isCreatingFork)
+                            .help(isCreatingFork ? "A fork is being created" : "Fork conversation from here")
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Stanford.coolGrey.opacity(0.7))
-                        .disabled(isCreatingFork)
-                        .help(isCreatingFork ? "A fork is being created" : "Fork conversation from here")
                     }
 
                     if showsFooterSummary {
@@ -3510,7 +3474,10 @@ struct TaskMainView: View {
         TaskPresentationState.reviewPresentation(status: task.status, isClosed: task.isDone)
     }
 
+    private var isReplyAvailable: Bool { task.status != .running && !isWorkspaceArchived }
+
     private var taskDecisionDockPresentation: TaskDecisionDockPresentation? {
+        guard !isWorkspaceArchived else { return nil }
         let permission = runtimePermissionState
         // Cached: answering this reads the owner journal, one receipt per
         // retained turn. Refreshed from `TaskMainViewRecoveryJournal.swift`.
@@ -3817,7 +3784,7 @@ struct TaskMainView: View {
     }
 
     /// The full run-activity sections for EVERY run, newest first, shown
-    /// inside the dock's Details popover — the single run inspector. Multi-run
+    /// inside the popover of the dock's status — the single run inspector. Multi-run
     /// threads get a compact header above each run so an older blocked run's
     /// policy/stats stay reachable after a retry completes.
     @ViewBuilder
@@ -3882,6 +3849,7 @@ struct TaskMainView: View {
     }
 
     private func handleTaskDecisionDockAction(_ action: TaskDecisionDockAction) {
+        guard !isWorkspaceArchived else { return }
         switch action.kind {
         case .stop:
             onCancelTask?(task)
@@ -3992,7 +3960,9 @@ struct TaskMainView: View {
     }
 
     private var canToggleTaskDoneFromDecisionDock: Bool {
-        task.status != .running && task.status != .draft
+        WorkspaceHeaderTask.stripTogglesDone(
+            status: task.status, isDone: task.isDone, isInWorkspace: task.workspace != nil
+        )
     }
 
     private func toggleTaskDoneFromDecisionDock() {
@@ -4101,6 +4071,8 @@ struct TaskMainView: View {
     private func composerView(
         decisionDockPresentation: TaskDecisionDockPresentation?
     ) -> some View {
+        let stop = capabilityAttention?.stop(of: task, runID: latestRun?.id, behind: decisionDockPresentation)
+        let dock = stop == nil ? decisionDockPresentation : nil
         let composerShape = RoundedRectangle(cornerRadius: Stanford.radiusLarge, style: .continuous)
         // Read here, in `body`, and captured by the readers below: a change to
         // any of them re-runs this view, which hands the readers new values.
@@ -4120,14 +4092,14 @@ struct TaskMainView: View {
             runtimeReadinessStates: runtimeReadinessStates,
             taskStatus: task.status,
             taskStatusOverride: composerTaskStatusOverride,
-            showsTaskStatusPill: decisionDockPresentation == nil,
+            showsTaskStatusPill: dock == nil && capabilityAttention?.stop(of: task, runID: latestRun?.id) == nil,
             isRunning: task.status == .running || isPlanning,
             // Set per keystroke by `composing(...)` in the reader below.
             hasInput: false,
             onAttachFile: { attachFile() },
             onPasteClipboard: { smartPaste() },
             onSend: { sendMessage() },
-            onStop: (decisionDockPresentation != nil || onCancelTask == nil) ? nil : { onCancelTask?(task) },
+            onStop: (dock != nil || onCancelTask == nil) ? nil : { onCancelTask?(task) },
             onModelChange: { task.model = $0 },
             onReasoningEffortChange: { task.reasoningEffort = $0 },
             onRuntimeChange: { runtime, requestedModel in
@@ -4206,14 +4178,15 @@ struct TaskMainView: View {
 
         return VStack(spacing: 0) {
             VStack(spacing: 0) {
-                if let decisionDockPresentation {
-                    taskDecisionDock(decisionDockPresentation)
+                if let dock {
+                    taskDecisionDock(dock)
                         .padding(.horizontal, TaskComposerPresentation.decisionDockHorizontalPadding)
                         .padding(.top, TaskComposerPresentation.decisionDockTopPadding)
                         .padding(.bottom, TaskComposerPresentation.decisionDockBottomPadding)
 
                     SubtleDivider()
                 }
+                TaskPageComposerLine(task: task, sharedWorktreeRoot: cachedForkSharedWorktreeRoot)
                 if !attachedFiles.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -4343,6 +4316,7 @@ struct TaskMainView: View {
                 return true
             }
         }
+        .background { TaskComposerDraftKeeper(taskID: task.id, draft: composerDraft, files: $attachedFiles) }
         .taskChatContainerFrame(unobscuredWidth: taskChatUnobscuredWidth)
     }
 
@@ -4470,6 +4444,7 @@ struct TaskMainView: View {
             )
 
             await MainActor.run {
+                guard !WorkspaceArchiveGate.dropsAnswer(for: task) else { return isGeneratingRecap = false }
                 switch result {
                 case .success(let response):
                     let trimmed = response.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4579,6 +4554,7 @@ struct TaskMainView: View {
                 if scheduleCreationTaskID == source.taskID {
                     scheduleCreationTaskID = nil
                 }
+                guard !WorkspaceArchiveGate.dropsAnswer(for: task) else { return }
 
                 switch result {
                 case .success(let response):
@@ -4763,7 +4739,7 @@ struct TaskMainView: View {
             if let instructions {
                 createScheduleAgentically(instruction: instructions)
             } else {
-                showScheduleEditor = true
+                wantsRoutineFromTask = true
             }
             return
         case .mcpInstall(let request):
@@ -4922,6 +4898,7 @@ struct TaskMainView: View {
 
                 await MainActor.run {
                     isPlanning = false
+                    guard !WorkspaceArchiveGate.dropsAnswer(for: task) else { return }
                     switch result {
                     case .success(let response):
                         let assistantEvent = TaskEvent(

@@ -33,6 +33,8 @@ enum ConnectorCredentialDuplication {
         try requireReady(source, in: workspace, modelContext: modelContext)
         SwiftDataPluginRelationshipPreparation.prepare(workspace, additionalAccounts: [source])
         let previous = WorkspaceCapabilityActivation.snapshot(workspace)
+        let wasOwn = workspace.connectors.contains { $0 === source }
+        let wasSwitchedOff = ConnectionSwitch.switchedOffAccountIDs(in: workspace).contains(source.id)
         let copy = CapabilitySharing.makeWorkspaceCopy(source, in: workspace)
         modelContext.insert(copy)
         var prepared: ConnectorCredentialGenerationTransaction?
@@ -58,6 +60,12 @@ enum ConnectorCredentialDuplication {
             copy.configValues = settings.values
             try bindCopy(copy, replacing: source, in: workspace)
             CapabilitySharing.disableShared(source, in: workspace)
+            if wasSwitchedOff {
+                // Nothing binds it here any more, and a run that waits must
+                // not get it. Its own and nobody's, it would reach every task.
+                if ConnectionSwitch.onAccountIDs(in: workspace).contains(source.id) { ConnectionSwitch.share(source) }
+                ConnectionSwitch.setOff(true, accountID: source.id, in: workspace)
+            }
             attemptedCommit = true
             switch PluginStateCommit.save(workspace: workspace, accounts: [copy], kind: .configure,
                 modelContext: modelContext, persist: persist, export: rewriteMirror) {
@@ -72,6 +80,10 @@ enum ConnectorCredentialDuplication {
             if attemptedCommit { modelContext.rollback() }
             if copy.modelContext === modelContext { modelContext.delete(copy) }
             WorkspaceCapabilityActivation.restore(previous, to: workspace)
+            if wasOwn {
+                if source.isGlobal { source.isGlobal = false }
+                if !workspace.connectors.contains(where: { $0 === source }) { source.workspace = workspace }
+            }
             PluginSavedStateRollback.finish(in: modelContext)
             prepared?.discard()
             throw error
@@ -103,6 +115,9 @@ enum ConnectorCredentialDuplication {
     /// Its creator remains authoritative for field trust and format checks.
     private static func bindCopy(_ copy: Connector, replacing source: Connector, in workspace: Workspace) throws {
         let activations = WorkspaceCapabilityActivation.activations(of: workspace)
+        // Read before the source's bindings go: its copy is on or off here as
+        // it was, and keeps the projects this workspace gave it.
+        let wasOff = ConnectionSwitch.isOff(source.id, in: workspace)
         let hasSelectedBinding = activations.contains { activation in
             activation.bindings.contains { !$0.isDeleted && $0.account?.id == source.id }
         }
@@ -110,10 +125,15 @@ enum ConnectorCredentialDuplication {
             let selected = activation.bindings.filter { !$0.isDeleted && $0.account?.id == source.id }
                 .map { ($0.componentID, $0.isDefault) }
             if !selected.isEmpty {
+                let projects = ConnectionSwitch.projects(of: source.id, on: activation)
+                let wasLast = ConnectionSwitch.isLast(source.id, on: activation)
+                ConnectionSwitch.forget(source.id, on: activation)
                 WorkspaceCapabilityActivation.unbind(source, from: activation)
                 for (component, isDefault) in selected {
                     WorkspaceCapabilityActivation.bind(copy, toComponent: component, of: activation, isDefault: isDefault)
                 }
+                ConnectionSwitch.setProjects(projects, of: copy.id, on: activation)
+                if wasOff || wasLast { ConnectionSwitch.setOff(true, accountID: copy.id, on: activation, asLast: wasLast) }
             } else if !hasSelectedBinding && activation.pluginID == source.originPackageID {
                 guard let component = source.originComponentID, activation.knownComponentIDs.contains(component)
                 else { throw ConnectorCredentialEditor.Failure.changedAccount }

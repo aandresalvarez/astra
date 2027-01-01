@@ -34,7 +34,6 @@ struct CapabilityPackageResourceSummaryTests {
 
         let summary = CapabilityPackageResourceSummary(package: package)
 
-        #expect(summary.declaredResourceCount == 2)
         #expect(summary.mcpServerNames == ["GitHub MCP"])
         #expect(summary.contentSummary(separator: ", ") == "1 MCP server, 1 browser adapter")
         #expect(summary.contentSummary(separator: " · ") == "1 MCP server · 1 browser adapter")
@@ -61,7 +60,6 @@ struct CapabilityPackageResourceSummaryTests {
 
         let summary = CapabilityPackageResourceSummary(package: package)
 
-        #expect(summary.declaredResourceCount == 0)
         #expect(summary.contentSummary(separator: " · ") == "No declared resources")
     }
 }

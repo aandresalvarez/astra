@@ -10,7 +10,7 @@ final class TaskLifecycleCoordinator {
     let taskQueue: TaskQueue
     private let worktreeCleanupStore: TaskWorktreeCleanupStore
     private let workspaceDeletionCleanupStore: WorkspaceDeletionCleanupStore
-    private let persistWorkspaceChange: @MainActor (Workspace?, ModelContext) -> Bool
+    let persistWorkspaceChange: @MainActor (Workspace?, ModelContext) -> Bool
     /// Removes a task's container with the task (tests substitute it).
     var workspaceContainerCleanup = WorkspaceContainerCleanup()
     /// Re-runs a repair's own check before Resume (tests substitute it).
@@ -45,38 +45,6 @@ final class TaskLifecycleCoordinator {
     }
 
     // MARK: - Task Lifecycle
-
-    func runQueue() {
-        if taskQueue.hasProcessingLoop || taskQueue.isStopping {
-            guard !taskQueue.isStopping else { return }
-            // Revoke queue authority synchronously for responsive UI, then
-            // drain every queue-owned coroutine before allowing a restart.
-            guard taskQueue.cancelAll() else {
-                AppLogger.audit(.taskFailed, category: "UI", fields: [
-                    "operation": "stop_queue",
-                    "reason": "cancellation_persist_failed"
-                ], level: .error)
-                return
-            }
-            let summary = TaskRunLifecycleService.cancelAllRunningTasks(modelContext: modelContext)
-            AppLogger.audit(.taskCancelled, category: "UI", fields: [
-                "source": "queue_toggle",
-                "running_runs_cancelled": String(summary.runsUpdated),
-                "tasks_cancelled": String(summary.tasksUpdated)
-            ])
-            Task { @MainActor [taskQueue] in
-                await taskQueue.cancelAllAndWait()
-            }
-            return
-        }
-        taskQueue.registerLifecycleTask(modelContext: modelContext) { [taskQueue] modelContext in
-            await taskQueue.processQueue(modelContext: modelContext)
-            guard !Task.isCancelled else { return }
-            // B2-live: resume any Workspace App workflow run whose awaited agent
-            // task just finished in the queue.
-            await WorkspaceAppRunResumptionService().resumeCompletedRuns(modelContext: modelContext)
-        }
-    }
 
     /// Returns the continuation `Task` so callers (notably tests) can await the
     /// run to fully drain before tearing down the model container. The handle is
@@ -659,6 +627,7 @@ final class TaskLifecycleCoordinator {
 
     @discardableResult
     func approveTask(_ task: AgentTask) -> Task<Void, Never>? {
+        guard !WorkspaceArchiveGate.refuses(task) else { return nil }
         if hasOpenRuntimePermissionApprovalRequest(task) {
             return approveRuntimePermissionAndContinue(task)
         }
@@ -743,6 +712,8 @@ final class TaskLifecycleCoordinator {
         )
         modelContext.insert(event)
         WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
+        // No new turn follows, so a run of a routine that waited for this ends here.
+        taskQueue.routeRoutineRunThatWentOn(task, modelContext: modelContext)
     }
 
     private func recordValidationOverrideIfNeeded(for task: AgentTask) -> Bool {
@@ -841,8 +812,13 @@ final class TaskLifecycleCoordinator {
     /// two connectors for twelve approvals that way. Only the paused request's
     /// own relaunch counts. A new message is a new request that starts with
     /// nothing carried, which is what keeps an old approval from being replayed.
+    ///
+    /// The open question names its run. The newest one can be the answer of a
+    /// routine that was added while the question waits.
     private func oneRunGrantsHeldByPausedRequest(for task: AgentTask) -> [PermissionGrant] {
-        guard let pausedRun = task.runs.max(by: { $0.startedAt < $1.startedAt }),
+        let asking = TaskRuntimePermissionOpenRequestStore.latestRequestPayload(for: task)
+            .flatMap(PermissionApprovalEventPayload.decoded(from:))?.continuation?.runID
+        guard let pausedRun = task.runs.filter({ asking == nil || $0.id == asking }).max(by: { $0.startedAt < $1.startedAt }),
               pausedRun.typedStopReason == .permissionApprovalRequired,
               let requests = try? TaskTurnRequestRepository.requests(for: task, in: modelContext),
               let request = requests.last(where: { $0.runID == pausedRun.id }),
@@ -914,8 +890,12 @@ final class TaskLifecycleCoordinator {
     /// Returns every request row of the tasks, for the deletion to remove,
     /// or nil when they can't be read: a failed lookup would otherwise stop
     /// workers with nothing cancelled and leave rows orphaned.
-    private func cancelDurably(_ tasks: [AgentTask]) -> [TaskTurnRequest]? {
-        for task in tasks {
+    ///
+    /// `jobsFirst`: a deletion removes the receipts of its tasks, so what their
+    /// jobs on other machines are told has to be saved before. Archiving keeps
+    /// the receipts and tells the jobs once it is saved.
+    func cancelDurably(_ tasks: [AgentTask], jobsFirst: Bool = true) -> [TaskTurnRequest]? {
+        for task in tasks where jobsFirst {
             guard RemoteWorkspaceJobMonitor.shared.requestCancellation(task: task, context: modelContext) else { return nil }
         }
         typealias Snapshot = (
@@ -1037,6 +1017,33 @@ final class TaskLifecycleCoordinator {
         if isDone, isSaved { workspaceContainerCleanup.discardStopped(WorkspaceContainerCleanup.containerNames(of: [task])) }
     }
 
+    /// `setDoneState(_:to:)` for many tasks, with one save and one mirror per
+    /// workspace. Returns the tasks it changed.
+    @discardableResult
+    func setDoneState(_ tasks: [AgentTask], to isDone: Bool) -> [AgentTask] {
+        let changed = tasks.filter { $0.isLive && $0.isDone != isDone }
+        guard !changed.isEmpty else { return [] }
+        let now = Date()
+        for task in changed {
+            task.isDone = isDone
+            task.updatedAt = now
+            task.markRead()
+        }
+        var seen: Set<UUID> = []
+        let workspaces = changed.compactMap(\.workspace).filter { seen.insert($0.id).inserted }
+        let isSaved = WorkspacePersistenceCoordinator.saveAndAutoExport(
+            workspace: workspaces.first,
+            modelContext: modelContext,
+            auditFields: ["operation": "apply_done_state", "task_count": String(changed.count)]
+        )
+        guard isSaved else { return changed }
+        for workspace in workspaces.dropFirst() {
+            WorkspacePersistenceCoordinator.scheduleSavedMirrorExport(workspace: workspace, modelContext: modelContext)
+        }
+        if isDone { workspaceContainerCleanup.discardStopped(WorkspaceContainerCleanup.containerNames(of: changed)) }
+        return changed
+    }
+
     func activeSameThreadSchedules(for task: AgentTask) -> [TaskSchedule] {
         task.workspace?.schedules
             .filter { $0.isEnabled && $0.resultMode == .sameThread && $0.sourceTaskID == task.id }
@@ -1084,7 +1091,8 @@ final class TaskLifecycleCoordinator {
     func deleteWorkspace(_ ws: Workspace, existingWorkspaces: [Workspace]) -> (
         persisted: Bool, nextWorkspace: Workspace?, cleanup: Task<Bool, Never>?
     ) {
-        let next = existingWorkspaces.first(where: { $0.id != ws.id })
+        let others = existingWorkspaces.filter { $0.id != ws.id }
+        let next = others.first { !$0.isArchived } ?? others.first
         let containers = WorkspaceContainerCleanup.containerNames(of: ws.tasks)
         let hostFolders = TaskHostFolders.paths(of: ws.tasks)
         // Mirrors and Keychain items can't be rolled back, so they are removed
@@ -1163,6 +1171,7 @@ final class TaskLifecycleCoordinator {
             cleanupStore: worktreeCleanupStore,
             delete: {
                 for request in requests { modelContext.delete(request) }
+                try WorkspaceAppRecords.delete(ofWorkspace: ws.id, in: modelContext)
                 try TaskEventOwnership.deleteOrThrow(ws, in: modelContext)
             },
             persist: persistWorkspaceChange
@@ -1434,6 +1443,7 @@ final class TaskLifecycleCoordinator {
                     guard var config = exportedConfig else { return insertWorkspaceFromFolder(name: name, path: url.path) }
                     config.name = name
                     config.primaryPath = url.path
+                    config.archivedAt = nil
                     return WorkspaceConfigManager.importWorkspace(
                         from: config, modelContext: modelContext,
                         scheduleTrustPolicy: .preserveEnabledState, taskRecoveryTrustPolicy: .trustedLocalRecovery,

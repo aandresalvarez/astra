@@ -3,6 +3,10 @@
 This change adds observations only. SwiftData, accordion state, cleanup leases,
 snapshot lifetime and publication gates retain their existing authority.
 
+The workspace bar took the place of the sidebar with folders, so nothing writes
+the `sidebar_folder_*` events and the `sidebar_drawer_*` phases any more. The
+section about them explains logs of older versions; the rest still holds.
+
 ## Reading a folder trace
 
 `sidebar_folder_handler` records entry to the folder button action.

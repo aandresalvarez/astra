@@ -11,8 +11,12 @@ extension View {
         dismissibleMessageAlert("Task not deleted", message: message)
     }
 
-    func workspaceDeletionFailureAlert(_ message: Binding<String?>) -> some View {
-        dismissibleMessageAlert("Workspace not deleted", message: message)
+    /// Explains why a workspace is where it was before.
+    func workspaceArchiveFailureAlert(_ failure: Binding<WorkspaceArchiveModel.Failure?>) -> some View {
+        dismissibleMessageAlert("\(failure.wrappedValue?.title ?? "")", message: Binding(
+            get: { failure.wrappedValue?.message },
+            set: { if $0 == nil { failure.wrappedValue = nil } }
+        ))
     }
 
     private func dismissibleMessageAlert(_ title: LocalizedStringKey, message: Binding<String?>) -> some View {

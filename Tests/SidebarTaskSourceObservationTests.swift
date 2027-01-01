@@ -127,16 +127,15 @@ struct SidebarTaskSourceObservationTests {
         let selected = try #require(store.tasks.first)
         let importer = ModelContext(context.container)
         let old = try #require(try importer.fetch(FetchDescriptor<AgentTask>()).first)
-        #expect(store.row(for: old) === selected)
         let removedID = old.persistentModelID
+        #expect(removedID == selected.persistentModelID)
         importer.delete(old)
         let replacement = AgentTask(title: "Replacement", goal: "goal")
         importer.insert(replacement)
         try importer.save()
         #expect(!store.tasks.contains { $0.persistentModelID == removedID })
-        #expect(store.row(for: selected) == nil)
         #expect(await settle { store.tasks.map(\.title) == ["Replacement"] })
-        #expect(store.row(for: replacement) === store.tasks.first)
+        #expect(store.tasks.first?.persistentModelID == replacement.persistentModelID)
     }
 
     @Test("Saved field changes from another context refresh held rows")

@@ -259,9 +259,46 @@ public enum ASTRASchemaV21: VersionedSchema {
 /// V22 takes the `events` list off `AgentTask`. An event still points at its
 /// task, through the same column and index, so the stage is lightweight and
 /// rewrites no row. What the list did besides holding rows now lives in
-/// `TaskEventOwnership`.
+/// `TaskEventOwnership`. Its relationship-connected graph is frozen to the shape
+/// shipped in production (`ASTRASchemaV22Models`); never point this schema back
+/// at live models or add fields to it in place.
 public enum ASTRASchemaV22: VersionedSchema {
     public static var versionIdentifier = Schema.Version(22, 0, 0)
+
+    public static var models: [any PersistentModel.Type] {
+        [
+            ASTRASchemaV22Models.Workspace.self,
+            ASTRASchemaV22Models.AgentTask.self,
+            ASTRASchemaV22Models.TaskRun.self,
+            ASTRASchemaV22Models.TaskEvent.self,
+            ASTRASchemaV22Models.Artifact.self,
+            ASTRASchemaV22Models.Skill.self,
+            ASTRASchemaV22Models.Connector.self,
+            ASTRASchemaV22Models.LocalTool.self,
+            ASTRASchemaV22Models.TaskTemplate.self,
+            ASTRASchemaV22Models.TaskSchedule.self,
+            WorkspaceApp.self,
+            WorkspaceAppRun.self,
+            WorkspaceAppRunEvent.self,
+            WorkspaceAppDependencyBinding.self,
+            WorkspaceAppAutomationState.self,
+            GoogleOAuthAccountProfile.self,
+            FeedbackReport.self,
+            PersistentStoreMigrationRecord.self,
+            TaskTurnRequest.self,
+            ASTRASchemaV22Models.PluginActivation.self,
+            ASTRASchemaV22Models.AccountBinding.self,
+            PluginOperationReceipt.self
+        ]
+    }
+}
+
+/// V23 lets a workspace be archived, and keeps the letters and the color that a
+/// person chose for it. Three optional fields on `Workspace`, so the stage is
+/// lightweight and rewrites no row: a nil `archivedAt` is a workspace in use,
+/// and nil letters or color come from its name and id, as before.
+public enum ASTRASchemaV23: VersionedSchema {
+    public static var versionIdentifier = Schema.Version(23, 0, 0)
 
     public static var models: [any PersistentModel.Type] {
         [
@@ -294,10 +331,10 @@ public enum ASTRASchemaV22: VersionedSchema {
 public enum ASTRASchema {
     /// The newest durable store schema this binary can read and write.
     /// Keep startup compatibility checks derived from this single owner.
-    public static let currentVersion = 22
+    public static let currentVersion = 23
 
     public static var current: Schema {
         TaskEventOwnership.activate()
-        return Schema(versionedSchema: ASTRASchemaV22.self)
+        return Schema(versionedSchema: ASTRASchemaV23.self)
     }
 }

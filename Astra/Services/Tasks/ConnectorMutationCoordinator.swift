@@ -21,6 +21,9 @@ enum ConnectorMutationCoordinatorError: LocalizedError, Equatable {
     case connectorChangedSinceLaunch(launched: String, now: String)
     /// Auto: the connector's credential is not the one the run launched with.
     case credentialChangedSinceLaunch(alias: String)
+    /// The person switched the connection off in the task's workspace.
+    /// `byAuto`: the agent was told, so it proposes again.
+    case connectorTurnedOff(name: String, workspace: String, byAuto: Bool)
     case missingCredential(String)
     case invalidBaseURL(String)
     case insecureTransport(alias: String, url: String)
@@ -66,6 +69,11 @@ enum ConnectorMutationCoordinatorError: LocalizedError, Equatable {
         case let .credentialChangedSinceLaunch(alias):
             "The \(alias) connector's credential changed after this run started, so ASTRA did not send the "
                 + "proposal under a different account. Start a new run to use the connector as it is now."
+        case let .connectorTurnedOff(name, workspace, byAuto):
+            byAuto
+                ? "\(name) is turned off in \(workspace), so ASTRA did not send this. If it is still wanted, turn "
+                    + "\(name) on there and ask the agent to propose it again."
+                : "\(name) is turned off in \(workspace). Turn it on there to send this."
         case let .missingCredential(alias):
             "The \(alias) connector has no usable credential in the Keychain, so ASTRA cannot send this."
         case let .invalidBaseURL(url):
@@ -383,7 +391,7 @@ final class ConnectorMutationCoordinator {
         guard !Self.wasReturnedToAgent(stagedPath: staged.path) else {
             throw ConnectorMutationCoordinatorError.returnedToAgent(target: staged.target)
         }
-        return try resolveProposal(staged)
+        return try resolveProposal(staged, task: task, byAuto: pending.authorization == .autoPolicy)
     }
 
     private func readStaged(
@@ -416,7 +424,9 @@ final class ConnectorMutationCoordinator {
     /// and a proposal ASTRA would refuse is refused before it is displayed —
     /// not after the user has approved it.
     private func resolveProposal(
-        _ staged: ConnectorMutationStaging.StagedConnectorMutation
+        _ staged: ConnectorMutationStaging.StagedConnectorMutation,
+        task: AgentTask,
+        byAuto: Bool
     ) throws -> ConnectorMutationProposal {
         guard let definition = ConnectorMutationOperations.definition(
             serviceType: staged.serviceType,
@@ -448,6 +458,14 @@ final class ConnectorMutationCoordinator {
         }
 
         let connector = try resolveConnector(staged)
+        // Staged while the connection was on. Off in this workspace since, it
+        // gives no access here, and an approval does not turn it on again.
+        // At review and at send: the sheet may have been open meanwhile.
+        if let workspace = task.workspace, ConnectionSwitch.switchedOffAccountIDs(in: workspace).contains(connector.id) {
+            throw ConnectorMutationCoordinatorError.connectorTurnedOff(
+                name: connector.name, workspace: workspace.name, byAuto: byAuto
+            )
+        }
         guard let url = Self.url(baseURL: connector.baseURL, path: path) else {
             throw ConnectorMutationCoordinatorError.invalidBaseURL(connector.baseURL)
         }
@@ -521,7 +539,7 @@ final class ConnectorMutationCoordinator {
         let request: ConnectorMutationHTTPRequest
         let current: ConnectorMutationProposal
         do {
-            current = try resolveProposal(staged)
+            current = try resolveProposal(staged, task: task, byAuto: authorization == .autoPolicy)
             // The connector is resolved twice — once for the sheet, once here —
             // so the approval covers a destination and not just a payload. A
             // connector edited, re-pointed, or swapped while the sheet was open

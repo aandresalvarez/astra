@@ -135,17 +135,21 @@ enum NewTaskWorkspaceActivity {
 /// owns the selection; this only carries the list and the intents, through the
 /// environment, so the three view layers between them stay unchanged.
 struct NewTaskWorkspaceSwitcher {
+    /// The ones in use: no task starts in an archived workspace.
     let workspaces: [Workspace]
     let select: (Workspace) -> Void
     let createWorkspace: () -> Void
     let importWorkspace: () -> Void
-}
 
-/// The workspace the open new-task composer will start in, nil when no task is
-/// being composed. The sidebar reads it to mark that workspace's row, so the two
-/// surfaces describe the same choice.
-private struct NewTaskComposerWorkspaceIDKey: EnvironmentKey {
-    static let defaultValue: UUID? = nil
+    init(
+        workspaces: [Workspace], select: @escaping (Workspace) -> Void,
+        createWorkspace: @escaping () -> Void, importWorkspace: @escaping () -> Void
+    ) {
+        self.workspaces = workspaces.filter(\.isInUse)
+        self.select = select
+        self.createWorkspace = createWorkspace
+        self.importWorkspace = importWorkspace
+    }
 }
 
 private struct NewTaskWorkspaceSwitcherKey: EnvironmentKey {
@@ -153,11 +157,6 @@ private struct NewTaskWorkspaceSwitcherKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    var newTaskComposerWorkspaceID: UUID? {
-        get { self[NewTaskComposerWorkspaceIDKey.self] }
-        set { self[NewTaskComposerWorkspaceIDKey.self] = newValue }
-    }
-
     var newTaskWorkspaceSwitcher: NewTaskWorkspaceSwitcher? {
         get { self[NewTaskWorkspaceSwitcherKey.self] }
         set { self[NewTaskWorkspaceSwitcherKey.self] = newValue }

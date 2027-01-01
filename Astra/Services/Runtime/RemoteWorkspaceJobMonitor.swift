@@ -31,7 +31,7 @@ final class RemoteWorkspaceJobMonitor {
 
     /// Mid-refresh list: jobs already observed, the configuration being read,
     /// then jobs not reached yet as last seen. Without the last part the list
-    /// empties at every refresh, and the rail drops its rows and their state.
+    /// empties at every refresh, and Details drops its rows and their state.
     /// A completed refresh publishes `observed` alone.
     nonisolated static func interimJobs(
         observed: [RemoteWorkspaceJobRecord],
@@ -53,7 +53,7 @@ final class RemoteWorkspaceJobMonitor {
         return previous.map { byID[$0.jobID] ?? $0 } + updates.filter { !known.contains($0.jobID) }
     }
 
-    /// `force` is Check now: every job is checked and the box shows progress.
+    /// `force` is Check now: every job is checked and the group shows progress.
     /// An automatic pass contacts the host only for jobs the observation
     /// policy says are due, and publishes nothing unless a record changed.
     /// `awaited` comes from the monitor session; nil keeps the last value.

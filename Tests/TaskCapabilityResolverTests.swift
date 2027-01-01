@@ -2007,8 +2007,7 @@ struct TaskCapabilityResolverTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
 
@@ -2018,7 +2017,7 @@ struct TaskCapabilityResolverTests {
         #expect(scope.excludedSkillNames.contains("Stanford Mail via Apple Mail Agent"))
 
         let prompt = AgentPromptBuilder.buildPrompt(for: task)
-        #expect(prompt.contains("Shelf Browser Session:"))
+        #expect(prompt.contains(ShelfBrowserPagePrompt.title))
         #expect(prompt.contains("astra-browser google-drive-open"))
         #expect(!prompt.contains("[GCloud Agent]:"))
         #expect(!prompt.contains("GCloud must inspect projects"))
@@ -2063,8 +2062,7 @@ struct TaskCapabilityResolverTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
 
@@ -2074,7 +2072,7 @@ struct TaskCapabilityResolverTests {
         #expect(scope.behaviorSkills.isEmpty)
 
         let prompt = AgentPromptBuilder.buildPrompt(for: task)
-        #expect(prompt.contains("Shelf Browser Session:"))
+        #expect(prompt.contains(ShelfBrowserPagePrompt.title))
         #expect(!prompt.contains("[Stanford Graph Mail Agent]:"))
         #expect(!prompt.contains("Do NOT use Write or Edit"))
     }
@@ -2461,7 +2459,6 @@ struct TaskCapabilityResolverTests {
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
             isPresented: true,
-            isEnabled: true,
             enabledBrowserAdapters: adapters
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
@@ -2469,41 +2466,6 @@ struct TaskCapabilityResolverTests {
         let prompt = ShelfBrowserBridgeRegistry.shared.promptContext(for: task.id, ownerID: ShelfBrowserOwner(task).modelID)
         #expect(prompt?.contains("Enabled browser site adapters: googleDrive") == true)
         #expect(prompt?.contains("astra-browser google-drive-open") == true)
-    }
-
-    @Test("Hidden adapter-only browser state does not expose browser bridge to unrelated tasks")
-    func hiddenAdapterOnlyBrowserStateDoesNotExposeBrowserBridgeToUnrelatedTasks() throws {
-        let container = try makeTaskCapabilityResolverContainer()
-        let context = container.mainContext
-
-        let workspace = Workspace(name: "Docker Browser Adapter Workspace", primaryPath: "/tmp/docker-browser-adapter-workspace")
-        context.insert(workspace)
-
-        let task = AgentTask(
-            title: "Summarize folder contents",
-            goal: "summarize the contents of this folder using the configured Docker image",
-            workspace: workspace
-        )
-        context.insert(task)
-        try context.save()
-
-        ShelfBrowserBridgeRegistry.shared.update(
-            endpoint: "http://127.0.0.1:49152",
-            currentURL: nil,
-            currentTitle: nil,
-            taskID: task.id,
-            taskOwnerID: ShelfBrowserOwner(task).modelID,
-            sessionID: task.id,
-            isPresented: false,
-            isEnabled: true,
-            enabledBrowserAdapters: [BrowserSiteAdapterID.github]
-        )
-        defer { ShelfBrowserBridgeRegistry.shared.reset() }
-
-        let contextText = "summarize the contents of this folder using the configured Docker image"
-
-        #expect(!TaskCapabilityResolver.shouldExposeBrowserBridge(for: task, contextText: contextText))
-        #expect(AgentRuntimeProcessRunner.scopedEnvironmentVariables(for: task, contextText: contextText)["ASTRA_BROWSER_URL"] == nil)
     }
 
     @Test("Pack-hidden browser shelf suppresses runtime browser bridge")
@@ -2525,10 +2487,8 @@ struct TaskCapabilityResolverTests {
 
         let policy = AstraPackWorkspaceProfileProvider.shelfAvailabilityPolicy(for: workspace)
         let shelfContext = ShelfAvailabilityPolicy.Context(
-            hasOpenTaskThread: true,
-            hasWorkspaceContext: true,
+            hasShelf: true,
             hasPlanContent: false,
-            hasFilesShelfContent: false,
             hasQueryShelfContent: false,
             isComposingWorkspaceApp: false,
             activeShelfID: nil
@@ -2542,14 +2502,13 @@ struct TaskCapabilityResolverTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
 
         let contextText = "Use the ASTRA browser to inspect the current page."
 
-        #expect(!TaskCapabilityResolver.shouldExposeBrowserBridge(for: task, contextText: contextText))
+        #expect(!TaskCapabilityResolver.shouldExposeBrowserBridge(for: task))
         let scope = TaskCapabilityResolver(task: task).promptScope(contextText: contextText)
         #expect(!scope.localTools.contains { $0.command == "astra-browser" })
         #expect(AgentRuntimeProcessRunner.scopedEnvironmentVariables(for: task, contextText: contextText)["ASTRA_BROWSER_URL"] == nil)
@@ -2577,18 +2536,15 @@ struct TaskCapabilityResolverTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
 
-        let contextText = "Use the ASTRA browser to inspect the current page."
         let disabledBrowserPolicy = ShelfAvailabilityPolicy(disabledShelfIDs: [.browser])
 
-        #expect(TaskCapabilityResolver.shouldExposeBrowserBridge(for: task, contextText: contextText))
+        #expect(TaskCapabilityResolver.shouldExposeBrowserBridge(for: task))
         #expect(!TaskCapabilityResolver.shouldExposeBrowserBridge(
             for: task,
-            contextText: contextText,
             shelfAvailabilityPolicy: disabledBrowserPolicy
         ))
     }
@@ -2812,8 +2768,7 @@ struct TaskCapabilityResolverTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
 
@@ -2823,7 +2778,7 @@ struct TaskCapabilityResolverTests {
         #expect(scope.excludedSkillNames.contains("Stanford Mail via Apple Mail Agent"))
 
         let prompt = AgentPromptBuilder.buildPrompt(for: task)
-        #expect(prompt.contains("Shelf Browser Session:"))
+        #expect(prompt.contains(ShelfBrowserPagePrompt.title))
         #expect(prompt.contains("[Jira Agent]:"))
         #expect(prompt.contains("https://example.atlassian.net"))
         #expect(prompt.contains("mcp__astra_host__jira"))
@@ -2882,8 +2837,7 @@ struct TaskCapabilityResolverTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
 

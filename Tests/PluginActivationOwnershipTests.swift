@@ -142,8 +142,8 @@ struct PluginActivationOwnershipTests {
         #expect(!PluginRuntimeProjection.awaitsUpdate(activation, to: fixture.gcloud))
     }
 
-    @Test("The rail shows an activation awaiting Add again as needing attention")
-    func railShowsAwaitingActivation() throws {
+    @Test("An activation awaiting Add again needs attention")
+    func awaitingActivationNeedsAttention() throws {
         let fixture = try PluginMigrationFixture()
         try PluginActivationMigration.migrate(modelContext: fixture.context, packages: fixture.packages)
         let a = try fixture.workspace(fixture.aID)
@@ -159,15 +159,12 @@ struct PluginActivationOwnershipTests {
         WorkspaceCapabilityActivation.setKnownComponents(PluginRuntimeProjection.componentIDs(of: accepted), on: activation)
         var changed = accepted
         changed.localTools[0].arguments = "--changed"
-        let index = CapabilityRailWorkspaceResourceIndex(
-            workspace: a,
-            capabilities: WorkspaceCapabilities(workspace: a, packageDefinitions: [accepted])
-        )
-        #expect(CapabilityRailPackageSnapshotState(package: accepted, index: index).readiness == .ready)
-        let awaiting = CapabilityRailPackageSnapshotState(package: changed, index: index).readiness
+        let capabilities = WorkspaceCapabilities(workspace: a, packageDefinitions: [accepted])
+        #expect(CapabilityPackageState(package: accepted, workspace: a, capabilities: capabilities).readiness == .ready)
+        let awaiting = CapabilityPackageState(package: changed, workspace: a, capabilities: capabilities).readiness
         #expect(awaiting.level == .needsAttention)
         #expect(awaiting.messages == [PluginsSurfacePresentation.awaitsUpdateMessage])
-        // The rail's cache refreshes on such a replacement.
+        // The rows of the Capabilities page are read again on such a replacement.
         #expect(CapabilityRailPackageSignature(package: changed) != CapabilityRailPackageSignature(package: accepted))
     }
 
@@ -496,8 +493,8 @@ struct PluginActivationOwnershipTests {
         }
     }
 
-    @Test("The rail's cache key follows the approval decision, not only the record list")
-    func railKeyFollowsEffectiveApproval() throws {
+    @Test("The key of the capability rows follows the approval decision, not only the record list")
+    func rowKeyFollowsEffectiveApproval() throws {
         let approved = try #require(PluginCatalog.builtInPackages.first { $0.id == "gcloud-workflow" })
         let record = CapabilityApprovalRecord(
             packageID: approved.id, packageVersion: approved.version, status: .approved, approvedBy: "admin",
@@ -516,12 +513,12 @@ struct PluginActivationOwnershipTests {
         // A copy its version's records don't cover isn't one with none.
         #expect(CapabilityRailPackageSignature(package: replaced, approvalRecords: [record])
             != CapabilityRailPackageSignature(package: replaced, approvalRecords: []))
-        // The rail's whole key, with the same record list.
+        // The whole key of the rows, with the same record list.
         let workspace = Workspace(name: "Rail", primaryPath: "/tmp/rail-approval")
         func key(_ package: PluginPackage) -> CapabilityRailSnapshotSignature {
             CapabilityRailSnapshotSignature(
                 workspace: workspace, globalSkills: [], globalConnectors: [], globalTools: [],
-                packages: [package], approvalRecords: [record], prerequisiteStatuses: [:]
+                packages: [package], approvalRecords: [record]
             )
         }
         #expect(key(approved) != key(replaced))

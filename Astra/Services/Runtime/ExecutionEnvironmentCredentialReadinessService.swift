@@ -149,7 +149,7 @@ enum ExecutionEnvironmentCredentialReadinessService {
                 : "This Docker workspace appears to use BigQuery/dbt, but no local GCP Application Default Credentials file was found at \(adcFile)."
             let remediation = hostADCExists
                 ? "Retry this task. ASTRA connects the credentials to its container first."
-                : "Run `gcloud auth application-default login` on this Mac, or use Sign in to Google Cloud in the Environment box, then retry."
+                : "Run `gcloud auth application-default login` on this Mac, or use Sign in to Google Cloud in Details, then retry."
             return gcpReport(
                 state: state,
                 evidence: requirement.evidence,
@@ -173,7 +173,7 @@ enum ExecutionEnvironmentCredentialReadinessService {
                 projectedEnvironmentKeys: projectedKeys,
                 isTaskSnapshotStale: false,
                 detail: "The selected Docker environment has a GCP credential projection, but the projected Application Default Credentials file is missing at \(projectedADCFile).",
-                remediation: "Run `gcloud auth application-default login` on this Mac, or use Sign in to Google Cloud in the Environment box, then retry."
+                remediation: "Run `gcloud auth application-default login` on this Mac, or use Sign in to Google Cloud in Details, then retry."
             )
         }
 

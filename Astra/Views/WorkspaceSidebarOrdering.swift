@@ -1,11 +1,10 @@
 import Foundation
-import SwiftUI
 import UniformTypeIdentifiers
 import ASTRAModels
 
 /// User-selectable ordering inside each workspace group. Starred workspaces
-/// remain a distinct first group in every mode; changing sort never mutates
-/// durable workspace state.
+/// remain a distinct first group in every mode, and archived ones the last;
+/// changing sort never mutates durable workspace state.
 enum WorkspaceSidebarSortMode: String, CaseIterable, Identifiable {
     case name
     case recent
@@ -20,18 +19,10 @@ enum WorkspaceSidebarSortMode: String, CaseIterable, Identifiable {
         case .manual: "Manual"
         }
     }
-
-    var systemImage: String {
-        switch self {
-        case .name: "textformat"
-        case .recent: "clock"
-        case .manual: "line.3.horizontal"
-        }
-    }
 }
 
 /// Local presentation state. This deliberately does not live on `Workspace`:
-/// recency and manual sidebar position are per-install UI preferences, unlike
+/// recency and manual position are per-install UI preferences, unlike
 /// stars, which are durable and exported with the workspace.
 struct WorkspaceSidebarOrderingState: Equatable {
     var manualOrderIDs: [UUID] = []
@@ -50,19 +41,6 @@ struct WorkspaceSidebarOrderingState: Equatable {
     }
 }
 
-struct WorkspaceSidebarGroup: Identifiable {
-    enum Kind: String {
-        case starred
-        case other
-    }
-
-    let kind: Kind
-    let workspaces: [Workspace]
-
-    var id: Kind { kind }
-    var title: String { kind == .starred ? "Starred" : "Other workspaces" }
-}
-
 enum WorkspaceSidebarOrdering {
     static func ordered(
         _ workspaces: [Workspace],
@@ -73,6 +51,7 @@ enum WorkspaceSidebarOrdering {
         let manualRanks = Dictionary(uniqueKeysWithValues: manualOrder.enumerated().map { ($0.element, $0.offset) })
 
         return workspaces.sorted { lhs, rhs in
+            if lhs.isArchived != rhs.isArchived { return rhs.isArchived }
             if lhs.isStarred != rhs.isStarred {
                 return lhs.isStarred && !rhs.isStarred
             }
@@ -97,13 +76,9 @@ enum WorkspaceSidebarOrdering {
         }
     }
 
-    static func groups(_ workspaces: [Workspace]) -> [WorkspaceSidebarGroup] {
-        let starred = workspaces.filter(\.isStarred)
-        let other = workspaces.filter { !$0.isStarred }
-        return [
-            starred.isEmpty ? nil : WorkspaceSidebarGroup(kind: .starred, workspaces: starred),
-            other.isEmpty ? nil : WorkspaceSidebarGroup(kind: .other, workspaces: other)
-        ].compactMap { $0 }
+    /// The starred ones, then the others, without an empty group.
+    static func groups(_ workspaces: [Workspace]) -> [[Workspace]] {
+        [workspaces.filter(\.isStarred), workspaces.filter { !$0.isStarred }].filter { !$0.isEmpty }
     }
 
     static func normalizedManualOrderIDs(_ storedIDs: [UUID], workspaces: [Workspace]) -> [UUID] {
@@ -136,9 +111,13 @@ enum WorkspaceSidebarOrdering {
         return ordered(workspaces, mode: currentMode, state: state).map(\.id)
     }
 
-    /// Moves a workspace relative to another workspace in the same star group.
-    /// Cross-group drops are rejected because reordering must never star or
-    /// unstar a workspace as a hidden side effect.
+    /// A drop on another group is rejected: reordering must never star, unstar,
+    /// archive or restore a workspace as a hidden side effect.
+    static func shareGroup(_ first: Workspace, _ second: Workspace) -> Bool {
+        first.isStarred == second.isStarred && first.isArchived == second.isArchived
+    }
+
+    /// Moves a workspace relative to another workspace in the same group.
     static func reorderedManualIDs(
         moving sourceID: UUID,
         onto targetID: UUID,
@@ -148,7 +127,7 @@ enum WorkspaceSidebarOrdering {
         guard sourceID != targetID,
               let source = workspaces.first(where: { $0.id == sourceID }),
               let target = workspaces.first(where: { $0.id == targetID }),
-              source.isStarred == target.isStarred else {
+              shareGroup(source, target) else {
             return nil
         }
 
@@ -178,40 +157,6 @@ enum WorkspaceSidebarOrdering {
         if comparison != .orderedSame { return comparison == .orderedAscending }
         return lhs.id.uuidString < rhs.id.uuidString
     }
-}
-
-enum WorkspaceSidebarFilter {
-    static func visibleWorkspaces(
-        _ workspaces: [Workspace],
-        showStarredOnly: Bool,
-        searchText: String,
-        sortMode: WorkspaceSidebarSortMode = .name,
-        orderingState: WorkspaceSidebarOrderingState = WorkspaceSidebarOrderingState(),
-        workspaceMatchesSearch: (Workspace) -> Bool,
-        hasMatchingTasks: (Workspace) -> Bool
-    ) -> [Workspace] {
-        let sorted = WorkspaceSidebarOrdering.ordered(workspaces, mode: sortMode, state: orderingState)
-        let filteredByStar = showStarredOnly ? sorted.filter(\.isStarred) : sorted
-        guard !searchText.isEmpty else { return filteredByStar }
-
-        return filteredByStar.filter { workspace in
-            workspaceMatchesSearch(workspace) || hasMatchingTasks(workspace)
-        }
-    }
-}
-
-enum WorkspaceSidebarGroupingPresentation {
-    static func showsLabels(groupCount: Int, showStarredOnly: Bool) -> Bool {
-        groupCount > 1 || (showStarredOnly && groupCount == 1)
-    }
-}
-
-enum WorkspaceSidebarFilterPresentation {
-    static func helpText(isEnabled: Bool) -> String {
-        isEnabled ? "Show all workspaces" : "Show starred only"
-    }
-
-    static let accessibilityHint = "Filters the workspace list without changing its order."
 }
 
 enum WorkspaceSidebarOrderingStore {
@@ -252,40 +197,6 @@ enum WorkspaceSidebarOrderingStore {
         guard let data = try? JSONEncoder().encode(payload) else { return }
         defaults.set(data, forKey: AppStorageKeys.workspaceSidebarOrderingState)
     }
-}
-
-enum WorkspaceSidebarScrollAnchor {
-    static let coordinateSpaceName = "workspaceSidebarScroll"
-
-    /// `ScrollViewProxy.scrollTo` uses the same unit point in the row and the
-    /// viewport. Solving `a * viewport - a * rowHeight = priorMinY` preserves
-    /// the selected row's top edge when a sort, rename, or star change moves it.
-    static func unitPoint(rowFrame: CGRect, viewportHeight: CGFloat) -> UnitPoint {
-        guard viewportHeight > rowFrame.height, viewportHeight > 0 else { return .top }
-        let availableTravel = viewportHeight - rowFrame.height
-        let y = min(1, max(0, rowFrame.minY / availableTravel))
-        return UnitPoint(x: 0.5, y: y)
-    }
-}
-
-/// The two geometry values `WorkspaceSidebarScrollAnchor.unitPoint` needs,
-/// held in a stable reference rather than in `@State`.
-///
-/// Both are published by `GeometryReader` preferences *inside* the sidebar's own
-/// body and are read only when the workspace order changes — never during
-/// layout. Storing them in `@State` closed a loop: the preference wrote state,
-/// the write invalidated the body, the body re-measured the row, and the new
-/// frame wrote again. A production app was recovered wedged at 100% of one core
-/// with 1,925 of 1,937 main-thread samples inside a single non-returning
-/// `GraphHost.flushTransactions`, `TaskSidebarView.workspaceListRow` and
-/// `WorkspaceSidebarSelectedRowFramePreferenceKey.reduce` on the stack.
-/// `TaskMainView` names the same hazard "AttributeGraph-cycle risk" and defers
-/// its writes off the update; a plain box removes the edge instead of delaying
-/// it, which is available here only because neither value is a layout input.
-@MainActor
-final class WorkspaceSidebarAnchorTracker {
-    var selectedRowFrame: CGRect?
-    var viewportHeight: CGFloat = 0
 }
 
 /// Ephemeral ownership for one workspace reorder gesture. SwiftUI's macOS
@@ -340,56 +251,5 @@ enum WorkspaceSidebarDragPayload {
             DispatchQueue.main.async { completion(workspaceID) }
         }
         return true
-    }
-}
-
-struct WorkspaceSidebarSelectedRowFramePreferenceKey: PreferenceKey {
-    static var defaultValue: CGRect?
-
-    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
-        if let next = nextValue() { value = next }
-    }
-}
-
-struct WorkspaceSidebarViewportHeightPreferenceKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
-struct WorkspaceSidebarGroupLabel: View {
-    let title: String
-
-    var body: some View {
-        Text(title)
-            .font(Stanford.caption(11).weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.leading, SidebarLeanPresentation.workspaceSectionHorizontalInset
-                + SidebarLeanPresentation.workspaceRowContentLeadingPadding)
-            .padding(.top, 7)
-            .padding(.bottom, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct SidebarWorkspaceSortIcon: View {
-    let mode: WorkspaceSidebarSortMode
-    var isHovered = false
-
-    var body: some View {
-        Image(systemName: mode.systemImage)
-            .font(Stanford.ui(12, weight: .medium))
-            .foregroundStyle(mode == .name ? Color.secondary : Stanford.lagunita)
-            .frame(
-                width: SidebarWorkspaceStarPresentation.frameSize,
-                height: SidebarWorkspaceStarPresentation.frameSize
-            )
-            .background(
-                RoundedRectangle(cornerRadius: SidebarWorkspaceStarPresentation.cornerRadius)
-                    .fill(Stanford.lagunita.opacity(isHovered || mode != .name ? 0.10 : 0))
-            )
-            .contentShape(Rectangle())
     }
 }

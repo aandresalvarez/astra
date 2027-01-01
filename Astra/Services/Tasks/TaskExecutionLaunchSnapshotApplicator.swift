@@ -76,7 +76,8 @@ enum TaskExecutionLaunchSnapshotApplicator {
             WorkspaceCapabilityActivation.applyFrozenPendingLegacy(snapshot.pendingLegacyPluginState, to: workspace)
             // The accounts and definitions frozen with them: an account
             // edited or deleted, or a plugin updated, while the request
-            // waited does not change the run either.
+            // waited does not change the run either. One switched off does
+            // (`withholdSwitchedOffAccounts`).
             applyFrozenAccounts(snapshot.pluginAccounts, to: workspace)
             // So are the override rows' contents: an override edited or
             // deleted while it waited runs as submitted.
@@ -109,6 +110,7 @@ enum TaskExecutionLaunchSnapshotApplicator {
             // With the record of removed ones: the rows a Remove kept out of
             // scope at submission stay out, even if the plugin was added back.
             WorkspaceCapabilityActivation.applyFrozenRetired(snapshot.retiredPluginActivations, to: workspace)
+            withholdSwitchedOffAccounts(from: workspace, live: live, skills: Array(capabilityGraph.skillsByID.values))
         }
         let task = AgentTask(title: source.title, goal: source.goal, workspace: workspace)
         task.id = source.id

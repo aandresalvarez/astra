@@ -172,9 +172,9 @@ struct SelectedTaskCanvasObserver: View {
 
     /// This view runs again on its own, so it can still hold a task that was just
     /// deleted, before the window hands in the next one. Reading a field of that
-    /// row is a SwiftData fatal error (see `WorkspaceRightRailView.liveTask`).
+    /// row is a SwiftData fatal error.
     static func signature(of task: AgentTask?) -> TaskCanvasRefreshSignature {
-        TaskCanvasRefreshSignature(task: WorkspaceRightRailView.liveTask(task))
+        TaskCanvasRefreshSignature(task: task.flatMap { $0.isLive ? $0 : nil })
     }
 }
 

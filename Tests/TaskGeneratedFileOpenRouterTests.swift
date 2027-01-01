@@ -43,10 +43,8 @@ struct TaskGeneratedFileOpenRouterTests {
     @Test("destination policy blocks hidden shelves before routing")
     func destinationPolicyBlocksHiddenShelvesBeforeRouting() {
         let openTask = ShelfAvailabilityPolicy.Context(
-            hasOpenTaskThread: true,
-            hasWorkspaceContext: true,
+            hasShelf: true,
             hasPlanContent: true,
-            hasFilesShelfContent: true,
             hasQueryShelfContent: true,
             isComposingWorkspaceApp: false,
             activeShelfID: nil
@@ -93,10 +91,8 @@ struct TaskGeneratedFileOpenRouterTests {
     @Test("query generated files seed query shelf availability")
     func queryGeneratedFilesSeedQueryShelfAvailability() {
         let taskWithoutDiscoveredQueryContent = ShelfAvailabilityPolicy.Context(
-            hasOpenTaskThread: true,
-            hasWorkspaceContext: true,
+            hasShelf: true,
             hasPlanContent: true,
-            hasFilesShelfContent: false,
             hasQueryShelfContent: false,
             isComposingWorkspaceApp: false,
             activeShelfID: nil

@@ -148,7 +148,7 @@ struct SearchPanelKeyboardFocusTests {
             contentsOf: root.appendingPathComponent("Astra/Views/SearchPanelOverlayView.swift"),
             encoding: .utf8
         )
-        let field = try #require(panel.range(of: "TextField(\"Search tasks and workspaces\""))
+        let field = try #require(panel.range(of: "TextField("))
         let holder = try #require(panel.range(of: ".takesKeyboardWhenPresented(keyboard)"))
         let submit = try #require(panel.range(of: ".onSubmit {"))
         // On the field itself: the holder finds the field by its frame.
@@ -164,9 +164,17 @@ struct SearchPanelKeyboardFocusTests {
 
 @MainActor
 @Observable
-private final class SearchPanelHostModel {
+final class SearchPanelHostModel {
     var draft = ""
     var isSearchActive = false
+    /// What the panel asked the window to show, in order.
+    @ObservationIgnored var opened: [String] = []
+    @ObservationIgnored var content = Content()
+
+    struct Content {
+        var tasks: [AgentTask] = []
+        var workspaces: [Workspace] = []
+    }
 }
 
 /// A composer-like field with the real panel presented over it, the way
@@ -189,10 +197,14 @@ private struct SearchPanelHost: View {
         .overlay {
             if model.isSearchActive {
                 SearchPanelOverlay(
-                    tasks: [],
-                    workspaces: [],
-                    selectedTask: .constant(nil),
-                    selectedWorkspace: .constant(nil),
+                    tasks: model.content.tasks,
+                    workspaces: model.content.workspaces,
+                    selectedTask: Binding(get: { nil }, set: { task in
+                        if let task { model.opened.append("task \(task.title)") }
+                    }),
+                    selectedWorkspace: Binding(get: { nil }, set: { workspace in
+                        if let workspace { model.opened.append("workspace \(workspace.name)") }
+                    }),
                     isActive: $model.isSearchActive
                 )
             }
@@ -200,15 +212,41 @@ private struct SearchPanelHost: View {
     }
 }
 
+/// The panel in a window of its own. `SearchPanelKeysTests` uses it too.
 @MainActor
-private final class SearchPanelFixture {
-    static let searchPlaceholder = "Search tasks and workspaces"
+final class SearchPanelFixture {
+    enum Key {
+        case enter, up, down, escape
+
+        var code: UInt16 {
+            switch self {
+            case .enter: 36
+            case .up: 126
+            case .down: 125
+            case .escape: 53
+            }
+        }
+
+        var characters: String {
+            switch self {
+            case .enter: "\r"
+            case .up: "\u{F700}"
+            case .down: "\u{F701}"
+            case .escape: "\u{1b}"
+            }
+        }
+
+        var modifiers: NSEvent.ModifierFlags {
+            self == .up || self == .down ? [.numericPad, .function] : []
+        }
+    }
 
     let model = SearchPanelHostModel()
     let window: NSWindow
     private var host: NSHostingView<AnyView>!
 
-    init() {
+    init(content: SearchPanelHostModel.Content = .init()) {
+        model.content = content
         // Off every display and never key: events reach it only through
         // `sendEvent`, so nothing here touches the user's own windows.
         window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 900, height: 600),
@@ -228,7 +266,11 @@ private final class SearchPanelFixture {
     }
 
     var searchFieldHoldsKeyboard: Bool {
-        keyboardField?.placeholderString == Self.searchPlaceholder
+        keyboardField?.placeholderString == searchPlaceholder
+    }
+
+    private var searchPlaceholder: String {
+        "Search workspaces and tasks"
     }
 
     /// Spin the run loop a few turns so pending updates land.
@@ -251,11 +293,16 @@ private final class SearchPanelFixture {
     }
 
     func searchField() throws -> NSTextField {
-        try field(Self.searchPlaceholder)
+        try field(searchPlaceholder)
     }
 
     func holder() throws -> SearchPanelKeyboardHolder {
         try #require(Self.first(SearchPanelKeyboardHolder.self, in: host) { _ in true })
+    }
+
+    /// The list of the panel.
+    func scrollView() throws -> NSScrollView {
+        try #require(Self.first(NSScrollView.self, in: host) { _ in true })
     }
 
     /// Makes the composer field first responder: what a composer asking for
@@ -276,14 +323,18 @@ private final class SearchPanelFixture {
         settle { field.stringValue.hasSuffix(text) }
     }
 
-    func pressEscape() throws {
+    func press(_ key: Key) throws {
         let event = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [],
+            with: .keyDown, location: .zero, modifierFlags: key.modifiers,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
-            isARepeat: false, keyCode: 53
+            context: nil, characters: key.characters, charactersIgnoringModifiers: key.characters,
+            isARepeat: false, keyCode: key.code
         ))
         window.sendEvent(event)
+    }
+
+    func pressEscape() throws {
+        try press(.escape)
     }
 
     func tearDown() {

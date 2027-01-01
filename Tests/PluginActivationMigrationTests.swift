@@ -1223,8 +1223,8 @@ struct PluginActivationMigrationTests {
         #expect(inRun() == (false, false))
     }
 
-    @Test("The rail counts an activation's override rows as its own")
-    func railActivationResourcesIncludeOverrides() throws {
+    @Test("The state of a plugin counts its activation's override rows as its own")
+    func packageStateIncludesOverrides() throws {
         let fixture = try Fixture(editedToolDescription: "My own words")
         try PluginActivationMigration.migrate(modelContext: fixture.context, packages: fixture.packages)
         // Launch reconciles right after migrating; an activation still on its
@@ -1236,9 +1236,11 @@ struct PluginActivationMigrationTests {
         let capabilities = WorkspaceCapabilities(
             workspace: a, globalSkills: shared, globalTools: tools, packageDefinitions: fixture.packages
         )
-        let index = CapabilityRailWorkspaceResourceIndex(workspace: a, capabilities: capabilities)
-        #expect(index.activations["jira-workflow"]?.skills.contains { $0.id == fixture.editedJiraSkillID } == true)
-        #expect(Set(tools.map(\.id)).isSubset(of: Set(index.activations["gcloud-workflow"]?.tools.map(\.id) ?? [])))
+        func state(_ package: PluginPackage) -> CapabilityPackageState {
+            CapabilityPackageState(package: package, workspace: a, capabilities: capabilities)
+        }
+        #expect(state(fixture.jira).linkedSkills.contains { $0.id == fixture.editedJiraSkillID })
+        #expect(Set(tools.map(\.id)).isSubset(of: Set(state(fixture.gcloud).linkedTools.map(\.id))))
     }
 
     @Test("A queued request runs with the plugin definitions it was submitted with, not an update installed while it waited")

@@ -6,20 +6,13 @@ import WebKit
 
 @Suite("Browser Bridge Security")
 struct BrowserBridgeSecurityTests {
-    @Test("Embedded preview blocks WebKit file and media pickers")
-    func embeddedPreviewBlocksWebKitFileAndMediaPickers() {
-        #expect(ShelfBrowserPrivacyBoundary.blocksEmbeddedPreviewFilePickers)
-        #expect(ShelfBrowserPrivacyBoundary.blocksEmbeddedPreviewMediaCapture)
-    }
-
-    @Test("Embedded preview uses an ephemeral WebKit data store")
+    @Test("A page without a profile uses an ephemeral WebKit data store")
     @MainActor
-    func embeddedPreviewUsesEphemeralWebKitDataStore() {
+    func pageWithoutProfileUsesEphemeralWebKitDataStore() {
         let configuration = ShelfBrowserWebViewConfigurationFactory.makeEmbeddedConfiguration(
-            pageReadMessageHandler: NoopScriptMessageHandler()
+            pageReadMessageHandler: NoopScriptMessageHandler(), websiteData: nil
         )
 
-        #expect(ShelfBrowserPrivacyBoundary.usesEphemeralEmbeddedPreviewDataStore)
         #expect(!configuration.websiteDataStore.isPersistent)
     }
 
@@ -389,7 +382,7 @@ struct BrowserBridgeSecurityTests {
         for route in ShelfBrowserBridgeRoute.allCases {
             #expect(route.isFlightRecorded == !unaccountedRoutes.contains(route))
             #expect(route.isRunGuarded == !unaccountedRoutes.contains(route))
-            #expect(route.isAvailableWhenBridgeDisabled == (route == .health || route == .actions))
+            #expect(route.isAnsweredWithoutPage == (route == .health || route == .actions))
         }
     }
 

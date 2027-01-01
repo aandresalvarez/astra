@@ -13,15 +13,16 @@ struct ScreenTransitionPanelChange: Equatable {
          "panel_before": previous ?? "none", "panel_after": next ?? "none"]
     }
 
-    static func beforeCanvasChange(current: WorkspaceCanvasItem?, railShown: Bool, next: WorkspaceCanvasItem?,
-                                   hidesRail: Bool, hasWorkspace: Bool) -> Self {
-        .init(previous: panelName(canvas: current, railShown: railShown, hasWorkspace: hasWorkspace),
-              next: panelName(canvas: next, railShown: railShown && !hidesRail, hasWorkspace: hasWorkspace))
+    static func beforeCanvasChange(
+        current: WorkspaceCanvasItem?, detailsShown: Bool, next: WorkspaceCanvasItem?, hasWorkspace: Bool
+    ) -> Self {
+        .init(previous: panelName(canvas: current, detailsShown: detailsShown, hasWorkspace: hasWorkspace),
+              next: panelName(canvas: next, detailsShown: detailsShown, hasWorkspace: hasWorkspace))
     }
 
-    static func panelName(canvas: WorkspaceCanvasItem?, railShown: Bool, hasWorkspace: Bool) -> String? {
+    static func panelName(canvas: WorkspaceCanvasItem?, detailsShown: Bool, hasWorkspace: Bool) -> String? {
         if let canvas { return "shelf_\(canvas.rawValue)" }
-        return railShown && hasWorkspace ? "context_rail" : nil
+        return detailsShown && hasWorkspace ? "task_details" : nil
     }
 }
 

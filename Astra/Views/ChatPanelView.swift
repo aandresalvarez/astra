@@ -38,16 +38,19 @@ struct ChatPanelView: View {
     var draftToLoad: AgentTask?
     var onQuickRun: ((AgentTask) -> Void)?
     var onTaskCreated: ((AgentTask) -> Void)?
-    var onAddSSHConnection: (() -> Void)?
     var onManageSkills: (() -> Void)?
     var isPlanCanvasVisible = false
     var onOpenPlan: ((AgentTask) -> Void)?
     var onStartWorkspaceAppStudio: ((String?) -> Void)?
     var onStartMCPInstallReview: ((MCPInstallChatRequest) -> Void)?
+    var idleLayout = ChatPanelIdleLayout.hero
+    /// Each increase puts the caret in the composer.
+    var composerFocusRequest = 0
+    var onConversationChange: ((Bool) -> Void)?
+    var unsentDraft: WorkspaceComposerDraftSlot?
 
     @Environment(\.modelContext) var modelContext
     @Environment(\.newTaskWorkspaceSwitcher) private var workspaceSwitcher
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State var messageText = ""
     @State var messages: [ChatMessage] = []
     @State private var isChatAtBottom = true
@@ -350,11 +353,16 @@ struct ChatPanelView: View {
         workspace?.primaryPath ?? FileManager.default.currentDirectoryPath
     }
 
+    /// Nothing to show yet but the composer; `idleLayout` fills the rest.
+    private var isIdle: Bool {
+        messages.isEmpty && !isThinking && !showSpecCard && pendingPlan == nil && approvedDraftPlan == nil
+    }
+
     private var chatLayout: some View {
         VStack(spacing: 0) {
             // Chat area — hero centered when empty, scrollable when has messages
-            if messages.isEmpty && !isThinking && !showSpecCard && pendingPlan == nil && approvedDraftPlan == nil {
-                heroView
+            if isIdle {
+                if let above = idleLayout.above { above } else { heroView }
             } else {
                 ScrollViewReader { proxy in
                     GeometryReader { viewport in
@@ -470,17 +478,25 @@ struct ChatPanelView: View {
 
             // Composer
             composerView
+                .composerColumn(onPage: isIdle && !idleLayout.isHero)
+
+            if isIdle, let below = idleLayout.below { below }
         }
     }
 
     var body: some View {
-        if draftToLoad?.isLive != false { liveComposer }
+        if draftToLoad?.isLive != false {
+            liveComposer
+                .onChange(of: composerFocusRequest) { focusComposerInput() }
+                .onChange(of: isIdle) { onConversationChange?(!isIdle) }
+                .keepsUnsentDraft(in: unsentDraft, text: $messageText, files: $attachedFiles, messages: messages)
+        }
     }
 
     private var liveComposer: some View {
         chatLayout
-        .navigationTitle(draftTask != nil ? "Draft" : "New Task")
-        .navigationSubtitle(workspace?.name ?? "Astra")
+        .navigationTitle(idleLayout.windowTitle(for: workspace, isDraft: draftTask != nil))
+        .navigationSubtitle(idleLayout.windowSubtitle(for: workspace))
         .background {
             ComposerCapabilitySnapshotLoader(workspace: workspace) { snapshot in
                 capabilitySnapshot = snapshot
@@ -938,6 +954,7 @@ struct ChatPanelView: View {
                     onCancel: cancelTaskCreation
                 )
 
+                NewTaskPageComposerLine(workspace: workspace)
                 if !attachedFiles.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -951,7 +968,8 @@ struct ChatPanelView: View {
                     }
                 }
 
-                TextField("Describe a task or ask a question...", text: $messageText, axis: .vertical)
+                TextField("Describe a task or ask a question...", text: $messageText,
+                          prompt: isIdle ? idleLayout.prompt(for: workspace) : nil, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(Stanford.chatBody())
                     .lineLimit(TaskComposerPresentation.inputLineLimit)
@@ -1096,10 +1114,10 @@ struct ChatPanelView: View {
                 RoundedRectangle(cornerRadius: 18)
                     .stroke(isDragOver || isComposerFocused ? Stanford.lagunita.opacity(Stanford.strokeFocus) : Stanford.borderRest, lineWidth: isDragOver || isComposerFocused ? Stanford.strokeFocusWidth : 1)
             )
-            .overlay(alignment: .topLeading) {
+            .overlay(alignment: slashMenuOpensDown ? .bottomLeading : .topLeading) {
                 if showSlashMenu && !slashOptions.isEmpty {
                     slashMenuView
-                        .offset(x: 4, y: -slashMenuHeight - 8)
+                        .offset(x: 4, y: slashMenuOpensDown ? slashMenuHeight + 8 : -slashMenuHeight - 8)
                 }
             }
             .padding(.horizontal, 22)
@@ -1244,7 +1262,7 @@ struct ChatPanelView: View {
     private func sendMessage() {
         let input = messageText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty, isCapabilitySnapshotCurrent,
-              !isThinking, !isPreparingWorktree, canSubmitWorktreeSelection else { return }
+              !isThinking, !isPreparingWorktree, canSubmitWorktreeSelection, !refusesArchivedWorkspace() else { return }
         taskCreationError = nil
 
         // Check for slash commands — route through the provider conversation with context
@@ -1369,7 +1387,7 @@ struct ChatPanelView: View {
                     utilityRuntime: planningUtilityRuntime(for: planningDraft)
                 )
                 try Task.checkCancellation()
-                guard planningDraft?.isLive != false else { return }
+                guard planningDraft?.isLive != false, workspace?.isArchived != true else { return }
                 isThinking = false
                 switch result {
                 case .success(let response):
@@ -1465,7 +1483,8 @@ struct ChatPanelView: View {
 
     /// Generate a concrete plan candidate from the full planning conversation.
     private func generatePlanFromConversation() {
-        guard !isConsultationMode, !messages.isEmpty, !isThinking, !isPreparingWorktree, canSubmitWorktreeSelection else { return }
+        guard !isConsultationMode, !messages.isEmpty, !isThinking, !isPreparingWorktree, canSubmitWorktreeSelection,
+              !refusesArchivedWorkspace() else { return }
 
         isThinking = true
         taskCreationError = nil
@@ -1517,7 +1536,7 @@ struct ChatPanelView: View {
                     utilityRuntime: planningUtilityRuntime(for: planningDraft)
                 )
                 try Task.checkCancellation()
-                guard planningDraft?.isLive != false else { return }
+                guard planningDraft?.isLive != false, workspace?.isArchived != true else { return }
                 isThinking = false
                 switch result {
                 case .success(let response):
@@ -1573,7 +1592,7 @@ struct ChatPanelView: View {
 
     private func runApprovedPlan(_ plan: TaskPlanPayload, worktreeReady: Bool = false) {
         guard !isConsultationMode, let task = draftTask,
-              task.status != .running, worktreeReady || !isPreparingWorktree else { return }
+              task.status != .running, worktreeReady || !isPreparingWorktree, !refusesArchivedWorkspace() else { return }
 
         if let readOnlyReason = TaskForkPolicyService.readOnlyReason(for: task) {
             TaskForkPolicyService.recordReadOnlyBlock(
@@ -1707,6 +1726,9 @@ struct ChatPanelView: View {
     private var slashMenuHeight: CGFloat {
         SlashCommandMenuPresentation.menuHeight(rowCount: slashOptions.count)
     }
+
+    /// With content below it the composer is near the top, without room above.
+    private var slashMenuOpensDown: Bool { isIdle && idleLayout.below != nil }
 
     private var slashMenuView: some View {
         ChatPanelSlashCommandMenu(
@@ -1860,7 +1882,7 @@ struct ChatPanelView: View {
             """
 
         case "/connector":
-            let existingConnectors = (ws.connectors.map { "\($0.name) (\($0.serviceType))" }).joined(separator: ", ")
+            let existingConnectors = (ConnectionSwitch.onAccounts(in: ws).map { "\($0.name) (\($0.serviceType))" }).joined(separator: ", ")
             return """
             The user wants to create a new Connector for their workspace. Connectors provide authentication and configuration \
             for external services like Jira, GitHub, Slack, databases, REST APIs, etc. Have a natural conversation to understand what they need.
@@ -2145,7 +2167,7 @@ struct ChatPanelView: View {
             WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: ws, modelContext: modelContext)
             activeSlashContext = nil
 
-            messages.append(ChatMessage(role: "assistant", content: "Routine **\(name)** created.\nFrequency: \(schedule.frequencySummary)\nInstructions: \(goal.prefix(120))...\n\nThe routine is enabled and will run automatically. You can manage it in the **Routines** section of the sidebar."))
+            messages.append(ChatMessage(role: "assistant", content: "Routine **\(name)** created.\nFrequency: \(schedule.frequencySummary)\nInstructions: \(goal.prefix(120))...\n\nThe routine is enabled and will run automatically. You can manage it on the **Routines** page of the workspace."))
             AppLogger.audit(.taskStats, category: "UI", fields: [
                 "event": "schedule_created",
                 "source": "conversation",

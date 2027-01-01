@@ -248,6 +248,35 @@ struct TaskEventOwnershipTests {
         #expect(tasks.count == 2)
     }
 
+    @Test("An event that reaches a deleted task before the save goes with it")
+    func lateEventsGoWithTheTask() throws {
+        let context = try makeContext()
+        let workspace = Workspace(name: "Study", primaryPath: "/tmp/example")
+        context.insert(workspace)
+        let task = AgentTask(title: "Task", goal: "Goal", workspace: workspace)
+        let other = AgentTask(title: "Other", goal: "Goal")
+        [task, other].forEach(context.insert)
+        let moved = TaskEvent(task: other, type: "system.info", payload: "moved")
+        let kept = TaskEvent(task: other, type: "system.info", payload: "kept")
+        let left = TaskEvent(task: task, type: "system.info", payload: "left")
+        [TaskEvent(task: task, type: "user.message", payload: "hello"), moved, kept, left].forEach(context.insert)
+        try context.save()
+
+        // Moved, one each way, and not saved. Then one that another context stores.
+        moved.task = task
+        left.task = other
+        #expect(TaskEventOwnership.delete(workspace, in: context))
+        let elsewhere = ModelContext(context.container)
+        let twin = try #require(elsewhere.model(for: task.persistentModelID) as? AgentTask)
+        elsewhere.insert(TaskEvent(task: twin, type: "system.info", payload: "late"))
+        try elsewhere.save()
+        try context.save()
+
+        let stored = try ModelContext(context.container).fetch(FetchDescriptor<TaskEvent>())
+        #expect(Set(stored.map(\.payload)) == ["kept", "left"])
+        #expect(stored.allSatisfy { $0.task?.title == "Other" })
+    }
+
     @Test("The save rules run again after an undone deletion without losing anything")
     func rulesAppliedThenUndone() throws {
         let context = try makeContext()

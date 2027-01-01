@@ -7,6 +7,17 @@ private enum AstraIntentRouter {
     static func submit(_ route: AstraExternalRoute) {
         AstraExternalRouteStore.shared.submit(route)
     }
+
+    /// For the intents that start or continue work.
+    @MainActor
+    static func requireInUse(_ workspace: AstraWorkspaceEntity) throws {
+        try AstraWorkspaceIntentRules.requireInUse(workspace.id, in: AstraIntentDataSource.workspaceRecords())
+    }
+}
+
+/// Shortcuts and Siri show the text of an error only through this protocol.
+extension AstraWorkspaceArchivedError: CustomLocalizedStringResourceConvertible {
+    var localizedStringResource: LocalizedStringResource { "\(AstraWorkspaceIntentRules.archivedMessage)" }
 }
 
 struct OpenAstraWorkspaceIntent: AppIntent {
@@ -50,6 +61,7 @@ struct ContinueAstraTaskIntent: AppIntent {
     var workspace: AstraWorkspaceEntity
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        try await AstraIntentRouter.requireInUse(workspace)
         await AstraIntentRouter.submit(
             AstraExternalRoute(destination: .continueLatestUnfinishedTask(workspaceID: workspace.id))
         )
@@ -72,6 +84,7 @@ struct CreateAstraDraftTaskIntent: AppIntent {
     var goal: String
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        try await AstraIntentRouter.requireInUse(workspace)
         await AstraIntentRouter.submit(
             AstraExternalRoute(
                 destination: .createTask(
@@ -100,6 +113,7 @@ struct CreateAndRunAstraTaskIntent: AppIntent {
     var goal: String
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        try await AstraIntentRouter.requireInUse(workspace)
         await AstraIntentRouter.submit(
             AstraExternalRoute(
                 destination: .createTask(

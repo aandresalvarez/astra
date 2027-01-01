@@ -97,6 +97,7 @@ enum ExecutionRequestSubmissionService {
     enum SubmissionError: Error, Equatable {
         case emptySource
         case persistenceFailed(String)
+        case workspaceArchived
     }
 
     /// `attachmentPaths` are the files the message's `Attached files:` block
@@ -245,6 +246,7 @@ enum ExecutionRequestSubmissionService {
         for task: AgentTask,
         into modelContext: ModelContext,
         at date: Date = Date(),
+        persist: (() throws -> Void)? = nil,
         prepare: () -> Void = {},
         rollback: () -> Void = {}
     ) -> Result<Submission, SubmissionError> {
@@ -255,6 +257,7 @@ enum ExecutionRequestSubmissionService {
             task: task,
             modelContext: modelContext,
             at: date,
+            persist: persist,
             prepare: prepare,
             rollback: rollback
         )
@@ -417,6 +420,12 @@ enum ExecutionRequestSubmissionService {
         prepare: () -> Void = {},
         rollback: () -> Void = {}
     ) -> Result<Submission, SubmissionError> {
+        guard !WorkspaceArchiveGate.refuses(task) else {
+            AppLogger.audit(.workerBlocked, category: "Queue", taskID: task.id, fields: [
+                "reason": WorkspaceArchiveGate.refusalReason, "kind": kind.rawValue
+            ], level: .warning)
+            return .failure(.workspaceArchived)
+        }
         let nextSequence: Int
         let origin: TaskTurnRequest?
         let originSnapshot: AgentTaskLaunchSnapshot?
