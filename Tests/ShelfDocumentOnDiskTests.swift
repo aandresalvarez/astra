@@ -64,6 +64,28 @@ struct ShelfDocumentOnDiskTests {
         #expect(!document.isChangedOnDisk)
     }
 
+    @Test("What is written while the file is read stays")
+    func writingOnWhileFileIsRead() async throws {
+        let folder = try FilesTestFolder(), loader = HeldDiskDocumentLoader()
+        let session = ShelfMarkdownSession(documentLoader: loader)
+        let file = try await edited(folder, in: session)
+        try folder.write("theirs", to: "report.md")
+        session.saveDocument(file.path)
+        await loader.hold()
+        let read = Task { await session.useFileOnDisk(file.path) }
+        #expect(await filesTestEventually { await loader.isWaiting })
+        session.updateContent("mine and more", ofDocument: file.path)
+        await loader.release()
+        await read.value
+        var document = try #require(session.document(withID: file.path))
+        #expect(document.content == "mine and more")
+        // The question is still there, and its answer is about this text now.
+        #expect(document.isDirty && document.isChangedOnDisk)
+        await session.useFileOnDisk(file.path)
+        document = try #require(session.document(withID: file.path))
+        #expect(document.content == "theirs" && !document.isDirty && !document.isChangedOnDisk)
+    }
+
     @Test("A file that cannot be read leaves the text, and says why")
     func unreadableFileOnDisk() async throws {
         let folder = try FilesTestFolder(), session = ShelfMarkdownSession()

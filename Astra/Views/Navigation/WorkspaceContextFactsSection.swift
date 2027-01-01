@@ -124,6 +124,7 @@ private struct WorkspaceContextFactField: View {
     let save: () -> Void
     let remove: (() -> Void)?
     @FocusState private var isFocused: Bool
+    @Environment(\.isCoveredByShelf) private var isCovered
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -138,6 +139,7 @@ private struct WorkspaceContextFactField: View {
             .font(Stanford.ui(15))
             .lineLimit(1...6)
             .focused($isFocused)
+            .disabled(isCovered)
             .onSubmit(save)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)

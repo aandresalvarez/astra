@@ -341,7 +341,7 @@ private struct WorkspaceFilesTreeContent: View {
     }
 
     private func openBestHit() {
-        if let hit = model.searchResult?.hits.first { open(hit) }
+        if let hit = model.bestHit(for: searchText) { open(hit) }
     }
 
     private func open(_ hit: WorkspaceFileHit) {

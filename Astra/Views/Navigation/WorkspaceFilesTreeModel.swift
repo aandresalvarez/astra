@@ -33,6 +33,8 @@ final class WorkspaceFilesTreeModel {
     @ObservationIgnored private let store: WorkspaceFileIndexStore
     @ObservationIgnored private var taskID: UUID?
     @ObservationIgnored private var searchWords: [String] = []
+    /// The words that `searchResult` answers.
+    @ObservationIgnored private var answered: [String] = []
     @ObservationIgnored private var readCount = 0
     @ObservationIgnored private var searchCount = 0
 
@@ -139,6 +141,13 @@ final class WorkspaceFilesTreeModel {
         await searchAgain()
     }
 
+    /// The file that Return opens. Nil while `searchResult` is still the answer
+    /// to another text: typing waits for a pause.
+    func bestHit(for text: String) -> WorkspaceFileHit? {
+        let words = WorkspaceFileSearch.words(in: text)
+        return !words.isEmpty && answered == words ? searchResult?.hits.first : nil
+    }
+
     /// Also after a read: an open search has to find the new files.
     private func searchAgain() async {
         searchCount += 1
@@ -153,8 +162,9 @@ final class WorkspaceFilesTreeModel {
         let result = await Task.detached(priority: .userInitiated) {
             WorkspaceFileSearch.result(for: words, in: nodes, roots: roots, limit: Self.searchLimit)
         }.value
-        guard search == searchCount, searchResult != result else { return }
-        searchResult = result
+        guard search == searchCount else { return }
+        answered = words
+        if searchResult != result { searchResult = result }
     }
 
     private static func contents(of snapshot: WorkspaceFileIndexSnapshot) async -> WorkspaceFilesContents {

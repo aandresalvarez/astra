@@ -210,6 +210,29 @@ struct WorkspaceContextEditorTests {
         #expect(page.draft.text == "Not Saved" && page.draft.hasUnsavedChanges)
     }
 
+    @Test("Under a shelf that has the whole window, the page takes no keys")
+    func covered() async throws {
+        let page = try await PageFixture("Some text", facts: ["One"])
+        defer { page.close() }
+        page.draft.openFact(WorkspaceContextFactEdit(opening: "One", at: 0))
+        await page.settle()
+        func takesKeys() -> [Bool] {
+            func views(in view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views(in:)) }
+            return views(in: page.window.contentView!)
+                .filter { $0 is NSTextView || ($0 as? NSTextField)?.isEditable == true }.map(\.acceptsFirstResponder)
+        }
+        #expect(page.textView.acceptsFirstResponder && takesKeys().contains(true))
+        page.window.makeFirstResponder(page.textView)
+
+        await page.cover(true)
+        #expect(!page.textView.acceptsFirstResponder && !page.hasKeyboard)
+        #expect(!takesKeys().contains(true))
+
+        await page.cover(false)
+        #expect(page.textView.acceptsFirstResponder)
+        #expect(page.textView.string == "Some text" && page.draft.fact?.text == "One")
+    }
+
     @Test("Another change on the page leaves the text and its history alone")
     func pageUpdateWhileTyping() async throws {
         let page = try await PageFixture("Text", facts: ["One"])
@@ -464,6 +487,7 @@ private final class PageFixture: CustomReflectable {
     let editor: WorkspaceContextEditor
     private(set) var commits = 0
     private let host: NSHostingView<AnyView>
+    private let page: (_ isCovered: Bool) -> AnyView
 
     var draft: WorkspaceContextDraft { drafts.draft(for: workspace) }
     var undoManager: UndoManager { editor.undoManager }
@@ -503,10 +527,15 @@ private final class PageFixture: CustomReflectable {
         self.drafts = drafts
         let counter = CommitCounter()
         let size = CGSize(width: width, height: 700)
-        let host = NSHostingView(rootView: AnyView(
-            WorkspaceContextPage(workspace: workspace, drafts: drafts, commit: { _ in counter.count?() })
-                .frame(width: size.width, height: size.height)
-        ))
+        func page(isCovered: Bool) -> AnyView {
+            AnyView(
+                WorkspaceContextPage(workspace: workspace, drafts: drafts, commit: { _ in counter.count?() })
+                    .environment(\.isCoveredByShelf, isCovered)
+                    .frame(width: size.width, height: size.height)
+            )
+        }
+        self.page = page
+        let host = NSHostingView(rootView: page(isCovered: false))
         self.host = host
         // Off every display, and never ordered in.
         window = NSWindow(
@@ -528,6 +557,12 @@ private final class PageFixture: CustomReflectable {
 
     private final class CommitCounter {
         var count: (() -> Void)?
+    }
+
+    /// As a shelf that takes the whole window does.
+    func cover(_ isCovered: Bool) async {
+        host.rootView = page(isCovered)
+        await settle()
     }
 
     /// Takes the page away as another page would, and then its window.

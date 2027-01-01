@@ -12,8 +12,10 @@ struct WorkspaceContextTextEditor: NSViewRepresentable {
         editor.makeTextView()
     }
 
-    /// Nothing to write: the draft tells the editor when its text is replaced.
-    func updateNSView(_ view: WorkspaceContextTextView, context: Context) {}
+    /// No text to write: the draft tells the editor when it is replaced.
+    func updateNSView(_ view: WorkspaceContextTextView, context: Context) {
+        view.isCovered = context.environment.isCoveredByShelf
+    }
 
     func sizeThatFits(
         _ proposal: ProposedViewSize, nsView: WorkspaceContextTextView, context: Context
@@ -32,6 +34,15 @@ final class WorkspaceContextTextView: NSTextView {
     /// The marks appear when the mouse is up. Before that they would move the
     /// text under the pointer.
     private(set) var isTrackingMouse = false
+    /// By a shelf that has the whole window. Tab must not come here then, and
+    /// change a text that nobody sees.
+    var isCovered = false {
+        didSet {
+            if isCovered, window?.firstResponder === self { window?.makeFirstResponder(nil) }
+        }
+    }
+
+    override var acceptsFirstResponder: Bool { !isCovered && super.acceptsFirstResponder }
 
     static func make(storage: NSTextStorage) -> WorkspaceContextTextView {
         let layoutManager = WorkspaceContextLayoutManager()

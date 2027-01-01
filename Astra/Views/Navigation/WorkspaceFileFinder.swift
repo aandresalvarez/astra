@@ -29,6 +29,10 @@ final class WorkspaceFileFinder {
         let task: Task<WorkspaceFileIndexSnapshot, Never>
     }
 
+    /// The words that `hits` answers. The hits of an older text stay on screen
+    /// until the next ones come.
+    @ObservationIgnored private var answered: [String] = []
+
     @ObservationIgnored private let source: any WorkspaceFilesSource
     @ObservationIgnored private let pause: Duration
     @ObservationIgnored private var reading: Reading?
@@ -59,12 +63,19 @@ final class WorkspaceFileFinder {
         }
     }
 
+    /// The file that Return opens. Nil while `hits` is the answer to another
+    /// text.
+    func bestHit(for text: String) -> WorkspaceFileHit? {
+        answered == WorkspaceFileSearch.words(in: text) ? hits.first : nil
+    }
+
     /// Ends the search and forgets what it found. The next one reads the
     /// folders again.
     func clear() {
         current?.cancel()
         current = nil
         stopReading()
+        answered = []
         show(WorkspaceFileSearch.Result(), partialCount: nil)
         set(\.isSearching, false)
     }
@@ -113,6 +124,7 @@ final class WorkspaceFileFinder {
         let (result, partialCount) = await withTaskCancellationHandler { await comparing.value } onCancel: { comparing.cancel() }
         // An older search must not replace the answer to a newer one.
         guard !Task.isCancelled else { return }
+        answered = words
         show(result, partialCount: partialCount)
     }
 

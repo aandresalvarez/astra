@@ -234,6 +234,22 @@ struct WorkspaceFilesTreeModelTests {
         #expect(model.searchResult == nil)
     }
 
+    @Test("Return opens a file only of the text that is in the field")
+    func bestHit() async {
+        let root = Fixture.root(Fixture.mainPath)
+        let source = GatedFilesSource(cached: nil, fresh: Fixture.snapshot([(root, ["notes.md", "table.csv"])]), isReleased: true)
+        let model = WorkspaceFilesTreeModel(source: source)
+        await model.read(Fixture.places, reason: "test")
+        await model.search("notes")
+        #expect(model.bestHit(for: "notes")?.name == "notes.md")
+        // The field is ahead of the search.
+        #expect(model.bestHit(for: "table") == nil && model.bestHit(for: "") == nil)
+        await model.search("table")
+        #expect(model.bestHit(for: "table")?.name == "table.csv")
+        await model.search("")
+        #expect(model.bestHit(for: "") == nil && model.bestHit(for: "table") == nil)
+    }
+
     @Test("A read of folders that ends late does not replace the one that began after it")
     func olderReadEndsLast() async {
         let source = PlacesFilesSource([Self.first: ["first.md"], Self.second: ["second.md"]], holding: [Self.first])

@@ -129,6 +129,26 @@ struct WorkspaceFileFinderTests {
         #expect(await source.readCount == 1)
     }
 
+    @Test("Return opens nothing of an older text while the new one is searched")
+    func bestHit() async {
+        let source = GatedFilesSource(
+            cached: nil, fresh: Fixture.snapshot([(Self.main, ["visits.sql", "lab.sql"])]), isReleased: true
+        )
+        let finder = finder(source)
+        finder.search("visits", in: Fixture.places)
+        #expect(await filesTestEventually { !finder.isSearching })
+        #expect(finder.bestHit(for: " Visits ")?.name == "visits.sql")
+
+        finder.search("lab", in: Fixture.places)
+        #expect(finder.hits.map(\.name) == ["visits.sql"], "They stay on screen")
+        #expect(finder.bestHit(for: "lab") == nil)
+        #expect(await filesTestEventually { !finder.isSearching })
+        #expect(finder.bestHit(for: "lab")?.name == "lab.sql")
+        #expect(finder.bestHit(for: "visits") == nil)
+        finder.clear()
+        #expect(finder.bestHit(for: "lab") == nil)
+    }
+
     @Test("Clearing ends the search, and its answer does not come back")
     func clearing() async {
         let source = GatedFilesSource(cached: nil, fresh: Fixture.snapshot([(Self.main, ["visits.sql"])]))

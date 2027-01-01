@@ -216,7 +216,7 @@ final class ShelfMarkdownSession: ObservableObject {
     /// closed meanwhile, or a newer read of it is on its way.
     @discardableResult
     func loadInBackground(_ url: URL) async -> Bool {
-        await loadInBackground(url, replacesUnsavedText: false)
+        await loadInBackground(url, givingUp: nil)
     }
 
     /// For a document that comes back on screen: reads it again when something
@@ -230,10 +230,11 @@ final class ShelfMarkdownSession: ObservableObject {
     }
 
     /// Gives up the unsaved text for what the file has now. When the file cannot
-    /// be read, the text stays.
+    /// be read, the text stays. It stays too when the person wrote on while the
+    /// file was read: they gave up only what was there when they chose.
     func useFileOnDisk(_ id: String) async {
-        guard let url = document(withID: id)?.fileURL else { return }
-        await loadInBackground(url, replacesUnsavedText: true)
+        guard let document = document(withID: id) else { return }
+        await loadInBackground(document.fileURL, givingUp: document.content)
     }
 
     /// The open document of the same file, also when that one was opened with
@@ -245,9 +246,9 @@ final class ShelfMarkdownSession: ObservableObject {
     }
 
     @discardableResult
-    private func loadInBackground(_ url: URL, replacesUnsavedText: Bool) async -> Bool {
+    private func loadInBackground(_ url: URL, givingUp unsavedText: String?) async -> Bool {
         let id = url.path
-        guard replacesUnsavedText || document(withID: id)?.isDirty != true else { return false }
+        guard unsavedText != nil || document(withID: id)?.isDirty != true else { return false }
         dismissedDocumentPaths.remove(id)
         backgroundLoadCount &+= 1
         let load = backgroundLoadCount
@@ -258,8 +259,8 @@ final class ShelfMarkdownSession: ObservableObject {
         backgroundLoads[id] = nil
         guard !Task.isCancelled, !dismissedDocumentPaths.contains(id) else { return false }
         let existing = document(withID: id)
-        if existing?.isDirty == true {
-            guard replacesUnsavedText else { return false }
+        if let existing, existing.isDirty {
+            guard existing.content == unsavedText else { return false }
             if let problem = loaded.errorMessage {
                 if let index = documents.firstIndex(where: { $0.id == id }) { documents[index].saveErrorMessage = problem }
                 return false

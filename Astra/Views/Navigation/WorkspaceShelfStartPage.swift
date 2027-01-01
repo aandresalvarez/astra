@@ -103,7 +103,7 @@ struct WorkspaceShelfStartPage: View {
     private func submit() {
         guard !query.isEmpty else { return }
         switch WorkspaceShelfStartPick(
-            query, firstFile: finder.hits.first?.url, isSearching: finder.isSearching, canUseBrowser: offers.canUseBrowser
+            query, firstFile: finder.bestHit(for: query)?.url, isSearching: finder.isSearching, canUseBrowser: offers.canUseBrowser
         ) {
         case .openAddress(let address): actions.openAddress(address)
         case .openFile(let url): actions.openFile(url)

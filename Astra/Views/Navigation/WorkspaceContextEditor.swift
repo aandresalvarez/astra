@@ -118,7 +118,7 @@ final class WorkspaceContextEditor: NSObject {
         guard wantsFocus else { return }
         wantsFocus = false
         DispatchQueue.main.async { [weak textView, weak window] in
-            guard let textView, textView.window === window else { return }
+            guard let textView, textView.window === window, !textView.isCovered else { return }
             window?.makeFirstResponder(textView)
         }
     }
