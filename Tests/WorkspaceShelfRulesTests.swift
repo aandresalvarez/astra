@@ -53,6 +53,53 @@ struct WorkspaceShelfRulesTests {
         #expect(WorkspaceShelfAddress(text) == .none)
     }
 
+    // MARK: The web
+
+    @Test("Words that are no address and no file can be looked for on the web", arguments: [
+        ("  annual report ", "annual report"), ("report", "report"), ("swift 6.1 actors", "swift 6.1 actors"),
+        ("v1.2", "v1.2"), ("what is https://", "what is https://")
+    ])
+    func webSearch(text: String, words: String) {
+        #expect(WorkspaceShelfAddress.webSearch(for: text) == words)
+    }
+
+    @Test("An address, a path and the name of a file are not", arguments: [
+        "", "example.org", "localhost:3000", "notes.md", "data_v2.csv", ".gitignore", "/example/my notes.md", "~/notes",
+        "https://", "ftp://example.org"
+    ])
+    func noWebSearch(text: String) {
+        #expect(WorkspaceShelfAddress.webSearch(for: text) == nil)
+    }
+
+    @Test("Words with a dot are looked for too, and not read as an address")
+    func searchAddress() throws {
+        let url = try #require(ShelfBrowserAddress.searchURL(for: "swift 6.1 actors"))
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        #expect(query == [URLQueryItem(name: "q", value: "swift 6.1 actors")])
+        // An open page takes it as it is.
+        #expect(ShelfBrowserAddress.normalizedURL(from: url.absoluteString) == url)
+        #expect(ShelfBrowserAddress.normalizedURL(from: "annual report") == ShelfBrowserAddress.searchURL(for: "annual report"))
+    }
+
+    @Test("Return opens the first file, and searches the web only without one")
+    func startPick() {
+        let file = URL(fileURLWithPath: "/example/report.md")
+        func pick(
+            _ text: String, file: URL? = nil, isSearching: Bool = false, canUseBrowser: Bool = true
+        ) -> WorkspaceShelfStartPick? {
+            WorkspaceShelfStartPick(text, firstFile: file, isSearching: isSearching, canUseBrowser: canUseBrowser)
+        }
+        #expect(pick("report", file: file) == .openFile(file))
+        #expect(pick("report", file: file, isSearching: true) == .openFile(file))
+        #expect(pick("report", isSearching: true) == nil)
+        #expect(pick("report") == .searchWeb("report"))
+        #expect(pick("report", canUseBrowser: false) == nil)
+        #expect(pick("example.org", file: file) == .openAddress("example.org"))
+        #expect(pick("notes.md", file: file) == .openFile(file))
+        #expect(pick("notes.md") == .openAddress("notes.md"))
+        #expect(pick("notes.md", canUseBrowser: false) == nil)
+    }
+
     // MARK: Kinds that the workspace turned off
 
     @Test("A kind that waits for a task is not off")

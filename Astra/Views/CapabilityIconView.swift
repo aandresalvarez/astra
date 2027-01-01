@@ -15,8 +15,8 @@ struct CapabilityIconView: View {
                 .foregroundStyle(color)
         case .brand(let brand):
             // All brand artwork lives in BrandMark — one catalog of vector path
-            // data shared with the rail and manager surfaces — instead of
-            // parallel hand-coded shapes per surface.
+            // data that every surface shares — instead of parallel hand-coded
+            // shapes per surface.
             BrandMarkShape(mark: brand.brandMark)
                 .fill(color)
                 .frame(width: size, height: size)

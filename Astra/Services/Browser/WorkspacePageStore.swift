@@ -78,12 +78,6 @@ final class WorkspacePageStore: ObservableObject {
         Self.all.add(self)
     }
 
-    /// What the parts of today's window that need a browser get with workspace
-    /// navigation. It has no tab, no address and no task, and nothing loads in it.
-    private(set) lazy var emptySession = ShelfBrowserSession(
-        registry: ShelfBrowserBridgeRegistry(), pageProfiles: BrowserPageProfiles()
-    )
-
     // MARK: Reading
 
     func page(_ id: UUID) -> ShelfBrowserSession? {
@@ -190,12 +184,6 @@ final class WorkspacePageStore: ObservableObject {
 
     /// The pages of this window that a task works in or waits at.
     var pagesInUse: Int { pages.values.joined().filter(tools.isInUse).count }
-
-    /// Today's navigation has the window again, and gives each task a browser of
-    /// its own. The pages stay for the time that this one comes back.
-    func makeAllPrivate() {
-        for page in pages.values.joined() where tools.owner(page) != nil { tools.take(page) }
-    }
 
     private func closeByItself(_ id: UUID) {
         guard let owner = workspace(of: id) else { return }

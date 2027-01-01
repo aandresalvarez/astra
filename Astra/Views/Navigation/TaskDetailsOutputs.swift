@@ -164,7 +164,7 @@ struct TaskDetailsOutputsTrigger: View {
     var body: some View {
         if task.isLive {
             Color.clear.onChange(
-                of: WorkspaceRailOutputPresentation.ReadKey(task: task, refreshTick: 0), initial: true
+                of: WorkspaceRailOutputPresentation.ReadKey(task: task), initial: true
             ) { loader.taskChanged(task) }
         }
     }
@@ -199,7 +199,7 @@ struct TaskDetailsOutputList: View {
             (
                 file.path,
                 WorkspaceRailSectionPresentation.outputDisplayName(
-                    file.path, duplicateBasenames: facts.duplicateNames ?? []
+                    file.path, duplicateBasenames: facts.duplicateNames
                 ),
                 file.destination.systemImage
             )

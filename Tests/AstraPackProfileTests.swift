@@ -39,10 +39,8 @@ struct AstraPackProfileTests {
         )
         let policy = ShelfAvailabilityPolicy(disabledShelfIDs: profile.hiddenShelfIDs)
         let appStudioContext = ShelfAvailabilityPolicy.Context(
-            hasOpenTaskThread: false,
-            hasWorkspaceContext: true,
+            hasShelf: true,
             hasPlanContent: false,
-            hasFilesShelfContent: false,
             hasQueryShelfContent: false,
             isComposingWorkspaceApp: true,
             activeShelfID: .appPreview
@@ -158,10 +156,8 @@ struct AstraPackProfileTests {
             catalogSnapshot: catalog
         )
         let openTask = ShelfAvailabilityPolicy.Context(
-            hasOpenTaskThread: true,
-            hasWorkspaceContext: true,
+            hasShelf: true,
             hasPlanContent: true,
-            hasFilesShelfContent: true,
             hasQueryShelfContent: true,
             isComposingWorkspaceApp: true,
             activeShelfID: nil
@@ -189,10 +185,8 @@ struct AstraPackProfileTests {
             catalogSnapshot: catalog
         )
         let openTask = ShelfAvailabilityPolicy.Context(
-            hasOpenTaskThread: true,
-            hasWorkspaceContext: true,
+            hasShelf: true,
             hasPlanContent: true,
-            hasFilesShelfContent: true,
             hasQueryShelfContent: true,
             isComposingWorkspaceApp: true,
             activeShelfID: .query
@@ -285,10 +279,8 @@ struct AstraPackProfileTests {
         )
         let policy = ShelfAvailabilityPolicy(disabledShelfIDs: profile.hiddenShelfIDs)
         let openTaskWithPlan = ShelfAvailabilityPolicy.Context(
-            hasOpenTaskThread: true,
-            hasWorkspaceContext: true,
+            hasShelf: true,
             hasPlanContent: true,
-            hasFilesShelfContent: true,
             hasQueryShelfContent: true,
             isComposingWorkspaceApp: true,
             activeShelfID: .query

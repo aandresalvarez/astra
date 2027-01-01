@@ -46,7 +46,7 @@ struct KanbanPageLaneView: View {
             .frame(maxHeight: .infinity)
         }
         .padding(10)
-        .kanbanColumnWidth(category, among: columns, density: KanbanBoardPage.density)
+        .kanbanColumnWidth(category, among: columns)
         .background { KanbanPageLaneSurface(drag: drag, category: category) }
         .recordsKanbanFrame { dropGeometry.columnFrames[category] = $0 }
         .onDisappear { dropGeometry.columnFrames[category] = nil }
@@ -233,10 +233,8 @@ private struct KanbanPageNoteRow: View {
                 .font(Stanford.ui(13))
                 .foregroundStyle(Stanford.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if !note.closed.isEmpty {
-                WorkspacePageVerb("Undo", action: onUndo)
-                    .help("Open these tasks again")
-            }
+            WorkspacePageVerb("Undo", action: onUndo)
+                .help("Open these tasks again")
         }
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)

@@ -24,28 +24,23 @@ reference evidence in the running application.
 
 ## Durable ownership contracts
 
-- Remembered canvas preferences are task-owned SwiftData state. Deleting a task
-  deletes its preference naturally, and explicit preference writes touch only
-  that task instead of rewriting a process-global conversation map. The legacy
-  version-1 defaults dictionary is imported once at startup, then removed only
-  after the migrated task values save successfully.
 - The terminal task snapshot cache remains capped at 12 entries.
 - Files snapshots remain capped by their existing store capacity and the
   5,000-node scan limit.
-- Per-task browser sessions use a soft cap of six. An active, loading, or
-  agent-driven session may temporarily exceed the cap because interrupting
-  active work is worse than a short-lived memory excess. Eligible sessions are
-  reclaimed in deterministic LRU order and explicitly torn down.
-- Task and workspace Markdown sessions are released with task/workspace
-  deletion and with their window-scoped store. Dirty editor state must never be
-  discarded merely to meet a memory target.
+- The browser pages of a window keep at most eight web views. A page beyond
+  that gives up its web view and stays as a tab. A page that is on screen, that a
+  task has, or that waits for the next new task keeps its web view, also above
+  the limit.
+- The document session of a workspace is released when the workspace is deleted,
+  and with its window-scoped store. Dirty editor state must never be discarded
+  merely to meet a memory target.
 
 ## Deterministic automated checks
 
 Run focused ownership and bound checks first:
 
 ```bash
-swift test --filter 'MemoryLifecycleTests|PanelLayoutGeometryTests|ShelfBrowserPanelLayoutTests|RightPanelPresentationModelTests'
+swift test --filter 'MemoryLifecycleTests|PanelLayoutGeometryTests|TaskPagesTests|RightPanelPresentationModelTests'
 ```
 
 Run all opt-in UI stress suites with repeated process summaries:

@@ -12,9 +12,7 @@ struct ShelfBrowserControlledView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 controlledBrowserHero
-                if !session.isPage {
-                    controlledAgentControlCard
-                } else if let issue = session.agentControlPermissionIssue {
+                if let issue = session.agentControlPermissionIssue {
                     controlledAgentControlPermissionGuide(issue: issue)
                 }
                 controlledBrowserActions
@@ -45,17 +43,12 @@ struct ShelfBrowserControlledView: View {
         }
     }
 
-    /// Whether this view says what the agent can do here. For a page of the shelf
-    /// the strip under its address says it, and the person gives the page to a
-    /// task instead of turning "Agent control" on.
-    private var isLinkedToAgent: Bool { session.isAgentBridgeEnabled && !session.isPage }
-
     private var shouldShowControlledLaunchProgress: Bool {
         switch session.controlledBrowser.runState {
         case .idle, .launching, .stopped, .waitingForProfile, .failed:
             return true
         case .running, .attached:
-            return isLinkedToAgent && session.bridgeEndpoint == nil
+            return false
         }
     }
 
@@ -99,54 +92,6 @@ struct ShelfBrowserControlledView: View {
         .overlay(
             RoundedRectangle(cornerRadius: Stanford.radiusLarge, style: .continuous)
                 .stroke(controlledBrowserTint.opacity(Stanford.strokeActive), lineWidth: 1)
-        )
-    }
-
-    private var controlledAgentControlCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: session.isAgentBridgeEnabled ? "cursorarrow.rays" : "lock.fill")
-                    .font(Stanford.ui(14, weight: .semibold))
-                    .foregroundStyle(controlledTaskFlowTint)
-                    .frame(width: 24, height: 24)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    // Dropped the "On"/"Off" status badge — the toggle on the
-                    // right already communicates state. Two indicators for the
-                    // same thing was noise.
-                    Text("Agent control")
-                        .font(Stanford.caption(13).weight(.semibold))
-                    Text(agentControlCardMessage)
-                        .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 8)
-
-                Toggle("", isOn: agentControlPanelBinding)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(controlledTaskFlowTint)
-                    .help(session.isAgentBridgeEnabled ? "Turn off Agent control" : "Turn on Agent control")
-            }
-
-            if let issue = session.agentControlPermissionIssue {
-                controlledAgentControlPermissionGuide(issue: issue)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ShelfChrome.raisedSurface)
-        .clipShape(RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
-        .overlay(
-            // Neutral subtle border so this card doesn't compete with the
-            // hero card above (which legitimately gets a tinted border to
-            // signal the overall connection state).
-            RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-                .stroke(Stanford.borderRest, lineWidth: 1)
         )
     }
 
@@ -247,14 +192,6 @@ struct ShelfBrowserControlledView: View {
                     systemImage: "doc.text.magnifyingglass",
                     tint: hasDisplayablePage ? Stanford.statusHealthy : .secondary
                 )
-                if !session.isPage {
-                    controlledFlowPill(
-                        "Task",
-                        value: controlledTaskFlowValue,
-                        systemImage: session.isAgentBridgeEnabled ? "cursorarrow.rays" : "lock.fill",
-                        tint: controlledTaskFlowTint
-                    )
-                }
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -270,14 +207,6 @@ struct ShelfBrowserControlledView: View {
                     systemImage: "doc.text.magnifyingglass",
                     tint: hasDisplayablePage ? Stanford.statusHealthy : .secondary
                 )
-                if !session.isPage {
-                    controlledFlowPill(
-                        "Task",
-                        value: controlledTaskFlowValue,
-                        systemImage: session.isAgentBridgeEnabled ? "cursorarrow.rays" : "lock.fill",
-                        tint: controlledTaskFlowTint
-                    )
-                }
             }
         }
     }
@@ -363,24 +292,6 @@ struct ShelfBrowserControlledView: View {
                 detail: devToolsDetail,
                 state: controlledDevToolsStageState
             )
-
-            if !session.isPage {
-                diagnosticDivider
-
-                controlledStageRow(
-                    title: "Shelf bridge",
-                    detail: bridgeDiagnosticDetail,
-                    state: controlledBridgeStageState
-                )
-
-                diagnosticDivider
-
-                controlledStageRow(
-                    title: "Agent access",
-                    detail: agentAccessDetail,
-                    state: controlledAgentStageState
-                )
-            }
         }
         .background(ShelfChrome.raisedSurface)
         .clipShape(RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
@@ -433,29 +344,6 @@ struct ShelfBrowserControlledView: View {
             )
 
             diagnosticDivider
-
-            if !session.isPage {
-                diagnosticRow(
-                    title: "Shelf bridge",
-                    value: bridgeDiagnosticValue,
-                    detail: bridgeDiagnosticDetail,
-                    systemImage: bridgeDiagnosticIcon,
-                    tint: bridgeDiagnosticTint,
-                    monospacedDetail: session.bridgeEndpoint != nil
-                )
-
-                diagnosticDivider
-
-                diagnosticRow(
-                    title: "Agent access",
-                    value: agentAccessValue,
-                    detail: agentAccessDetail,
-                    systemImage: session.isAgentBridgeEnabled ? "lock.open.fill" : "lock.fill",
-                    tint: session.isAgentBridgeEnabled ? Stanford.statusHealthy : Stanford.statusWarn
-                )
-
-                diagnosticDivider
-            }
 
             diagnosticRow(
                 title: "DevTools",
@@ -666,7 +554,7 @@ struct ShelfBrowserControlledView: View {
             return "exclamationmark.triangle.fill"
         }
         if session.controlledBrowser.isRunning {
-            return isLinkedToAgent ? "cursorarrow.rays" : "macwindow"
+            return "macwindow"
         }
         if session.controlledBrowser.isLaunching {
             return "arrow.triangle.2.circlepath"
@@ -679,9 +567,6 @@ struct ShelfBrowserControlledView: View {
         if session.controlledBrowser.runState == .stopped { return "Browser control disconnected" }
         if session.controlledBrowser.runState == .failed {
             return "Browser control needs attention"
-        }
-        if session.controlledBrowser.isRunning && isLinkedToAgent {
-            return "ASTRA can use this browser"
         }
         if session.controlledBrowser.isRunning {
             return "Browser is open"
@@ -696,18 +581,11 @@ struct ShelfBrowserControlledView: View {
         if [.failed, .waitingForProfile, .stopped].contains(session.controlledBrowser.runState) {
             return session.controlledBrowser.lastErrorMessage ?? session.controlledBrowser.statusMessage
         }
-        if session.controlledBrowser.isRunning && isLinkedToAgent {
-            return controlledReadStatusMessage
-        }
-        if session.controlledBrowser.isRunning && session.isPage {
+        if session.controlledBrowser.isRunning {
             return "This page is in a Chrome window of its own."
         }
-        if session.controlledBrowser.isRunning {
-            return "Turn on Agent control when you want the task to read or operate this page."
-        }
         if session.controlledBrowser.isLaunching {
-            return session.isPage
-                ? "ASTRA is starting Chrome." : "ASTRA is starting Chrome and linking it to this task."
+            return "ASTRA is starting Chrome."
         }
         return "Use this for signed-in or canvas-heavy pages like Google Docs, Jira, or internal tools."
     }
@@ -729,97 +607,18 @@ struct ShelfBrowserControlledView: View {
         }
     }
 
-    private var controlledTaskFlowValue: String {
-        guard session.isAgentBridgeEnabled else { return "Off" }
-        if session.boundTaskID != nil {
-            return session.bridgeEndpoint == nil ? "Starting" : "Linked"
-        }
-        return "Waiting"
-    }
-
-    private var controlledTaskFlowTint: Color {
-        guard session.isAgentBridgeEnabled else { return Stanford.statusWarn }
-        return session.boundTaskID == nil || session.bridgeEndpoint == nil ? Stanford.statusInfo : Stanford.statusHealthy
-    }
-
-    private var agentControlCardMessage: String {
-        guard session.isAgentBridgeEnabled else {
-            return "The page stays visible, but tasks cannot read or operate it."
-        }
-        if session.boundTaskID == nil {
-            return "The next task message will link to this page when it starts."
-        }
-        if session.bridgeEndpoint == nil {
-            return "ASTRA is preparing local browser access for this task."
-        }
-        guard session.controlledBrowser.isRunning else {
-            return "Agent control is enabled. This task can use Chrome once its own browser connection is ready."
-        }
-        return "This task can inspect and operate the current Chrome page."
-    }
-
     private var currentPageTitle: String {
-        if session.isPage { return hasDisplayablePage ? "Current page" : "No page yet" }
-        return hasDisplayablePage ? "Browser context for this task" : "No page linked yet"
+        hasDisplayablePage ? "Current page" : "No page yet"
     }
 
     private var controlledCurrentPageMessage: String {
-        if hasDisplayablePage && isLinkedToAgent {
-            return controlledReadStatusMessage
-        }
-        if hasDisplayablePage && session.isPage {
-            return "The page is open in Chrome."
-        }
-        if hasDisplayablePage {
-            return "The page is open in Chrome. Agent control is currently off."
-        }
-        return "Open a page in Chrome or enter a URL above."
-    }
-
-    private var controlledReadStatusMessage: String {
-        guard hasDisplayablePage else {
-            return "Open a page in Chrome or enter a URL above."
-        }
-        guard session.isAgentBridgeEnabled else {
-            return "Turn on Agent control when you want the task to inspect or operate this page."
-        }
-        guard readURLMatchesCurrentPage(session.lastPageReadURL, session.currentURL),
-              let coverage = session.lastPageReadCoverage else {
-            return "The current task can operate this page. Content readability will be verified when the task reads it."
-        }
-        switch coverage {
-        case "full":
-            return "ASTRA verified a full readable page snapshot for this task."
-        case "partial":
-            return "ASTRA can read part of this page. Check read-page warnings; site-specific helpers may be required."
-        default:
-            return "ASTRA could not verify readable page content yet. The task can still use browser controls."
-        }
-    }
-
-    private func readURLMatchesCurrentPage(_ readURL: String?, _ currentURL: String) -> Bool {
-        guard let readURL, !readURL.isEmpty else { return false }
-        if readURL == currentURL {
-            return true
-        }
-        return urlWithoutFragment(readURL) == urlWithoutFragment(currentURL)
-    }
-
-    private func urlWithoutFragment(_ value: String) -> String {
-        guard var components = URLComponents(string: value) else { return value }
-        components.fragment = nil
-        return components.string ?? value
+        hasDisplayablePage ? "The page is open in Chrome." : "Open a page in Chrome or enter a URL above."
     }
 
     private var controlledTechnicalSummary: String {
-        var readyCount = 0
-        if session.controlledBrowser.isRunning { readyCount += 1 }
-        if session.bridgeEndpoint != nil { readyCount += 1 }
-        if session.isAgentBridgeEnabled && session.boundTaskID != nil { readyCount += 1 }
         if session.controlledBrowser.runState == .waitingForProfile { return "Profile reserved" }
         if session.controlledBrowser.runState == .failed { return "Connection failed" }
-        if session.isPage { return session.controlledBrowser.isRunning ? "Connected" : "Not connected" }
-        return "\(readyCount)/3 ready"
+        return session.controlledBrowser.isRunning ? "Connected" : "Not connected"
     }
 
     private func controlledPrimaryAction() {
@@ -892,19 +691,6 @@ struct ShelfBrowserControlledView: View {
         return .waiting("No process")
     }
 
-    private var controlledBridgeStageState: ControlledStageState {
-        guard session.isAgentBridgeEnabled else { return .waiting("Off") }
-        if session.bridgeEndpoint != nil {
-            return .ready("Ready")
-        }
-        return .active("Starting")
-    }
-
-    private var controlledAgentStageState: ControlledStageState {
-        guard session.isAgentBridgeEnabled else { return .waiting("Off") }
-        return session.boundTaskID == nil ? .active("Pending link") : .ready("Linked")
-    }
-
     private var controlledBrowserStageDetail: String {
         switch session.controlledBrowser.runState {
         case .running, .attached:
@@ -934,46 +720,6 @@ struct ShelfBrowserControlledView: View {
         return session.controlledBrowser.statusMessage
     }
 
-    private var bridgeDiagnosticValue: String {
-        guard session.isAgentBridgeEnabled else { return "Disabled" }
-        guard session.bridgeEndpoint != nil else { return "Starting" }
-        return "Ready"
-    }
-
-    private var bridgeDiagnosticDetail: String {
-        guard session.isAgentBridgeEnabled else {
-            return "Agent control is off. Agents cannot inspect or operate this browser."
-        }
-        guard let endpoint = session.bridgeEndpoint else {
-            return "Waiting for the local Shelf bridge server to publish an endpoint."
-        }
-        return endpoint
-    }
-
-    private var bridgeDiagnosticIcon: String {
-        guard session.isAgentBridgeEnabled else { return "lock.fill" }
-        return session.bridgeEndpoint == nil ? "antenna.radiowaves.left.and.right" : "point.3.connected.trianglepath.dotted"
-    }
-
-    private var bridgeDiagnosticTint: Color {
-        guard session.isAgentBridgeEnabled else { return Stanford.statusWarn }
-        return session.bridgeEndpoint == nil ? Stanford.statusInfo : Stanford.statusHealthy
-    }
-
-    private var agentAccessValue: String {
-        session.isAgentBridgeEnabled ? "Enabled" : "Off"
-    }
-
-    private var agentAccessDetail: String {
-        guard session.isAgentBridgeEnabled else {
-            return "Turn Agent control on to let the linked task use the bridge."
-        }
-        if let taskID = session.boundTaskID {
-            return "Linked to this task thread: \(taskID.uuidString)"
-        }
-        return "This browser will link to the task when the new chat is created."
-    }
-
     private var devToolsValue: String {
         if let processID = session.controlledBrowser.processID {
             return "PID \(processID)"
@@ -993,13 +739,6 @@ struct ShelfBrowserControlledView: View {
             return "No controlled Chromium process is connected yet."
         }
         return parts.joined(separator: "  ")
-    }
-
-    private var agentControlPanelBinding: Binding<Bool> {
-        Binding(
-            get: { session.isAgentBridgeEnabled },
-            set: { session.setAgentBridgeEnabled($0, source: "controlled_panel") }
-        )
     }
 
     private var disclosureAnimation: Animation? {

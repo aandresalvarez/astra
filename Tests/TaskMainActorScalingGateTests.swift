@@ -70,7 +70,7 @@ struct TaskMainActorScalingGateTests {
         /// One durable event, as a streaming run records it, plus the task
         /// view's decision-outcome refresh that the new revision triggers.
         case appendEvent = "append_event"
-        /// What the task view and the right rail's Git section evaluate when
+        /// What the task view and the Git part of its details evaluate when
         /// the task changes: the decision dock and the worktree scope label.
         case viewUpdate = "view_update"
         case launchSnapshot = "launch_snapshot"

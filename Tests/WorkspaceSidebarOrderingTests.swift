@@ -73,18 +73,13 @@ struct WorkspaceSidebarOrderingTests {
         #expect(actualIDs == expectedIDs)
     }
 
-    @Test("Workspace groups expose the two ordering tiers with explicit labels")
-    func groupingExplainsOrderingTiers() {
+    @Test("The starred ones are a group before the others, and an empty group is left out")
+    func groups() {
         let starred = workspace("Starred", starred: true)
         let regular = workspace("Regular")
-
-        let groups = WorkspaceSidebarOrdering.groups([starred, regular])
-
-        #expect(groups.map(\.title) == ["Starred", "Other workspaces"])
-        #expect(groups.map { $0.workspaces.map(\.id) } == [[starred.id], [regular.id]])
-        #expect(WorkspaceSidebarGroupingPresentation.showsLabels(groupCount: groups.count, showStarredOnly: false))
-        #expect(!WorkspaceSidebarGroupingPresentation.showsLabels(groupCount: 1, showStarredOnly: false))
-        #expect(WorkspaceSidebarGroupingPresentation.showsLabels(groupCount: 1, showStarredOnly: true))
+        #expect(WorkspaceSidebarOrdering.groups([regular, starred]).map { $0.map(\.id) } == [[starred.id], [regular.id]])
+        #expect(WorkspaceSidebarOrdering.groups([regular]).map { $0.map(\.id) } == [[regular.id]])
+        #expect(WorkspaceSidebarOrdering.groups([]).isEmpty)
     }
 
     @Test("Archived workspaces come after all others in every order", arguments: WorkspaceSidebarSortMode.allCases)
@@ -101,24 +96,6 @@ struct WorkspaceSidebarOrderingTests {
             [archived, archivedStarred, regular, starred], mode: mode, state: state
         )
         #expect(ordered.map(\.name) == ["Zulu", "Yankee", "Alpha", "Bravo"])
-    }
-
-    @Test("Archived is a group of its own that always says its name")
-    func archivedGroup() {
-        let regular = workspace("Regular")
-        let archived = workspace("Old", starred: true, archived: true)
-        let groups = WorkspaceSidebarOrdering.groups([regular, archived])
-        #expect(groups.map(\.title) == ["Other workspaces", "Archived"])
-        // The others have no name to say as long as they are the only group.
-        #expect(groups.map {
-            WorkspaceSidebarGroupingPresentation.showsLabel(of: $0, in: groups, showStarredOnly: false)
-        } == [false, true])
-
-        let three = WorkspaceSidebarOrdering.groups([workspace("Starred", starred: true), regular, archived])
-        #expect(three.allSatisfy {
-            WorkspaceSidebarGroupingPresentation.showsLabel(of: $0, in: three, showStarredOnly: false)
-        })
-        #expect(WorkspaceSidebarOrdering.groups([regular]).map(\.title) == ["Other workspaces"])
     }
 
     @Test("A drag neither archives nor restores")
@@ -240,31 +217,9 @@ struct WorkspaceSidebarOrderingTests {
         #expect(pruned.recentUseDates == [kept.id: date])
     }
 
-    @Test("Filter help names the action in both states")
-    func filterHelpIsExplicit() {
-        #expect(WorkspaceSidebarFilterPresentation.helpText(isEnabled: false) == "Show starred only")
-        #expect(WorkspaceSidebarFilterPresentation.helpText(isEnabled: true) == "Show all workspaces")
-        #expect(WorkspaceSidebarFilterPresentation.accessibilityHint.contains("without changing its order"))
-    }
-
     @Test("Sort menu exposes all requested modes")
     func sortMenuModesAreComplete() {
         #expect(WorkspaceSidebarSortMode.allCases.map(\.title) == ["Name", "Recently used", "Manual"])
-        #expect(Set(WorkspaceSidebarSortMode.allCases.map(\.systemImage)).count == 3)
-    }
-
-    @Test("Selected row anchor preserves its viewport offset")
-    func selectedRowAnchorPreservesOffset() {
-        let anchor = WorkspaceSidebarScrollAnchor.unitPoint(
-            rowFrame: CGRect(x: 0, y: 90, width: 200, height: 40),
-            viewportHeight: 400
-        )
-
-        #expect(abs(anchor.y - 0.25) < 0.000_001)
-        #expect(WorkspaceSidebarScrollAnchor.unitPoint(
-            rowFrame: CGRect(x: 0, y: 0, width: 200, height: 500),
-            viewportHeight: 400
-        ) == .top)
     }
 
     @Test("Workspace drag payload round-trips only the workspace identity")

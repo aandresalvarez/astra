@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The controls that the panel of a task and the page of a workspace share.
+// The controls in the toolbar of a page and in its menu.
 
 struct ShelfBrowserToolbarButton: View {
     let systemImage: String
@@ -84,13 +84,6 @@ extension ShelfBrowserEngine {
         switch self {
         case .embedded: "safari"
         case .controlled: "globe.badge.chevron.backward"
-        }
-    }
-
-    var addressHelp: String {
-        switch self {
-        case .embedded: "The address opens in the embedded WebKit browser."
-        case .controlled: "The address opens in the controlled Chromium profile."
         }
     }
 }

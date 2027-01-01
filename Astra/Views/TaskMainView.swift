@@ -99,7 +99,6 @@ struct TaskMainView: View {
     var sshReloadTrigger: Int = 0
 
     @Environment(\.modelContext) var modelContext
-    @Environment(\.usesWorkspaceShell) private var usesWorkspaceShell
     @Environment(\.capabilityAttention) private var capabilityAttention
     /// The conversation can then be read, and nothing in it starts or changes work.
     @Environment(\.isWorkspaceArchived) private var isWorkspaceArchived
@@ -123,7 +122,7 @@ struct TaskMainView: View {
     @State private var expandedRunNetworkDetails: Set<UUID> = []
     @State private var expandedRunPolicyManifests: Set<UUID> = []
     @State private var expandedRunNotices: Set<UUID> = []
-    @State private var showScheduleEditor = false
+    @State private var wantsRoutineFromTask = false
     @State private var scheduleCreationTaskID: UUID?
     @State private var scheduleStatusMessage: TaskScopedStatusMessage?
     @State private var isShowingFilesPopover = false
@@ -372,15 +371,10 @@ struct TaskMainView: View {
         }
         .navigationTitle("")
         .navigationSubtitle("")
-        .toolbar {
-            if !usesWorkspaceShell {
-                ToolbarItem(placement: .navigation) {
-                    taskTitleToolbar(decisionDockVisible: decisionDockVisible)
-                }.astraWithoutSharedBackground()
-            }
-        }
-        .preference(key: WorkspaceShellTaskControls.Key.self, value: usesWorkspaceShell
-            ? .init(view: AnyView(taskControlBar(decisionDockVisible: decisionDockVisible))) : nil)
+        .preference(
+            key: WorkspaceShellTaskControls.Key.self,
+            value: .init(view: AnyView(taskControlBar(decisionDockVisible: decisionDockVisible)))
+        )
         .environment(\.openURL, OpenURLAction { url in
             let destination = TaskGeneratedFiles.shelfDestination(for: url.path)
             guard let route = TaskGeneratedFileOpenRouter.route(
@@ -403,9 +397,7 @@ struct TaskMainView: View {
                 contextPreviewSheet(for: contextPreviewRequest(messageText: text))
             }
         }
-        .modifier(TaskRoutineEditor(
-            task: task, isPresented: $showScheduleEditor, conversation: { scheduleConversationContext }
-        ))
+        .modifier(TaskRoutineRequest(isRequested: $wantsRoutineFromTask))
         .sheet(isPresented: $showCheckpointBrowser) {
             TaskCheckpointBrowserSheet(
                 task: task,
@@ -843,28 +835,6 @@ struct TaskMainView: View {
     }
 
     // MARK: - Header Actions
-
-    private func taskTitleToolbar(decisionDockVisible: Bool) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            taskTitleGroup
-            taskControlBar(decisionDockVisible: decisionDockVisible)
-        }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: 560, alignment: .leading)
-        .accessibilityElement(children: .contain)
-    }
-
-    private var taskTitleGroup: some View {
-        Text(task.title)
-            .font(Stanford.ui(14, weight: .semibold))
-            .foregroundStyle(Stanford.black)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .layoutPriority(1)
-            .frame(maxWidth: 420, alignment: .leading)
-    }
 
     private func taskControlBar(decisionDockVisible: Bool) -> some View {
         HStack(spacing: 6) {
@@ -1496,7 +1466,7 @@ struct TaskMainView: View {
 
                 TaskNewWorkMenuItems(
                     hasRuns: !currentThreadSnapshot.sortedRuns.isEmpty, showsContextPreview: $showContextPreview,
-                    showsCheckpoints: $showCheckpointBrowser, showsRoutineEditor: $showScheduleEditor
+                    showsCheckpoints: $showCheckpointBrowser, wantsRoutine: $wantsRoutineFromTask
                 )
             }
             WorkspaceShellTaskMenuItems(place: .last)
@@ -4767,7 +4737,7 @@ struct TaskMainView: View {
             if let instructions {
                 createScheduleAgentically(instruction: instructions)
             } else {
-                showScheduleEditor = true
+                wantsRoutineFromTask = true
             }
             return
         case .mcpInstall(let request):

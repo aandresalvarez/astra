@@ -1257,15 +1257,6 @@ final class TaskQueue {
     }
 
     @MainActor
-    func processQueue(modelContext: ModelContext) async {
-        guard let storeSession = bindStoreSession(to: modelContext),
-              let processingTask = startProcessing(storeSession: storeSession) else {
-            return
-        }
-        await processingTask.value
-    }
-
-    @MainActor
     private func processQueueLoop(storeSession: TaskQueueStoreSession) async {
         let modelContext = storeSession.modelContext
         guard !isProcessing else {

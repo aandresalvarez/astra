@@ -174,7 +174,6 @@ final class SearchPanelHostModel {
     struct Content {
         var tasks: [AgentTask] = []
         var workspaces: [Workspace] = []
-        var usesWorkspaceShell = false
     }
 }
 
@@ -210,7 +209,6 @@ private struct SearchPanelHost: View {
                 )
             }
         }
-        .environment(\.usesWorkspaceShell, model.content.usesWorkspaceShell)
     }
 }
 
@@ -272,7 +270,7 @@ final class SearchPanelFixture {
     }
 
     private var searchPlaceholder: String {
-        model.content.usesWorkspaceShell ? "Search workspaces and tasks" : "Search tasks and workspaces"
+        "Search workspaces and tasks"
     }
 
     /// Spin the run loop a few turns so pending updates land.

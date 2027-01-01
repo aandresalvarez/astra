@@ -172,6 +172,7 @@ struct WorkspaceHeaderModelTests {
                 #expect(wide.showsCounts || !narrow.showsCounts)
                 #expect(wide.showsButtonWords || !narrow.showsButtonWords)
                 #expect(wide.showsStateWords || !narrow.showsStateWords)
+                #expect(wide.showsState || !narrow.showsState)
                 #expect(wide.showsTabs || !narrow.showsTabs)
                 #expect((wide.workspaceNameWidth ?? 0) >= (narrow.workspaceNameWidth ?? 0))
                 #expect(wide.taskTitleWidth >= narrow.taskTitleWidth)
@@ -203,6 +204,8 @@ struct WorkspaceHeaderModelTests {
         let noStateWords = try #require(steps.firstIndex { !$0.showsStateWords })
         #expect(shortTitle < noWords)
         #expect(noWords < noStateWords)
+        // The icon of the state says it without words, and it goes last.
+        #expect(steps.firstIndex { !$0.showsState } == steps.count - 1)
         // A title never disappears.
         #expect(steps.allSatisfy { $0.taskTitleWidth > 0 })
     }

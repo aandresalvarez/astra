@@ -10,7 +10,8 @@ private let aboutAstraWindowID = "about-astra"
 enum AppWindowLayout {
     static let mainMinimumWidth: CGFloat = 900
     static let mainMinimumHeight: CGFloat = 600
-    static let mainDefaultWidth: CGFloat = PanelLayoutGeometry.compactPanelMutualExclusionWidth + 80
+    /// Room for the names of the workspace bar, a page and a panel at its right.
+    static let mainDefaultWidth: CGFloat = 1_360
     static let mainDefaultHeight: CGFloat = 750
 }
 
@@ -950,7 +951,6 @@ public struct ASTRAApp: App {
         }
         if startupBlocker == nil {
             if !isUITesting {
-                LegacyWorkspaceCanvasItemPreferenceMigration.migrate(modelContainer: modelContainer)
                 PluginActivationMigration.migrateIfNeeded(modelContext: modelContainer.mainContext)
             }
             StartupCredentialMigrationService.schedule(modelContainer: modelContainer)
@@ -1563,11 +1563,8 @@ public struct ASTRAApp: App {
             CommandGroup(replacing: .newItem) {
                 NewMainWindowMenuItem()
                 Divider()
-                // Workspace creation via the File menu. The sidebar's
-                // + button in the WORKSPACES header calls the same
-                // closure. Import used to live next to New in a Menu
-                // inside the sidebar header; it graduated here so the
-                // sidebar + button could be a single direct action.
+                // Workspace creation via the File menu. The + of the
+                // workspace bar calls the same closures.
                 NewWorkspaceMenuItem()
                 ImportWorkspaceMenuItem()
                 Divider()

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftData
+import SwiftUI
 import Testing
 import ASTRAModels
 import ASTRAPersistence
@@ -100,6 +101,50 @@ struct WorkspacePageUseTests {
         #expect(page.frame == box.bounds)
         page.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         #expect(outside.cancelled == 1)
+
+        // The same for the text of a document and of a query.
+        let text = ShelfDocumentTextView(frame: page.frame)
+        outside.addSubview(text)
+        text.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        #expect(outside.cancelled == 1)
+    }
+
+    @Test("A key of the page does nothing while the shelf has the whole window")
+    func keyUnderTheShelf() throws {
+        var sent = 0
+        func page(isCovered: Bool) -> some View {
+            Button("Send") { sent += 1 }
+                .pageShortcut(.return)
+                .environment(\.isCoveredByShelf, isCovered)
+                .frame(width: 200, height: 100)
+        }
+        let host = NSHostingView(rootView: page(isCovered: false))
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 200, height: 100),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.contentView = nil; window.close() }
+        let key = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+        ))
+        host.layoutSubtreeIfNeeded()
+        #expect(window.performKeyEquivalent(with: key))
+        #expect(sent == 1)
+
+        host.rootView = page(isCovered: true)
+        host.layoutSubtreeIfNeeded()
+        #expect(!window.performKeyEquivalent(with: key))
+        #expect(sent == 1)
+
+        host.rootView = page(isCovered: false)
+        host.layoutSubtreeIfNeeded()
+        #expect(window.performKeyEquivalent(with: key))
+        #expect(sent == 2)
     }
 
     @Test("A shelf that has no room is no page for the composer")

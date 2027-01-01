@@ -123,7 +123,10 @@ struct TaskDetailsContent: View, Equatable {
         switch kind {
         case .changes:
             if let git = model.git(for: task, in: workspace) {
-                TaskDetailsChangesGroup(git: git, unavailable: model.worktreeProblem(of: task), relay: relay)
+                TaskDetailsChangesGroup(
+                    git: git, unavailable: model.worktreeProblem(of: task),
+                    canChooseCheckout: model.canChooseCheckout(for: task), relay: relay
+                )
             }
         case .outputs:
             TaskDetailsOutputsGroup(task: task, loader: model.outputs, relay: relay)
@@ -137,7 +140,7 @@ struct TaskDetailsContent: View, Equatable {
     }
 }
 
-/// When the column looks again. The same moments as the old details panel.
+/// When the column looks again.
 private struct TaskDetailsLifecycle: ViewModifier {
     private typealias Rail = WorkspaceRailEnvironmentLifecycle
 
@@ -156,12 +159,12 @@ private struct TaskDetailsLifecycle: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .task(id: Rail.RepositoryContext(workspace: workspace, task: task, enabled: true)) {
+            .task(id: Rail.RepositoryContext(workspace: workspace, task: task)) {
                 guard await deferViewUpdate() else { return }
                 await model.loadChanges(of: task, in: workspace, isActive: scenePhase == .active)
                 await model.watchWorktree(of: task)
             }
-            .task(id: Rail.ContainerContext(workspace: workspace, task: task, enabled: true)) {
+            .task(id: Rail.ContainerContext(workspace: workspace, task: task)) {
                 guard await deferViewUpdate() else { return }
                 await model.loadContainers(of: task, in: workspace)
             }

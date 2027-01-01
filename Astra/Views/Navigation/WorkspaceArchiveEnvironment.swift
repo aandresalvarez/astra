@@ -20,7 +20,6 @@ extension EnvironmentValues {
 struct WorkspaceArchiveScope: ViewModifier {
     /// Nil on a page over all workspaces.
     let workspace: Workspace?
-    var isOn = true
     @Environment(\.capabilityAttention) private var attention
 
     static func isArchived(_ workspace: Workspace?) -> Bool {
@@ -29,7 +28,7 @@ struct WorkspaceArchiveScope: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let isArchived = isOn && Self.isArchived(workspace)
+        let isArchived = Self.isArchived(workspace)
         content
             .environment(\.isWorkspaceArchived, isArchived)
             .environment(\.capabilityAttention, isArchived ? nil : attention)

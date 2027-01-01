@@ -1,7 +1,7 @@
 import Foundation
 import ASTRACore
 
-/// What the Environment box says about containers: one row, and one more when
+/// What Details says about containers: one row, and one more when
 /// something is wrong. Nil when nothing defines a container.
 struct WorkspaceContainerPresentation: Equatable {
     struct Option: Identifiable, Equatable {

@@ -107,6 +107,14 @@ final class CapabilityNewModel {
     /// Whether the person changed something of a capability.
     var isChanged: Bool { isEditing && form != original }
 
+    /// Whether it holds something that only the person has. What a new one needs
+    /// is a choice, and no work yet.
+    var isUnsaved: Bool {
+        conflict != nil || [\CapabilityForm.name, \.line, \.instructions, \.program, \.server].contains {
+            form[keyPath: $0] != original[keyPath: $0]
+        }
+    }
+
     /// A change that changes nothing is not saved: it would give the capability
     /// a new version.
     var canSave: Bool { form.canSave && !isSaving && (!isEditing || isChanged) }

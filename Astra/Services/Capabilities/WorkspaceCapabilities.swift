@@ -9,8 +9,8 @@ struct WorkspaceCapabilities {
     let globalTools: [LocalTool]
     /// Preloaded catalog package definitions. When non-nil, package-derived
     /// resource resolution reads this in-memory list instead of scanning the
-    /// Capabilities directory — this is what keeps SwiftUI `body` callers (the
-    /// right rail) off the synchronous filesystem path on every re-evaluation.
+    /// Capabilities directory — this is what keeps SwiftUI `body` callers off
+    /// the synchronous filesystem path on every re-evaluation.
     /// `nil` falls back to the filesystem-backed matcher cache for callers
     /// (runtime launch, tests) that have no preloaded list.
     let packageDefinitions: [PluginPackage]?

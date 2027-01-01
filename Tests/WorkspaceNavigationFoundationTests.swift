@@ -7,29 +7,6 @@ import ASTRAModels
 @Suite("Workspace navigation foundation")
 @MainActor
 struct WorkspaceNavigationFoundationTests {
-    // MARK: The switch
-
-    @Test("The preview is on by default in development builds only, and remembers a choice")
-    func previewDefaultsByChannel() {
-        let defaults = InMemoryDefaults()
-        #expect(WorkspaceNavigationPreferences.isEnabled(in: defaults, channel: .development))
-        #expect(!WorkspaceNavigationPreferences.isEnabled(in: defaults, channel: .production))
-
-        WorkspaceNavigationPreferences.setEnabled(true, in: defaults)
-        #expect(WorkspaceNavigationPreferences.isEnabled(in: defaults, channel: .production))
-        WorkspaceNavigationPreferences.setEnabled(false, in: defaults)
-        #expect(!WorkspaceNavigationPreferences.isEnabled(in: defaults, channel: .development))
-    }
-
-    @Test("An open window follows the switch")
-    func modelFollowsTheSwitch() {
-        let defaults = InMemoryDefaults()
-        let model = WorkspaceNavigationPreviewModel(defaults: defaults, channel: .production)
-        #expect(!model.isEnabled)
-        WorkspaceNavigationPreferences.setEnabled(true, in: defaults)
-        #expect(model.isEnabled)
-    }
-
     // MARK: Letters and color
 
     @Test("Letters come from the first two words", arguments: [
@@ -87,7 +64,6 @@ struct WorkspaceNavigationFoundationTests {
     @Test("A new task keeps the page when it holds the composer, and goes to Tasks otherwise")
     func newTaskUsesAPageWithTheComposer() {
         let model = SceneSelectionModel()
-        model.usesWorkspaceSections = true
         let workspace = Workspace(name: "First", primaryPath: "/tmp/first")
         model.openWorkspace(workspace)
         let before = model.composerFocusRequest
@@ -95,27 +71,12 @@ struct WorkspaceNavigationFoundationTests {
         model.composeTask()
         #expect(model.workspaceSection == .overview)
         #expect(model.composerFocusRequest == before + 1)
-        #expect(model.newTaskComposerWorkspaceID == workspace.id)
+        #expect(model.activeSurface == .taskComposer(workspace.id))
 
         model.openSection(.routines)
-        #expect(model.newTaskComposerWorkspaceID == nil)
+        #expect(model.activeSurface == .workspace(workspace.id))
         model.composeTask()
         #expect(model.workspaceSection == .tasks)
-        #expect(model.newTaskComposerWorkspaceID == workspace.id)
-    }
-
-    @Test("Sections replace the composer screen only while the preview is on")
-    func detailPresentationWithSections() {
-        let workspace = Workspace(name: "Empty", primaryPath: "/tmp/empty")
-        func resolve(_ usesSections: Bool, composing: Bool) -> ContentDetailPresentation {
-            ContentDetailPresentation.resolve(
-                selectedTask: nil, effectiveWorkspace: workspace, isComposingTask: composing,
-                usesWorkspaceSections: usesSections
-            )
-        }
-        #expect(resolve(false, composing: false) == .newTaskComposer)
-        #expect(resolve(false, composing: true) == .newTaskComposer)
-        #expect(resolve(true, composing: false) == .workspaceHome)
-        #expect(resolve(true, composing: true) == .workspaceHome)
+        #expect(model.activeSurface == .taskComposer(workspace.id))
     }
 }

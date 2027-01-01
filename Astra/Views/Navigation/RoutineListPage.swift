@@ -5,12 +5,12 @@ import ASTRAModels
 struct RoutineListPage: View {
     let workspace: Workspace
     let state: RoutinePagesState
-    let dayChanges: Int
+    let changes: Int
     @Environment(\.isWorkspaceArchived) private var isArchived
     @Environment(\.capabilityAttention) private var attention
 
     var body: some View {
-        let routines = WorkspaceRoutineList.sorted(workspace).filter(\.isLive)
+        let routines = workspace.schedules.filter(\.isLive).sorted { $0.name < $1.name }
         let copy = WorkspaceSectionPageCopy.routines
         WorkspacePage {
             RoutineFailureLine(state: state, workspaceID: workspace.id)
@@ -25,7 +25,7 @@ struct RoutineListPage: View {
                         RoutineRow(
                             routine: routine, workspaceID: workspace.id, state: state,
                             stop: RoutineStop.current(of: routine, in: workspace, state: state, attention: attention),
-                            isFirst: routine.id == routines.first?.id, dayChanges: dayChanges
+                            isFirst: routine.id == routines.first?.id, changes: changes
                         )
                     }
                 }
@@ -67,7 +67,7 @@ struct RoutineRow: View {
     let state: RoutinePagesState
     let stop: RoutineStop?
     let isFirst: Bool
-    let dayChanges: Int
+    let changes: Int
     @Environment(\.isWorkspaceArchived) private var isArchived
 
     static let height: CGFloat = 60

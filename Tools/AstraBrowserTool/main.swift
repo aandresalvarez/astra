@@ -524,7 +524,7 @@ struct AstraBrowserTool {
         guard let raw = ProcessInfo.processInfo.environment["ASTRA_BROWSER_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty,
               let url = URL(string: raw) else {
-            throw ToolError("ASTRA_BROWSER_URL is not set, so this task cannot use ASTRA's browser now. Ask the person to open the Browser in the shelf and turn on Agent control. If their browser has a tab for each page, ask them to open the page and let this task use it.")
+            throw ToolError("ASTRA_BROWSER_URL is not set, so this task cannot use ASTRA's browser now. Ask the person to open the page in the shelf and let this task use it.")
         }
         return url
     }

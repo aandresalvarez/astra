@@ -32,9 +32,8 @@ enum ShelfBrowserRunEvent: Equatable, Sendable {
 /// hash.
 struct ShelfBrowserRuns {
     private(set) var all: [ShelfBrowserRun] = []
-    /// Tasks whose last run had to ask. The browser of today keeps its token
-    /// after a run, and a script that is still there must not get more than the
-    /// run had.
+    /// Tasks whose last run had to ask. A script that is still there after the
+    /// run must not get more than the run had.
     private var asked: [ShelfBrowserOwner] = []
 
     func current(of owner: ShelfBrowserOwner) -> ShelfBrowserRun? { all.last { $0.owner == owner } }

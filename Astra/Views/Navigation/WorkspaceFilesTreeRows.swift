@@ -119,7 +119,7 @@ struct WorkspaceFilesFolderMenu: View {
             NSWorkspace.shared.open(URL(fileURLWithPath: folder.path, isDirectory: true))
         }
         .disabled(!isFound)
-        Button(WorkspaceFolderPresentation.copyFolderPathHelp, systemImage: "doc.on.doc") {
+        Button("Copy folder path", systemImage: "doc.on.doc") {
             WorkspaceFilesPasteboard.copy(folder.path)
         }
         if let onRemove {
@@ -317,5 +317,17 @@ enum WorkspaceFilesPasteboard {
     static func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+enum WorkspaceRemoteServerText {
+    static func title(_ connection: SSHConnection) -> String {
+        connection.name.isEmpty ? connection.host : connection.name
+    }
+
+    static func detail(_ connection: SSHConnection) -> String {
+        let target = "\(connection.user)@\(connection.host):\(connection.port)"
+        let remotePath = connection.remotePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        return remotePath.isEmpty ? target : "\(target)  \(remotePath)"
     }
 }

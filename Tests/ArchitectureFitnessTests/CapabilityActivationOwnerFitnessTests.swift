@@ -71,10 +71,8 @@ struct CapabilityActivationOwnerFitnessTests {
         "Astra/Views/ContentViewBrowserSessionPolicyCache.swift": 4,
         "Astra/Views/ToolsManagerView.swift": 1,
         "Astra/Views/WorkspaceAppStudioChatView.swift": 1,
-        "Astra/Views/WorkspaceHomeView.swift": 1,
         "Astra/Views/WorkspacePackSettingsSection.swift": 5,
-        "Astra/Views/WorkspaceRightRailCapabilitySnapshotCache.swift": 15,
-        "Astra/Views/WorkspaceRightRailView.swift": 2
+        "Astra/Views/WorkspaceRightRailCapabilitySnapshotCache.swift": 15
     ]
 
     @Test("Capability enablement is written only through WorkspaceCapabilityActivation")

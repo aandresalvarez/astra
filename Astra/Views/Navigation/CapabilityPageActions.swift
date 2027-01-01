@@ -18,9 +18,9 @@ struct CapabilityPageActions {
     var show: (CapabilityRoute) -> Void = { _ in }
     /// Opens the Capabilities page of a workspace, with one row open.
     var openWorkspace: (UUID, String?) -> Void = { _, _ in }
-    /// Today's window with everything a capability has.
+    /// The window with everything a capability has.
     var openAllSettings: (String) -> Void = { _ in }
-    /// Today's editor of a connection.
+    /// The editor of a connection.
     var openConnectionEditor: (UUID) -> Void = { _ in }
 
     /// A capability that needs no connection.
@@ -323,7 +323,7 @@ extension CapabilityPageActions {
         return actions
     }
 
-    /// After today's window, where connections can change too.
+    /// After that window or editor, where connections can change too.
     static func editorClosed(modelContext: ModelContext) {
         CapabilityCatalogActionService().editorClosed(modelContext: modelContext)
     }

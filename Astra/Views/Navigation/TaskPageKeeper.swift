@@ -49,10 +49,13 @@ private struct TaskPageOwnerWatch: View {
             // of a run is not complete with its status either.
             .onReceive(
                 NotificationCenter.default.publisher(for: ModelContext.didSave).receive(on: DispatchQueue.main)
-            ) { _ in
-                if let task, TaskPageOwnership.isOver(task) { TaskPages.shared.forget(owner) }
-                sendDueMessage()
-            }
+            ) { _ in storeChanged() }
+            .background { SonomaSaveSignal<TaskTurnRequest> { storeChanged() } }
+    }
+
+    private func storeChanged() {
+        if let task, TaskPageOwnership.isOver(task) { TaskPages.shared.forget(owner) }
+        sendDueMessage()
     }
 
     private var due: Due {

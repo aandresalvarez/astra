@@ -5,7 +5,7 @@ import Testing
 import ASTRAModels
 @testable import ASTRA
 
-/// The keys of the real panel, with and without workspace navigation. The
+/// The keys of the real panel. The
 /// selected row is read by opening it: that is what it is for.
 @Suite("Search panel keys", .serialized)
 @MainActor
@@ -17,20 +17,20 @@ struct SearchPanelKeysTests {
         "Notes", "Agenda"
     ]
 
-    @Test("Return opens the first row: a task before typing, a workspace when one matches", arguments: [false, true])
-    func returnOpensTheFirstRow(usesWorkspaceShell: Bool) throws {
-        try withPanel(usesWorkspaceShell) { panel in
+    @Test("Return opens the first row: a task before typing, a workspace when one matches")
+    func returnOpensTheFirstRow() throws {
+        try withPanel { panel in
             try expect(panel, opens: ["task Weekly report"], after: [.enter])
         }
-        try withPanel(usesWorkspaceShell) { panel in
+        try withPanel { panel in
             panel.type("report")
             try expect(panel, opens: ["workspace Reports"], after: [.enter])
         }
     }
 
-    @Test("The arrows go through the workspaces to the tasks, and the caret stays", arguments: [false, true])
-    func arrowsMoveTheSelection(usesWorkspaceShell: Bool) throws {
-        try withPanel(usesWorkspaceShell) { panel in
+    @Test("The arrows go through the workspaces to the tasks, and the caret stays")
+    func arrowsMoveTheSelection() throws {
+        try withPanel { panel in
             panel.type("report")
             let editor = try #require(panel.window.firstResponder as? NSTextView)
             for key in [SearchPanelFixture.Key.down, .down, .up] {
@@ -44,9 +44,9 @@ struct SearchPanelKeysTests {
         }
     }
 
-    @Test("The selection stops at both ends, and the list follows it", arguments: [false, true])
-    func endsAndScrolling(usesWorkspaceShell: Bool) throws {
-        try withPanel(usesWorkspaceShell) { panel in
+    @Test("The selection stops at both ends, and the list follows it")
+    func endsAndScrolling() throws {
+        try withPanel { panel in
             panel.type("report")
             let list = try panel.scrollView()
             #expect(list.documentVisibleRect.minY == 0)
@@ -64,16 +64,16 @@ struct SearchPanelKeysTests {
         }
     }
 
-    @Test("Another text starts again at the first row", arguments: [false, true])
-    func typingStartsAgain(usesWorkspaceShell: Bool) throws {
-        try withPanel(usesWorkspaceShell) { panel in
+    @Test("Another text starts again at the first row")
+    func typingStartsAgain() throws {
+        try withPanel { panel in
             panel.type("rep")
             try panel.press(.down)
             panel.settle()
             panel.type("ort")
             try expect(panel, opens: ["workspace Reports"], after: [.enter])
         }
-        try withPanel(usesWorkspaceShell) { panel in
+        try withPanel { panel in
             panel.type("report")
             try panel.press(.down)
             panel.settle()
@@ -83,18 +83,18 @@ struct SearchPanelKeysTests {
         }
     }
 
-    @Test("Return without a match opens nothing and leaves the panel open", arguments: [false, true])
-    func nothingFound(usesWorkspaceShell: Bool) throws {
-        try withPanel(usesWorkspaceShell) { panel in
+    @Test("Return without a match opens nothing and leaves the panel open")
+    func nothingFound() throws {
+        try withPanel { panel in
             panel.type("nothing like this")
             try expect(panel, opens: [], after: [.down, .up, .enter])
             #expect(panel.model.isSearchActive)
         }
     }
 
-    @Test("An input method that is composing keeps the arrows and Return", arguments: [false, true])
-    func composingKeepsTheKeys(usesWorkspaceShell: Bool) throws {
-        try withPanel(usesWorkspaceShell) { panel in
+    @Test("An input method that is composing keeps the arrows and Return")
+    func composingKeepsTheKeys() throws {
+        try withPanel { panel in
             panel.type("report")
             let editor = try #require(panel.window.firstResponder as? NSTextView)
             // A space, so that the end of the composition is not another search
@@ -120,7 +120,7 @@ struct SearchPanelKeysTests {
 
     // MARK: Fixtures
 
-    private func withPanel(_ usesWorkspaceShell: Bool, _ check: (SearchPanelFixture) throws -> Void) throws {
+    private func withPanel(_ check: (SearchPanelFixture) throws -> Void) throws {
         let workspaces = ["Reports", "Sample data"].map { Workspace(name: $0, primaryPath: "/tmp/example") }
         let tasks = Self.titles.enumerated().map { index, title in
             let task = AgentTask(title: title, goal: "For the report", workspace: workspaces[1])
@@ -130,9 +130,7 @@ struct SearchPanelKeysTests {
             task.completedAt = task.updatedAt
             return task
         }
-        let panel = SearchPanelFixture(content: .init(
-            tasks: tasks, workspaces: workspaces, usesWorkspaceShell: usesWorkspaceShell
-        ))
+        let panel = SearchPanelFixture(content: .init(tasks: tasks, workspaces: workspaces))
         defer { panel.tearDown() }
         panel.model.isSearchActive = true
         panel.settle { panel.searchFieldHoldsKeyboard }

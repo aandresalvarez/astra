@@ -19,8 +19,8 @@ enum WorkspaceShelfTab: Hashable, Identifiable, Sendable {
 
     var id: Self { self }
 
-    /// The shelf item of today's navigation that shows the same. "New tab" has
-    /// none, so an open shelf does not always have an active item.
+    /// The shelf item that this tab shows. "New tab" has none, so an open shelf
+    /// does not always have an active item.
     var canvasItem: WorkspaceCanvasItem? {
         switch self {
         case .start: nil

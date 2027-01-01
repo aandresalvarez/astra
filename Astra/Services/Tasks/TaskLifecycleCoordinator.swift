@@ -46,38 +46,6 @@ final class TaskLifecycleCoordinator {
 
     // MARK: - Task Lifecycle
 
-    func runQueue() {
-        if taskQueue.hasProcessingLoop || taskQueue.isStopping {
-            guard !taskQueue.isStopping else { return }
-            // Revoke queue authority synchronously for responsive UI, then
-            // drain every queue-owned coroutine before allowing a restart.
-            guard taskQueue.cancelAll() else {
-                AppLogger.audit(.taskFailed, category: "UI", fields: [
-                    "operation": "stop_queue",
-                    "reason": "cancellation_persist_failed"
-                ], level: .error)
-                return
-            }
-            let summary = TaskRunLifecycleService.cancelAllRunningTasks(modelContext: modelContext)
-            AppLogger.audit(.taskCancelled, category: "UI", fields: [
-                "source": "queue_toggle",
-                "running_runs_cancelled": String(summary.runsUpdated),
-                "tasks_cancelled": String(summary.tasksUpdated)
-            ])
-            Task { @MainActor [taskQueue] in
-                await taskQueue.cancelAllAndWait()
-            }
-            return
-        }
-        taskQueue.registerLifecycleTask(modelContext: modelContext) { [taskQueue] modelContext in
-            await taskQueue.processQueue(modelContext: modelContext)
-            guard !Task.isCancelled else { return }
-            // B2-live: resume any Workspace App workflow run whose awaited agent
-            // task just finished in the queue.
-            await WorkspaceAppRunResumptionService().resumeCompletedRuns(modelContext: modelContext)
-        }
-    }
-
     /// Returns the continuation `Task` so callers (notably tests) can await the
     /// run to fully drain before tearing down the model container. The handle is
     /// `@discardableResult` — production callers ignore it and behaviour is
@@ -1051,15 +1019,9 @@ final class TaskLifecycleCoordinator {
 
     /// `setDoneState(_:to:)` for many tasks, with one save and one mirror per
     /// workspace. Returns the tasks it changed.
-    ///
-    /// Closing one task asks first when an active routine continues it. Many at
-    /// once cannot ask for each, so such a task stays open and is left out of
-    /// the answer.
     @discardableResult
     func setDoneState(_ tasks: [AgentTask], to isDone: Bool) -> [AgentTask] {
-        let changed = tasks.filter {
-            $0.isLive && $0.isDone != isDone && (!isDone || activeSameThreadSchedules(for: $0).isEmpty)
-        }
+        let changed = tasks.filter { $0.isLive && $0.isDone != isDone }
         guard !changed.isEmpty else { return [] }
         let now = Date()
         for task in changed {

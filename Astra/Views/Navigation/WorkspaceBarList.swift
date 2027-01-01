@@ -90,7 +90,7 @@ struct WorkspaceBarList {
         inUse ordered: [Workspace], selectedID: UUID?, isOthersOpen: Bool, activity: [UUID: WorkspaceBarActivity]
     ) -> [Entry] {
         let groups = WorkspaceSidebarOrdering.groups(ordered)
-        guard groups.count > 1, let others = groups.last?.workspaces, others.count > 1 else {
+        guard groups.count > 1, let others = groups.last, others.count > 1 else {
             return ordered.map(Entry.workspace)
         }
         // The selected workspace keeps its place under the disclosure, so
@@ -98,7 +98,7 @@ struct WorkspaceBarList {
         let shown = isOthersOpen ? others : others.filter { $0.id == selectedID }
         let shownIDs = Set(shown.map(\.id))
         let hidden = others.filter { !shownIDs.contains($0.id) }
-        return groups[0].workspaces.map(Entry.workspace)
+        return groups[0].map(Entry.workspace)
             + [.others(Others(
                 count: others.count,
                 hiddenCount: hidden.count,

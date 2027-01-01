@@ -17,20 +17,22 @@ struct RoutinePages: View {
     let state: RoutinePagesState
     let capabilityRows: WorkspaceShellCapabilityRows?
     let actions: RoutinePageActions
-    /// A new day builds the pages again, for their "today" and "tomorrow".
-    @State private var dayChanges = 0
+    /// Builds the pages again: for a routine that came or went, and on a new day
+    /// for their "today" and "tomorrow".
+    @State private var changes = 0
 
     var body: some View {
         if workspace.isLive {
             page
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background { WorkspaceRoutinesWatch(workspace: workspace, changes: $changes) }
                 .background { RoutineRunsFeed(workspace: workspace, model: state.runs) }
                 .background { RoutineStopsFeed(workspace: workspace, state: state, task: actions.task) }
                 .onChange(of: Set(workspace.schedules.filter(\.isLive).map(\.id)), initial: true) {
                     state.forgetGone(in: workspace)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
-                    dayChanges += 1
+                    changes += 1
                 }
         } else {
             Color.clear
@@ -41,15 +43,15 @@ struct RoutinePages: View {
     private var page: some View {
         switch state.openPage(in: workspace) {
         case .list:
-            RoutineListPage(workspace: workspace, state: state, dayChanges: dayChanges)
+            RoutineListPage(workspace: workspace, state: state, changes: changes)
         case .routine(let routine):
             RoutinePage(
                 routine: routine, workspace: workspace, state: state, capabilities: capabilityRows?[workspace],
-                actions: actions, dayChanges: dayChanges
+                actions: actions, changes: changes
             )
             .id(routine.id)
         case .new(let taskID):
-            RoutineNewPage(workspace: workspace, state: state, actions: actions, dayChanges: dayChanges)
+            RoutineNewPage(workspace: workspace, state: state, actions: actions, changes: changes)
                 .id(taskID)
         }
     }

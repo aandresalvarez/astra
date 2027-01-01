@@ -18,6 +18,8 @@ final class TaskDetailsModel {
     private var checkouts: [Checkout] = []
     /// Why the worktree of a task cannot be used.
     private var worktreeProblem: (task: PersistentIdentifier, text: String)?
+    /// The draft that can still go to another checkout.
+    private var choosingTask: PersistentIdentifier?
     /// The task whose container the docker model shows. Nil when nothing
     /// defines a container.
     private var containerTask: PersistentIdentifier?
@@ -118,6 +120,10 @@ final class TaskDetailsModel {
         worktreeProblem?.task == task.persistentModelID ? worktreeProblem?.text : nil
     }
 
+    func canChooseCheckout(for task: AgentTask) -> Bool {
+        task.status == .draft && choosingTask == task.persistentModelID
+    }
+
     /// The folder can go and come back at any time, so as often as git is
     /// asked. Ends when the column goes to another task.
     func watchWorktree(of task: AgentTask, every pause: Duration = .seconds(30)) async {
@@ -131,6 +137,8 @@ final class TaskDetailsModel {
     /// answers for the task it was set up for, which is that of the checkout.
     private func checkWorktree() {
         guard let checkout = checkouts.last, checkout.task.isLive else { return }
+        let choosing = checkout.git.canChangeActiveCodePath ? checkout.task.persistentModelID : nil
+        if choosing != choosingTask { choosingTask = choosing }
         let text = checkout.git.unavailableWorktreeMessage
         guard text != worktreeProblem(of: checkout.task) else { return }
         worktreeProblem = text.map { (checkout.task.persistentModelID, $0) }

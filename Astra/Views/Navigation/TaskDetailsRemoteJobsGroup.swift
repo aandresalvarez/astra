@@ -51,15 +51,12 @@ struct TaskDetailsRemoteJobList: View {
     var body: some View {
         let facts = WorkspaceRailRemoteJobPresentation.facts(jobs: jobs, checkError: checkError, awaited: awaited)
         let visible = Self.visible(facts.jobs, showsAll: showsAll)
-        let rows = WorkspaceRailSectionPresentation.remoteJobsBox(.init(jobs: visible, checkFailed: facts.checkFailed))?.rows ?? []
+        let rows = WorkspaceRailSectionPresentation.remoteJobRows(.init(jobs: visible, checkFailed: facts.checkFailed))
         if !rows.isEmpty {
             TaskDetailsGroup(title: "Remote jobs", accessory: { refreshButton }) {
                 ForEach(rows) { row in
                     if case .remoteJob(let id) = row.kind, let job = jobs.first(where: { $0.jobID == id }) {
-                        RailRemoteJobRow(
-                            row: row, task: task, job: job, awaited: awaited,
-                            iconWidth: TaskDetailsLayout.iconWidth, inset: 0
-                        )
+                        RailRemoteJobRow(row: row, task: task, job: job, awaited: awaited)
                     } else {
                         TaskDetailsRow(symbolName: row.systemImage, title: row.title).help(checkError ?? "")
                     }
@@ -74,21 +71,10 @@ struct TaskDetailsRemoteJobList: View {
         }
     }
 
-    @ViewBuilder
     private var refreshButton: some View {
-        if isChecking {
-            ProgressView().controlSize(.mini)
-        } else {
-            Button(action: refresh) {
-                Image(systemName: "arrow.clockwise")
-                    .font(Stanford.ui(11, weight: .semibold))
-                    .foregroundStyle(Stanford.textTertiary)
-                    .frame(width: 22, height: 22, alignment: .trailing)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Refresh: check the remote jobs now")
-            .accessibilityLabel("Refresh remote jobs")
-        }
+        TaskDetailsRefreshButton(
+            isWorking: isChecking, help: "Refresh: check the remote jobs now", label: "Refresh remote jobs",
+            action: refresh
+        )
     }
 }

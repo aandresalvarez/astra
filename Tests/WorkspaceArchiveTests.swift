@@ -93,7 +93,8 @@ struct WorkspaceArchiveTests {
         #expect(TaskTurnSubmissionService.submit(message: "More", for: task, into: h.context) == .failure(.workspaceArchived))
         #expect(TaskHistoryRead.events(for: task, ofTypes: ["user.message"]).isEmpty)
 
-        await h.queue.processQueue(modelContext: h.context)
+        _ = h.queue.processQueueIfIdle(modelContext: h.context)
+        while h.queue.hasProcessingLoop { await Task.yield() }
         #expect(try h.request(submission.requestID)?.state == .failed)
         #expect(try h.request(submission.requestID)?.terminalReason == WorkspaceArchiveGate.refusalReason)
         #expect(early.runs.isEmpty)

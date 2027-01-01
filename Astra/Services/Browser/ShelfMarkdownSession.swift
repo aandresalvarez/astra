@@ -117,8 +117,8 @@ private struct ShelfFileMetadata {
     let modifiedAt: Date?
 }
 
-/// Persisted models use storage identity; UUID-only bindings remain available
-/// for ephemeral callers without a model store.
+/// Persisted models use storage identity; a UUID alone is for callers without a
+/// model store.
 enum ShelfFilesOwner: Hashable {
     case persisted(PersistentIdentifier)
     case ephemeral(UUID)
@@ -130,17 +130,6 @@ enum ShelfFilesOwner: Hashable {
     }
 }
 
-/// What a task binding wants the shelf to show when it becomes active again.
-/// Absence from the intent map means the binding never engaged with the
-/// shelf, so automatic content is welcome to fill the vacuum.
-private enum ShelfMarkdownSelectionIntent: Equatable {
-    /// The user was last looking at this document under the binding.
-    case document(String)
-    /// The user explicitly emptied the shelf under the binding; nothing loads
-    /// automatically for it until the user opens or selects a document.
-    case cleared
-}
-
 @MainActor
 final class ShelfMarkdownSession: ObservableObject {
     nonisolated static let largeTextPreviewBytes: Int64 = 300_000
@@ -148,15 +137,10 @@ final class ShelfMarkdownSession: ObservableObject {
 
     @Published private(set) var documents: [ShelfMarkdownDocument] = []
     @Published private(set) var selectedDocumentID: String?
-    @Published private(set) var boundTaskID: UUID?
     @Published private(set) var loadingDocumentID: String?
-    /// Paths the user explicitly closed. A dismissed document never comes back
-    /// through `loadAutomaticallyIfAllowed` — under any task binding — until a
-    /// manual `load(_:)` re-legitimizes it: closing a tab is a statement about
-    /// the document, not about whichever task happened to be bound.
+    /// Documents that were closed and not opened again. A read that was on its
+    /// way when the person closed one does not bring it back.
     private var dismissedDocumentPaths: Set<String> = []
-    private var selectionIntentsByTask: [ShelfFilesOwner: ShelfMarkdownSelectionIntent] = [:]
-    private var taskBinding: ShelfFilesOwner = .unscoped
     private let documentLoader: any ShelfDocumentLoading
     private var documentLoadGeneration = 0
     /// Documents that a page opened and nobody selected, edited or opened in
@@ -178,119 +162,29 @@ final class ShelfMarkdownSession: ObservableObject {
         autoreleasepool { Self.registry.add(self) }
     }
 
-    var selectedDocument: ShelfMarkdownDocument? {
-        guard let selectedDocumentID else { return nil }
-        return document(withID: selectedDocumentID)
-    }
-
     func document(withID id: String) -> ShelfMarkdownDocument? {
         documents.first { $0.id == id }
     }
 
-    var fileURL: URL? {
-        selectedDocument?.fileURL
-    }
-
-    var title: String {
-        selectedDocument?.title ?? "Text"
-    }
-
-    var content: String {
-        selectedDocument?.content ?? ""
-    }
-
-    var errorMessage: String? {
-        selectedDocument?.errorMessage
-    }
-
-    var saveErrorMessage: String? {
-        selectedDocument?.saveErrorMessage
-    }
-
-    var contentSignature: String {
-        selectedDocument?.contentSignature ?? ""
-    }
-
-    var selectedDocumentKind: ShelfTextDocumentKind? {
-        selectedDocument?.kind
-    }
-
-    var isSelectedDocumentDirty: Bool {
-        selectedDocument?.isDirty == true
-    }
-
-    var canSaveSelectedDocument: Bool {
-        selectedDocument?.canBeSaved == true
-    }
-
-    var displayPath: String {
-        fileURL?.path ?? ""
-    }
-
-    var hasFile: Bool {
-        selectedDocument != nil
-    }
-
-    var isLoadingDocument: Bool {
-        loadingDocumentID != nil
-    }
-
-    func bindToTask(_ taskID: UUID?, ownerID: PersistentIdentifier? = nil) {
-        let binding = ShelfFilesOwner(id: taskID, ownerID: ownerID)
-        guard taskBinding != binding else { return }
-        cancelPendingDocumentLoad()
-        taskBinding = binding
-        boundTaskID = taskID
-        if case .document(let restoredID)? = selectionIntentsByTask[binding],
-           documents.contains(where: { $0.id == restoredID }) {
-            selectedDocumentID = restoredID
-        } else {
-            selectedDocumentID = nil
-        }
-    }
-
     struct LoadRequest {
         fileprivate let url: URL
-        fileprivate let automatically: Bool
         fileprivate let generation: Int
-        fileprivate let binding: ShelfFilesOwner
     }
 
-    /// Capture intent before scheduling asynchronous work, so a task switch
-    /// also invalidates requests whose async body has not started yet.
-    func prepareLoad(_ url: URL, automatically: Bool = false) -> LoadRequest {
+    /// Call it before the asynchronous work is scheduled. What the person does
+    /// next then also ends a request that has not started yet.
+    func prepareLoad(_ url: URL) -> LoadRequest {
         cancelPendingDocumentLoad()
-        return LoadRequest(url: url, automatically: automatically,
-                           generation: documentLoadGeneration, binding: taskBinding)
+        return LoadRequest(url: url, generation: documentLoadGeneration)
     }
 
+    /// Opens the document and selects it, or reads it again. False when nothing
+    /// was taken over: it has unsaved text, it was closed meanwhile, or the
+    /// person went on to another document.
     @discardableResult
     func load(_ request: LoadRequest) async -> Bool {
-        guard !Task.isCancelled, request.generation == documentLoadGeneration,
-              request.binding == taskBinding else { return false }
-        return request.automatically
-            ? await loadAutomaticallyIfAllowedAsync(request.url)
-            : await loadAsync(request.url)
-    }
-
-    func load(_ url: URL) {
-        cancelPendingDocumentLoad()
-        dismissedDocumentPaths.remove(url.path)
-        let documentID = url.path
-        if let index = documents.firstIndex(where: { $0.id == documentID }),
-           Self.reuseUnchangedImageDocument(documents[index], for: url) {
-            if selectedDocumentID != documentID {
-                selectDocumentID(documentID)
-            }
-            return
-        }
-
-        let document = Self.makeDocument(for: url)
-        applyLoadedDocument(document)
-    }
-
-    @discardableResult
-    func loadAsync(_ url: URL) async -> Bool {
+        guard !Task.isCancelled, request.generation == documentLoadGeneration else { return false }
+        let url = request.url
         dismissedDocumentPaths.remove(url.path)
         documentLoadGeneration &+= 1
         let generation = documentLoadGeneration
@@ -391,8 +285,7 @@ final class ShelfMarkdownSession: ObservableObject {
             durationMilliseconds: PerformanceTelemetry.elapsedMilliseconds(since: startedAt),
             kind: document.kind,
             byteCount: document.fileByteSize,
-            outcome: document.previewFailure == nil && document.errorMessage == nil ? "ready" : "error",
-            taskID: boundTaskID
+            outcome: document.previewFailure == nil && document.errorMessage == nil ? "ready" : "error"
         )
         if document.previewFailure != nil || document.errorMessage != nil {
             PerformanceTelemetry.log(
@@ -402,8 +295,7 @@ final class ShelfMarkdownSession: ObservableObject {
                     "kind": document.kind.rawValue,
                     "reason": document.previewFailure?.rawValue ?? "read_failed",
                     "byte_bucket": PerformanceTelemetryFields.byteBucket(Int(clamping: document.fileByteSize))
-                ],
-                taskID: boundTaskID
+                ]
             )
         }
     }
@@ -411,7 +303,7 @@ final class ShelfMarkdownSession: ObservableObject {
     private func applyLoadedDocument(_ document: ShelfMarkdownDocument) {
         store(document)
         if selectedDocumentID != document.id {
-            selectDocumentID(document.id)
+            select(document.id)
         }
     }
 
@@ -425,40 +317,10 @@ final class ShelfMarkdownSession: ObservableObject {
         }
     }
 
-    @discardableResult
-    func loadAutomaticallyIfAllowed(_ url: URL) -> Bool {
-        guard !dismissedDocumentPaths.contains(url.path) else { return false }
-        let intent = selectionIntentsByTask[taskBinding]
-        guard intent != .cleared, fileURL?.path != url.path else { return false }
-        if case .document(let chosenID)? = intent,
-           documents.contains(where: { $0.id == chosenID }),
-           documents.contains(where: { $0.id == url.path }) {
-            // Both the user's chosen document and the candidate are open tabs:
-            // re-selecting the candidate would override an explicit choice.
-            // A candidate that is not open yet is new content and may load.
-            return false
-        }
-        load(url)
-        return true
-    }
-
-    @discardableResult
-    func loadAutomaticallyIfAllowedAsync(_ url: URL) async -> Bool {
-        guard !dismissedDocumentPaths.contains(url.path) else { return false }
-        let intent = selectionIntentsByTask[taskBinding]
-        guard intent != .cleared, fileURL?.path != url.path else { return false }
-        if case .document(let chosenID)? = intent,
-           documents.contains(where: { $0.id == chosenID }),
-           documents.contains(where: { $0.id == url.path }) {
-            return false
-        }
-        return await loadAsync(url)
-    }
-
     func selectDocument(_ id: String) {
         guard documents.contains(where: { $0.id == id }) else { return }
         cancelPendingDocumentLoad()
-        selectDocumentID(id)
+        select(id)
     }
 
     func closeDocument(_ id: String) {
@@ -473,27 +335,17 @@ final class ShelfMarkdownSession: ObservableObject {
 
         guard wasSelected else { return }
         if documents.isEmpty {
-            selectDocumentID(nil)
+            selectedDocumentID = nil
         } else {
             let nextIndex = min(index, documents.count - 1)
-            selectDocumentID(documents[nextIndex].id)
+            select(documents[nextIndex].id)
         }
     }
 
-    /// Single write point for selection: keeps the visible selection and the
-    /// bound task's intent in step. `nil` records an explicit clear, not a
-    /// missing value — only `closeDocument` passes it, when the user closes
-    /// the last open tab.
-    private func selectDocumentID(_ id: String?) {
+    /// A page no longer lets go of a document that is selected.
+    private func select(_ id: String) {
         selectedDocumentID = id
-        if let id { backgroundDocumentIDs.remove(id) }
-        let binding = taskBinding
-        selectionIntentsByTask[binding] = id.map(ShelfMarkdownSelectionIntent.document) ?? .cleared
-    }
-
-    func closeSelectedDocument() {
-        guard let selectedDocumentID else { return }
-        closeDocument(selectedDocumentID)
+        backgroundDocumentIDs.remove(id)
     }
 
     func cancelPendingDocumentLoad() {
@@ -501,16 +353,6 @@ final class ShelfMarkdownSession: ObservableObject {
         if loadingDocumentID != nil {
             loadingDocumentID = nil
         }
-    }
-
-    func reload() {
-        guard let fileURL else { return }
-        load(fileURL)
-    }
-
-    func updateSelectedContent(_ content: String) {
-        guard let selectedDocumentID else { return }
-        updateContent(content, ofDocument: selectedDocumentID)
     }
 
     func updateContent(_ content: String, ofDocument id: String) {
@@ -534,13 +376,6 @@ final class ShelfMarkdownSession: ObservableObject {
             modifiedAt: documents[index].modifiedAt,
             content: content
         )
-    }
-
-    /// For the shelf without tabs. It has no place to ask what to do with a file
-    /// that changed, so it writes, as it always did.
-    func saveSelectedDocument() {
-        guard let selectedDocumentID else { return }
-        saveDocument(selectedDocumentID, overwriting: true)
     }
 
     /// Writes the text of a document to its file. A failure is kept as the
@@ -596,20 +431,9 @@ final class ShelfMarkdownSession: ObservableObject {
         }
     }
 
-    func openExternal() {
-        guard let selectedDocumentID else { return }
-        openExternal(documentID: selectedDocumentID)
-    }
-
     func openExternal(documentID: String) {
         guard let fileURL = document(withID: documentID)?.fileURL else { return }
         NSWorkspace.shared.open(fileURL)
-    }
-
-    func copyContentToPasteboard() {
-        NSPasteboard.general.clearContents()
-        guard let selectedDocumentID else { return }
-        copyContentToPasteboard(documentID: selectedDocumentID)
     }
 
     /// The text of a document, or its path when it has none.
@@ -619,25 +443,9 @@ final class ShelfMarkdownSession: ObservableObject {
         pasteboard.setString(document.kind.isTextBacked ? document.content : document.fileURL.path, forType: .string)
     }
 
-    func revealInFinder() {
-        guard let selectedDocumentID else { return }
-        revealInFinder(documentID: selectedDocumentID)
-    }
-
     func revealInFinder(documentID: String) {
         guard let fileURL = document(withID: documentID)?.fileURL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([fileURL])
-    }
-
-    private static func reuseUnchangedImageDocument(_ document: ShelfMarkdownDocument, for url: URL) -> Bool {
-        guard document.kind == .image,
-              ShelfTextDocumentKind.infer(from: url) == .image,
-              let preview = document.imagePreview,
-              let metadata = try? fileMetadata(for: url) else {
-            return false
-        }
-
-        return preview.signature == contentSignature(for: url, metadata: metadata, content: "")
     }
 
     nonisolated static func makeDocument(for url: URL) -> ShelfMarkdownDocument {

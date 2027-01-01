@@ -1,8 +1,8 @@
 import SwiftUI
 import WebKit
 
-/// What a browser shows under its toolbar: the web page, or the state of the
-/// controlled browser. The panel of a task and the pages of a workspace share it.
+/// What a page of the shelf shows under its toolbar: the web page, or the state
+/// of the controlled browser.
 struct ShelfBrowserContentView<Empty: View>: View {
     @ObservedObject var session: ShelfBrowserSession
     @Binding var isTechnicalDetailsExpanded: Bool
@@ -57,7 +57,7 @@ struct ShelfBrowserContentView<Empty: View>: View {
     /// A page can get another web view while it is on screen: after it slept, and
     /// with the sign-ins of another site.
     private var webViewID: ObjectIdentifier {
-        session.isPage ? ObjectIdentifier(session.webView) : ObjectIdentifier(session)
+        ObjectIdentifier(session.webView)
     }
 
     private var shouldShowGoogleEditorEmbeddedWarning: Bool {
@@ -106,7 +106,7 @@ private struct ShelfBrowserWebView: NSViewRepresentable {
     @ObservedObject var session: ShelfBrowserSession
 
     func makeNSView(context: Context) -> NSView {
-        session.isPage ? WorkspacePageBox(session.webView) : session.webView
+        WorkspacePageBox(session.webView)
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}

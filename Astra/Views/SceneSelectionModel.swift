@@ -12,7 +12,7 @@ enum SceneSelectionSurface: Equatable {
     case globalPage(WorkspaceGlobalPage)
 }
 
-/// A page that belongs to no workspace. Only workspace navigation has them.
+/// A page that belongs to no workspace.
 enum WorkspaceGlobalPage: Hashable, Sendable {
     /// The tasks of every workspace.
     case allTasks
@@ -46,18 +46,12 @@ final class SceneSelectionModel: ObservableObject {
         get { heldTask?.isLive == true ? heldTask : nil }
         set { heldTask = newValue }
     }
-    /// An imported draft still owns its browser session while being replaced.
-    /// A retired selection is not a new-task composer.
-    var usesSharedComposerBrowser: Bool { heldTask == nil || isComposingTask }
     @Published private(set) var selectedWorkspace: Workspace?
     @Published private(set) var selectedWorkspaceApp: WorkspaceApp?
     @Published private(set) var isComposingWorkspaceApp = false
     @Published private(set) var isComposingTask = false
-    /// Explicit configuration must remain reachable even without any tasks.
-    @Published private(set) var isShowingWorkspaceConfiguration = false
     /// The page of the selected workspace, while no task is open. Every intent
-    /// below sets it as part of its own transition; only the workspace
-    /// navigation preview shows it.
+    /// below sets it as part of its own transition.
     @Published private(set) var workspaceSection: WorkspaceSection = .overview {
         didSet { if workspaceSection != oldValue { sectionStartsWithCursor = false } }
     }
@@ -77,11 +71,6 @@ final class SceneSelectionModel: ObservableObject {
     private var workspaceIDBehindGlobalPage: UUID?
     /// Goes up when an intent wants the cursor in the new-task composer.
     @Published private(set) var composerFocusRequest = 0
-    /// Whether the window shows workspace sections. They hold the new-task
-    /// composer, which is otherwise a screen of its own.
-    @Published var usesWorkspaceSections = false {
-        didSet { if !usesWorkspaceSections { leaveGlobalPage() } }
-    }
     private var didOpenLaunchComposer = false
     private var keepsComposerThroughWorkspaceFlow = false
 
@@ -105,27 +94,6 @@ final class SceneSelectionModel: ObservableObject {
             return .workspace(selectedWorkspace.id)
         }
         return .none
-    }
-
-    /// The workspace a new task would start in, while the detail pane shows the
-    /// new-task composer: the explicit one, or the one a workspace with no tasks
-    /// shows on its own. `isComposingTask` alone misses the second.
-    var newTaskComposerWorkspaceID: UUID? {
-        guard globalPage == nil else { return nil }
-        let workspace = selectedTask?.workspace ?? selectedWorkspace
-        let presentation = ContentDetailPresentation.resolve(
-            selectedTask: selectedTask,
-            effectiveWorkspace: workspace,
-            isComposingTask: isComposingTask,
-            selectedWorkspaceApp: selectedWorkspaceApp,
-            isComposingWorkspaceApp: isComposingWorkspaceApp,
-            isShowingWorkspaceConfiguration: isShowingWorkspaceConfiguration,
-            usesWorkspaceSections: usesWorkspaceSections
-        )
-        if usesWorkspaceSections {
-            return presentation == .workspaceHome && workspaceSection.hasComposer ? workspace?.id : nil
-        }
-        return presentation == .newTaskComposer ? workspace?.id : nil
     }
 
     var shouldClearWorkspaceAppSurfaceAfterWorkspaceChange: Bool {
@@ -165,12 +133,6 @@ final class SceneSelectionModel: ObservableObject {
         clearTransientSurfaces()
     }
 
-    func openWorkspaceConfiguration(_ workspace: Workspace) {
-        openWorkspace(workspace)
-        // With sections, the pages of the workspace are its configuration.
-        isShowingWorkspaceConfiguration = !usesWorkspaceSections
-    }
-
     /// Shows the tasks of every workspace, in place of the open task, app or
     /// composer. The selected workspace and its page stay for the way back.
     func openAllTasks() { openGlobalPage(.allTasks) }
@@ -179,7 +141,6 @@ final class SceneSelectionModel: ObservableObject {
     func openAllCapabilities() { openGlobalPage(.allCapabilities) }
 
     private func openGlobalPage(_ page: WorkspaceGlobalPage) {
-        guard usesWorkspaceSections else { return }
         selectedTask = nil
         clearTransientSurfaces()
         globalPage = page
@@ -198,7 +159,6 @@ final class SceneSelectionModel: ObservableObject {
     /// With nil it only lets go of the open task. That shows nothing by itself,
     /// so a page over all workspaces stays.
     func openTask(_ task: AgentTask?) {
-        isShowingWorkspaceConfiguration = false
         guard let task, task.isLive else {
             selectedTask = nil
             isComposingTask = false
@@ -217,7 +177,6 @@ final class SceneSelectionModel: ObservableObject {
 
     func openApp(_ app: WorkspaceApp?, workspace: Workspace? = nil) {
         leaveGlobalPage()
-        isShowingWorkspaceConfiguration = false
         if let workspace {
             selectedWorkspace = workspace
         }
@@ -230,7 +189,6 @@ final class SceneSelectionModel: ObservableObject {
 
     func composeTask(workspace: Workspace? = nil) {
         leaveGlobalPage()
-        isShowingWorkspaceConfiguration = false
         if let workspace {
             selectedWorkspace = workspace
         }
@@ -255,8 +213,8 @@ final class SceneSelectionModel: ObservableObject {
     }
 
     /// Moves the new-task composer to another workspace without leaving it. A
-    /// workspace with no tasks shows the composer without `isComposingTask`
-    /// being set, so this also establishes composition rather than requiring it.
+    /// page shows the composer without `isComposingTask` being set, so this also
+    /// establishes composition rather than requiring it.
     func retargetComposer(to workspace: Workspace) {
         guard selectedTask == nil, selectedWorkspace?.id != workspace.id else { return }
         composeTask(workspace: workspace)
@@ -286,7 +244,6 @@ final class SceneSelectionModel: ObservableObject {
 
     func composeApp(workspace: Workspace? = nil) {
         leaveGlobalPage()
-        isShowingWorkspaceConfiguration = false
         if let workspace {
             selectedWorkspace = workspace
         }
@@ -328,9 +285,6 @@ final class SceneSelectionModel: ObservableObject {
         // is open. The other updates only follow a change in the list.
         let opensWorkspace = update.workspaceAppSurfacePolicy == .clear && update.selectedTask == nil
 
-        if changesWorkspace || update.selectedTask != nil || update.isComposingTask {
-            isShowingWorkspaceConfiguration = false
-        }
         // A workspace that was deleted takes the selection with it. That is not
         // a wish to see the next one, so the page over all of them stays. A new
         // or imported workspace is, also an import that replaces the selected
@@ -380,7 +334,6 @@ final class SceneSelectionModel: ObservableObject {
 
     private func clearTransientSurfaces() {
         leaveGlobalPage()
-        isShowingWorkspaceConfiguration = false
         selectedWorkspaceApp = nil
         isComposingTask = false
         isComposingWorkspaceApp = false

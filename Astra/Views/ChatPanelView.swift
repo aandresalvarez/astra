@@ -38,7 +38,6 @@ struct ChatPanelView: View {
     var draftToLoad: AgentTask?
     var onQuickRun: ((AgentTask) -> Void)?
     var onTaskCreated: ((AgentTask) -> Void)?
-    var onAddSSHConnection: (() -> Void)?
     var onManageSkills: (() -> Void)?
     var isPlanCanvasVisible = false
     var onOpenPlan: ((AgentTask) -> Void)?
@@ -52,7 +51,6 @@ struct ChatPanelView: View {
 
     @Environment(\.modelContext) var modelContext
     @Environment(\.newTaskWorkspaceSwitcher) private var workspaceSwitcher
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State var messageText = ""
     @State var messages: [ChatMessage] = []
     @State private var isChatAtBottom = true
@@ -2169,7 +2167,7 @@ struct ChatPanelView: View {
             WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: ws, modelContext: modelContext)
             activeSlashContext = nil
 
-            messages.append(ChatMessage(role: "assistant", content: "Routine **\(name)** created.\nFrequency: \(schedule.frequencySummary)\nInstructions: \(goal.prefix(120))...\n\nThe routine is enabled and will run automatically. You can manage it in the **Routines** section of the sidebar."))
+            messages.append(ChatMessage(role: "assistant", content: "Routine **\(name)** created.\nFrequency: \(schedule.frequencySummary)\nInstructions: \(goal.prefix(120))...\n\nThe routine is enabled and will run automatically. You can manage it on the **Routines** page of the workspace."))
             AppLogger.audit(.taskStats, category: "UI", fields: [
                 "event": "schedule_created",
                 "source": "conversation",

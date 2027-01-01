@@ -36,6 +36,19 @@ struct WorkspaceSectionPagesTests {
         WorkspaceHomeCapabilityRow(id: id, name: id, icon: "", summary: "1 skill")
     }
 
+    // MARK: Apps
+
+    @Test("The row of an app says when it cannot be used, its version, and what it is for")
+    func appRows() {
+        #expect(WorkspaceAppRowText.detail(status: .published, version: 0, description: " ").isEmpty)
+        #expect(WorkspaceAppRowText.detail(status: .published, version: 2, description: "Counts samples")
+            == "Version 2 · Counts samples")
+        #expect(WorkspaceAppRowText.detail(status: .draft, version: 0, description: "") == "Draft")
+        #expect(WorkspaceAppRowText.detail(status: .disabled, version: 1, description: "") == "Disabled · Version 1")
+        #expect(WorkspaceAppRowText.detail(status: .blocked, version: 1, description: "Counts samples\n")
+            == "Needs setup · Version 1 · Counts samples")
+    }
+
     // MARK: Which page is which
 
     @Test("Each list section has its own page, and the others have none here")
@@ -54,14 +67,6 @@ struct WorkspaceSectionPagesTests {
         #expect(WorkspaceSection.allCases == [.overview, .tasks, .apps, .files, .context, .capabilities, .routines])
         #expect(WorkspaceSection.visible(hasApps: false).contains(.files))
         #expect(!WorkspaceSection.files.hasComposer)
-    }
-
-    @Test("The old home keeps its default tab and every tab the pages took over")
-    func oldHomeKeepsItsTabs() {
-        #expect(WorkspaceHomePresentation.defaultSection == .instructions)
-        #expect(WorkspaceHomeSection.allCases == [
-            .instructions, .capabilities, .access, .memory, .board, .apps, .routines
-        ])
     }
 
     // MARK: Words
@@ -119,36 +124,7 @@ struct WorkspaceSectionPagesTests {
         #expect(counts.bySection == [.capabilities: 0, .apps: 3, .routines: 2])
     }
 
-    @Test("Only the old home lists built-in plugins before the catalog is read")
-    func catalogWhileLoading() {
-        #expect(WorkspaceCapabilityRowsLoader.catalogToList(loaded: nil, listsBuiltInsWhileLoading: false) == nil)
-        let home = WorkspaceCapabilityRowsLoader.catalogToList(loaded: nil, listsBuiltInsWhileLoading: true)
-        #expect(home?.packages.map(\.id) == PluginCatalog.builtInPackages.map(\.id))
-
-        let read = ApprovedCapabilitiesSnapshot(packages: [], records: [], packPolicy: .empty)
-        for listsBuiltIns in [true, false] {
-            let used = WorkspaceCapabilityRowsLoader.catalogToList(
-                loaded: read, listsBuiltInsWhileLoading: listsBuiltIns
-            )
-            #expect(used?.packages.isEmpty == true)
-        }
-    }
-
     // MARK: Folders and servers
-
-    @Test("The main folder comes first and stays; added folders can go")
-    func folderRows() {
-        let workspace = Workspace(name: "Folders", primaryPath: "/tmp/section-pages/main")
-        workspace.additionalPaths = ["/tmp/section-pages/data", "/tmp/section-pages/main"]
-
-        let rows = WorkspaceFolderEditing.rows(of: workspace)
-        #expect(rows.map(\.path) == ["/tmp/section-pages/main", "/tmp/section-pages/data"])
-        #expect(rows.map(\.canRemove) == [false, true])
-
-        workspace.primaryPath = ""
-        workspace.additionalPaths = []
-        #expect(WorkspaceFolderEditing.rows(of: workspace).isEmpty)
-    }
 
     @Test("A folder leaves only after the question is answered, and only that folder")
     func folderRemovalAsksFirst() throws {
@@ -176,26 +152,6 @@ struct WorkspaceSectionPagesTests {
         let plain = SSHConnection(host: "build.example.org", user: "dev", port: 2222, remotePath: " ")
         #expect(WorkspaceRemoteServerText.title(plain) == "build.example.org")
         #expect(WorkspaceRemoteServerText.detail(plain) == "dev@build.example.org:2222")
-    }
-
-    // MARK: Routines
-
-    @Test("Routines are listed by name and turn off and on")
-    func routines() throws {
-        let workspace = try Self.makeWorkspace()
-        for name in ["Weekly check", "Morning summary"] {
-            workspace.modelContext?.insert(TaskSchedule(name: name, workspace: workspace))
-        }
-        let sorted = WorkspaceRoutineList.sorted(workspace)
-        #expect(sorted.map(\.name) == ["Morning summary", "Weekly check"])
-
-        let routine = try #require(sorted.first)
-        routine.updatedAt = .distantPast
-        WorkspaceRoutineList.toggle(routine)
-        #expect(!routine.isEnabled)
-        #expect(routine.updatedAt > .distantPast)
-        WorkspaceRoutineList.toggle(routine)
-        #expect(routine.isEnabled)
     }
 
     // MARK: Rows

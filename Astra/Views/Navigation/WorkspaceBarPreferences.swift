@@ -2,8 +2,8 @@ import Foundation
 import ASTRAModels
 
 /// How this install orders the workspace bar, and whether "Other workspaces" and
-/// "Archived" are open. The order is the one of the sidebar the bar replaces,
-/// under the same keys, so both show the same list.
+/// "Archived" are open. The new-task composer reads the same order, from the same
+/// keys.
 ///
 /// An archived workspace keeps its place in the order for when it returns, so
 /// callers pass every workspace.

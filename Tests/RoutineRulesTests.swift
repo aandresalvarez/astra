@@ -214,7 +214,7 @@ struct RoutineRulesTests {
             RoutinePageText.newDetail, RoutinePageText.repeatDetail("X"), RoutinePageText.firstRun("tomorrow at 8:00"),
             RoutinePageText.timeHasPassed, RoutinePageText.nextRunUsesIt, RoutinePageText.knowsLostConversation,
             RoutinePageText.noRuns, RoutinePageText.whenDetail, RoutinePageText.foldersDetail,
-            RoutinePageText.removeEffect, RoutinePageText.stopDetail
+            RoutinePageText.removeEffect, RoutinePageText.stopDetail, RoutinePageText.otherModelDetail
         ] + RoutinePageText.examples
         for sentence in sentences {
             #expect(sentence.hasSuffix("."), "\(sentence)")
@@ -222,6 +222,19 @@ struct RoutineRulesTests {
         }
         #expect(RoutinePageText.removeQuestion("Morning check") == "Remove Morning check?")
         #expect(RoutinePageText.stopDetail == "Its runs fail until you repair it.")
+    }
+
+    @Test("The skills of a routine are named, and one that is gone is counted")
+    @MainActor
+    func chosenSkills() {
+        func text(_ ids: [String]) -> String {
+            RoutineChosenSkillsRow.text(ids, offered: ["a": "Style guide", "b": "Release notes", "c": "Not chosen"])
+        }
+        #expect(text(["a", "b"]) == "Release notes, Style guide")
+        #expect(text(["a", "x"]) == "Style guide and 1 that is not here any more")
+        #expect(text(["a", "x", "y"]) == "Style guide and 2 that are not here any more")
+        #expect(text(["x"]) == "1 skill that is not here any more")
+        #expect(text(["x", "y"]) == "2 skills that are not here any more")
     }
 
     @Test("A routine that repeats a task calls it this task")

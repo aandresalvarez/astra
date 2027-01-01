@@ -23,6 +23,12 @@ struct RoutineSource: Equatable, Sendable {
     let taskID: UUID
     let title: String
     let conversation: String
+    /// What the task runs on, so that its repetition is the same work.
+    var agent = RoutineAgent.asInNewTasks
+    /// Nil for the one of a new task.
+    var tokenBudget: Int?
+    /// A routine with an agent of its own gets only the skills that it names.
+    var skillIDs: [String] = []
 }
 
 /// A new routine, before it is saved.
@@ -45,6 +51,7 @@ enum RoutineEditError: LocalizedError, Equatable {
     case noRequest
     case workspaceArchived
     case removed
+    case unknownModel(String, runtime: String)
 
     var errorDescription: String? {
         switch self {
@@ -53,6 +60,7 @@ enum RoutineEditError: LocalizedError, Equatable {
         case .noRequest: "Write what to do each time first."
         case .workspaceArchived: "This workspace is archived. Restore it to change its routines."
         case .removed: "This routine was removed."
+        case .unknownModel(let model, let runtime): "“\(model)” is not a model that \(runtime) offers here."
         }
     }
 }
@@ -92,9 +100,10 @@ struct RoutineEditor {
             name: Self.name(draft.name, request: request),
             goal: request,
             workspace: workspace,
-            tokenBudget: RoutineRunAgent.tokenBudgetOfNewTask(defaults: defaults)
+            tokenBudget: draft.source?.tokenBudget ?? RoutineRunAgent.tokenBudgetOfNewTask(defaults: defaults)
         )
-        routine.setAgentAsInNewTasks()
+        set(draft.source?.agent ?? .asInNewTasks, of: routine)
+        routine.skillIDs = draft.source?.skillIDs ?? []
         routine.resultMode = Self.resultMode(for: draft.answers)
         // Also when each run is a task of its own: the task it was made from
         // shows the routine in its details.
@@ -166,17 +175,40 @@ struct RoutineEditor {
     }
 
     func setAgent(_ agent: RoutineAgent, of routine: TaskSchedule) throws {
-        try change(routine, "agent") {
-            switch agent {
-            case .asInNewTasks:
-                $0.setAgentAsInNewTasks()
-            case .fixed(let runtime, let model):
-                let chosen = RoutineRunAgent.chosen(runtime, model: model, defaults: defaults)
-                $0.runtimeID = chosen.runtime.rawValue
-                $0.model = chosen.model
-                $0.reasoningEffort = chosen.reasoningEffort
-            }
+        try change(routine, "agent") { set(agent, of: $0) }
+    }
+
+    /// A model that the person typed. One that the agent cannot run is refused:
+    /// another one in its place would be a surprise.
+    func setTypedModel(_ text: String, for runtime: AgentRuntimeID, of routine: TaskSchedule) throws {
+        let model = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard RoutineRunAgent.chosen(runtime, model: model, defaults: defaults).model == model else {
+            throw RoutineEditError.unknownModel(model, runtime: runtime.displayName)
         }
+        try setAgent(.fixed(runtime, model: model), of: routine)
+    }
+
+    private func set(_ agent: RoutineAgent, of routine: TaskSchedule) {
+        switch agent {
+        case .asInNewTasks:
+            routine.setAgentAsInNewTasks()
+        case .fixed(let runtime, let model):
+            let chosen = RoutineRunAgent.chosen(runtime, model: model, defaults: defaults)
+            routine.runtimeID = chosen.runtime.rawValue
+            routine.model = chosen.model
+            routine.reasoningEffort = chosen.reasoningEffort
+        }
+    }
+
+    func setNotes(_ text: String, of routine: TaskSchedule) throws {
+        try change(routine, "notes") {
+            $0.routineDescription = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    /// Its runs then get what a new task with its text gets.
+    func useSkillsOfWorkspace(_ routine: TaskSchedule) throws {
+        try change(routine, "skills") { $0.skillIDs = [] }
     }
 
     /// 0 is no limit.
@@ -316,8 +348,27 @@ struct RoutineEditor {
     }
 }
 
+extension TaskSchedule {
+    /// The skills that its runs get instead of the ones of a new task: its own
+    /// list, or the one of its template.
+    var namedSkillIDs: [String] {
+        skillIDs.isEmpty ? skillIDsOfTemplate : skillIDs
+    }
+
+    fileprivate var skillIDsOfTemplate: [String] {
+        guard let templateID else { return [] }
+        return workspace?.templates.first { $0.id == templateID }?.defaultSkillIDs ?? []
+    }
+}
+
 @MainActor
 extension TaskSchedule {
+    /// Whether its runs get the skills of the workspace without its list. They
+    /// get none with an agent of their own, and a template has a list too.
+    var canUseSkillsOfWorkspace: Bool {
+        !skillIDs.isEmpty && agent == .asInNewTasks && skillIDsOfTemplate.isEmpty
+    }
+
     var answers: RoutineAnswers { resultMode == .sameThread ? .sameTask : .newTaskEachTime }
 
     /// What its next run is asked, without the conversation it was made from.

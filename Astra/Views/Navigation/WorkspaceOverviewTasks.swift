@@ -108,6 +108,6 @@ extension NewResultDot {
     /// A question is not a result: "Needs input" and the bar's own mark say
     /// that already, and more exactly than a dot.
     static func isShown(for task: AgentTask) -> Bool {
-        task.status != .pendingUser && SidebarTaskIndex.isUnreadTask(task)
+        task.status != .pendingUser && TaskReadStateService.isUnreadTask(task)
     }
 }

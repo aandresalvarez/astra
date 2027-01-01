@@ -20,13 +20,4 @@ struct WorkspaceCapabilityRoutes {
     /// this one.
     var failure: CapabilityFailure?
     var dismissFailure: () -> Void = {}
-
-    /// A window without those pages: everything opens the one it has.
-    static func onlyManage(_ manage: @escaping () -> Void) -> WorkspaceCapabilityRoutes {
-        WorkspaceCapabilityRoutes(
-            openAll: { _ in manage() }, openCapability: { _, _ in manage() },
-            openConnection: { _, _, _ in manage() }, addConnection: { _, _ in manage() },
-            editOwn: { _, _ in manage() }, manage: manage
-        )
-    }
 }

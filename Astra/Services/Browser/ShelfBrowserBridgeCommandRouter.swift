@@ -36,7 +36,9 @@ enum ShelfBrowserBridgeRoute: CaseIterable, Equatable {
     case waitForSelector
     case batch
 
-    var isAvailableWhenBridgeDisabled: Bool {
+    /// Says something about the bridge and not about the page, so it does not
+    /// wait while the person has the page.
+    var isAnsweredWithoutPage: Bool {
         switch self {
         case .health, .actions:
             return true

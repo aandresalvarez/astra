@@ -114,16 +114,11 @@ final class BrowserBridgeServer: @unchecked Sendable {
     private let onEndpointChanged: EndpointHandler
     private let access: BrowserBridgeAccess?
     private let rateLimiter: BrowserBridgeRateLimiter
-    private let cancelsAbandonedRequests: Bool
     private var listener: NWListener?
 
-    /// - Parameter cancelsAbandonedRequests: cancels a request whose caller hung
-    ///   up. For a server whose requests can wait: the caller may have asked
-    ///   again by then, and the old request must not act as well.
     init(
         requiredAccessToken: String? = nil,
         access: BrowserBridgeAccess? = nil,
-        cancelsAbandonedRequests: Bool = false,
         rateLimiter: BrowserBridgeRateLimiter = BrowserBridgeRateLimiter(),
         route: @escaping RouteHandler,
         onEndpointChanged: @escaping EndpointHandler
@@ -131,7 +126,6 @@ final class BrowserBridgeServer: @unchecked Sendable {
         let required = requiredAccessToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.access = access ?? (required.isEmpty ? nil : BrowserBridgeAccess(token: required))
         self.rateLimiter = rateLimiter
-        self.cancelsAbandonedRequests = cancelsAbandonedRequests
         self.route = route
         self.onEndpointChanged = onEndpointChanged
     }
@@ -223,7 +217,7 @@ final class BrowserBridgeServer: @unchecked Sendable {
                     let response = await self.route(request)
                     self.send(response, on: connection)
                 }
-                if self.cancelsAbandonedRequests { self.cancel(answer, whenCallerLeaves: connection) }
+                self.cancel(answer, whenCallerLeaves: connection)
                 return
             case .invalid(let reason):
                 self.send(.json(["ok": false, "error": reason], statusCode: 400), on: connection)
@@ -241,6 +235,8 @@ final class BrowserBridgeServer: @unchecked Sendable {
         }
     }
 
+    /// A request can wait for the person. Its caller may have asked again by
+    /// then, and the old request must not act as well.
     private func cancel(_ answer: Task<Void, Never>, whenCallerLeaves connection: NWConnection) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { [weak self] _, _, isComplete, error in
             guard error == nil, !isComplete else { return answer.cancel() }

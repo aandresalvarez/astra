@@ -9,8 +9,8 @@ import Foundation
 /// fresh composer has a repository to offer and is never written by a run.
 ///
 /// Kept in `UserDefaults`, like the other per-workspace interface
-/// preferences (`RailDisclosureStore`, `PluginsSurfacePreferences`): it needs
-/// no schema version, and it is not exported with the workspace.
+/// preferences (`PluginsSurfacePreferences`): it needs no schema version, and it
+/// is not exported with the workspace.
 enum NewTaskWorktreeDefaultStore {
     /// On-disk key. Do not rename without a migration.
     private static func key(_ workspaceID: UUID) -> String {

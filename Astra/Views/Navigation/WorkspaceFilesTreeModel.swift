@@ -10,7 +10,7 @@ import ASTRAPersistence
 @MainActor
 @Observable
 final class WorkspaceFilesTreeModel {
-    /// As many hits as the Files shelf lists.
+    /// More hits than this do not help to find a file.
     nonisolated static let searchLimit = 80
 
     /// Nil until something is known about the folders.
@@ -19,6 +19,7 @@ final class WorkspaceFilesTreeModel {
     private(set) var isReading = false
     private(set) var task = WorkspaceFilesTaskPlaces()
     private(set) var taskContents = WorkspaceFilesContents.empty
+    private(set) var hasReadTask = false
     private(set) var servers: [SSHConnection] = []
     /// Nil while nothing is searched.
     private(set) var searchResult: WorkspaceFileSearch.Result?
@@ -59,13 +60,12 @@ final class WorkspaceFilesTreeModel {
         guard await show(fresh, for: read) else { return }
         FilesShelfResponsivenessTelemetry.logIndexScan(
             durationMilliseconds: PerformanceTelemetry.elapsedMilliseconds(since: startedAt),
-            fileScope: ShelfFileNavigatorScope.workspace.rawValue,
+            fileScope: "workspace",
             rootCount: fresh.roots.count,
             nodeCount: fresh.nodes.count,
             errorCount: fresh.errors.count,
             isTruncated: fresh.isTruncated,
-            reason: reason,
-            taskID: nil
+            reason: reason
         )
     }
 
@@ -103,6 +103,7 @@ final class WorkspaceFilesTreeModel {
             // The files of another task must not stay while these are read.
             taskID = task?.id
             show(WorkspaceFilesTaskPlaces(), .empty)
+            hasReadTask = false
         }
         guard let task else { return }
         guard var places = await WorkspaceFilesReader.taskPlaces(of: task, in: workspace) else { return }
@@ -114,6 +115,7 @@ final class WorkspaceFilesTreeModel {
         let contents = await Self.contents(of: files)
         guard !Task.isCancelled else { return }
         show(places, contents)
+        if !hasReadTask { hasReadTask = true }
         await searchAgain()
     }
 
@@ -159,5 +161,30 @@ final class WorkspaceFilesTreeModel {
         await Task.detached(priority: .userInitiated) {
             WorkspaceFilesContents(nodes: snapshot.nodes, isPartial: snapshot.isTruncated)
         }.value
+    }
+}
+
+/// What the group "This task" shows. A task that ran can have changed files in
+/// the folders of the workspace and left none in its own, so it has the group
+/// too. A draft has sent no request.
+enum WorkspaceFilesTaskList: Equatable {
+    case files
+    case noFiles
+    case byRequest
+
+    init?(hasRun: Bool, hasFiles: Bool, byRequest: Bool) {
+        if hasRun, byRequest {
+            self = .byRequest
+        } else if hasFiles {
+            self = .files
+        } else if hasRun {
+            self = .noFiles
+        } else {
+            return nil
+        }
+    }
+
+    var detail: String {
+        self == .byRequest ? "What each request changed" : "Its results and the files you gave it"
     }
 }

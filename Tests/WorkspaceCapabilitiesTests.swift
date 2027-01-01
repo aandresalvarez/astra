@@ -42,7 +42,7 @@ struct WorkspaceCapabilitiesTests {
         context.insert(task)
         try context.save()
         func runtimeIDs() -> Set<UUID> { Set(TaskCapabilityResolver(task: task).allConnectors.map(\.id)) }
-        func railIDs() -> Set<UUID> {
+        func workspaceIDs() -> Set<UUID> {
             Set(WorkspaceCapabilities(workspace: workspace, globalConnectors: [listed, bindingOnly]).activeConnectors.map(\.id))
         }
         #expect(runtimeIDs() == [listed.id, bindingOnly.id])
@@ -50,9 +50,9 @@ struct WorkspaceCapabilitiesTests {
         workspace.testEnabledCapabilityIDs = []
         #expect(WorkspaceCapabilityActivation.activation(for: "jira-workflow", in: workspace)?.isEnabled == false)
         // The binding-only account leaves with its plugin; the listed one
-        // stays through the shared list, in the run and on the rail alike.
+        // stays through the shared list, in the run and in the workspace alike.
         #expect(runtimeIDs() == [listed.id])
-        #expect(railIDs() == [listed.id])
+        #expect(workspaceIDs() == [listed.id])
         #expect(WorkspaceCapabilityActivation.bindingOnlyAccountIDs(of: workspace) == [bindingOnly.id])
     }
 
@@ -98,8 +98,8 @@ struct WorkspaceCapabilitiesTests {
         let listed = ["GCloud Agent (Restored)", "Local Analyst"]
         let all = ["GCloud Agent (Restored)", "Local Analyst", "Read-Only (Restored)", "Safe Bash (Restored)", "Test Runner (Restored)"]
 
-        // What the rail, Manage Capabilities and Plugins show, and the plain
-        // lists of a workspace's skills (workspace home, workspace editor).
+        // What the Capabilities page, Manage Capabilities and Plugins show, and
+        // the plain list of a workspace's skills (workspace editor).
         #expect(capabilities.listedWorkspaceSkills.map(\.name) == listed)
         let packages = CapabilityCatalogInventory.packages(catalogPackages: [], capabilities: capabilities)
         #expect(packages.map(\.name) == listed)
@@ -203,7 +203,7 @@ struct WorkspaceCapabilitiesTests {
 
     /// A check of the sources, not of behaviour: the behaviour of the two
     /// helpers is pinned above; this only says which screens call them.
-    @Test("Source check: the workspace editor, the routine and template editors, and the home through the rail's rule call the list rule")
+    @Test("Source check: the workspace editor, the template editor, and the Capabilities page call the list rule")
     func skillListsCallTheListRule() throws {
         let views = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Astra/Views")
@@ -211,14 +211,11 @@ struct WorkspaceCapabilitiesTests {
             try String(contentsOf: views.appendingPathComponent(file), encoding: .utf8)
         }
         #expect(try source("WorkspaceDetailView.swift").contains("WorkspaceCapabilities.listedSkillRows(of: workspace)"))
-        // The home's Capabilities tab lists what the rail lists, through the
-        // catalog inventory, which applies the rule (`listedWorkspaceSkills`).
-        #expect(try source("WorkspaceHomeView.swift").contains("WorkspaceHomeCapabilityRow.rows("))
-        #expect(try source("WorkspaceRightRailView.swift").contains("WorkspaceActiveCapabilities.entries("))
+        // The Capabilities page lists the skills through the catalog inventory,
+        // which applies the rule (`listedWorkspaceSkills`).
+        #expect(try source("Navigation/WorkspaceCapabilityFacts.swift").contains("WorkspaceActiveCapabilities.entries("))
         #expect(try source("WorkspaceActiveCapabilities.swift").contains("CapabilityCatalogInventory.packages("))
-        for file in ["ScheduleEditorView.swift", "ConfigureView.swift"] {
-            #expect(try source(file).contains("WorkspaceCapabilities.offeredForSelection("), "\(file)")
-        }
+        #expect(try source("ConfigureView.swift").contains("WorkspaceCapabilities.offeredForSelection("))
     }
 
     @Test("active connectors include local, enabled shared, and explicitly enabled skill attachments")
@@ -319,15 +316,9 @@ struct WorkspaceCapabilitiesTests {
         #expect(capabilities.projection.unboundConnectorComponents[package.id]
             == [CapabilityResourceOrigin.componentID(for: package.connectors[1])])
         let state = CapabilityPackageState(package: package, workspace: workspace, capabilities: capabilities)
-        let expected = ["Jira Server: connector not active for this workspace"]
         #expect(state.missingConnectors.map(\.name) == ["Jira Server"])
-        #expect(state.readiness.messages == expected)
+        #expect(state.readiness.messages == ["Jira Server: connector not active for this workspace"])
         #expect(state.attentionMessages(for: account).isEmpty)
-        let rail = CapabilityRailPackageSnapshotState(
-            package: package,
-            index: CapabilityRailWorkspaceResourceIndex(workspace: workspace, capabilities: capabilities)
-        )
-        #expect(rail.readiness.messages == expected)
     }
 
     @Test("each connector component gets its own repair action, even when two share a service")

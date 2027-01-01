@@ -6,8 +6,7 @@ import ASTRAModels
 enum PluginsSurfacePreferences {
     /// The plugin rows a workspace keeps expanded, so a disclosure choice
     /// survives Configure closing and the app relaunching
-    /// (`docs/design-system/lean-ui-system.md`). Keyed per workspace, like
-    /// `RailDisclosureStore`.
+    /// (`docs/design-system/lean-ui-system.md`). Keyed per workspace.
     static func expandedPluginIDs(workspaceID: UUID, in defaults: UserDefaults = .standard) -> Set<String> {
         Set(defaults.stringArray(forKey: expandedKey(workspaceID)) ?? [])
     }

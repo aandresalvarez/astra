@@ -39,7 +39,6 @@ struct SceneSelectionIntentContractTests {
 
             #expect(model.selectedTask == nil)
             #expect(model.activeSurface == .taskComposer(target.id))
-            #expect(model.newTaskComposerWorkspaceID == target.id)
         }
     }
 

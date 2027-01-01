@@ -8,6 +8,7 @@ struct KanbanPageActions {
     let moveTargets: (AgentTask) -> [KanbanCategory]
     let move: (AgentTask, KanbanCategory) -> Void
     let askToDelete: (AgentTask) -> Void
+    let rename: (AgentTask) -> Void
     /// A card of an archived workspace opens, and that is all.
     var isReadOnly = false
 }
@@ -162,6 +163,10 @@ struct KanbanPageCardRow: View {
                 .keyboardShortcut(target.keyboardMoveShortcut, modifiers: [.command])
             }
         }
+        // The column that a card moves to says closed and open.
+        WorkspaceListTaskMenuItems(
+            task: { task }, leavingOut: [.pin, .unpin, .close, .reopen], rename: actions.rename
+        )
         Divider()
         Button("Delete task…", systemImage: "trash", role: .destructive) { actions.askToDelete(task) }
             .keyboardShortcut(.delete, modifiers: [])

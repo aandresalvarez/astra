@@ -2,21 +2,20 @@ import Foundation
 import SwiftData
 import ASTRAModels
 
-/// Owns the sidebar's `AgentTask` snapshot so the view stops refetching the
-/// whole table on every streamed token.
+/// Owns the `AgentTask` snapshot of the workspace bar, so that no view refetches
+/// the whole table on every streamed token.
 ///
-/// **The problem this replaces.** `TaskSidebarContainerView` held an unfiltered
-/// `@Query`. On earlier SwiftData versions, query invalidation included writes outside
-/// the result window,
+/// **Why it is not a `@Query`.** On earlier SwiftData versions, the invalidation
+/// of an unfiltered query included writes outside the result window,
 /// and `AgentEventRecorder` writes `updatedAt` / `tokensUsed` / `costUSD` on the
-/// streaming task for every event it records. So each token re-ran the
-/// container's body, and each body eval re-read all 726 rows — measured at
+/// streaming task for every event it records. So each token re-ran the body of
+/// the view with the query, and each body eval re-read all 726 rows — measured at
 /// ~64 ms against a production-shaped store, synchronously, on the main thread,
 /// inside the SwiftUI view transaction. That is the stall the composer was
 /// waiting on.
 ///
 /// **Why the fetch can be skipped.** Almost every one of those invalidations is
-/// a *field* change on a task the sidebar already holds. Field changes need no
+/// a *field* change on a task the store already holds. Field changes need no
 /// refetch: `AgentTask` is `@Observable`, so a view that reads `task.status`
 /// re-renders when it changes, through the object reference the snapshot
 /// already has. Only a change in *membership* — a task inserted or deleted —
@@ -55,7 +54,7 @@ enum SidebarTaskStoreDefaults {
     ///
     /// It is a *trailing* window only while signals keep arriving. The first
     /// signal after a quiet stretch reconciles on the next main-actor turn, so
-    /// a pin or a mark-done from an idle sidebar regroups within a frame
+    /// a mark-done in an idle window changes the counts within a frame
     /// instead of waiting out a window it did not need.
     static let coalesceInterval: TimeInterval = 0.25
     /// Upper bound on how long a count-preserving membership change can go
@@ -76,42 +75,25 @@ final class SidebarTaskStore {
         return snapshot.filter(\.isLive)
     }
 
-    var snapshotCount: Int { snapshot.count }
-
-    func row(for selection: AgentTask?) -> AgentTask? {
-        guard let selection else { return nil }
-        // SwiftData uniques rows in a context. A selection from another
-        // context must resolve to this sidebar's copy of the same store row.
-        if selection.modelContext === context {
-            return selection.isLive && snapshot.contains { $0 === selection } ? selection : nil
-        }
-        let owner = selection.persistentModelID
-        return snapshot.first { $0.persistentModelID == owner && $0.isLive }
-    }
-
-    func hasTask(in workspace: Workspace) -> Bool {
-        snapshot.contains { $0.isLive && $0.workspace?.id == workspace.id }
-    }
-
-    /// Fingerprint of the snapshot's index-relevant fields, for the view to
-    /// hang its index rebuild on.
+    /// Fingerprint of the snapshot's relevant fields, for the bar to hang its
+    /// counts on.
     ///
-    /// This lives here rather than in the view because computing it reads a
+    /// This lives here rather than in a view because computing it reads a
     /// handful of fields off every task, and doing that inside `body` makes the
     /// view observe all of them: a single streamed token then re-runs the
-    /// sidebar body, which recomputes the fingerprint, which is what made it
+    /// body, which recomputes the fingerprint, which is what made it
     /// cost 3.4% of wall clock. Computed here it runs at the reconcile rate,
     /// off the view-update path, and the view observes one `Int`.
     private(set) var tasksVersion = 0
 
     /// The held rows by portable task ID, built on first use after the
-    /// snapshot changes. The sidebar's body asks which copy owns each live
-    /// turn request on every pass; with this it reads the `id` of the rows
-    /// those requests name, not of every held row.
+    /// snapshot changes. The counts of the bar ask which copy owns each live
+    /// turn request; with this they read the `id` of the rows those requests
+    /// name, not of every held row.
     @ObservationIgnored private var taskIDIndex: TaskIDIndex?
 
     /// How many times that index has been built: once per snapshot change,
-    /// however many body passes ask.
+    /// however often it is asked.
     @ObservationIgnored private(set) var taskIDIndexBuildCountForTesting = 0
 
     private struct TaskIDIndex {
@@ -176,8 +158,8 @@ final class SidebarTaskStore {
         self.refetchExternalRows = refetchExternalRows
     }
 
-    /// First read, on appear. Synchronous so the sidebar never renders an empty
-    /// rail it then has to fill in.
+    /// First read, on appear. Synchronous so the bar never shows without its
+    /// counts.
     func loadIfNeeded(context: ModelContext) {
         guard !hasLoaded else { return }
         hasLoaded = true
@@ -186,7 +168,7 @@ final class SidebarTaskStore {
     }
 
     /// Called by source observation. Coalesces saves and unsaved field writes
-    /// without forcing the sidebar to fetch or render on every event.
+    /// without forcing a fetch or a render on every event.
     func noteChanged(
         context: ModelContext, membershipMayHaveChanged: Bool = false,
         externallyUpdated: [PersistentIdentifier] = []
@@ -207,8 +189,8 @@ final class SidebarTaskStore {
         externalUpdates.formUnion(externallyUpdated)
         guard hasLoaded, pendingReconcile == nil else { return }
         // A signal arriving after a quiet stretch is a user action, not a
-        // stream: pin, mark done, rename. Those regroup the rail, so making
-        // them wait out a window built for token bursts reads as lag. The Task
+        // stream: pin, mark done, rename. Making those wait out a window built
+        // for token bursts reads as lag. The Task
         // still defers past the current view update — this must never write
         // observed state from inside the body that called it — so the "no
         // wait" path is one main-actor turn, not zero.
@@ -275,8 +257,8 @@ final class SidebarTaskStore {
         }
 
         // Membership is intact, but fields on the held rows may not be — a
-        // status landing, an unread badge clearing. That is what the sidebar
-        // index is keyed on, so it is republished on every reconcile, whether
+        // status landing, an unread badge clearing. That is what the counts
+        // are keyed on, so it is republished on every reconcile, whether
         // or not the probe below runs.
         republishVersion()
 
@@ -322,7 +304,7 @@ final class SidebarTaskStore {
         return changed
     }
 
-    /// Recomputes the index fingerprint and publishes it only when it moved.
+    /// Recomputes the fingerprint and publishes it only when it moved.
     ///
     /// `@Observable` notifies on assignment regardless of equality. Suppress
     /// unchanged versions so a save that changed nothing does not rebuild UI.
@@ -397,7 +379,7 @@ final class SidebarTaskStore {
             try? context.fetch(SidebarTaskFetch.descriptor())
         }
 
-        // A failed read must not blank the rail. Keeping the previous snapshot
+        // A failed read must not blank the bar. Keeping the previous snapshot
         // is stale; publishing `[]` would look like every task was deleted.
         guard let fetched else {
             PerformanceTelemetry.log(
@@ -413,7 +395,7 @@ final class SidebarTaskStore {
             taskIDIndex = nil
         }
         // Unconditional: a read that returned the same rows can still have
-        // returned different *fields* on them, and the index is keyed on those.
+        // returned different *fields* on them, and the counts are keyed on those.
         republishVersion()
     }
 
@@ -428,7 +410,7 @@ final class SidebarTaskStore {
     /// instance per context, so the same rows come back as the same objects and
     /// any field change is already visible through them. This asks only whether
     /// the *set* changed. A false negative costs one redundant publish, never a
-    /// stale rail.
+    /// stale count.
     private func holdsSameTasks(as fetched: [AgentTask]) -> Bool {
         guard snapshot.count == fetched.count else { return false }
         for (held, incoming) in zip(snapshot, fetched) where held !== incoming {

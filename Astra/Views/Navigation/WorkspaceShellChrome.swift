@@ -5,20 +5,24 @@ import SwiftUI
 /// top of the detail column, and the window has no toolbar.
 enum WorkspaceShellLayout {
     /// Height of the band with the traffic lights when a window has no toolbar.
-    static let titleBandHeight: CGFloat = 32
+    static var titleBandHeight: CGFloat {
+        if #available(macOS 26, *) { 32 } else { 28 }
+    }
     /// Where the band is free after the traffic lights. In full screen there
     /// are none.
     static func titleBandLeadingInset(isFullScreen: Bool) -> CGFloat { isFullScreen ? 14 : 86 }
 
-    /// Whether a window has room for a bar with names. Beside a right panel the
-    /// limit is the one of today's sidebar, less the width that the bar saves.
-    /// A window that is not measured yet counts as wide.
+    /// What the detail column keeps beside a bar with names: enough to read a
+    /// page, and a page together with a panel at its right.
+    static let detailMinimum: CGFloat = 480
+    static let detailMinimumWithRightPanel: CGFloat = 970
+
+    /// Whether a window has room for a bar with names. A window that is not
+    /// measured yet counts as wide.
     static func fitsBarNames(windowWidth: CGFloat, hasRightSidePanel: Bool) -> Bool {
         guard windowWidth > 0 else { return true }
-        let bar = SidebarColumnWidths.wideBar.minimum
-        guard hasRightSidePanel else { return windowWidth >= bar + PanelLayoutGeometry.detailMinWidth }
-        let saved = SidebarColumnWidths.taskSidebar.minimum - bar
-        return windowWidth >= PanelLayoutGeometry.compactPanelMutualExclusionWidth - saved
+        let detail = hasRightSidePanel ? detailMinimumWithRightPanel : detailMinimum
+        return windowWidth >= SidebarColumnWidths.wideBar.minimum + detail
     }
 }
 
@@ -74,21 +78,13 @@ final class WorkspaceShellTitlebarCut: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// Safe to call on every update: AppKit can rebuild the title bar. Returns
-    /// whether it was installed before.
-    @discardableResult
-    static func setInstalled(_ installed: Bool, in window: NSWindow) -> Bool {
-        guard let bar = window.standardWindowButton(.closeButton)?.superview else { return false }
-        let existing = bar.subviews.filter { $0 is WorkspaceShellTitlebarCut }
-        guard installed == existing.isEmpty else { return !existing.isEmpty }
-        guard installed else {
-            existing.forEach { $0.removeFromSuperview() }
-            return true
-        }
+    /// Safe to call on every update: AppKit can rebuild the title bar.
+    static func install(in window: NSWindow) {
+        guard let bar = window.standardWindowButton(.closeButton)?.superview,
+              !bar.subviews.contains(where: { $0 is WorkspaceShellTitlebarCut }) else { return }
         let cut = WorkspaceShellTitlebarCut(frame: bar.bounds)
         cut.autoresizingMask = [.width, .height]
         bar.addSubview(cut, positioned: .below, relativeTo: nil)
-        return false
     }
 }
 
@@ -131,12 +127,10 @@ struct WorkspaceShellFullScreenReader: NSViewRepresentable {
 /// under its buttons. The window keeps it for its menu. Before macOS 15 the
 /// window chrome hides it instead.
 struct WorkspaceShellTitleRemoval: ViewModifier {
-    let isOn: Bool
-
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(macOS 15.0, *) {
-            content.toolbar(removing: isOn ? .title : nil)
+            content.toolbar(removing: .title)
         } else {
             content
         }
@@ -144,8 +138,7 @@ struct WorkspaceShellTitleRemoval: ViewModifier {
 }
 
 /// The open task's own controls (files, diagnostics, more). They keep their
-/// state in the task view and are drawn in the row above it, as its toolbar
-/// items were.
+/// state in the task view and are drawn in the row above it.
 struct WorkspaceShellTaskControls {
     let view: AnyView
 

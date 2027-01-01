@@ -79,8 +79,8 @@ struct PluginStateRecoverySectionTests {
         #expect(list.items.isEmpty)
     }
 
-    @Test("Today's window keeps its own words")
-    func wordsOfToday() throws {
+    @Test("Manage Capabilities keeps its own words")
+    func wordsOfManageCapabilities() throws {
         let env = try Self.waiting()
         defer { Self.remove(env.scratch) }
         var errors: [String] = []

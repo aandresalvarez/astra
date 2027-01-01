@@ -16,9 +16,9 @@ struct ViewStateFeedbackFitnessTests {
     /// `reduce` on the stack.
     ///
     /// Two shapes are safe and both are in use. When the value is never a layout
-    /// input, hold it in a reference box — `WorkspaceSidebarAnchorTracker`,
-    /// `KanbanDropGeometry` — so the write cannot invalidate at all; those
-    /// assignments are dotted (`box.field = value`) and this test ignores them.
+    /// input, hold it in a reference box — `KanbanDropGeometry` — so the
+    /// write cannot invalidate at all; those assignments are dotted
+    /// (`box.field = value`) and this test ignores them.
     /// When it *is* a layout input, quantize it to the decision the body
     /// actually reads and write only when that decision flips, as the right
     /// rail's scroll shadows and `updateChatBottomState` do. This test guards

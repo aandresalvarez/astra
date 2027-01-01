@@ -116,15 +116,6 @@ struct CapabilityIconPresentation: Equatable {
         return CapabilityIconPresentation(kind: .systemSymbol(fallback), fallbackSystemName: fallback)
     }
 
-    var legacySystemName: String {
-        switch kind {
-        case .systemSymbol(let name):
-            name
-        case .brand, .asset:
-            fallbackSystemName
-        }
-    }
-
     private static func isGitHubCapability(
         normalizedName: String,
         normalizedID: String,

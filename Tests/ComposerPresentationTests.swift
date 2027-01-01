@@ -219,21 +219,36 @@ struct ComposerPresentationTests {
         #expect(!newTask[composer.lowerBound..<actions.lowerBound].contains(".padding(.horizontal, 18)"))
     }
 
-    /// The provider/model chip once stretched to about half the composer: a
-    /// borderless Menu is greedy and shared the toolbar's spare width with the
-    /// Spacer. A hosted NSHostingView cannot reproduce that (the chip measures
-    /// the same with and without the modifier), so this pins the shape of the
-    /// chain instead; the behaviour is checked in ASTRA Dev.app.
-    @Test("provider and model chip hugs its label instead of stretching")
-    func runtimeChipHugsItsLabel() throws {
+    /// The provider/model chip once stretched to about half the composer, and a
+    /// chip of one fixed width later cut the word of the permission level in a
+    /// composer beside Details and the shelf. A hosted NSHostingView does not
+    /// reproduce the first one, so this pins the shape of the chain instead; the
+    /// behaviour is checked in the app.
+    @Test("The model chip hugs its label, and in a narrow composer its words give way before the permission level")
+    func runtimeChipGivesWayFirst() throws {
         let source = try sourceFile("Astra/Views/Components/ComposerToolbar.swift")
-        let start = try #require(source.range(of: "private func providerModelPill"))
-        let end = try #require(source.range(of: "// MARK: - Model selector popover", range: start.upperBound..<source.endIndex))
-        let chip = String(source[start.lowerBound..<end.lowerBound])
+        func part(from first: String, to last: String) throws -> String {
+            let start = try #require(source.range(of: first))
+            let end = try #require(source.range(of: last, range: start.upperBound..<source.endIndex))
+            return String(source[start.lowerBound..<end.lowerBound])
+        }
 
-        let fit = try #require(chip.range(of: ".fixedSize(horizontal: true, vertical: false)"))
-        let padding = try #require(chip.range(of: ".padding(.horizontal"))
-        #expect(fit.lowerBound < padding.lowerBound, "fit the Menu before padding and chrome are applied")
+        // From the whole name to only the mark of the provider.
+        let chip = try part(from: "private func providerModelPill", to: "// MARK: - Model selector popover")
+        let places = ["ViewThatFits(in: .horizontal)", "style: .full)", "style: .medium)", "style: .iconOnly)", ".padding(.horizontal"]
+            .compactMap { chip.range(of: $0)?.lowerBound }
+        #expect(places.count == 5)
+        #expect(places == places.sorted())
+
+        // Each label is as wide as its content, and the chip gets its room
+        // before the spacer does.
+        let label = try part(from: "private func runtimeStatusLabel", to: "// MARK: - Permission Controls")
+        #expect(label.contains(".fixedSize(horizontal: true, vertical: false)"))
+        let row = try part(from: "private var toolbarContent", to: "// MARK: - Plus Menu")
+        #expect(row.contains("runtimeStatusPill.layoutPriority(1)"))
+
+        let permission = try part(from: "private func permissionModeButton(compact: Bool)", to: ".accessibilityIdentifier(\"SecurityGate\")")
+        #expect(permission.contains(".fixedSize()"))
     }
 
     @Test("composer keeps Auto separate from execution sandbox state")

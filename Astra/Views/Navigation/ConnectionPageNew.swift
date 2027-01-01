@@ -1,24 +1,27 @@
 import SwiftUI
 
 /// A new connection: a name that the person chooses, then what the service asks
-/// for. What is typed as a key lives here until it goes to the Keychain.
+/// for. The window keeps what is typed here until it is saved or canceled. Only
+/// what is typed as a key lives here, until it goes to the Keychain.
 struct ConnectionPageNew: View {
     let state: CapabilityPagesState
     let entry: CapabilityEntry
     let actions: CapabilityPageActions
 
-    @State private var form: ConnectionForm
+    @State private var keys = ConnectionKeys()
     @State private var error: String?
     @FocusState private var isNameFocused: Bool
 
-    init(state: CapabilityPagesState, entry: CapabilityEntry, actions: CapabilityPageActions) {
-        self.state = state
-        self.entry = entry
-        self.actions = actions
-        _form = State(initialValue: ConnectionForm(
-            kind: entry.accountKinds.first,
-            workspace: actions.startWorkspace(from: state.origin?.id)
-        ))
+    /// As the person left it, for the services and the workspaces that are there
+    /// now.
+    private var form: ConnectionForm {
+        get {
+            (state.connectionForm(of: entry.id) ?? ConnectionForm()).opened(
+                kinds: entry.accountKinds, workspaces: actions.workspaces.map(\.id),
+                start: actions.startWorkspace(from: state.origin?.id), asksForWorkspace: state.origin == nil
+            )
+        }
+        nonmutating set { state.setConnectionForm(newValue, of: entry.id) }
     }
 
     var body: some View {
@@ -41,7 +44,8 @@ struct ConnectionPageNew: View {
         }
         .onAppear { isNameFocused = true }
         .onChange(of: form) { error = nil }
-        .onDisappear { form.clearKeys() }
+        .onChange(of: keys) { error = nil }
+        .onDisappear { keys.clear() }
     }
 
     private func fields(_ kind: CapabilityConnectionKind) -> some View {
@@ -60,7 +64,7 @@ struct ConnectionPageNew: View {
                 "Name", detail: "What you and your tasks call this connection", isFirst: entry.accountKinds.count < 2
             ) {
                 CapabilityTextField(
-                    "Name", prompt: "For example: Team \(entry.name)", text: $form.name, onSubmit: submit
+                    "Name", prompt: "For example: Team \(entry.name)", text: binding(\.name), onSubmit: submit
                 )
                 .focused($isNameFocused)
             }
@@ -69,7 +73,7 @@ struct ConnectionPageNew: View {
                 CapabilityFormRow(words.title, detail: words.detail) {
                     switch field.kind {
                     case .secret:
-                        CapabilitySecretField(words.title, prompt: words.prompt, text: text(of: field))
+                        CapabilitySecretField(words.title, prompt: words.prompt, text: key(of: field))
                             .onSubmit(submit)
                     case .address, .identifier, .setting:
                         CapabilityTextField(words.title, prompt: words.prompt, text: text(of: field), onSubmit: submit)
@@ -81,7 +85,7 @@ struct ConnectionPageNew: View {
                 CapabilityFormRow("Use it in", detail: "Add a workspace first", valueWidth: nil) { EmptyView() }
             } else if state.origin == nil {
                 CapabilityFormRow("Use it in", detail: "You can turn it on in more workspaces later") {
-                    Picker("Use it in", selection: $form.workspace) {
+                    Picker("Use it in", selection: binding(\.workspace)) {
                         ForEach(actions.workspaces) { Text($0.name).tag(Optional($0.id)) }
                     }
                     .labelsHidden()
@@ -92,10 +96,10 @@ struct ConnectionPageNew: View {
 
     private func buttons(_ kind: CapabilityConnectionKind) -> some View {
         HStack(spacing: 8) {
-            CapabilityPrimaryButton("Save and check", action: submit).disabled(!form.isComplete)
+            CapabilityPrimaryButton("Save and check", action: submit).disabled(!form.isComplete(with: keys))
             CapabilityQuietButton("Cancel") {
-                form.clearKeys()
-                state.goUp()
+                keys.clear()
+                state.cancelConnection(of: entry.id)
             }
             if let secret = kind.fields.first(where: { $0.kind == .secret }) {
                 let serviceType = entry.serviceType(ofComponent: kind.id)
@@ -118,27 +122,55 @@ struct ConnectionPageNew: View {
     private var kindID: Binding<String> {
         Binding(
             get: { form.kind?.id ?? "" },
-            set: { id in form.choose(entry.accountKinds.first { $0.id == id }) }
+            set: { id in
+                form.choose(entry.accountKinds.first { $0.id == id })
+                keys.clear()
+            }
         )
+    }
+
+    private func binding<Value>(_ part: WritableKeyPath<ConnectionForm, Value>) -> Binding<Value> {
+        Binding(get: { form[keyPath: part] }, set: { form[keyPath: part] = $0 })
     }
 
     private func text(of field: CapabilityConnectionField) -> Binding<String> {
         Binding(get: { form[field] }, set: { form[field] = $0 })
     }
 
+    private func key(of field: CapabilityConnectionField) -> Binding<String> {
+        Binding(get: { keys[field] }, set: { keys[field] = $0 })
+    }
+
     private func submit() {
-        guard form.isComplete, let kind = form.kind, let workspace = form.workspace else { return }
+        let form = form
+        guard form.isComplete(with: keys), let kind = form.kind, let workspace = form.workspace else { return }
         guard !entry.connections.contains(where: { $0.name.caseInsensitiveCompare(form.trimmedName) == .orderedSame }) else {
             error = "You already have a connection called \(form.trimmedName). Choose another name."
             return
         }
-        error = actions.addConnection(form.draft, entry.id, kind.id, workspace)
-        if error == nil { form.clearKeys() }
+        error = actions.addConnection(form.draft(with: keys), entry.id, kind.id, workspace)
+        if error == nil { keys.clear() }
     }
 }
 
-/// What was typed for a new connection. It is not `Codable` and has no
+/// What was typed as a key for a new connection. It is not `Codable` and has no
 /// description, so a key in it does not end in a log.
+struct ConnectionKeys: Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    private var values: [String: String] = [:]
+
+    var description: String { "ConnectionKeys" }
+    var debugDescription: String { description }
+
+    subscript(field: CapabilityConnectionField) -> String {
+        get { values[field.key] ?? "" }
+        set { values[field.key] = newValue }
+    }
+
+    mutating func clear() { values = [:] }
+}
+
+/// What was typed for a new connection, without its keys: it can wait in the
+/// window for a long time. It does not say what is in it either.
 struct ConnectionForm: Equatable, CustomStringConvertible, CustomDebugStringConvertible {
     private(set) var kind: CapabilityConnectionKind?
     var name = ""
@@ -146,13 +178,32 @@ struct ConnectionForm: Equatable, CustomStringConvertible, CustomDebugStringConv
     var workspace: UUID?
     private var values: [String: String] = [:]
 
-    init(kind: CapabilityConnectionKind?, workspace: UUID?) {
+    init(kind: CapabilityConnectionKind? = nil, workspace: UUID? = nil) {
         self.workspace = workspace
         choose(kind)
     }
 
     var description: String { "ConnectionForm" }
     var debugDescription: String { description }
+
+    /// For a page that opens. The capability can offer other services than
+    /// before. Someone who comes from a workspace makes the connection there,
+    /// and is not asked; otherwise the answer stays while that workspace is
+    /// there.
+    func opened(
+        kinds: [CapabilityConnectionKind], workspaces: [UUID], start: UUID?, asksForWorkspace: Bool
+    ) -> ConnectionForm {
+        var form = self
+        form.choose(kinds.first { $0.id == kind?.id } ?? kinds.first)
+        let keepsWorkspace = asksForWorkspace && workspace.map(workspaces.contains) == true
+        if !keepsWorkspace { form.workspace = start }
+        return form
+    }
+
+    /// Whether the person typed something. A choice alone is no work yet.
+    var isUnsaved: Bool {
+        !name.isEmpty || address != (kind?.defaultAddress ?? "") || values.contains { !$0.value.isEmpty }
+    }
 
     mutating func choose(_ kind: CapabilityConnectionKind?) {
         guard kind != self.kind else { return }
@@ -163,30 +214,35 @@ struct ConnectionForm: Equatable, CustomStringConvertible, CustomDebugStringConv
 
     subscript(field: CapabilityConnectionField) -> String {
         get { field.kind == .address ? address : values[field.key] ?? "" }
-        set { if field.kind == .address { address = newValue } else { values[field.key] = newValue } }
+        set {
+            switch field.kind {
+            case .address: address = newValue
+            case .identifier, .setting: values[field.key] = newValue
+            // It belongs in `ConnectionKeys`.
+            case .secret: break
+            }
+        }
     }
 
     var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    var isComplete: Bool {
+    func isComplete(with keys: ConnectionKeys) -> Bool {
         guard let kind, workspace != nil, !trimmedName.isEmpty else { return false }
         return kind.fields.allSatisfy {
             !$0.isRequired || $0.kind == .setting
-                || !self[$0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !($0.kind == .secret ? keys[$0] : self[$0]).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
 
-    var draft: CapabilityConnectionDraft {
-        CapabilityConnectionDraft(
+    func draft(with keys: ConnectionKeys) -> CapabilityConnectionDraft {
+        var values = values
+        for field in kind?.fields ?? [] where field.kind == .secret { values[field.key] = keys[field] }
+        return CapabilityConnectionDraft(
             name: trimmedName,
             address: ConnectionAddress.complete(address),
             values: values
                 .mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.value.isEmpty }
         )
-    }
-
-    mutating func clearKeys() {
-        for field in kind?.fields ?? [] where field.kind == .secret { values[field.key] = nil }
     }
 }

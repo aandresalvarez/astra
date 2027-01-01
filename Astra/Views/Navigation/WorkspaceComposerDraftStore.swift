@@ -61,7 +61,7 @@ private struct UnsentTaskTextKey: EnvironmentKey {
 
 extension EnvironmentValues {
     /// Keeps what was typed under a task when the window shows something else,
-    /// which archiving its workspace does too. Nil in today's sidebar.
+    /// which archiving its workspace does too.
     var unsentTaskText: WorkspaceComposerDraftStore? {
         get { self[UnsentTaskTextKey.self] }
         set { self[UnsentTaskTextKey.self] = newValue }

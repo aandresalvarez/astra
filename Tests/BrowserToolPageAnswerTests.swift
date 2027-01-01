@@ -23,7 +23,7 @@ struct BrowserToolPageAnswerTests {
         #expect(answer.code == .exited(code: 1))
         #expect(answer.object["ok"] as? Bool == false && answer.object["error"] as? String == TaskPageAnswers.pageGone)
         #expect(answer.object["message"] as? String == TaskPageAnswers.pageGoneMessage)
-        // The browser of a task was not taken by anybody. It only does not answer.
+        // When it does not know that this is the page of a task, it only says that nobody answers.
         let old = try await run(["snapshot"], address: "http://127.0.0.1:1", isPage: false)
         #expect(old.object["ok"] as? Bool == false && old.object["error"] as? String != TaskPageAnswers.pageGone)
         #expect(old.object["message"] == nil)
@@ -40,13 +40,13 @@ struct BrowserToolPageAnswerTests {
         #expect((other["error"] as? String)?.contains("\"other\"") == true)
     }
 
-    @Test("Without an address the tool says how a task gets a page, in both navigations")
+    @Test("Without an address the tool says how a task gets a page")
     func noAddress() async throws {
         let message = try #require(try await run(["snapshot"], address: nil).object["error"] as? String)
-        #expect(message.contains("let this task use it") && message.contains("Agent control"))
+        #expect(message.contains("let this task use it"))
     }
 
-    @Test("A request whose caller hangs up is cancelled where requests can wait")
+    @Test("A request whose caller hangs up is cancelled")
     func abandonedRequest() async throws {
         let command = SuspendedPageCommand(), seen = Seen()
         let server = PageAnswerServer { _ in
@@ -93,7 +93,7 @@ private final class PageAnswerServer: Sendable {
         let endpoint = Endpoint(), cancelled = Seen()
         self.endpoint = endpoint
         self.cancelled = cancelled
-        server = BrowserBridgeServer(requiredAccessToken: "page", cancelsAbandonedRequests: true, route: { request in
+        server = BrowserBridgeServer(requiredAccessToken: "page", route: { request in
             await withTaskCancellationHandler { await answer(request) } onCancel: { Task { await cancelled.set(true) } }
         }, onEndpointChanged: { value in Task { await endpoint.set(value) } })
         server.start()

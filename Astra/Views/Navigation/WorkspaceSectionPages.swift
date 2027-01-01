@@ -5,29 +5,23 @@ import ASTRAModels
 /// The Capabilities, Apps or Routines page of a workspace.
 ///
 /// Each page is its own view with its own state, so only the one on screen
-/// loads anything. What they do comes from the workspace home
-/// (`WorkspaceHomeView`, "Shared with the workspace pages"); only the look is
-/// theirs.
+/// loads anything.
 struct WorkspaceSectionPage: View {
     let section: WorkspaceSection
     let workspace: Workspace
     let onNewApp: () -> Void
-    let onConfigure: () -> Void
-    var onManageCapabilities: (() -> Void)?
-    var onOpenWorkspaceApp: ((WorkspaceApp) -> Void)?
+    let onOpenWorkspaceApp: (WorkspaceApp) -> Void
     /// Which page of its routines the workspace shows, and what the pages ask
     /// of the window.
     let routines: RoutinePagesState
-    var routineActions = RoutinePageActions()
-    /// Rows that the window already loads for the header's count. Without them
-    /// the Capabilities page loads its own.
-    var capabilityRows: WorkspaceShellCapabilityRows?
-    /// Where the Capabilities page leads. Without them everything opens the
-    /// window for capabilities.
-    var capabilityRoutes: WorkspaceCapabilityRoutes?
+    let routineActions: RoutinePageActions
+    /// Rows that the window already loads for the header's count.
+    let capabilityRows: WorkspaceShellCapabilityRows
+    /// Where the Capabilities page leads.
+    let capabilityRoutes: WorkspaceCapabilityRoutes
     /// The row of the Capabilities page that is unfolded when it appears: a
     /// connection's UUID, or the ID of a package.
-    var openedCapability: String?
+    let openedCapability: String?
 
     var body: some View {
         // A deleted workspace re-runs this body before the parent unmounts it.
@@ -46,14 +40,9 @@ struct WorkspaceSectionPage: View {
     private var page: some View {
         switch section {
         case .capabilities:
-            let routes = capabilityRoutes ?? .onlyManage(onManageCapabilities ?? onConfigure)
-            if let capabilityRows {
-                WorkspaceCapabilityPage(
-                    workspace: workspace, rows: capabilityRows, routes: routes, opened: openedCapability
-                )
-            } else {
-                WorkspaceCapabilityLoadingPage(workspace: workspace, routes: routes, opened: openedCapability)
-            }
+            WorkspaceCapabilityPage(
+                workspace: workspace, rows: capabilityRows, routes: capabilityRoutes, opened: openedCapability
+            )
         case .apps:
             WorkspaceAppsQueryPage(workspace: workspace, onNewApp: onNewApp, onOpen: onOpenWorkspaceApp)
         case .routines:

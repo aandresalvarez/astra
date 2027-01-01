@@ -5,8 +5,7 @@ import ASTRAGitContracts
 import ASTRAModels
 
 /// The repository the open task works in: branch, changed files, pull request,
-/// and the one thing to do next. The actions and their sheets are those of the
-/// old details panel, with the same model.
+/// and the one thing to do next.
 ///
 /// In an archived workspace it says how the task left the repository, and
 /// changes nothing there.
@@ -14,6 +13,8 @@ struct TaskDetailsChangesGroup: View {
     @ObservedObject var git: WorkspaceGitViewModel
     /// Why the worktree of this task cannot be used.
     let unavailable: String?
+    /// Whether the task can still go to another checkout.
+    let canChooseCheckout: Bool
     let relay: TaskDetailsRelay
 
     @Environment(\.modelContext) private var modelContext
@@ -25,10 +26,11 @@ struct TaskDetailsChangesGroup: View {
     @State private var showsFiles = false
     @State private var showsAllFiles = false
     @State private var showsComments = false
+    @State private var isRefreshing = false
 
     var body: some View {
         if let changes = TaskDetailsChanges(git) {
-            TaskDetailsGroup(title: "Changes") {
+            TaskDetailsGroup(title: "Changes", accessory: { refreshButton }) {
                 repositoryRow(changes)
                 branchRow(changes)
                 checkoutRow(changes)
@@ -40,6 +42,19 @@ struct TaskDetailsChangesGroup: View {
                 if let action = changes.nextAction, !isArchived { actionButton(action) }
             }
             .modifier(TaskDetailsChangesSheets(git: git, isCommitting: $isCommitting, openFile: open))
+        }
+    }
+
+    private var refreshButton: some View {
+        TaskDetailsRefreshButton(
+            isWorking: isRefreshing || git.isRefreshingPullRequestChecks || git.isRefreshingPullRequestComments,
+            help: "Refresh: read the repository and its pull request now", label: "Refresh changes"
+        ) {
+            isRefreshing = true
+            Task {
+                await git.refreshRepoDetails(force: true)
+                isRefreshing = false
+            }
         }
     }
 
@@ -80,18 +95,26 @@ struct TaskDetailsChangesGroup: View {
     /// A task that ran keeps its checkout, so for it this is only a fact.
     @ViewBuilder
     private func checkoutRow(_ changes: TaskDetailsChanges) -> some View {
-        if let name = changes.checkoutName, isArchived {
-            TaskDetailsRow(symbolName: "square.split.2x1", title: "Worktree", value: name)
-                .help(git.activeWorkingPath ?? name)
-        } else if let name = changes.checkoutName {
-            Button { isChoosingCheckout = true } label: {
-                TaskDetailsRow(symbolName: "square.split.2x1", title: "Worktree", value: name)
+        let canChoose = canChooseCheckout && !isArchived
+        if let text = changes.checkoutText(
+            hasWorktrees: git.worktrees.contains { !$0.isPrimary }, canChoose: canChoose
+        ) {
+            let row = TaskDetailsRow(symbolName: "square.split.2x1", title: "Worktree", value: text)
+            let help = git.activeWorkingPath ?? git.selectedRepositoryFullPath ?? text
+            if canChoose {
+                Button { isChoosingCheckout = true } label: { row }
+                    .buttonStyle(TaskDetailsRowButtonStyle())
+                    .popover(isPresented: $isChoosingCheckout, arrowEdge: .leading) {
+                        WorktreeLocationPopoverView(viewModel: git) { isChoosingCheckout = false }
+                    }
+                    .help(help)
+            } else if isArchived {
+                row.help(help)
+            } else {
+                row.help(help).contextMenu {
+                    Button("Manage Worktrees…") { git.isManagingWorktrees = true }
+                }
             }
-            .buttonStyle(TaskDetailsRowButtonStyle())
-            .popover(isPresented: $isChoosingCheckout, arrowEdge: .leading) {
-                WorktreeLocationPopoverView(viewModel: git) { isChoosingCheckout = false }
-            }
-            .help(git.activeWorkingPath ?? name)
         }
     }
 
@@ -111,12 +134,6 @@ struct TaskDetailsChangesGroup: View {
                 )
             }
             .buttonStyle(TaskDetailsRowButtonStyle())
-            .contextMenu {
-                if !isArchived {
-                    Button("Stage All") { git.stageAll() }
-                    Button("Unstage All") { git.unstageAll() }
-                }
-            }
             .help("\(showsFiles ? "Hide" : "Show") the changed files (+\(git.additions) −\(git.deletions) lines)")
         }
     }
@@ -131,6 +148,18 @@ struct TaskDetailsChangesGroup: View {
             TaskDetailsNote(text: "Resolve the conflicts before you create a pull request.", color: Stanford.statusError)
                 .padding(.leading, TaskDetailsLayout.textInset)
                 .padding(.vertical, 4)
+        }
+        if !isArchived {
+            HStack(spacing: 14) {
+                if files.contains(where: { !$0.isStaged }) {
+                    TaskDetailsVerb("Stage all") { git.stageAll() }
+                }
+                if files.contains(where: \.isStaged) {
+                    TaskDetailsVerb("Unstage all") { git.unstageAll() }
+                }
+            }
+            .padding(.leading, TaskDetailsLayout.textInset)
+            .padding(.vertical, 4)
         }
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(files.prefix(count)) { file in
@@ -228,6 +257,14 @@ struct TaskDetailsChangesGroup: View {
             ) {
                 TaskDetailsNote(text: sync.text, color: sync.needsPull ? Stanford.statusInfo : Stanford.textSecondary)
             }
+            if git.openPullRequest != nil {
+                if let text = TaskDetailsChanges.notLoadedText("checks", issue: git.pullRequestChecksIssue) {
+                    TaskDetailsNote(text: text)
+                }
+                if let text = TaskDetailsChanges.notLoadedText("comments", issue: git.pullRequestCommentsIssue) {
+                    TaskDetailsNote(text: text)
+                }
+            }
             // Only where it matters: a pull request may exist that is not shown.
             if git.openPullRequest == nil, let notice = git.pullRequestLookupNotice,
                git.pullRequestLookupAuthBlocked || changes.nextAction == .createPullRequest {
@@ -280,6 +317,21 @@ struct TaskDetailsChangedFileRow: View {
     @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
+        HStack(spacing: 4) {
+            row
+            Menu { items } label: {
+                Image(systemName: "ellipsis")
+                    .font(Stanford.ui(11, weight: .semibold))
+                    .foregroundStyle(Stanford.textTertiary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .workspaceFilesMenu(help: "Actions for \(file.displayPath)")
+        }
+        .contextMenu { items }
+    }
+
+    private var row: some View {
         Button(action: open) {
             HStack(spacing: 8) {
                 Text(file.displayPath)
@@ -298,23 +350,25 @@ struct TaskDetailsChangedFileRow: View {
         }
         .buttonStyle(TaskDetailsRowButtonStyle())
         .help("\(file.displayPath)\n\(Self.statusText(file))")
-        .contextMenu {
-            Button("View Changes") { git.loadDiff(for: file) }
-            if !isArchived {
-                Button(file.isStaged ? "Unstage" : "Stage") {
-                    if file.isStaged { git.unstage(file: file) } else { git.stage(file: file) }
-                }
+    }
+
+    @ViewBuilder
+    private var items: some View {
+        Button("View Changes") { git.loadDiff(for: file) }
+        if !isArchived {
+            Button(file.isStaged ? "Unstage" : "Stage") {
+                if file.isStaged { git.unstage(file: file) } else { git.stage(file: file) }
             }
-            Divider()
-            Button("Copy Path") {
-                withPath { path in
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(path, forType: .string)
-                }
+        }
+        Divider()
+        Button("Copy Path") {
+            withPath { path in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(path, forType: .string)
             }
-            Button("Reveal in Finder") {
-                withPath { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: $0)]) }
-            }
+        }
+        Button("Reveal in Finder") {
+            withPath { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: $0)]) }
         }
     }
 
@@ -376,7 +430,7 @@ struct TaskDetailsComments: View {
     }
 }
 
-/// The sheets of the repository, the same ones as in the old details panel.
+/// The sheets of the repository.
 private struct TaskDetailsChangesSheets: ViewModifier {
     @ObservedObject var git: WorkspaceGitViewModel
     @Binding var isCommitting: Bool

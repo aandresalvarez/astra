@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import ASTRAModels
 
-/// The board when it is a page: `KanbanBoardView` with `fillsPage`.
+/// What `KanbanBoardView` shows.
 ///
 /// It has no toolbar. The columns say how many tasks they hold, a column that
 /// is empty appears as a target during a drag, and the "…" of a column or a card
@@ -11,15 +11,11 @@ struct KanbanBoardPage: View {
     let tasks: [AgentTask]
     let activities: [PersistentIdentifier: TaskActivityPresentation]
     let onOpenTask: (AgentTask) -> Void
-    let onDeleteTask: (AgentTask) -> Void
+    let onDeleteTasks: ([AgentTask]) -> Void
     let onSetManyDone: (([AgentTask], Bool) -> [AgentTask])?
     let moveTargets: (AgentTask) -> [KanbanCategory]
     let onMoveTask: (AgentTask, KanbanCategory) -> Void
     let dropGeometry: KanbanDropGeometry
-
-    /// The page has one size of card, so only the proportions of the columns
-    /// come from the density.
-    static let density = KanbanBoardDensity.spacious
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.capabilityAttention) private var attention
@@ -31,6 +27,7 @@ struct KanbanBoardPage: View {
     @State private var isOlderOpen = false
     @State private var note: KanbanCloseNote?
     @State private var taskToDelete: AgentTask?
+    @State private var renaming = TaskRenaming()
     @State private var asksToDeleteAllClosed = false
     @State private var cache = KanbanPageContentCache()
     @State private var drag = KanbanPageDrag()
@@ -66,13 +63,14 @@ struct KanbanBoardPage: View {
                 NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)
             ) { _ in today = Date() }
             .onDisappear { note = nil }
+            .modifier(TaskRenameAlert(renaming: renaming))
             .confirmationDialog(
-                "Delete \"\(taskToDelete?.title ?? "task")\"?",
+                "Delete \"\(taskToDelete.flatMap { $0.isLive ? $0.title : nil } ?? "task")\"?",
                 isPresented: Binding(get: { taskToDelete != nil }, set: { if !$0 { taskToDelete = nil } }),
                 titleVisibility: .visible,
                 presenting: taskToDelete
             ) { task in
-                Button("Delete", role: .destructive) { onDeleteTask(task) }
+                Button("Delete", role: .destructive) { onDeleteTasks([task]) }
                 Button("Cancel", role: .cancel) {}
             }
             .confirmationDialog(
@@ -82,7 +80,7 @@ struct KanbanBoardPage: View {
             ) {
                 let closed = content[.done].tasks
                 Button("Delete \(closed.count) \(closed.count == 1 ? "task" : "tasks")", role: .destructive) {
-                    closed.forEach(onDeleteTask)
+                    onDeleteTasks(closed)
                 }
                 Button("Cancel", role: .cancel) {}
             }
@@ -139,6 +137,7 @@ struct KanbanBoardPage: View {
             moveTargets: moveTargets,
             move: move,
             askToDelete: { taskToDelete = $0 },
+            rename: renaming.begin,
             isReadOnly: isArchived
         )
     }
@@ -164,12 +163,7 @@ struct KanbanBoardPage: View {
 
     private func closeAll(_ older: [AgentTask], with setManyDone: ([AgentTask], Bool) -> [AgentTask]) {
         withAnimation(animation) {
-            let closed = setManyDone(older, true)
-            // Asked again about the tasks that stayed, this closes nothing. The
-            // note already says why, and its "Undo" is still good.
-            if note == nil || !closed.isEmpty {
-                note = KanbanCloseNote(closed: closed, of: older)
-            }
+            note = KanbanCloseNote(closed: setManyDone(older, true))
             isOlderOpen = false
         }
     }

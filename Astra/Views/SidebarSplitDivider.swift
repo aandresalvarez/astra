@@ -1,14 +1,12 @@
 import AppKit
 
-/// Swaps the sidebar split's system divider for ASTRA's separator hairline.
+/// Takes the system divider out of sight between the workspace bar and the page.
 ///
 /// On macOS 26 `NavigationSplitView` draws the sidebar/detail divider with a
 /// private vibrant divider view (`NSVibrantSplitDividerView`) layered over the
 /// split view. In dark mode it renders an opaque black line, ten times stronger
 /// than any other line in the app, and it ignores `dividerColor`. This fades
-/// those divider views to zero opacity; `SidebarSurface` draws the
-/// `Stanford.separator` hairline in their place, so the sidebar edge matches
-/// every other region edge.
+/// those divider views to zero opacity: the color of the bar is its edge.
 ///
 /// Fading (not hiding) keeps the views hit-testable, so dragging the divider
 /// still resizes the sidebar. AppKit can rebuild divider views during column

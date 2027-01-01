@@ -73,6 +73,17 @@ final class RoutinePagesState {
     /// Why last runs failed that nobody else follows. See `RoutineStopsFeed`.
     let stops = CapabilityStops()
 
+    /// Every one that is in use, in all windows: quitting asks about the
+    /// unsaved text in them.
+    static var inUse: [RoutinePagesState] { registry.allObjects }
+    private static let registry = NSHashTable<RoutinePagesState>.weakObjects()
+
+    init() {
+        // The table reads its older members while it adds one. Without its own
+        // pool that keeps a closed one in memory until the turn ends.
+        autoreleasepool { Self.registry.add(self) }
+    }
+
     // MARK: Pages
 
     func openPage(in workspace: Workspace) -> RoutineOpenPage {
@@ -157,19 +168,20 @@ final class RoutinePagesState {
     /// Throws the draft on screen away. The caller shows the task it came from,
     /// or else this is the list.
     func dropDraft(in workspaceID: UUID) {
-        removeOpenDraft(in: workspaceID)
+        if case .new(let taskID) = routes[workspaceID] { drafts[workspaceID]?.removeAll { $0.taskID == taskID } }
         showList(in: workspaceID)
     }
 
-    /// The draft on screen is saved as `routine`.
-    func finishDraft(as routine: UUID, in workspaceID: UUID) {
-        removeOpenDraft(in: workspaceID)
-        showRoutine(routine, in: workspaceID)
-    }
-
-    private func removeOpenDraft(in workspaceID: UUID) {
-        guard case .new(let taskID) = routes[workspaceID] else { return }
-        drafts[workspaceID]?.removeAll { $0.taskID == taskID }
+    /// "Save routine", also for a draft that is not on screen: the one that
+    /// repeats the task `taskID`, or that repeats none. Its page then shows the
+    /// routine.
+    func saveDraft(from taskID: UUID?, in workspace: Workspace, with editor: RoutineEditor) {
+        let id = workspace.id
+        guard let draft = drafts[id]?.first(where: { $0.taskID == taskID })?.routine else { return }
+        var saved: TaskSchedule?
+        guard change(in: id, { saved = try editor.create(draft, in: workspace) }), let saved else { return }
+        drafts[id]?.removeAll { $0.taskID == taskID }
+        if routes[id] == .new(from: taskID) { showRoutine(saved.id, in: id) } else { refreshUnsaved(in: id) }
     }
 
     // MARK: The text of an open routine
@@ -209,6 +221,21 @@ final class RoutinePagesState {
     }
 
     func hasUnsavedDraft(in workspaceID: UUID) -> Bool { unsaved[workspaceID]?.hasDraft == true }
+
+    var workspaceIDsWithUnsavedText: Set<UUID> { Set(unsaved.filter { $0.value != Unsaved() }.keys) }
+
+    func unsavedDrafts(in workspaceID: UUID) -> [RoutineDraft] {
+        (drafts[workspaceID] ?? []).filter(\.isUnsaved).map(\.routine)
+    }
+
+    /// After the person said that it can go. The page on screen starts again.
+    func discardUnsavedText() {
+        for id in workspaceIDsWithUnsavedText {
+            edits[id] = nil
+            drafts[id] = drafts[id]?.filter { routes[id] == .new(from: $0.taskID) }.map { Draft($0.start) }
+            refreshUnsaved(in: id)
+        }
+    }
 
     private func refreshUnsaved(in workspaceID: UUID) {
         let new = Unsaved(

@@ -22,13 +22,13 @@ enum WorkspaceRailOutputPresentation {
             (item: item, date: files.activityDates[TaskHeaderFilesReader.Facts.pathIdentity(item.path)]
                 ?? item.change?.timestamp ?? .distantPast)
         }
-        // Prepared here, off the main actor, so the rail's body never
-        // deduplicates or counts the whole list itself.
+        // Built here, off the main actor: the facts deduplicate and count the
+        // whole list.
         return Rail.OutputFacts(files: dated.sorted {
             $0.date == $1.date ? $0.item.path < $1.item.path : $0.date > $1.date
         }.map { entry in
             Rail.OutputFile(path: entry.item.path, destination: destination(entry.item.destination))
-        }).preparedForRail()
+        })
     }
 
     private static func destination(_ destination: TaskGeneratedFileShelfDestination?) -> Rail.OutputDestination {
@@ -43,16 +43,14 @@ enum WorkspaceRailOutputPresentation {
     /// The read and the cache use the same durable owner, including imported
     /// copies with identical portable UUIDs and timestamps.
     struct ReadKey: Equatable {
-        let scope: TaskAttachmentHistoryScope?
-        let status: String?
-        let updatedAt: Date?
-        let refreshTick: Int
+        let scope: TaskAttachmentHistoryScope
+        let status: String
+        let updatedAt: Date
 
-        init(task: AgentTask?, refreshTick: Int) {
-            scope = task.map(TaskAttachmentHistoryScope.init(task:))
-            status = task?.status.rawValue
-            updatedAt = task?.updatedAt
-            self.refreshTick = refreshTick
+        init(task: AgentTask) {
+            scope = TaskAttachmentHistoryScope(task: task)
+            status = task.status.rawValue
+            updatedAt = task.updatedAt
         }
     }
 }

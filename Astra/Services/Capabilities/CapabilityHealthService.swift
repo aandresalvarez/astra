@@ -47,14 +47,6 @@ enum CapabilityHealthService {
         }
     }
 
-    static func readinessMessages(
-        for package: PluginPackage,
-        statuses: [String: HealthStatus]
-    ) -> [String] {
-        prerequisiteIssues(for: package, statuses: statuses).map(\.message)
-            + CapabilityMCPReadinessService.readinessMessages(for: package, prerequisiteStatuses: statuses)
-    }
-
     private static func issue(
         for prerequisite: CLIPrerequisite,
         status: HealthStatus,

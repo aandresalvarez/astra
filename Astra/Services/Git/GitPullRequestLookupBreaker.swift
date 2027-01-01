@@ -117,7 +117,7 @@ struct GitPullRequestLookupBreaker: Equatable, Sendable {
 
     /// Re-probes on app activation or panel re-appearance, the strongest
     /// *ambient* signal that the user just authorized in the browser. The
-    /// delay keeps app-switching (or rail churn) from turning a paused poll
+    /// delay keeps app-switching (or a panel that comes and goes) from turning a paused poll
     /// back into the 90s failure poll this breaker exists to stop.
     mutating func rearmAfterForeground(now: Date = Date()) {
         // Coming back is also the moment a dropped network most likely
@@ -128,7 +128,7 @@ struct GitPullRequestLookupBreaker: Equatable, Sendable {
     }
 
     /// True when a repaired GitHub repository access covers the checkout this
-    /// breaker is holding open. The capability rail repairs the workspace root
+    /// breaker is holding open. The repair of a capability covers the workspace root
     /// while the panel may be polling a nested repository or a worktree under
     /// it, so an ancestor (or descendant) directory counts as the same repair.
     func coversRepairedDirectory(_ directory: String) -> Bool {

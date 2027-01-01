@@ -180,8 +180,8 @@ private struct AllCapabilitiesFindField: View {
 }
 
 /// The ways to get a capability that is not in the list. The first two are
-/// pages, a file is chosen in a panel of the system, and the sources are one of
-/// today's panels.
+/// pages, a file is chosen in a panel of the system, and the sources are a
+/// panel of ASTRA.
 enum AllCapabilitiesAddition: String, Identifiable, CaseIterable, Sendable {
     case create, server, file, source
 

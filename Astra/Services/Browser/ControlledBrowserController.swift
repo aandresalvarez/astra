@@ -120,9 +120,8 @@ final class ControlledBrowserController: ObservableObject {
     private var attachedProcessID: pid_t?
     private var diagnosticsClient: PersistentCDPDiagnosticsClient?
     private var diagnosticsPageID: String?
-    /// A page in the shelf stays in one tab of the browser. The others can be
-    /// tabs of the person, also at the same address.
-    var keepsTab = false
+    /// A page stays in one tab of the browser. The others can be tabs of the
+    /// person, also at the same address.
     private var tab: (id: String, processID: pid_t?)?
     private let processDiscovery: @Sendable (String) async throws -> ControlledBrowserDebugTarget?
 
@@ -1428,7 +1427,7 @@ final class ControlledBrowserController: ObservableObject {
         let page = try Self.tab(of: refreshedInspectablePages, showing: currentURL, kept: kept)
         try requireCurrentLifecycle(generation)
         // A browser that starts can still show a tab of its own first.
-        if keepsTab, runState != .launching, let id = page.id { tab = (id, processID) }
+        if runState != .launching, let id = page.id { tab = (id, processID) }
         return page
     }
 

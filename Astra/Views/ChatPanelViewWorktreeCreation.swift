@@ -99,8 +99,8 @@ extension ChatPanelView {
         taskCreation.start(action, onError: reportTaskCreationError)
     }
 
-    /// With workspace navigation an archived workspace has no composer. In
-    /// today's sidebar it has one, which says why it starts nothing.
+    /// An archived workspace shows no composer. One that was on screen when the
+    /// workspace was archived says why it starts nothing.
     func refusesArchivedWorkspace() -> Bool {
         guard workspace?.isArchived == true else { return false }
         taskCreationError = WorkspaceArchivedError().errorDescription

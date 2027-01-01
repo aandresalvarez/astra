@@ -1705,11 +1705,11 @@ struct NewTaskWorktreeCleanupTests {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: root.appendingPathComponent("Astra/Views/ContentView.swift"), encoding: .utf8)
         let start = try #require(source.range(of: "private func deleteTask(_ task: AgentTask) {"))
-        let end = try #require(source.range(of: "private func requestDeleteTask(", range: start.upperBound..<source.endIndex))
+        let end = try #require(source.range(of: "private func requestDeleteTasks(", range: start.upperBound..<source.endIndex))
         let body = String(source[start.upperBound..<end.lowerBound])
         let delete = try #require(body.range(of: "coordinator.deleteTask(task) { if wasSelected { setSelectedTask(nil) } }"))
         let failed = try #require(body.range(of: "guard deleted else {"))
-        let release = try #require(body.range(of: "browserSessionStore.releaseSession(for: deletedTaskID, ownerID: filesOwnerID)"))
+        let release = try #require(body.range(of: "TaskPages.shared.forget(ShelfBrowserOwner(taskID: deletedTaskID, modelID: filesOwnerID))"))
         #expect(body.components(separatedBy: "setSelectedTask(nil)").count == 2)
         #expect(delete.upperBound <= failed.lowerBound)
         #expect(failed.upperBound <= release.lowerBound)
@@ -1780,8 +1780,7 @@ struct NewTaskWorktreeCleanupTests {
             "Astra/Services/Persistence/WorkspaceRecoveryService.swift",
             "Astra/Services/Tasks/TaskLifecycleCoordinator.swift",
             "Astra/Services/Tasks/WorkspaceConfiguredRoots.swift",
-            "Astra/Views/WorkspaceHomeView.swift",
-            "Astra/Views/WorkspaceRightRailView.swift"
+            "Astra/Views/Navigation/WorkspaceFolderEditing.swift"
         ]
         let writer = try NSRegularExpression(pattern: #"""
         \.(primaryPath|additionalPaths)(\[[^\]]*\])?\s*(\+=|=(?!=))|\.additionalPaths\.(append|insert)\b|\$[A-Za-z_][\w.]*\.(primaryPath|additionalPaths)\b

@@ -184,6 +184,31 @@ struct TaskDetailsVerb: View {
     }
 }
 
+/// Reads the facts of a group again, beside its title.
+struct TaskDetailsRefreshButton: View {
+    let isWorking: Bool
+    let help: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        if isWorking {
+            ProgressView().controlSize(.mini)
+        } else {
+            Button(action: action) {
+                Image(systemName: "arrow.clockwise")
+                    .font(Stanford.ui(11, weight: .semibold))
+                    .foregroundStyle(Stanford.textTertiary)
+                    .frame(width: 22, height: 22, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(help)
+            .accessibilityLabel(label)
+        }
+    }
+}
+
 /// The label of a verb that has a row of its own, such as "Repeat this task…".
 struct TaskDetailsVerbRow: View {
     let symbolName: String

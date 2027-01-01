@@ -81,7 +81,7 @@ struct TaskPagesTests {
         _ = try await f.tasks.waitForEnvironment(f.tasks.a)
         let state = f.registry.promptState(for: f.a.taskID, ownerID: f.a.modelID)
         // It is on without a switch, also when it is empty and off screen.
-        #expect(state.isGiven && state.isExposed && !state.isPresented && !state.hasCurrentURL)
+        #expect(state.isExposed && page.currentURL.isEmpty && !page.isWebViewLoaded)
         #expect(f.tasks.environment(f.tasks.a)[ShelfBrowserBridgeRegistry.pageVariable] == "1")
         #expect(f.tasks.environment(f.tasks.b).isEmpty)
     }
@@ -122,12 +122,9 @@ struct TaskPagesTests {
     }
 
     @Test("Only an open page can be given")
-    func notAPage() throws {
+    func closedPageIsNotGiven() throws {
         let f = try TaskPageFixture()
         defer { f.close() }
-        let session = ShelfBrowserSession(registry: f.registry)
-        defer { session.teardown() }
-        #expect(!session.isPage && !f.pages.canGive(session, to: f.a) && !f.pages.give(session, to: f.a))
         let closed = f.page()
         closed.teardown()
         #expect(!f.pages.canGive(closed, to: f.a) && !f.pages.give(closed, to: f.a))
@@ -263,28 +260,24 @@ struct TaskPagesTests {
         #expect(await next("POST", "/click").object?["ok"] as? Bool == true)
     }
 
-    @Test("A caller that hangs up ends its command, in a page and not in the browser of a task")
+    @Test("A caller that hangs up ends its command")
     func hangUpDuringRequest() async throws {
         let f = try TaskPageFixture()
         defer { f.close() }
         let (page, _, ask) = try await f.workingPage()
-        let old = ShelfBrowserSession(registry: f.registry)
-        defer { old.teardown() }
-        for (session, caller) in [(page, ask), (old, PageCaller(page: old, token: nil))] {
-            let command = SuspendedPageCommand()
-            var wasCancelled: Bool?
-            session.bridgeCommandHandlerForTesting = { _ in
-                await command.pause()
-                wasCancelled = Task.isCancelled
-                return .json(["ok": true])
-            }
-            let request = Task { await caller("POST", "/click") }
-            await command.waitForStart()
-            request.cancel()
-            await command.resume()
-            _ = await request.value
-            #expect(wasCancelled == session.isPage)
+        let command = SuspendedPageCommand()
+        var wasCancelled: Bool?
+        page.bridgeCommandHandlerForTesting = { _ in
+            await command.pause()
+            wasCancelled = Task.isCancelled
+            return .json(["ok": true])
         }
+        let request = Task { await ask("POST", "/click") }
+        await command.waitForStart()
+        request.cancel()
+        await command.resume()
+        _ = await request.value
+        #expect(wasCancelled == true)
     }
 
     // MARK: - Give a page that is busy

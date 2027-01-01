@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 import UniformTypeIdentifiers
 import ASTRAModels
 
@@ -20,18 +19,10 @@ enum WorkspaceSidebarSortMode: String, CaseIterable, Identifiable {
         case .manual: "Manual"
         }
     }
-
-    var systemImage: String {
-        switch self {
-        case .name: "textformat"
-        case .recent: "clock"
-        case .manual: "line.3.horizontal"
-        }
-    }
 }
 
 /// Local presentation state. This deliberately does not live on `Workspace`:
-/// recency and manual sidebar position are per-install UI preferences, unlike
+/// recency and manual position are per-install UI preferences, unlike
 /// stars, which are durable and exported with the workspace.
 struct WorkspaceSidebarOrderingState: Equatable {
     var manualOrderIDs: [UUID] = []
@@ -47,26 +38,6 @@ struct WorkspaceSidebarOrderingState: Equatable {
             manualOrderIDs: manualOrderIDs.filter(validIDs.contains),
             recentUseDates: recentUseDates.filter { validIDs.contains($0.key) }
         )
-    }
-}
-
-struct WorkspaceSidebarGroup: Identifiable {
-    enum Kind: String {
-        case starred
-        case other
-        case archived
-    }
-
-    let kind: Kind
-    let workspaces: [Workspace]
-
-    var id: Kind { kind }
-    var title: String {
-        switch kind {
-        case .starred: "Starred"
-        case .other: "Other workspaces"
-        case .archived: "Archived"
-        }
     }
 }
 
@@ -105,15 +76,9 @@ enum WorkspaceSidebarOrdering {
         }
     }
 
-    static func groups(_ workspaces: [Workspace]) -> [WorkspaceSidebarGroup] {
-        let archived = workspaces.filter(\.isArchived)
-        let starred = workspaces.filter { $0.isStarred && !$0.isArchived }
-        let other = workspaces.filter { !$0.isStarred && !$0.isArchived }
-        return [
-            WorkspaceSidebarGroup(kind: .starred, workspaces: starred),
-            WorkspaceSidebarGroup(kind: .other, workspaces: other),
-            WorkspaceSidebarGroup(kind: .archived, workspaces: archived)
-        ].filter { !$0.workspaces.isEmpty }
+    /// The starred ones, then the others, without an empty group.
+    static func groups(_ workspaces: [Workspace]) -> [[Workspace]] {
+        [workspaces.filter(\.isStarred), workspaces.filter { !$0.isStarred }].filter { !$0.isEmpty }
     }
 
     static func normalizedManualOrderIDs(_ storedIDs: [UUID], workspaces: [Workspace]) -> [UUID] {
@@ -194,50 +159,6 @@ enum WorkspaceSidebarOrdering {
     }
 }
 
-enum WorkspaceSidebarFilter {
-    static func visibleWorkspaces(
-        _ workspaces: [Workspace],
-        showStarredOnly: Bool,
-        searchText: String,
-        sortMode: WorkspaceSidebarSortMode = .name,
-        orderingState: WorkspaceSidebarOrderingState = WorkspaceSidebarOrderingState(),
-        workspaceMatchesSearch: (Workspace) -> Bool,
-        hasMatchingTasks: (Workspace) -> Bool
-    ) -> [Workspace] {
-        let sorted = WorkspaceSidebarOrdering.ordered(workspaces, mode: sortMode, state: orderingState)
-        let filteredByStar = showStarredOnly ? sorted.filter(\.isStarred) : sorted
-        guard !searchText.isEmpty else { return filteredByStar }
-
-        return filteredByStar.filter { workspace in
-            workspaceMatchesSearch(workspace) || hasMatchingTasks(workspace)
-        }
-    }
-}
-
-enum WorkspaceSidebarGroupingPresentation {
-    static func showsLabels(groupCount: Int, showStarredOnly: Bool) -> Bool {
-        groupCount > 1 || (showStarredOnly && groupCount == 1)
-    }
-
-    /// The archived workspaces always have their label. The others have theirs
-    /// as if there were no archived ones.
-    static func showsLabel(
-        of group: WorkspaceSidebarGroup, in groups: [WorkspaceSidebarGroup], showStarredOnly: Bool
-    ) -> Bool {
-        group.kind == .archived || showsLabels(
-            groupCount: groups.filter { $0.kind != .archived }.count, showStarredOnly: showStarredOnly
-        )
-    }
-}
-
-enum WorkspaceSidebarFilterPresentation {
-    static func helpText(isEnabled: Bool) -> String {
-        isEnabled ? "Show all workspaces" : "Show starred only"
-    }
-
-    static let accessibilityHint = "Filters the workspace list without changing its order."
-}
-
 enum WorkspaceSidebarOrderingStore {
     private struct Payload: Codable {
         struct RecentUse: Codable {
@@ -276,40 +197,6 @@ enum WorkspaceSidebarOrderingStore {
         guard let data = try? JSONEncoder().encode(payload) else { return }
         defaults.set(data, forKey: AppStorageKeys.workspaceSidebarOrderingState)
     }
-}
-
-enum WorkspaceSidebarScrollAnchor {
-    static let coordinateSpaceName = "workspaceSidebarScroll"
-
-    /// `ScrollViewProxy.scrollTo` uses the same unit point in the row and the
-    /// viewport. Solving `a * viewport - a * rowHeight = priorMinY` preserves
-    /// the selected row's top edge when a sort, rename, or star change moves it.
-    static func unitPoint(rowFrame: CGRect, viewportHeight: CGFloat) -> UnitPoint {
-        guard viewportHeight > rowFrame.height, viewportHeight > 0 else { return .top }
-        let availableTravel = viewportHeight - rowFrame.height
-        let y = min(1, max(0, rowFrame.minY / availableTravel))
-        return UnitPoint(x: 0.5, y: y)
-    }
-}
-
-/// The two geometry values `WorkspaceSidebarScrollAnchor.unitPoint` needs,
-/// held in a stable reference rather than in `@State`.
-///
-/// Both are published by `GeometryReader` preferences *inside* the sidebar's own
-/// body and are read only when the workspace order changes — never during
-/// layout. Storing them in `@State` closed a loop: the preference wrote state,
-/// the write invalidated the body, the body re-measured the row, and the new
-/// frame wrote again. A production app was recovered wedged at 100% of one core
-/// with 1,925 of 1,937 main-thread samples inside a single non-returning
-/// `GraphHost.flushTransactions`, `TaskSidebarView.workspaceListRow` and
-/// `WorkspaceSidebarSelectedRowFramePreferenceKey.reduce` on the stack.
-/// `TaskMainView` names the same hazard "AttributeGraph-cycle risk" and defers
-/// its writes off the update; a plain box removes the edge instead of delaying
-/// it, which is available here only because neither value is a layout input.
-@MainActor
-final class WorkspaceSidebarAnchorTracker {
-    var selectedRowFrame: CGRect?
-    var viewportHeight: CGFloat = 0
 }
 
 /// Ephemeral ownership for one workspace reorder gesture. SwiftUI's macOS
@@ -364,56 +251,5 @@ enum WorkspaceSidebarDragPayload {
             DispatchQueue.main.async { completion(workspaceID) }
         }
         return true
-    }
-}
-
-struct WorkspaceSidebarSelectedRowFramePreferenceKey: PreferenceKey {
-    static var defaultValue: CGRect?
-
-    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
-        if let next = nextValue() { value = next }
-    }
-}
-
-struct WorkspaceSidebarViewportHeightPreferenceKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
-struct WorkspaceSidebarGroupLabel: View {
-    let title: String
-
-    var body: some View {
-        Text(title)
-            .font(Stanford.caption(11).weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.leading, SidebarLeanPresentation.workspaceSectionHorizontalInset
-                + SidebarLeanPresentation.workspaceRowContentLeadingPadding)
-            .padding(.top, 7)
-            .padding(.bottom, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct SidebarWorkspaceSortIcon: View {
-    let mode: WorkspaceSidebarSortMode
-    var isHovered = false
-
-    var body: some View {
-        Image(systemName: mode.systemImage)
-            .font(Stanford.ui(12, weight: .medium))
-            .foregroundStyle(mode == .name ? Color.secondary : Stanford.lagunita)
-            .frame(
-                width: SidebarWorkspaceStarPresentation.frameSize,
-                height: SidebarWorkspaceStarPresentation.frameSize
-            )
-            .background(
-                RoundedRectangle(cornerRadius: SidebarWorkspaceStarPresentation.cornerRadius)
-                    .fill(Stanford.lagunita.opacity(isHovered || mode != .name ? 0.10 : 0))
-            )
-            .contentShape(Rectangle())
     }
 }

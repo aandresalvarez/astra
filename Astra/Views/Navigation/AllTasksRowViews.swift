@@ -62,6 +62,25 @@ struct AllTasksRowActions {
     let open: () -> Void
     let togglePin: () -> Void
     let openWorkspace: () -> Void
+    /// For the menu, which reads the task when it opens.
+    let task: () -> AgentTask?
+    let rename: (AgentTask) -> Void
+    let askToDelete: (AgentTask) -> Void
+}
+
+/// As on the board: it asks first, and the agent owns a task that runs.
+private struct AllTasksDeleteItem: View {
+    let task: () -> AgentTask?
+    let askToDelete: (AgentTask) -> Void
+    @Environment(\.workspaceListTaskMenu) private var menu
+
+    var body: some View {
+        if let task = task(), menu?.menu(for: task, rename: {}) != nil {
+            Divider()
+            Button("Delete task…", systemImage: "trash", role: .destructive) { askToDelete(task) }
+                .disabled(task.status == .running)
+        }
+    }
 }
 
 /// State, name, why it waits for the person, workspace, time and pin. It is
@@ -205,6 +224,8 @@ struct AllTasksRowView: View, Equatable {
         if let workspace = row.workspace {
             Button("Open \(workspace.name)", systemImage: "rectangle.split.3x1", action: actions.openWorkspace)
         }
+        WorkspaceListTaskMenuItems(task: actions.task, leavingOut: [.pin, .unpin], rename: actions.rename)
+        AllTasksDeleteItem(task: actions.task, askToDelete: actions.askToDelete)
     }
 
     // MARK: What it says

@@ -162,6 +162,19 @@ struct WorkspaceFilesTreeTests {
         #expect(WorkspaceFilesTree.taskRows(of: [], in: .empty, openDirectoryIDs: []).rows.isEmpty)
     }
 
+    @Test("A task that ran shows its files by folder or by request, and a draft only its files")
+    func taskList() {
+        func shown(hasRun: Bool, hasFiles: Bool, byRequest: Bool) -> WorkspaceFilesTaskList? {
+            WorkspaceFilesTaskList(hasRun: hasRun, hasFiles: hasFiles, byRequest: byRequest)
+        }
+        #expect(shown(hasRun: true, hasFiles: true, byRequest: false) == .files)
+        // It can have changed only files of the workspace.
+        #expect(shown(hasRun: true, hasFiles: false, byRequest: false) == .noFiles)
+        #expect(shown(hasRun: true, hasFiles: false, byRequest: true) == .byRequest)
+        #expect(shown(hasRun: false, hasFiles: true, byRequest: true) == .files)
+        #expect(shown(hasRun: false, hasFiles: false, byRequest: true) == nil)
+    }
+
     @Test("The directories above a file are the ones to open for it")
     func directoriesAbove() throws {
         let root = Fixture.root(Fixture.mainPath)
@@ -178,6 +191,14 @@ struct WorkspaceFilesTreeTests {
 @MainActor
 struct WorkspaceFilesTreeModelTests {
     private typealias Fixture = WorkspaceFilesFixture
+
+    /// Two workspaces, by their main folder.
+    private static let first = Fixture.mainPath
+    private static let second = Fixture.addedPath
+
+    private static func places(_ path: String) -> WorkspaceFilesPlaces {
+        WorkspaceFilesPlaces(primaryPath: path, additionalPaths: [])
+    }
 
     @Test("What an earlier read left shows first, then the folders as they are")
     func cachedThenFresh() async {
@@ -211,6 +232,68 @@ struct WorkspaceFilesTreeModelTests {
         #expect(model.searchResult?.hits.map(\.name) == ["notes.md"])
         await model.search("")
         #expect(model.searchResult == nil)
+    }
+
+    @Test("A read of folders that ends late does not replace the one that began after it")
+    func olderReadEndsLast() async {
+        let source = PlacesFilesSource([Self.first: ["first.md"], Self.second: ["second.md"]], holding: [Self.first])
+        let model = WorkspaceFilesTreeModel(source: source)
+        let older = Task { await model.read(Self.places(Self.first), reason: "test") }
+        #expect(await filesTestEventually { await source.isWaiting(for: Self.first) })
+
+        await model.read(Self.places(Self.second), reason: "test")
+        #expect(model.contents.nodes.map(\.name) == ["second.md"])
+        #expect(!model.isReading)
+
+        // Nobody cancelled it: only its age says that it is not wanted.
+        await source.release(Self.first)
+        await older.value
+        #expect(model.contents.nodes.map(\.name) == ["second.md"])
+        #expect(model.snapshot?.roots.map(\.path) == [Self.second])
+    }
+
+    @Test("A read of folders that ends early shows nothing while the one that began after it still reads")
+    func olderReadEndsFirst() async {
+        let source = PlacesFilesSource(
+            [Self.first: ["first.md"], Self.second: ["second.md"]], holding: [Self.first, Self.second]
+        )
+        let model = WorkspaceFilesTreeModel(source: source)
+        let older = Task { await model.read(Self.places(Self.first), reason: "test") }
+        #expect(await filesTestEventually { await source.isWaiting(for: Self.first) })
+        let newer = Task { await model.read(Self.places(Self.second), reason: "test") }
+        #expect(await filesTestEventually { await source.isWaiting(for: Self.second) })
+
+        await source.release(Self.first)
+        await older.value
+        #expect(model.snapshot == nil && model.contents.nodes.isEmpty)
+        #expect(model.isReading)
+
+        await source.release(Self.second)
+        await newer.value
+        #expect(model.contents.nodes.map(\.name) == ["second.md"])
+        #expect(!model.isReading)
+    }
+
+    @Test("A search that ends after the field was cleared brings no hits back")
+    func olderSearchEndsLast() async {
+        let source = PlacesFilesSource([Self.first: ["notes.md"]])
+        let model = WorkspaceFilesTreeModel(source: source)
+        await model.read(Self.places(Self.first), reason: "test")
+        // The older one leaves the main actor to look through the files. This
+        // test is next in line there, so it clears the field before the hits
+        // are back.
+        var hasBegun = false
+        let older = Task {
+            hasBegun = true
+            await model.search("notes")
+        }
+        while !hasBegun { await Task.yield() }
+        await model.search("")
+        await older.value
+        #expect(model.searchResult == nil)
+
+        await model.search("notes")
+        #expect(model.searchResult?.hits.map(\.name) == ["notes.md"])
     }
 
     @Test("The model knows how many files it has when the read stopped at its limit", arguments: [false, true])
@@ -250,5 +333,35 @@ actor GatedFilesSource: WorkspaceFilesSource {
         isReleased = true
         waiting.forEach { $0.resume() }
         waiting = []
+    }
+}
+
+/// Files of more than one workspace, by its main folder. A folder that is held
+/// answers when the test says so.
+private actor PlacesFilesSource: WorkspaceFilesSource {
+    private let names: [String: [String]]
+    private var held: Set<String>
+    private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+    init(_ names: [String: [String]], holding held: Set<String> = []) {
+        self.names = names
+        self.held = held
+    }
+
+    func cachedFiles(in places: WorkspaceFilesPlaces) async -> WorkspaceFileIndexSnapshot? { nil }
+
+    func files(in places: WorkspaceFilesPlaces) async -> WorkspaceFileIndexSnapshot {
+        let path = places.primaryPath
+        if held.contains(path) {
+            await withCheckedContinuation { waiting[path, default: []].append($0) }
+        }
+        return WorkspaceFilesFixture.snapshot([(WorkspaceFilesFixture.root(path), names[path] ?? [])])
+    }
+
+    func isWaiting(for path: String) -> Bool { waiting[path]?.isEmpty == false }
+
+    func release(_ path: String) {
+        held.remove(path)
+        waiting.removeValue(forKey: path)?.forEach { $0.resume() }
     }
 }

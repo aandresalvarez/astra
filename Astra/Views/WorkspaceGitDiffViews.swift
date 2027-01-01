@@ -1,6 +1,5 @@
-// Diff viewer for the repository panel: the changed-file diff sheet and the
-// line/hunk rendering it relies on. Extracted from WorkspaceGitSectionView to
-// keep that owner file within its architecture-fitness line budget.
+// Diff viewer for the changed files of a task: the changed-file diff sheet and
+// the line/hunk rendering it relies on.
 
 import SwiftUI
 import ASTRAGitContracts

@@ -8,7 +8,6 @@ struct WorkspaceDetailView: View {
     @Bindable var workspace: Workspace
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @State private var showDeleteConfirm = false
     @State private var newPath = ""
     @State private var sshConnections: [SSHConnection] = []
     @State private var editingSSH: SSHConnection?
@@ -16,8 +15,6 @@ struct WorkspaceDetailView: View {
     @State private var exportMessage = ""
     @State private var folderRefusal: String?
     @State private var pendingRemoval: PendingRemoval?
-    /// Nil where a workspace is archived first and deleted from there.
-    let onDelete: (() -> Void)?
 
     private let iconOptions = [
         "folder.fill", "doc.text.fill", "terminal.fill", "wrench.and.screwdriver.fill",
@@ -26,8 +23,7 @@ struct WorkspaceDetailView: View {
     ]
 
     var body: some View {
-        // Its own Delete button deletes the workspace before dismissing, so
-        // this sheet re-runs once against the dead model.
+        // A workspace can go while its sheet is open, and the sheet runs once more.
         if workspace.isLive { liveBody } else { Color.clear }
     }
 
@@ -258,34 +254,12 @@ struct WorkspaceDetailView: View {
                         }
                         .padding(.vertical, 4)
                     }
-
-                    // Action footer
-                    if onDelete != nil {
-                        HStack {
-                            Spacer()
-                            Button(role: .destructive) {
-                                showDeleteConfirm = true
-                            } label: {
-                                Label("Delete Workspace", systemImage: "trash")
-                            }
-                        }
-                    }
                 }
                 .padding()
             }
         }
         .frame(width: 520, height: 700)
         .workspaceFolderRefusalAlert($folderRefusal)
-        .modifier(WorkspaceRemovalConfirmation(
-            pendingWorkspace: Binding(
-                get: { showDeleteConfirm ? workspace : nil },
-                set: { if $0 == nil { showDeleteConfirm = false } }
-            ),
-            onRemove: { _ in
-                onDelete?()
-                dismiss()
-            }
-        ))
         .confirmationDialog(
             pendingRemoval?.title ?? "",
             isPresented: Binding(

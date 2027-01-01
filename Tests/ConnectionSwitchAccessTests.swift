@@ -242,20 +242,16 @@ struct ConnectionSwitchAccessTests {
                 .init(name: "Pages", address: "https://pages.example.org", values: ["WIKI_TOKEN": "pages-token"]),
                 of: env.package, component: wikiComponent, in: env.workspace,
                 modelContext: env.context, approvalStore: env.approvals)
-            @MainActor func rail() -> CapabilityRailPackageSnapshotState {
-                let capabilities = WorkspaceCapabilities(workspace: env.workspace, packageDefinitions: [env.package])
-                return CapabilityRailPackageSnapshotState(package: env.package,
-                    index: CapabilityRailWorkspaceResourceIndex(workspace: env.workspace, capabilities: capabilities))
+            @MainActor func state() -> CapabilityPackageState {
+                CapabilityPackageState(package: env.package, workspace: env.workspace,
+                    capabilities: WorkspaceCapabilities(workspace: env.workspace, packageDefinitions: [env.package]))
             }
-            try #require(Set(rail().linkedConnectors.map(\.id)) == [first, second, pages])
+            try #require(Set(state().linkedConnectors.map(\.id)) == [first, second, pages])
             try env.turn(second, on: false)
             try env.turn(pages, on: false)
-            #expect(rail().isEnabled)
-            #expect(rail().linkedConnectors.map(\.id) == [first])
-            #expect(!rail().readiness.messages.contains { $0.contains("Wiki") })
-            let state = CapabilityPackageState(package: env.package, workspace: env.workspace,
-                capabilities: WorkspaceCapabilities(workspace: env.workspace, packageDefinitions: [env.package]))
-            #expect(state.linkedConnectors.map(\.id) == [first] && state.missingConnectors.isEmpty)
+            #expect(state().isEnabled)
+            #expect(state().linkedConnectors.map(\.id) == [first] && state().missingConnectors.isEmpty)
+            #expect(!state().readiness.messages.contains { $0.contains("Wiki") })
         }
     }
 

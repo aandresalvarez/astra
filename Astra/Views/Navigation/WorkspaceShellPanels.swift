@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// The detail column of a window with workspace navigation, with the panels at
-/// its right side: Details under the header row, and the shelf beside both.
+/// The detail column of a window, with the panels at its right side: Details
+/// under the header row, and the shelf beside both.
 ///
 /// The page keeps the whole width of the column here. It learns through
 /// `workspaceSidePanelWidths` how much of it is free, because a transcript has to
-/// keep a stable width while a panel opens (`WorkspaceRightPanelLayoutMode`).
+/// keep a stable width while a panel opens (`WorkspaceSidePanelLayoutMode`).
 /// For the same reason no change of a panel is animated.
 struct WorkspaceShellPanels<Header: View & Equatable, Content: View, Details: View, Shelf: View>: View {
     /// Without the width, which comes from `shelfWidth`.

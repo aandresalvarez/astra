@@ -5,8 +5,8 @@ import ASTRAModels
 import ASTRAPersistence
 @testable import ASTRA
 
-/// The container rows of the Environment box, state by state.
-@Suite("Container row of the Environment box")
+/// The container rows of Details, state by state.
+@Suite("Container row of Details")
 @MainActor
 struct WorkspaceDockerViewModelTests {
     private func emptyProject() throws -> ContainerProjectFixture { try ContainerProjectFixture(files: ["notes.txt": "x"]) }

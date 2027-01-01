@@ -49,10 +49,6 @@ struct TaskActivityPresentation: Equatable, Sendable {
 
     var isRunning: Bool { kind == .running }
 
-    /// Waiting is an operational state, not quiet historical metadata. Keep
-    /// it visible in the sidebar alongside an actively running task.
-    var showsPersistentSidebarGlyph: Bool { isWaiting || isRunning }
-
     var sidebarSystemImage: String? {
         switch kind {
         case .idle: return nil
@@ -73,23 +69,6 @@ struct TaskActivityPresentation: Equatable, Sendable {
                 ? "Waiting for resource: \(request?.blockerSummary ?? "")"
                 : "Waiting for resource"
         case .starting: return "Starting"
-        }
-    }
-
-    /// The one-line row subtitle is reserved for an actionable wait reason;
-    /// running rows remain scan-first and use their spinner alone.
-    var sidebarSubtitle: String? {
-        switch kind {
-        case .waitingForWorker:
-            return "Waiting for worker"
-        case .waitingForResource:
-            return request?.blockerSummary?.isEmpty == false
-                ? request?.blockerSummary
-                : "Waiting for resource"
-        case .starting:
-            return "Starting"
-        case .idle, .running:
-            return nil
         }
     }
 
@@ -181,9 +160,8 @@ struct TaskActivityPresentation: Equatable, Sendable {
     }
 
     /// One entry per task that is doing or awaiting work. An absent entry means
-    /// idle, which is how every consumer already reads it: `SidebarTaskIndex`
-    /// resolves a missing task with no requests, and the rows, menus and
-    /// liveness counts treat `nil` as `.idle`.
+    /// idle, which is how every consumer already reads it: the rows, menus and
+    /// counts treat `nil` as `.idle`.
     ///
     /// It has to be sparse. A full map carried an entry for every one of the
     /// production store's 1,576 tasks — 2.5 MB — and on the 2026-09-15 heap
@@ -196,9 +174,8 @@ struct TaskActivityPresentation: Equatable, Sendable {
 
     /// `requestsByOwner(tasks:requests:)`, asking `candidates` only for the
     /// rows carrying a portable ID the requests name, and not at all when
-    /// there are no requests. The resolver consults no other row. The
-    /// sidebar's body runs this on every pass; grouping all of its tasks
-    /// there read every row's `id` each time to answer for the few that
+    /// there are no requests. The resolver consults no other row. Grouping all
+    /// the tasks read every row's `id` each time to answer for the few that
     /// have a live request.
     static func requestsByOwner(
         requests: [TaskTurnRequest],

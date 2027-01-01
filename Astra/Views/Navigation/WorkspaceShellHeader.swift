@@ -4,13 +4,14 @@ import SwiftUI
 import ASTRAModels
 import ASTRAPersistence
 
-/// The header row with its data. It holds the queries the row needs, so a change
-/// runs this body and not the one of the window.
+/// The header row with its data. It reads what the row needs, so a change runs
+/// this body and not the one of the window.
 ///
-/// It has no query for tasks, and none for a type with a relationship to them.
-/// `AgentEventRecorder` writes `updatedAt` for each piece of a streamed answer,
-/// and each write runs the body of a view with such a query again. The number
-/// on the tab comes from `activityModel`, which counts outside the view update.
+/// It has no query. `AgentEventRecorder` writes `updatedAt` for each piece of a
+/// streamed answer, and each write runs the body of a view with a query for
+/// tasks or for a type with a relationship to them. Up to macOS 15 it runs one
+/// with any query. The numbers on the tabs and the live requests come from
+/// `activityModel`, which is filled outside the view update.
 ///
 /// The scene builds it again for each key typed in the open task, because that
 /// task sends its controls again. It is therefore compared by `Inputs`: what
@@ -38,9 +39,8 @@ struct WorkspaceShellHeader: View, Equatable {
     let routines: RoutinePagesState?
     let actions: WorkspaceShellHeaderActions
 
-    // Both types keep plain IDs of their workspace and task.
-    @Query private var apps: [WorkspaceApp]
-    @Query private var turnRequests: [TaskTurnRequest]
+    /// Read for the number on the tab "Routines".
+    @State private var routineChanges = 0
     @Environment(\.modelContext) private var modelContext
     @Environment(\.capabilityAttention) private var attention
 
@@ -68,8 +68,6 @@ struct WorkspaceShellHeader: View, Equatable {
         self.contextDrafts = contextDrafts
         self.routines = routines
         self.actions = actions
-        _apps = WorkspacePageQueries.apps(of: workspace)
-        _turnRequests = WorkspaceBarActivityFeed.liveRequests()
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.inputs == rhs.inputs }
@@ -83,6 +81,7 @@ struct WorkspaceShellHeader: View, Equatable {
                         WorkspaceShellCapabilityLoader(workspace: workspace, rows: capabilityRows).equatable()
                     }
                 }
+                .background { WorkspaceRoutinesWatch(workspace: workspace, changes: $routineChanges) }
                 // Nothing waits for a capability of an archived workspace, so
                 // nobody has to look at them.
                 .background { if !workspace.isArchived { CapabilityAttentionFeed(workspace: workspace) } }
@@ -100,7 +99,7 @@ struct WorkspaceShellHeader: View, Equatable {
 
     private var row: some View {
         let task = openTask?.isLive == true ? openTask : nil
-        let activity = task.flatMap { activityModel.activity(of: $0, requests: turnRequests) }
+        let activity = task.flatMap { activityModel.activity(of: $0) }
         let model = model(task: task, activity: activity)
         return WorkspaceHeaderRow(
             model: model,
@@ -119,14 +118,16 @@ struct WorkspaceShellHeader: View, Equatable {
     }
 
     private func model(task: AgentTask?, activity: TaskActivityPresentation?) -> WorkspaceHeaderModel {
+        _ = routineChanges
+        let apps = activityModel.appCount(in: workspace.id)
         var model = WorkspaceHeaderModel(workspaceID: workspace.id, workspaceName: workspace.name)
         model.chosenTile = WorkspaceTileLook(workspace)
         model.isStarred = workspace.isStarred
         model.isArchived = workspace.isArchived
-        model.sections = WorkspaceSection.visible(hasApps: !apps.isEmpty, selected: inputs.section)
+        model.sections = WorkspaceSection.visible(hasApps: apps > 0, selected: inputs.section)
         model.selectedSection = inputs.section
         model.counts = WorkspaceSectionCounts(
-            workspace: workspace, apps: apps.count, capabilityRows: capabilityRows[workspace]
+            workspace: workspace, apps: apps, capabilityRows: capabilityRows[workspace]
         ).bySection
         model.counts[.tasks] = activityModel.taskCount(in: workspace.id)
         if contextDrafts.hasUnsavedChanges(in: workspace.id) { model.editedSections = [.context] }
@@ -163,7 +164,7 @@ struct WorkspaceShellHeader: View, Equatable {
         if let url = WorkspaceFinderDestination.url(for: workspace.primaryPath) {
             row.openWorkspaceFolder = { NSWorkspace.shared.open(url) }
         }
-        row.taskPickerEntries = { activityModel.pickerEntries(in: workspace, requests: turnRequests) }
+        row.taskPickerEntries = { activityModel.pickerEntries(in: workspace, requests: activityModel.requests) }
         row.openTask = { id in
             if let task = activityModel.task(id) { actions.openTask(task) }
         }
@@ -173,7 +174,7 @@ struct WorkspaceShellHeader: View, Equatable {
             row.deleteWorkspaceForever = { actions.deleteWorkspaceForever(workspace) }
             return row
         }
-        if apps.isEmpty, inputs.section != .apps { row.openApps = { actions.openSection(.apps) } }
+        if activityModel.appCount(in: workspace.id) == 0, inputs.section != .apps { row.openApps = { actions.openSection(.apps) } }
         row.renameWorkspace = { actions.renameWorkspace(workspace) }
         row.editWorkspaceDetails = { actions.editWorkspace(workspace) }
         row.toggleWorkspaceStar = toggleStar
@@ -192,9 +193,7 @@ struct WorkspaceShellHeader: View, Equatable {
     }
 
     private func rename(_ task: AgentTask, to title: String) {
-        task.title = title
-        task.updatedAt = Date()
-        WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
+        TaskRenaming.rename(task, to: title, in: modelContext)
     }
 }
 

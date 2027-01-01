@@ -1,10 +1,9 @@
 import SwiftUI
 import ASTRACore
 
-/// The foot of the bar: the app menu, and the update when there is one. It has
-/// the entries of `AppAccessMenu`. That view cannot stand on a bar that is dark
-/// in both modes: it reads the scheme it stands in to offer the other one, and
-/// its drawer is as wide as the bar.
+/// The foot of the bar: the app menu, and the update when there is one. The bar
+/// is dark in both modes, so the menu takes the scheme of the content, to offer
+/// the other one.
 struct WorkspaceBarFooter: View {
     @ObservedObject var appUpdateController: AppUpdateController
     var isNarrow = false

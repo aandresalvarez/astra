@@ -12,9 +12,13 @@ final class ShelfDocumentTextView: NSTextView {
     }
 
     override var acceptsFirstResponder: Bool { !isCovered && super.acceptsFirstResponder }
+
+    /// Esc stays here. The text has no use for the key, and the window would give
+    /// it to the button that stops the task beside it.
+    override func cancelOperation(_ sender: Any?) {}
 }
 
-/// The plain-text source editor of the Files shelf.
+/// The plain-text source editor of a document in the shelf.
 struct ShelfTextEditorView: NSViewRepresentable {
     @Binding var text: String
     let isEditable: Bool

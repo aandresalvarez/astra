@@ -8,7 +8,7 @@ struct RoutineNewPage: View {
     let workspace: Workspace
     let state: RoutinePagesState
     let actions: RoutinePageActions
-    let dayChanges: Int
+    let changes: Int
     @Environment(\.modelContext) private var modelContext
 
     var body: some View {
@@ -48,7 +48,7 @@ struct RoutineNewPage: View {
     private func buttons(_ draft: RoutineDraft, words: RoutineWords) -> some View {
         HStack(spacing: 8) {
             CapabilityPrimaryButton(RoutinePageText.save, action: save)
-                .keyboardShortcut(.return, modifiers: .command)
+                .pageShortcut(.return)
                 .disabled(!Self.canSave(draft, now: Date()))
                 .help("\(RoutinePageText.save) (⌘Return)")
             CapabilityQuietButton("Cancel", action: cancel)
@@ -86,10 +86,7 @@ struct RoutineNewPage: View {
 
     private func save() {
         guard workspace.isInUse, let draft = state.draft(in: workspace.id), Self.canSave(draft, now: Date()) else { return }
-        let id = workspace.id
-        var saved: TaskSchedule?
-        state.change(in: id) { saved = try RoutineEditor(modelContext: modelContext).create(draft, in: workspace) }
-        if let saved { state.finishDraft(as: saved.id, in: id) }
+        state.saveDraft(from: draft.source?.taskID, in: workspace, with: RoutineEditor(modelContext: modelContext))
     }
 
     private func cancel() {

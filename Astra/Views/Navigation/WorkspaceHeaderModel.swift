@@ -279,6 +279,8 @@ struct WorkspaceHeaderStep: Equatable, Identifiable {
     var showsButtonWords = true
     /// The words of the state, and of Close task or Reopen task.
     var showsStateWords = true
+    /// The icon of the state.
+    var showsState = true
     /// Tabs, or one menu that names the current page.
     var showsTabs = true
 
@@ -292,8 +294,9 @@ struct WorkspaceHeaderStep: Equatable, Identifiable {
         WorkspaceHeaderStep(id: 4, workspaceNameWidth: 72, showsButtonWords: false, showsTabs: false)
     ]
 
-    /// With an open task: long names, the words of the buttons, and last the
-    /// name of the workspace.
+    /// With an open task: long names, the words of the buttons, the name of the
+    /// workspace, and last the icon of the state. The last one is for a window
+    /// at its smallest with the names of the bar and the shelf both open.
     static let task: [WorkspaceHeaderStep] = [
         WorkspaceHeaderStep(id: 0, workspaceNameWidth: 200, taskTitleWidth: 320),
         WorkspaceHeaderStep(id: 1, workspaceNameWidth: 96, taskTitleWidth: 180),
@@ -303,6 +306,10 @@ struct WorkspaceHeaderStep: Equatable, Identifiable {
         ),
         WorkspaceHeaderStep(
             id: 4, workspaceNameWidth: nil, taskTitleWidth: 56, showsButtonWords: false, showsStateWords: false
+        ),
+        WorkspaceHeaderStep(
+            id: 5, workspaceNameWidth: nil, taskTitleWidth: 40, showsButtonWords: false, showsStateWords: false,
+            showsState: false
         )
     ]
 

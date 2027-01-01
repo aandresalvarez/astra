@@ -37,13 +37,11 @@ public enum AppStorageKeys {
     // report, so re-running it is a no-op on records already corrected. A
     // workspace import that brings Codex session runs clears it.
     public static let completedCodexSessionUsageCorrectionBuild = "astra.startup.completedCodexSessionUsageCorrectionBuild.v1"
-    public static let hasSeenNewTaskNudge = "astra.hasSeenNewTaskNudge.v1"
     // Legacy key retained so older preferences remain readable. The guided
     // installer intentionally does not honor a permanent decline: production
     // copies outside Applications now install or quit instead of silently
     // running from a disk image without working updates.
     public static let declinedMoveToApplications = "astra.install.declinedMoveToApplications.v1"
-    public static let showStarredWorkspacesOnly = "astra.sidebar.showStarredWorkspacesOnly.v1"
     public static let workspaceSidebarSortMode = "astra.sidebar.workspaceSortMode.v1"
     public static let workspaceSidebarOrderingState = "astra.sidebar.workspaceOrderingState.v1"
     public static let diagnosticsScope = "astra.diagnostics.scope.v1"
@@ -59,19 +57,10 @@ public enum AppStorageKeys {
     public static let workspacesRoot = "workspacesRoot"
     public static let timeoutSeconds = "timeoutSeconds"
     public static let validationModel = "validationModel"
-    public static let planShelfWidth = "astra.planShelf.width.v1"
     public static let browserShelfWidth = "astra.browserShelf.width.v1"
     public static let markdownShelfWidth = "astra.markdownShelf.width.v1"
-    public static let queryShelfWidth = "astra.queryShelf.width.v1"
-    public static let appPreviewShelfWidth = "astra.appPreviewShelf.width.v1"
     public static let managedShelfVisibilityOverrides = "astra.packs.managedShelfVisibilityOverrides.v1"
-    public static let rightRailWidth = "astra.rightRail.width.v1"
     public static let markdownShelfShowHiddenPaths = "astra.markdownShelf.showHiddenPaths.v1"
-    public static let markdownShelfFileNavigatorPinned = "astra.markdownShelf.fileNavigatorPinned.v1"
-    public static let markdownShelfFileNavigatorOrganization = "astra.markdownShelf.fileNavigatorOrganization.v1"
-    public static let markdownShelfFileNavigatorDiscovered = "astra.markdownShelf.fileNavigatorDiscovered.v1"
-    public static let browserPinnedToTask = "astra.browser.pinnedToTask.v1"
-    public static let markdownPinnedToTask = "astra.markdown.pinnedToTask.v1"
     public static let browserDebugCapture = "astra.browser.debugCapture.v1"
     public static let runtimeStreamDebugCapture = "astra.runtime.streamDebugCapture.v1"
     // OS-level execution sandbox enforcement: off | best_effort | strict.

@@ -37,6 +37,16 @@ struct WorkspaceOverviewContentTests {
         }
     }
 
+    @Test("The Files card says where new tasks start, and not in an archived workspace")
+    func newTaskFolder() {
+        let folder = WorkspaceNewTaskFolder(path: "/example/fix-login", kind: .worktree)
+        let cards = WorkspaceOverviewCards.cards(
+            instructions: "", memoryCount: 0, capabilities: nil, folders: ["site"], newTaskFolder: folder, apps: ["Notes"]
+        )
+        #expect(cards.filter { $0.newTaskFolder != nil }.map(\.section) == [.files])
+        #expect(WorkspaceOverviewCards.forReading(cards).allSatisfy { $0.newTaskFolder == nil })
+    }
+
     @Test("A workspace in use shows what it has")
     func fullWorkspace() {
         let cards = cards(

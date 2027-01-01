@@ -144,7 +144,7 @@ private struct TaskDetailsNewWorkRows: View {
 }
 
 /// The place by name, with the menu that changes it, its details and a problem
-/// with its fix. The facts and words are those of the old details panel.
+/// with its fix.
 struct TaskDetailsContainerRows: View {
     typealias Presentation = WorkspaceContainerPresentation
 

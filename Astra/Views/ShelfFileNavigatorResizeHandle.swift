@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Drags the edge of a file list. The Files shelf and the Files page use it.
+/// Drags the edge of the file list on the Files page.
 struct FileNavigatorResizeHandle: View {
     let isResizing: Bool
     let onChanged: (CGSize) -> Void

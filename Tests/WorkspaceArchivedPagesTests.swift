@@ -48,12 +48,12 @@ struct WorkspaceArchivedPagesTests {
 
     // MARK: The environment
 
-    @Test("Only an archived workspace says that it is one, and only with workspace navigation")
+    @Test("Only an archived workspace says that it is one")
     func scope() {
-        func read(_ workspace: Workspace?, isOn: Bool = true) -> Bool? {
+        func read(_ workspace: Workspace?) -> Bool? {
             let probe = Probe()
             let host = NSHostingView(rootView: ArchiveProbe(probe: probe)
-                .modifier(WorkspaceArchiveScope(workspace: workspace, isOn: isOn)))
+                .modifier(WorkspaceArchiveScope(workspace: workspace)))
             let window = NSWindow(
                 contentRect: NSRect(x: -10000, y: -10000, width: 40, height: 40),
                 styleMask: [.borderless], backing: .buffered, defer: false
@@ -68,7 +68,6 @@ struct WorkspaceArchivedPagesTests {
             return probe.isArchived
         }
         #expect(read(workspace) == true)
-        #expect(read(workspace, isOn: false) == false)
         #expect(read(nil) == false)
         #expect(read(Workspace(name: "Other", primaryPath: "/tmp/example/other")) == false)
     }
@@ -81,8 +80,8 @@ struct WorkspaceArchivedPagesTests {
             app: WorkspaceApp? = nil, composesApp: Bool = false, isArchived: Bool = true
         ) -> ContentDetailPresentation {
             .resolve(
-                selectedTask: nil, effectiveWorkspace: workspace, isComposingTask: false, selectedWorkspaceApp: app,
-                isComposingWorkspaceApp: composesApp, usesWorkspaceSections: true, isArchived: isArchived
+                selectedTask: nil, effectiveWorkspace: workspace, selectedWorkspaceApp: app,
+                isComposingWorkspaceApp: composesApp, isArchived: isArchived
             )
         }
         #expect(presentation(composesApp: true, isArchived: false) == .workspaceAppStudio)

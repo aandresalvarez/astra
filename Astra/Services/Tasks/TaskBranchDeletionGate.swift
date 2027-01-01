@@ -2,11 +2,11 @@ import Foundation
 import ASTRACore
 import ASTRAPersistence
 
-/// Branch cleanup and the Repository card's branch operations both run on the
+/// Branch cleanup and the branch operations of a task's details both run on the
 /// main actor, so a check-and-set here can't interleave. Cleanup holds a
 /// repository's gate from its last "is this branch checked out?" check until
-/// the branch is deleted, and the card holds it for a checkout or worktree it
-/// is starting. Neither starts while the other holds it, so the card can't
+/// the branch is deleted, and the details hold it for a checkout or worktree
+/// they start. Neither starts while the other holds it, so the details can't
 /// check out a branch cleanup is about to delete. Git commands run outside
 /// ASTRA aren't covered.
 @MainActor

@@ -271,7 +271,7 @@ extension CapabilityCatalogActionService {
         return CapabilityConnectionAnswer(check: answer, isCurrent: isCurrent)
     }
 
-    /// Today's editors save without these pages: after one was open, a check of
+    /// The editors save without these pages: after one was open, a check of
     /// what it changed goes, and the pages read everything again.
     func editorClosed(modelContext: ModelContext, checks: CapabilityConnectionCheckStore? = nil) {
         if let accounts = try? modelContext.fetch(FetchDescriptor<Connector>()) {

@@ -972,7 +972,7 @@ enum AgentRuntimeLaunchPreflight {
             let message = dockerImagePreflightFailureMessage(
                 image: environment.image ?? environment.displayName,
                 detail: "The selected Docker execution environment does not have an image configured.",
-                remediation: "Choose where the task runs in the Environment box, then retry it."
+                remediation: "In Details, choose where the task runs, then retry it."
             )
             AppLogger.audit(.taskFailed, category: "Worker", taskID: task.id, fields: fields, level: .error, fieldMaxLength: 240)
             finishPreLaunchFailure(
@@ -985,7 +985,7 @@ enum AgentRuntimeLaunchPreflight {
                     kind: .dockerImageUnavailable,
                     title: "Docker image is not configured",
                     message: "The selected Docker execution environment does not have an image configured.",
-                    remediation: "Choose where the task runs in the Environment box, then retry it."
+                    remediation: "In Details, choose where the task runs, then retry it."
                 )
             )
             return AgentRuntimeLaunchPreflightResult(
@@ -1221,7 +1221,6 @@ enum AgentRuntimeLaunchPreflight {
             }
             if let browserServer = BrowserBridgeMCPProjection.resolvedServer(
                 for: task,
-                contextText: contextText,
                 taskEnvironment: taskEnv
             ) {
                 // Same rule as the host-control branch above, for the same
@@ -1495,14 +1494,14 @@ enum AgentRuntimeLaunchPreflight {
                 .dockerImageUnavailable,
                 "image_tag_unresolvable",
                 readiness.detail,
-                "Use Retry in the Environment box, or choose where the task runs there, then retry."
+                "In Details, use Retry, or choose where the task runs and retry it."
             )
         case .missing:
             return (
                 .dockerImageUnavailable,
                 "image_missing",
                 readiness.detail,
-                "Choose where the task runs in the Environment box, then retry."
+                "In Details, choose where the task runs, then retry."
             )
         case .invalidReference:
             return (

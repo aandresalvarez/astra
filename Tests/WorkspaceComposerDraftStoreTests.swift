@@ -136,7 +136,7 @@ struct WorkspaceComposerDraftStoreTests {
         await show(again, of: task, in: store)
         #expect(again.text == "Also check the totals")
 
-        // Today's sidebar has no store.
+        // Without a store there is nothing to bring back.
         let without = TaskComposerDraft()
         await show(without, of: task, in: nil)
         #expect(without.text.isEmpty)

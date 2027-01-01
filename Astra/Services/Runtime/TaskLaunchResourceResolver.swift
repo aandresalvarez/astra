@@ -192,7 +192,6 @@ enum TaskLaunchResourceResolver {
 
         appendCapabilityGrants(
             task: task,
-            contextText: contextText,
             capabilityScope: capabilityScope,
             connectorCredentialExposurePolicy: resolutionSnapshot.connectorCredentialExposurePolicy,
             connectorSecretStore: connectorSecretStore,
@@ -1319,14 +1318,13 @@ enum TaskLaunchResourceResolver {
                 severity: .info,
                 code: "docker_no_credential_projection",
                 message: "Docker environment has no credential projection configured.",
-                repairAction: "Open the container row of the Environment box to connect credentials if this task needs them."
+                repairAction: "Open Details to connect credentials if this task needs them."
             ))
         }
     }
 
     private static func appendCapabilityGrants(
         task: AgentTask,
-        contextText: String,
         capabilityScope: TaskCapabilityPromptScope,
         connectorCredentialExposurePolicy: ConnectorRuntimeProjection.CredentialExposurePolicy,
         connectorSecretStore: SecretStore,
@@ -1349,17 +1347,17 @@ enum TaskLaunchResourceResolver {
             : "host_control_mcp_broker"
         // This plan is a durable record of what the launch attached, so the two
         // browser tiers cannot collapse into one entry. Attachment is
-        // reachability-wide — an enabled browser tool, or a Shelf that is simply
-        // open, on a turn that never mentioned a browser — while only
+        // reachability-wide — an enabled browser tool, or a page that the task
+        // has, on a turn that never mentioned a browser — while only
         // `requiresBrowserBridge` is the turn actually asking for a browser.
         // Recording the offered tier as `required: true` made Run Activity
         // assert a required, configured resource on runs where the adapter had
         // dropped the bridge for lack of a transport, which is the run contract
         // describing a route the process never received.
         let browserBridgeAttached = capabilityScope.exposesBrowserBridge ||
-            TaskCapabilityResolver.shouldExposeBrowserBridge(for: task, contextText: contextText)
+            TaskCapabilityResolver.shouldExposeBrowserBridge(for: task)
         // Narration alone makes it required. `shouldExposeBrowserBridge` is true
-        // whenever the Shelf is open at all, so deriving "required" from it
+        // whenever the task has a page, so deriving "required" from it
         // re-collapses the two tiers one line after separating them.
         let browserBridgeRequired = capabilityScope.requiresBrowserBridge
         let browserBridgeDeliverable = BrowserBridgeRuntimeLaunchGuard.canCarryBridge(
@@ -1542,7 +1540,7 @@ enum TaskLaunchResourceResolver {
                 : "Google Cloud is required, but local Application Default Credentials are not connected to this Docker environment."
             repairAction = readiness == .ready
                 ? nil
-                : "Connect Google Cloud in the container row of the Environment box before retrying the task."
+                : "Connect Google Cloud in Details before retrying the task."
         } else {
             readiness = hostCredentialExists ? .ready : .missing
             failureText = readiness == .ready

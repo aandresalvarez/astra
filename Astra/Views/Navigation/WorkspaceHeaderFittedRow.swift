@@ -202,8 +202,10 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
             }
             .opensWorkspaceHeaderPanel(.tasks)
             .layoutPriority(2)
-            WorkspaceHeaderStateLabel(state: task.state, showsTitle: step.showsStateWords)
-                .padding(.leading, step.showsStateWords ? 6 : 2)
+            if step.showsState {
+                WorkspaceHeaderStateLabel(state: task.state, showsTitle: step.showsStateWords)
+                    .padding(.leading, step.showsStateWords ? 6 : 2)
+            }
             Spacer(minLength: 8)
             taskButtons(task, step)
         }

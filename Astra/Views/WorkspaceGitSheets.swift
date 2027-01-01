@@ -1,6 +1,5 @@
-// Modal sheets for the repository panel: commit composer, pull-request draft,
-// and worktree management. Extracted from WorkspaceGitSectionView to keep that
-// owner file within its architecture-fitness line budget.
+// Modal sheets for the repository of a task: commit composer, pull-request draft,
+// and worktree management.
 
 import SwiftUI
 

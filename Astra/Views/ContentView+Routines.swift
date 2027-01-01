@@ -3,14 +3,13 @@ import SwiftUI
 import ASTRAModels
 import ASTRAPersistence
 
-/// The routines of a workspace as pages of its section. In the window without
-/// workspace navigation `ScheduleEditorView` has their place.
+/// The routines of a workspace as pages of its section.
 extension ContentView {
     var routinePageActions: RoutinePageActions {
         RoutinePageActions(
             openTask: openExistingTask,
             task: { workspaceActivity.task($0) },
-            openCapabilities: { openCapabilitiesPage?() }
+            openCapabilities: openCapabilitiesPage
         )
     }
 
@@ -21,20 +20,10 @@ extension ContentView {
         routinePages.showRoutine(routine.id, in: workspace.id)
     }
 
-    func openNewRoutine() {
-        guard let workspace = effectiveWorkspace, workspace.isInUse else { return }
-        openWorkspaceSection(.routines, in: workspace)
-        routinePages.showNew(in: workspace.id)
-    }
-
-    /// "Repeat this task…" of the open task. Nil in the window without
-    /// workspace navigation.
-    var repeatOpenTask: (() -> Void)? {
-        guard usesWorkspaceShell else { return nil }
-        return {
-            guard let task = selectedTask, task.isLive else { return }
-            repeatTask(task)
-        }
+    /// "Repeat this task…" of the open task.
+    func repeatOpenTask() {
+        guard let task = selectedTask, task.isLive else { return }
+        repeatTask(task)
     }
 
     /// The answers of the task are read from its folder first. When the person
@@ -48,10 +37,7 @@ extension ContentView {
             guard task.isLive, workspace.isInUse, selectedTask === task else { return }
             let draft = TaskDetailsRoutineDraft(task: task, transcript: transcript)
             openWorkspaceSection(.routines, in: workspace)
-            routinePages.showNew(
-                repeating: RoutineSource(taskID: taskID, title: draft.name, conversation: draft.conversationContext),
-                request: draft.goal, in: workspace.id
-            )
+            routinePages.showNew(repeating: draft.source, request: draft.goal, in: workspace.id)
         }
     }
 

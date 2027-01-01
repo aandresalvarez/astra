@@ -303,6 +303,55 @@ struct CapabilityPagesStateTests {
         #expect(!state.holdsText(at: edit))
     }
 
+    @Test("What is typed for a connection waits behind another page, until it is saved or canceled")
+    func keptConnection() {
+        let state = CapabilityPagesState()
+        var form = ConnectionForm(kind: Fixture.jira, workspace: Fixture.id(1))
+        state.open(.newConnection(of: jira), from: origin)
+        state.setConnectionForm(form, of: jira)
+        #expect(state.unsavedConnections.isEmpty)
+        form.name = "Team Jira"
+        state.setConnectionForm(form, of: jira)
+        // From everywhere it is the same one.
+        state.show(.list)
+        state.open(.newConnection(of: jira))
+        #expect(state.connectionForm(of: jira) == form)
+        #expect(state.connectionForm(of: "other") == nil)
+        #expect(state.unsavedConnections == [form])
+
+        state.cancelConnection(of: jira)
+        #expect(state.connectionForm(of: jira) == nil)
+        #expect(state.route == .capability(jira))
+
+        state.setConnectionForm(form, of: jira)
+        state.showNew(Fixture.id(3), of: jira)
+        #expect(state.connectionForm(of: jira) == nil)
+
+        // The capability was removed, and with it the only page of the form.
+        state.setConnectionForm(form, of: jira)
+        state.leave(.capability(jira))
+        #expect(state.connectionForm(of: jira) == nil)
+    }
+
+    @Test("A form counts as unsaved with what is typed, and not with a choice")
+    func unsavedForms() {
+        let state = CapabilityPagesState()
+        let new = CapabilityRoute.new(startsWithServer: false)
+        let model = state.form(at: new)
+        _ = state.form(at: .edit(jira), editing: Fixture.package(jira))
+        model.change { $0.need = .program }
+        #expect(state.unsavedForms.isEmpty)
+        model.change { $0.program = "dbt" }
+        #expect(state.unsavedForms.map { $0.route } == [new])
+
+        var connection = ConnectionForm(kind: Fixture.jira)
+        connection.name = "Team Jira"
+        state.setConnectionForm(connection, of: jira)
+        state.discardUnsavedText()
+        #expect(state.unsavedForms.isEmpty && state.unsavedConnections.isEmpty)
+        #expect(state.form(at: new).form == CapabilityForm())
+    }
+
     @Test("A file is read again before it is added, and only what the person read is added")
     func addsWhatWasRead() async {
         struct Failure: Error {}
@@ -404,7 +453,7 @@ struct CapabilityPagesStateTests {
         #expect(CapabilityRoute.list.openedInWorkspace == nil)
     }
 
-    @Test("Today's editor opens for a workspace that knows the connection")
+    @Test("The editor of a connection opens for a workspace that knows the connection")
     func editorWorkspace() {
         func place(_ number: Int) -> CapabilityConnectionPlace { .init(id: Fixture.id(number), name: "Example \(number)") }
         let connection = Fixture.connection(1, onIn: [place(1)], offIn: [place(2)])

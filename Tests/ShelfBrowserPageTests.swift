@@ -110,12 +110,6 @@ struct ShelfBrowserPageTests {
         #expect(try Browser.tab(of: [empty, mine], showing: "", kept: nil).id == "mine")
         #expect(try Browser.tab(of: [empty], showing: "", kept: nil).id == "empty")
         #expect(throws: ControlledBrowserError.self) { try Browser.tab(of: [], showing: "", kept: nil) }
-
-        let f = try TaskPageFixture()
-        defer { f.close() }
-        let old = ShelfBrowserSession(registry: f.registry)
-        defer { old.teardown() }
-        #expect(f.page().controlledBrowser.keepsTab && !old.controlledBrowser.keepsTab)
     }
 
     @Test("A task that opens the first address gets no sign-in of another page, and gives none away")
@@ -177,14 +171,11 @@ struct ShelfBrowserPageTests {
         #expect(page.webView === view)
     }
 
-    @Test("A page opens no window without a click, and a browser without tabs does as before")
+    @Test("A page opens no window without a click")
     func windowsWithoutClick() throws {
         let f = try TaskPageFixture()
         defer { f.close() }
-        let old = ShelfBrowserSession(registry: f.registry)
-        defer { old.teardown() }
         #expect(!f.page().webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
-        #expect(old.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
     }
 
     // MARK: - Windows
@@ -276,10 +267,6 @@ struct ShelfBrowserPageTests {
         #expect(!empty.sleep())
         _ = empty.webView
         #expect(!empty.sleep() && !empty.isAsleep)
-        let old = ShelfBrowserSession(registry: f.registry)
-        defer { old.teardown() }
-        _ = old.webView
-        #expect(!old.sleep())
     }
 
     @Test("A page that sleeps keeps its address and title, and comes back when it is shown or given")

@@ -24,6 +24,7 @@ struct WorkspaceOverviewBody: View {
     let latest: WorkspaceOverviewLatestTasks
     let onOpenSection: (WorkspaceSection) -> Void
     let onOpenTask: (UUID) -> Void
+    var onUseMainFolder: () -> Void = {}
     @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
@@ -51,7 +52,9 @@ struct WorkspaceOverviewBody: View {
     private var cardGrid: some View {
         WorkspaceOverviewCardGrid {
             ForEach(cards) { card in
-                WorkspaceOverviewCardView(card: card) { onOpenSection(card.section) }
+                WorkspaceOverviewCardView(
+                    card: card, onOpen: { onOpenSection(card.section) }, onUseMainFolder: onUseMainFolder
+                )
             }
         }
     }
@@ -78,6 +81,7 @@ struct WorkspaceOverviewBody: View {
 struct WorkspaceOverviewCardView: View {
     let card: WorkspaceOverviewCard
     let onOpen: () -> Void
+    var onUseMainFolder: () -> Void = {}
 
     @State private var isHovered = false
 
@@ -101,6 +105,13 @@ struct WorkspaceOverviewCardView: View {
                                 .multilineTextAlignment(.leading)
                         }
                     }
+                    if let folder = card.newTaskFolder {
+                        Spacer(minLength: 0)
+                        WorkspaceNewTaskFolderText(folder: folder)
+                        // The place of the button that lies over the card: one
+                        // inside the label of another gets no clicks.
+                        useMainFolder.hidden()
+                    }
                 }
                 .padding(.vertical, 14)
                 .frame(minHeight: 92, maxHeight: .infinity, alignment: .top)
@@ -108,14 +119,23 @@ struct WorkspaceOverviewCardView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(card.title), \(card.verb)")
+        .accessibilityValue((card.lines + [card.newTaskFolder?.text].compactMap { $0 }).joined(separator: ", "))
+        .overlay(alignment: .bottomLeading) {
+            if card.newTaskFolder != nil {
+                useMainFolder.padding(.horizontal, 16).padding(.vertical, 14)
+            }
+        }
         .overlay {
             RoundedRectangle(cornerRadius: Stanford.radiusLarge, style: .continuous)
                 .strokeBorder(Stanford.interactive.opacity(isHovered ? Stanford.strokeActive : 0))
                 .allowsHitTesting(false)
         }
         .onHover { isHovered = $0 }
-        .accessibilityLabel("\(card.title), \(card.verb)")
-        .accessibilityValue(card.lines.joined(separator: ", "))
+    }
+
+    private var useMainFolder: some View {
+        WorkspacePageVerb(WorkspaceNewTaskFolder.useMainTitle, action: onUseMainFolder)
     }
 
     private var title: some View {

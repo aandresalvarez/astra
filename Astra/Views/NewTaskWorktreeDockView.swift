@@ -8,10 +8,9 @@ import ASTRAModels
 /// the leading side, the worktree checkbox and repository menu on the
 /// trailing side, and any task-creation problem underneath.
 ///
-/// The repository is the shared "where the next task runs" setting the
-/// Repository card also edits: the selected draft's pin, otherwise the
-/// workspace default. Picking one here writes that setting; the checkbox and
-/// base are mirrored to the card through `NewTaskWorktreeIntentStore`.
+/// The repository is the shared "where the next task runs" setting: the
+/// selected draft's pin, otherwise the workspace default. Picking one here
+/// writes that setting.
 struct NewTaskWorktreeDockView: View {
     let workspace: Workspace?
     /// The composer's draft, if any.
@@ -28,8 +27,6 @@ struct NewTaskWorktreeDockView: View {
     /// Stops a creation in flight; shown while `isPreparing`.
     var onCancel: (() -> Void)? = nil
     @Environment(\.modelContext) private var modelContext
-    @Environment(\.newTaskWorktreeIntents) private var intents
-    @State private var intentOwner = UUID()
     @State private var choiceProblem: String?
     /// The workspace's own default, shown beside the task's choice.
     @State private var workspaceDefault = false
@@ -39,15 +36,6 @@ struct NewTaskWorktreeDockView: View {
         let primaryPath: String
         let additionalPaths: [String]
         let codePath: String?
-    }
-
-    private struct IntentSnapshot: Equatable {
-        let workspaceID: UUID?
-        let draftID: UUID?
-        let isEnabled: Bool
-        let base: TaskWorktreeBaseChoice
-        let baseLabel: String?
-        let hasPreparedDraft: Bool
     }
 
     /// Where the next task runs before any worktree is created.
@@ -73,17 +61,6 @@ struct NewTaskWorktreeDockView: View {
             primaryPath: workspace.primaryPath,
             additionalPaths: workspace.additionalPaths,
             codePath: sharedCodePath.map(WorkspacePathPresentation.standardizedPath)
-        )
-    }
-
-    private var intentSnapshot: IntentSnapshot {
-        IntentSnapshot(
-            workspaceID: workspace?.id,
-            draftID: draft?.id,
-            isEnabled: allowsChoice && selection.isEnabled,
-            base: selection.base,
-            baseLabel: selection.baseLabel,
-            hasPreparedDraft: !allowsChoice && draft != nil
         )
     }
 
@@ -115,7 +92,7 @@ struct NewTaskWorktreeDockView: View {
         .task(id: scanRequest) {
             await scanRepositories()
         }
-        .onAppear { claimIntent(); readWorkspaceDefault() }
+        .onAppear { readWorkspaceDefault() }
         // Another window can change this workspace's default. Only what is
         // shown follows; this task's own choice is not applied again.
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
@@ -123,12 +100,9 @@ struct NewTaskWorktreeDockView: View {
         }
         .onChange(of: workspace?.id) {
             choiceProblem = nil
-            claimIntent()
             readWorkspaceDefault()
         }
-        .onChange(of: intentSnapshot) { publishIntent() }
         .onChange(of: workspace?.activeWorkingPath) { followWorkspaceLocation() }
-        .onDisappear { intents?.release(owner: intentOwner) }
     }
 
     private func scanRepositories() async {
@@ -196,8 +170,8 @@ struct NewTaskWorktreeDockView: View {
         return RecordedChoice(repository: WorkspacePathPresentation.standardizedPath(repository), checkout: checkout)
     }
 
-    /// In order: the repository holding `codePath`, so the shared setting the
-    /// Repository card edits wins; else the draft's `recorded` repository and
+    /// In order: the repository holding `codePath`, so the shared setting
+    /// wins; else the draft's `recorded` repository and
     /// checkout, which stay selected, and unavailable, when either is gone;
     /// else the repository at the workspace's primary path, else the first.
     static func scanSelection(
@@ -263,30 +237,8 @@ struct NewTaskWorktreeDockView: View {
         return nil
     }
 
-    private func claimIntent() {
-        guard let intents else { return }
-        guard let workspace else {
-            intents.release(owner: intentOwner)
-            return
-        }
-        intents.claim(owner: intentOwner, workspaceID: workspace.id, draftID: draft?.id)
-        publishIntent()
-    }
-
-    private func publishIntent() {
-        let snapshot = intentSnapshot
-        intents?.update(owner: intentOwner) { entry in
-            if let workspaceID = snapshot.workspaceID { entry.workspaceID = workspaceID }
-            entry.draftID = snapshot.draftID
-            entry.isEnabled = snapshot.isEnabled
-            entry.base = snapshot.base
-            entry.baseLabel = snapshot.baseLabel
-            entry.preparedDraft = snapshot.hasPreparedDraft ? draft : nil
-        }
-    }
-
     /// Only a draft the scene hasn't selected follows the workspace default;
-    /// a selected draft's pin is what the Repository card edits directly.
+    /// a selected draft has a pin of its own.
     private func followWorkspaceLocation() {
         guard pinOwner == nil, allowsChoice,
               let draft = NewTaskWorktreeComposerFlow.liveDraft(draft, in: workspace) else { return }
@@ -341,7 +293,7 @@ struct NewTaskWorktreeDockView: View {
     }
 
     /// Picking a repository here moves the shared setting, exactly as the
-    /// Repository card's picker does. Picking the selected repository again
+    /// picker in a task's details does. Picking the selected repository again
     /// replaces a checkout that is gone with its own folder.
     private func selectRepository(_ repository: GitRepositoryInfo) {
         guard let workspace, selection.isNewChoice(repository) else { return }

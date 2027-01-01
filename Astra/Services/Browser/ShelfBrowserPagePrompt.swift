@@ -29,8 +29,7 @@ enum ShelfBrowserPagePrompt {
     Do not control another browser or app instead.
     """
 
-    /// Words that ask for the page of a browser. Narrower than the words that
-    /// expose a browser which is already there: "fill" or "email" alone do not
+    /// Words that ask for the page of a browser. "Fill" or "email" alone do not
     /// need a page, and the section would only distract the agent.
     private static let words = [
         "browser", "web page", "webpage", "web site", "website", "current site", "current page", "this page",

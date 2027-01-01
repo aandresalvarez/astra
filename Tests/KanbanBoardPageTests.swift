@@ -228,17 +228,10 @@ struct KanbanBoardPageTests {
 
     // MARK: Close all and Undo
 
-    @Test("The note counts what closed and what stayed", arguments: [
-        (1, 1, "1 task closed"),
-        (22, 22, "22 tasks closed"),
-        (20, 21, "20 tasks closed. 1 stays, because a routine uses it."),
-        (20, 22, "20 tasks closed. 2 stay, because a routine uses them."),
-        (0, 1, "This task stays, because a routine uses it."),
-        (0, 3, "These 3 tasks stay, because a routine uses them.")
-    ])
-    func noteText(closed: Int, asked: Int, text: String) {
-        let tasks = (0..<asked).map { makeTask("\($0)", isDone: $0 < closed) }
-        #expect(KanbanCloseNote(closed: Array(tasks.prefix(closed)), of: tasks).text == text)
+    @Test("The note counts what closed", arguments: [(1, "1 task closed"), (22, "22 tasks closed")])
+    func noteText(closed: Int, text: String) {
+        #expect(KanbanCloseNote(closed: (0..<closed).map { makeTask("\($0)", isDone: true) })?.text == text)
+        #expect(KanbanCloseNote(closed: []) == nil)
     }
 
     @Test("Undo opens only what this closed, while it exists and is still closed")
@@ -246,7 +239,7 @@ struct KanbanBoardPageTests {
         let tasks = (0..<4).map { makeTask("\($0)", daysAgo: 20, isDone: true) }
         let other = makeTask("closed before", isDone: true)
         try store.mainContext.save()
-        let note = KanbanCloseNote(closed: tasks, of: tasks)
+        let note = try #require(KanbanCloseNote(closed: tasks))
         #expect(note.reopenable(in: tasks + [other]).map(\.title) == ["0", "1", "2", "3"])
 
         tasks[1].isDone = false
@@ -281,29 +274,23 @@ struct KanbanBoardPageTests {
 
     // MARK: On the screen
 
-    @Test("An old Review shows no card, and the usual board shows them all")
+    @Test("An old Review shows no card")
     func hostedFold() async throws {
         let old = (0..<3).map { makeTask("old \($0)", daysAgo: 20 + $0) }
         let recent = makeTask("closed", isDone: true)
         // The page counts from the real day.
         old.forEach { $0.completedAt = Date().addingTimeInterval(-20 * 86_400); $0.createdAt = .distantPast }
 
-        let page = await HostedBoard(tasks: old + [recent], fillsPage: true, store: store) {
+        let page = await HostedBoard(tasks: old + [recent], store: store) {
             $0.taskFrames[recent.id] != nil
         }
         defer { page.close() }
         #expect(page.geometry.columnFrames[.review] != nil)
         #expect(old.allSatisfy { page.geometry.taskFrames[$0.id] == nil })
-
-        let usual = await HostedBoard(tasks: old + [recent], fillsPage: false, store: store) { geometry in
-            old.allSatisfy { geometry.taskFrames[$0.id] != nil }
-        }
-        defer { usual.close() }
-        #expect(old.allSatisfy { usual.geometry.taskFrames[$0.id] != nil })
     }
 
-    @Test("The usual board keeps its columns and their order")
-    func usualBoard() {
+    @Test("The categories keep their lifecycle order, and Review puts what waits for the person first")
+    func categoryOrder() {
         let tasks = [
             makeTask("old", daysAgo: 30), makeTask("new"), makeTask("input", .pendingUser, daysAgo: 3),
             makeTask("draft", .draft)
@@ -321,7 +308,7 @@ private final class HostedBoard {
     private let window: NSWindow
 
     init(
-        tasks: [AgentTask], fillsPage: Bool, store: ModelContainer,
+        tasks: [AgentTask], store: ModelContainer,
         until isReady: (KanbanDropGeometry) -> Bool
     ) async {
         let size = CGSize(width: 1_200, height: 900)
@@ -333,13 +320,11 @@ private final class HostedBoard {
         let host = NSHostingView(rootView: KanbanBoardView(
             tasks: tasks,
             onOpenTask: { _ in },
-            onDeleteTask: { _ in },
-            fillsPage: fillsPage,
+            onDeleteTasks: { _ in },
             dropGeometry: geometry
         )
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .modelContainer(store)
-        .defaultAppStorage(InMemoryDefaults()))
+        .modelContainer(store))
         window.contentView = host
         PageTestLifetime.retained += [host, window] as [AnyObject]
         host.layoutSubtreeIfNeeded()

@@ -7,16 +7,10 @@ import ASTRAModels
 import ASTRAPersistence
 @testable import ASTRA
 
-/// Where each intent lands with workspace navigation, and what the row offers
-/// there.
+/// Where each intent lands, and what the row offers there.
 @Suite("Workspace shell navigation")
 @MainActor
 struct WorkspaceShellNavigationTests {
-    private func makeSelection() -> SceneSelectionModel {
-        let model = SceneSelectionModel()
-        model.usesWorkspaceSections = true
-        return model
-    }
 
     private func makeWorkspace(_ name: String = "Sample data") -> Workspace {
         Workspace(name: name, primaryPath: "/tmp/\(name)")
@@ -41,7 +35,7 @@ struct WorkspaceShellNavigationTests {
 
     @Test("A click on a workspace lands on Overview with the cursor in the composer, also on the open one")
     func openWorkspaceLandsOnOverview() {
-        let model = makeSelection()
+        let model = SceneSelectionModel()
         let workspace = makeWorkspace()
         for _ in 0..<2 {
             model.openSection(.routines, in: workspace)
@@ -56,7 +50,7 @@ struct WorkspaceShellNavigationTests {
 
     @Test("A link to a workspace lands on Overview, and a change in the list leaves the page alone")
     func linkLandsOnOverview() {
-        let model = makeSelection()
+        let model = SceneSelectionModel()
         let workspace = makeWorkspace()
         model.openSection(.files, in: workspace)
         let page = model.sectionRequest
@@ -64,8 +58,7 @@ struct WorkspaceShellNavigationTests {
         func update(_ policy: ContentWorkspaceSelectionUpdate.WorkspaceAppSurfacePolicy) -> ContentWorkspaceSelectionUpdate {
             ContentWorkspaceSelectionUpdate(
                 selectedTask: nil, selectedWorkspace: workspace, isComposingTask: false,
-                workspaceAppSurfacePolicy: policy, shouldPresentRightRail: false,
-                shouldRememberShelfStateWhenPresentingRightRail: false
+                workspaceAppSurfacePolicy: policy
             )
         }
         _ = model.apply(update(.preserveIfWorkspaceMatches))
@@ -79,7 +72,7 @@ struct WorkspaceShellNavigationTests {
 
     @Test("A link to a task opens it over the board")
     func linkToTask() {
-        let model = makeSelection()
+        let model = SceneSelectionModel()
         let workspace = makeWorkspace()
         let task = AgentTask(title: "Report", goal: "Report", workspace: workspace)
         model.openWorkspace(makeWorkspace("Other"))
@@ -95,7 +88,7 @@ struct WorkspaceShellNavigationTests {
     func newWorkspaceWithAnOpenTask() {
         let workspace = makeWorkspace()
         let task = AgentTask(title: "Example task", goal: "example", workspace: workspace)
-        let model = makeSelection()
+        let model = SceneSelectionModel()
         model.openTask(task)
         #expect(model.workspaceSection == .tasks)
 
@@ -108,22 +101,9 @@ struct WorkspaceShellNavigationTests {
         #expect(model.workspaceSection == .overview)
     }
 
-    @Test("Configuration opens Overview, whose pages are the configuration; without sections it is a screen")
-    func configuration() {
-        let workspace = makeWorkspace()
-        let model = makeSelection()
-        model.openWorkspaceConfiguration(workspace)
-        #expect(model.workspaceSection == .overview)
-        #expect(!model.isShowingWorkspaceConfiguration)
-
-        let today = SceneSelectionModel()
-        today.openWorkspaceConfiguration(workspace)
-        #expect(today.isShowingWorkspaceConfiguration)
-    }
-
     @Test("The builder of an app belongs to Apps")
     func appStudioSelectsApps() {
-        let model = makeSelection()
+        let model = SceneSelectionModel()
         model.openWorkspace(makeWorkspace())
         model.composeApp()
         #expect(model.workspaceSection == .apps)
@@ -131,7 +111,7 @@ struct WorkspaceShellNavigationTests {
 
     @Test("A page takes the cursor only on the visit that asked for it")
     func cursorOnRequest() {
-        let model = makeSelection()
+        let model = SceneSelectionModel()
         let workspace = makeWorkspace()
         model.openSection(.context, in: workspace, startsWithCursor: true)
         #expect(model.sectionStartsWithCursor)
@@ -149,62 +129,41 @@ struct WorkspaceShellNavigationTests {
     // MARK: Details
 
     @Test("Details need a task, and what the person chose stays")
-    func railNeedsTask() {
-        let defaults = InMemoryDefaults()
-        let model = RightPanelPresentationModel(defaults: defaults)
-        model.setUsesShelfTabs(true)
-        model.presentRail()
-        #expect(!model.isRailPresented(hasOpenTask: false))
-        #expect(!model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: false))
-        #expect(model.isRailPresented(hasOpenTask: true))
-        #expect(model.isRailShown)
-
-        model.setUsesShelfTabs(false)
-        #expect(model.isRailPresented(hasOpenTask: false))
+    func detailsNeedTask() {
+        let model = RightPanelPresentationModel(defaults: InMemoryDefaults())
+        model.setDetailsShown(true)
+        #expect(!model.showsDetails(hasOpenTask: false))
+        #expect(!model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: false, shelfOwner: nil))
+        #expect(model.showsDetails(hasOpenTask: true))
+        #expect(model.isDetailsShown)
     }
 
     @Test("Details comes back after a launch as the person left it, and not because the old rail was open")
     func detailsAfterLaunch() {
-        func launch(_ defaults: InMemoryDefaults) -> RightPanelPresentationModel {
-            let model = RightPanelPresentationModel(defaults: defaults, opensClosed: true)
-            model.setUsesShelfTabs(true)
-            return model
-        }
         let defaults = InMemoryDefaults(["isWorkspaceRightRailVisible": true])
-        let first = launch(defaults)
-        #expect(!first.isRailPresented(hasOpenTask: true))
-        first.presentRail()
-        #expect(launch(defaults).isRailPresented(hasOpenTask: true))
-        #expect(!launch(defaults).isRailPresented(hasOpenTask: false))
-        first.dismissRail()
-        #expect(!launch(defaults).isRailPresented(hasOpenTask: true))
-        #expect(defaults.object(forKey: "isWorkspaceRightRailVisible") as? Bool == true)
+        let first = RightPanelPresentationModel(defaults: defaults)
+        #expect(!first.isDetailsShown)
+        first.setDetailsShown(true)
+        #expect(RightPanelPresentationModel(defaults: defaults).isDetailsShown)
+        first.setDetailsShown(false)
+        #expect(!RightPanelPresentationModel(defaults: defaults).isDetailsShown)
     }
 
-    @Test("A closed rail stays closed with a task, and a shelf counts without one")
-    func railClosed() {
+    @Test("Closed details stay closed with a task, and a shelf counts without one")
+    func detailsClosed() {
         let owner = ShelfFilesOwner.ephemeral(UUID())
         let model = RightPanelPresentationModel(defaults: InMemoryDefaults())
-        model.setUsesShelfTabs(true)
-        model.dismissRail()
-        #expect(!model.isRailPresented(hasOpenTask: true))
-        model.presentCanvas(.markdown, in: owner)
+        #expect(!model.showsDetails(hasOpenTask: true))
+        model.openShelfTab(.start, in: owner)
         #expect(model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: false, shelfOwner: owner))
     }
 
-    @Test("A shelf leaves the choice for Details, and takes the place of the rail in today's navigation")
+    @Test("A shelf leaves the choice for Details")
     func shelfAndDetails() {
-        for usesShelfTabs in [true, false] {
-            let defaults = InMemoryDefaults()
-            let model = RightPanelPresentationModel(defaults: defaults)
-            model.setUsesShelfTabs(usesShelfTabs)
-            model.presentRail()
-            model.presentCanvas(.markdown, in: .ephemeral(UUID()))
-            #expect(model.isRailPresented(hasOpenTask: true) == usesShelfTabs)
-            let next = RightPanelPresentationModel(defaults: defaults)
-            next.setUsesShelfTabs(usesShelfTabs)
-            #expect(next.isRailShown == usesShelfTabs)
-        }
+        let model = RightPanelPresentationModel(defaults: InMemoryDefaults())
+        model.setDetailsShown(true)
+        model.openShelfTab(.start, in: .ephemeral(UUID()))
+        #expect(model.isDetailsShown)
     }
 
     // MARK: The menu of a task
@@ -237,6 +196,19 @@ struct WorkspaceShellNavigationTests {
         #expect(WorkspaceShellTaskMenu.items(
             status: .completed, isDone: false, isPinned: false, activity: nil, canRename: false
         ) == [.pin])
+    }
+
+    @Test("In a list the menu closes and opens every task that does not run", arguments: TaskStatus.allCases)
+    func menuItemsInList(status: TaskStatus) {
+        func items(isDone: Bool) -> [WorkspaceShellTaskMenu.Item] {
+            WorkspaceShellTaskMenu.items(
+                status: status, isDone: isDone, isPinned: false, activity: nil, hasDoneButton: false
+            )
+        }
+        #expect(items(isDone: false).contains(.close) == (status != .running))
+        #expect(!items(isDone: false).contains(.reopen))
+        #expect(items(isDone: true).contains(.reopen) == (status != .running))
+        #expect(!items(isDone: true).contains(.close))
     }
 
     @Test("A message that waits can be withdrawn, and the task is not run again beside it")

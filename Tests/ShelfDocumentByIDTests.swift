@@ -22,7 +22,7 @@ struct ShelfDocumentByIDTests {
         #expect(await session.loadInBackground(Self.other))
         #expect(session.documents.map(\.id) == [Self.selected.path, Self.other.path])
         #expect(session.selectedDocumentID == Self.selected.path)
-        #expect(!session.isLoadingDocument)
+        #expect(session.loadingDocumentID == nil)
     }
 
     @Test("A page's read leaves the shelf's own read alone")
@@ -40,16 +40,16 @@ struct ShelfDocumentByIDTests {
         #expect(session.selectedDocumentID == Self.selected.path)
     }
 
-    @Test("Editing changes only that document, and the selected one through the same way")
+    @Test("Editing changes only that document")
     func edit() async {
         let session = await session()
         await session.loadInBackground(Self.other)
         session.updateContent("changed", ofDocument: Self.other.path)
         #expect(session.document(withID: Self.other.path)?.isDirty == true)
-        #expect(!session.isSelectedDocumentDirty)
+        #expect(session.selectedDocument?.isDirty == false)
 
-        session.updateSelectedContent("mine")
-        #expect(session.content == "mine")
+        session.updateContent("mine", ofDocument: Self.selected.path)
+        #expect(session.selectedDocument?.content == "mine")
         #expect(session.document(withID: Self.other.path)?.content == "changed")
     }
 

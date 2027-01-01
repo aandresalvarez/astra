@@ -376,7 +376,7 @@ private struct Preparation: Sendable {
             guard request.matchesItsDefinition else {
                 throw Problem.imageUnavailable(
                     "The image this task uses is no longer on this Mac, and the project's container files have changed since it was built. "
-                        + "In the Environment box, move the task to the project's current container, then retry."
+                        + "In Details, move the task to the project's current container, then retry."
                 )
             }
             let service = DockerImageBuildService(

@@ -19,8 +19,7 @@ enum WorkspaceShellPageKind: Equatable {
     }
 }
 
-/// What the window owns for its workspace pages. Nil in a window without
-/// workspace navigation, which shows today's workspace home.
+/// What the window owns for its workspace pages.
 @MainActor
 struct WorkspaceShellPages {
     let section: WorkspaceSection
@@ -50,7 +49,7 @@ struct WorkspaceShellPage: View {
     let sshReloadTrigger: Int
     let isPlanCanvasVisible: Bool
     let onOpenTask: (AgentTask) -> Void
-    let onDeleteTask: (AgentTask) -> Void
+    let onDeleteTasks: ([AgentTask]) -> Void
     let onSetDoneState: (AgentTask, Bool) -> Void
     let onSetManyDone: ([AgentTask], Bool) -> [AgentTask]
     let onQuickRun: (AgentTask) -> Void
@@ -60,9 +59,7 @@ struct WorkspaceShellPage: View {
     let onOpenPlan: (AgentTask) -> Void
     let onStartWorkspaceAppStudio: (String?) -> Void
     let onStartMCPInstallReview: (MCPInstallChatRequest) -> Void
-    let onConfigure: () -> Void
-    let onManageCapabilities: () -> Void
-    let onOpenWorkspaceApp: ((WorkspaceApp) -> Void)?
+    let onOpenWorkspaceApp: (WorkspaceApp) -> Void
     @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
@@ -85,7 +82,7 @@ struct WorkspaceShellPage: View {
                 composerFocusRequest: pages.composerFocusRequest,
                 onOpenSection: pages.onOpenSectionFromOverview,
                 onOpenTask: onOpenTask,
-                onDeleteTask: onDeleteTask,
+                onDeleteTasks: onDeleteTasks,
                 onSetDoneState: onSetDoneState,
                 onSetManyDone: onSetManyDone,
                 taskQueue: taskQueue,
@@ -93,7 +90,6 @@ struct WorkspaceShellPage: View {
                 isPlanCanvasVisible: isPlanCanvasVisible,
                 onQuickRun: onQuickRun,
                 onTaskCreated: onTaskCreated,
-                onAddSSHConnection: onAddSSHConnection,
                 onManageSkills: onManageSkills,
                 onOpenPlan: onOpenPlan,
                 onStartWorkspaceAppStudio: onStartWorkspaceAppStudio,
@@ -117,8 +113,6 @@ struct WorkspaceShellPage: View {
                 section: pages.section,
                 workspace: workspace,
                 onNewApp: { onStartWorkspaceAppStudio(nil) },
-                onConfigure: onConfigure,
-                onManageCapabilities: onManageCapabilities,
                 onOpenWorkspaceApp: onOpenWorkspaceApp,
                 routines: pages.routines,
                 routineActions: pages.routineActions,

@@ -136,7 +136,6 @@ struct CLIPrerequisiteSlowStartTests {
         #expect(repair.command == nil)
         #expect(repair.checkTimeout == 20)
         #expect(repair.detail.contains("Connection timed out"))
-        #expect(CapabilityRailRepair.repair(for: package, statuses: [prerequisite.id: status]) == repair)
         let signIn = RepairAction.from(component, status: .unauthenticated(detail: "No active account"))
         #expect(signIn?.verb == "Sign in")
         #expect(signIn?.command == "gcloud auth login")

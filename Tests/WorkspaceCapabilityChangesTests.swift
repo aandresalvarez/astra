@@ -291,3 +291,14 @@ struct WorkspaceCapabilityChangesTests {
         #expect(page.state.changes.messages.isEmpty)
     }
 }
+
+extension WorkspaceCapabilityRoutes {
+    /// Every way out of the page does the same.
+    static func onlyManage(_ manage: @escaping () -> Void) -> WorkspaceCapabilityRoutes {
+        WorkspaceCapabilityRoutes(
+            openAll: { _ in manage() }, openCapability: { _, _ in manage() },
+            openConnection: { _, _, _ in manage() }, addConnection: { _, _ in manage() },
+            editOwn: { _, _ in manage() }, manage: manage
+        )
+    }
+}

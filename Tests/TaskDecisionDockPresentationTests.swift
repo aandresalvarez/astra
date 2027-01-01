@@ -844,6 +844,58 @@ struct TaskDecisionDockPresentationTests {
         }
     }
 
+    @Test("A decision about one connector names it, and not the keys of its credentials")
+    func oneConnectorDecision() {
+        let connectorID = UUID()
+        let secretLabel = "connector:\(connectorID.uuidString):JIRA_API_TOKEN"
+        let decision = RuntimePermissionDecisionPresentation(payload: PermissionBroker.approvalPayloadString(
+            providerID: .claudeCode,
+            request: .connectorCredentials(
+                connectorID: connectorID,
+                displayName: "Jira-new connector credentials (2 configured credentials)",
+                labels: [secretLabel, "connector:\(connectorID.uuidString):JIRA_EMAIL"]
+            ),
+            reason: "Connector credential access requires approval.",
+            grants: [.credential(label: secretLabel)],
+            requestID: "jira-permission"
+        ))
+        #expect(decision.title == "Jira-new connector needs permission")
+        #expect(decision.summary == "ASTRA wants to use 2 saved credentials from the Jira-new connector for this task.")
+        #expect(!decision.summary.contains("JIRA_API_TOKEN"))
+    }
+
+    @Test("One approval that merges two connectors names both")
+    func twoConnectorsDecision() throws {
+        let jira = Connector(
+            name: "Jira-new", serviceType: "jira", baseURL: "https://jira.example.org", authMethod: "basic"
+        )
+        let redcap = Connector(
+            name: "REDCap", serviceType: "redcap", baseURL: "https://redcap.example.org/api/", authMethod: "bearer"
+        )
+        let merged = try #require(ConnectorRuntimeProjection.CredentialApprovalRequest.merged([
+            .init(connectorID: jira.id, connectorName: "Jira-new", serviceType: "jira", labels: [
+                ConnectorRuntimeProjection.credentialLabel(for: jira, key: "JIRA_API_TOKEN"),
+                ConnectorRuntimeProjection.credentialLabel(for: jira, key: "JIRA_EMAIL")
+            ]),
+            .init(connectorID: redcap.id, connectorName: "REDCap", serviceType: "redcap", labels: [
+                ConnectorRuntimeProjection.credentialLabel(for: redcap, key: "REDCAP_API_TOKEN")
+            ])
+        ]))
+        #expect(merged.displayName == "Jira-new and REDCap connector credentials (3 configured credentials)")
+        let request = PermissionRequest.connectorCredentials(
+            connectorID: merged.connectorID, displayName: merged.displayName, labels: merged.labels
+        )
+        let decision = RuntimePermissionDecisionPresentation(payload: PermissionBroker.approvalPayloadString(
+            providerID: .claudeCode,
+            request: request,
+            reason: "Connector credential access requires approval.",
+            grants: PermissionBroker.approvalGrants(for: request)
+        ))
+        #expect(decision.title == "Jira-new and REDCap connectors need permission")
+        #expect(decision.summary == "ASTRA wants to use 3 saved credentials from the Jira-new and REDCap connectors for this task.")
+        #expect(decision.allowSimilarLabel == "Allow these connectors for task")
+    }
+
     private func connectorCredentialContext(isAuto: Bool) -> TaskDecisionDockPresentation.Context {
         var input = context(status: .pendingUser)
         input.hasRuntimePermissionRequest = true

@@ -2,8 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The content of one open document: rendered, as source, as an image, or as a
-/// short description when it cannot be shown here. The Files shelf and the
-/// workspace pages both use it, so a file looks the same in each.
+/// short description when it cannot be shown here.
 ///
 /// Whoever shows it owns the mode, the editing state and the document.
 struct ShelfDocumentViewer: View {

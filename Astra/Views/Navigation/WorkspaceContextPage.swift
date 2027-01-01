@@ -285,7 +285,7 @@ private struct WorkspaceContextToolbar: View {
                         .help("Go back to the saved text")
                     Button("Save", action: save)
                         .buttonStyle(WorkspaceContextButtonStyle(isPrimary: true))
-                        .keyboardShortcut("s", modifiers: .command)
+                        .pageShortcut("s")
                         .help("Save (⌘S)")
                 }
                 .fixedSize()

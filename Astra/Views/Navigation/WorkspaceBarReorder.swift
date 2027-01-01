@@ -3,7 +3,7 @@ import SwiftUI
 import ASTRAModels
 
 /// One drag of a workspace in the bar. SwiftUI does not report the end of a
-/// drag on macOS, so a watchdog on the mouse button ends it, as in the sidebar.
+/// drag on macOS, so a watchdog on the mouse button ends it.
 @MainActor
 @Observable
 final class WorkspaceBarReorder {

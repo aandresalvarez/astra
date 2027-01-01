@@ -72,48 +72,96 @@ struct CapabilityFieldTests {
         form.name = " Team Jira "
         form[Fixture.addressField] = "team.atlassian.net/browse/ENG-1"
         form[Fixture.emailField] = "team@example.org"
-        form[Fixture.tokenField] = " not-a-real-token "
         return form
+    }
+
+    private func filledKeys() -> ConnectionKeys {
+        var keys = ConnectionKeys()
+        keys[Fixture.tokenField] = " not-a-real-token "
+        return keys
     }
 
     @Test("It is complete with a name, a workspace and what the service needs")
     func complete() {
-        #expect(filledForm().isComplete)
+        #expect(filledForm().isComplete(with: filledKeys()))
         let gaps: [(String, (inout ConnectionForm) -> Void)] = [
             ("name", { $0.name = "  " }),
             ("workspace", { $0.workspace = nil }),
             ("address", { $0[Fixture.addressField] = "" }),
-            ("email", { $0[Fixture.emailField] = " " }),
-            ("token", { $0[Fixture.tokenField] = "" })
+            ("email", { $0[Fixture.emailField] = " " })
         ]
         for (name, remove) in gaps {
             var form = filledForm()
             remove(&form)
-            #expect(!form.isComplete, "\(name)")
+            #expect(!form.isComplete(with: filledKeys()), "\(name)")
         }
-        #expect(!ConnectionForm(kind: nil, workspace: Fixture.id(1)).isComplete)
+        var keys = filledKeys()
+        keys[Fixture.tokenField] = " "
+        #expect(!filledForm().isComplete(with: keys))
+        #expect(!filledForm().isComplete(with: ConnectionKeys()))
+        #expect(!ConnectionForm(kind: nil, workspace: Fixture.id(1)).isComplete(with: filledKeys()))
     }
 
     @Test("What is saved has no spaces around it, and nothing that was left empty")
     func draft() {
         var form = filledForm()
         form[Fixture.projectsField] = "  "
-        let draft = form.draft
+        let draft = form.draft(with: filledKeys())
         #expect(draft.name == "Team Jira")
         #expect(draft.address == "https://team.atlassian.net")
         #expect(draft.values == ["JIRA_EMAIL": "team@example.org", "JIRA_API_TOKEN": "not-a-real-token"])
     }
 
-    @Test("A key leaves the form, and the form never prints it")
+    @Test("The form takes no key, and neither it nor the keys print what is in them")
     func keys() {
-        var form = filledForm()
-        for text in ["\(form)", String(reflecting: form), String(describing: form)] {
-            #expect(!text.contains("not-a-real-token"))
-        }
-        form.clearKeys()
+        var form = filledForm(), keys = filledKeys()
+        form[Fixture.tokenField] = "not-a-real-token"
+        #expect(form == filledForm())
         #expect(form[Fixture.tokenField].isEmpty)
-        #expect(form[Fixture.emailField] == "team@example.org")
-        #expect(form.name == " Team Jira ")
+        #expect(form.draft(with: ConnectionKeys()).values == ["JIRA_EMAIL": "team@example.org"])
+        for text in ["\(form)", String(reflecting: form), "\(keys)", String(reflecting: keys)] {
+            #expect(!text.contains("not-a-real-token") && !text.contains("team@example.org"))
+        }
+        keys.clear()
+        #expect(keys == ConnectionKeys())
+    }
+
+    @Test("A choice alone is no work of the person, and anything typed is")
+    func unsavedConnection() {
+        let other = CapabilityConnectionKind(
+            id: "other", name: "Other", fields: [Fixture.addressField], defaultAddress: "https://service.example.org/api/"
+        )
+        var form = ConnectionForm(kind: Fixture.jira, workspace: Fixture.id(1))
+        #expect(!form.isUnsaved)
+        form.choose(other)
+        form.workspace = Fixture.id(2)
+        #expect(!form.isUnsaved)
+        form[Fixture.addressField] = "https://other.example.org"
+        #expect(form.isUnsaved)
+        form.choose(Fixture.jira)
+        #expect(!form.isUnsaved)
+        form[Fixture.emailField] = "team@example.org"
+        #expect(form.isUnsaved)
+    }
+
+    @Test("A form that opens again fits the services and the workspaces that are there now")
+    func openedAgain() {
+        let here = Fixture.id(1), there = Fixture.id(2)
+        func opened(
+            _ form: ConnectionForm, kinds: [CapabilityConnectionKind] = [Fixture.jira], workspaces: [UUID]? = nil, asks: Bool = true
+        ) -> ConnectionForm {
+            form.opened(kinds: kinds, workspaces: workspaces ?? [here, there], start: there, asksForWorkspace: asks)
+        }
+        #expect(opened(ConnectionForm()) == ConnectionForm(kind: Fixture.jira, workspace: there))
+        #expect(opened(filledForm()) == filledForm())
+        // From a workspace, the connection is for that one.
+        #expect(opened(filledForm(), asks: false).workspace == there)
+        #expect(opened(filledForm(), asks: false).name == " Team Jira ")
+        #expect(opened(filledForm(), workspaces: [there]).workspace == there)
+
+        let changed = opened(filledForm(), kinds: [Fixture.cloud])
+        #expect(changed.kind == Fixture.cloud && changed.name == " Team Jira ")
+        #expect(changed[Fixture.emailField].isEmpty)
     }
 
     @Test("Another service starts with empty fields and its own address")
@@ -124,7 +172,7 @@ struct CapabilityFieldTests {
         )
         var form = filledForm()
         form.choose(other)
-        #expect(form[Fixture.tokenField].isEmpty)
+        #expect(form[Fixture.emailField].isEmpty)
         #expect(form[Fixture.addressField] == "https://service.example.org/api/")
         #expect(form.name == " Team Jira ")
     }

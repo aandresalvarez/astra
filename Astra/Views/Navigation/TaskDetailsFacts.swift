@@ -144,6 +144,12 @@ struct TaskDetailsChanges: Equatable {
         )
     }
 
+    /// A draft in the main folder says so, because it can still go elsewhere. So
+    /// does every task of a repository that has worktrees.
+    func checkoutText(hasWorktrees: Bool, canChoose: Bool) -> String? {
+        checkoutName ?? (hasWorktrees || canChoose ? "Main folder" : nil)
+    }
+
     var filesText: String { changedFileCount == 0 ? "None changed" : "\(changedFileCount) changed" }
 
     static func sync(ahead: Int, behind: Int, hasUpstream: Bool) -> Sync? {
@@ -164,6 +170,14 @@ struct TaskDetailsChanges: Equatable {
         case .passing?: return "\(state) · passing"
         case .none?, nil: return state
         }
+    }
+
+    /// Nil when nothing went wrong. Without this, checks that did not load look
+    /// the same as a pull request that has none.
+    static func notLoadedText(_ what: String, issue: String?) -> String? {
+        guard let issue = issue?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        let text = "The \(what) of the pull request could not be loaded"
+        return issue.isEmpty ? "\(text)." : "\(text): \(issue)"
     }
 
     static func commentsText(total: Int, new: Int) -> String {

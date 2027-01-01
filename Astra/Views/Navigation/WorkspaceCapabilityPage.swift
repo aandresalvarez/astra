@@ -155,20 +155,6 @@ struct WorkspaceCapabilityPage: View {
     }
 }
 
-/// The page when nobody else loads its rows.
-struct WorkspaceCapabilityLoadingPage: View {
-    let workspace: Workspace
-    let routes: WorkspaceCapabilityRoutes
-    let opened: String?
-
-    @State private var rows = WorkspaceShellCapabilityRows()
-
-    var body: some View {
-        WorkspaceCapabilityPage(workspace: workspace, rows: rows, routes: routes, opened: opened)
-            .modifier(WorkspaceCapabilityFactsLoader(workspace: workspace, rows: rows))
-    }
-}
-
 /// What a press on the page does. It is no view, so a test can press.
 @MainActor
 struct WorkspaceCapabilityActions {

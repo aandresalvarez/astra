@@ -262,9 +262,8 @@ enum RoutineThread {
     }()
 }
 
-/// The closed tasks whose answer is in the task that grows. The lists of the
-/// new navigation leave them out: a routine of every 15 minutes makes 96 in a
-/// day. When a person deletes the task that grew, they are seen again, because
+/// The closed tasks whose answer is in the task that grows. The lists leave
+/// them out: a routine of every 15 minutes makes 96 in a day. When a person deletes the task that grew, they are seen again, because
 /// they are then the only place with those answers.
 struct RoutineMergedRuns {
     private let growing: Set<UUID>

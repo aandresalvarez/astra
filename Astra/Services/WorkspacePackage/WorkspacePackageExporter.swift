@@ -325,10 +325,9 @@ struct WorkspacePackageExporter {
     /// publish, mirroring `FeedbackEvidenceBuilder.swift:174-223` — a
     /// stronger guarantee than a fixture test alone, since both the writer
     /// and reader run for real on every export, not just in CI against a
-    /// hand-typed literal. (`LegacyWorkspaceCanvasItemPreferenceMigration.swift`'s
-    /// PR #321 postmortem is exactly the failure mode this closes: a reader
-    /// that silently stopped matching its writer, caught only by a fixture
-    /// test trusting the old shape on faith.)
+    /// hand-typed literal. (The postmortem of PR #321 is exactly the failure
+    /// mode this closes: a reader that silently stopped matching its writer,
+    /// caught only by a fixture test trusting the old shape on faith.)
     private func selfVerify(stagingURL: URL, expectedDocument: WorkspaceShareDocument) throws {
         let report = packageService.validatePackage(at: stagingURL)
         guard report.canInstall, let decoded = report.shareDocument else {

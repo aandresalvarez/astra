@@ -100,7 +100,7 @@ final class WorkspaceContextDraft {
     // MARK: - A change from somewhere else
 
     /// The workspace holds `stored` now: a save of this draft, or another
-    /// window, the right rail or an import.
+    /// window or an import.
     func savedTextChanged(to stored: String) {
         guard stored != (conflictingText ?? savedText) else { return }
         if stored == savedText || Self.persisted(stored) == Self.persisted(text) {
@@ -196,9 +196,9 @@ final class WorkspaceContextDraft {
         onUnsavedChange?(reportedUnsaved)
     }
 
-    /// What a save stores, the same as in the other instruction editors.
+    /// What a save stores.
     private static func persisted(_ text: String) -> String {
-        WorkspaceInstructionEditorPresentation.persistedInstructions(fromDraft: text)
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

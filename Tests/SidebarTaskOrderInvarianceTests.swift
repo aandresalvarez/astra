@@ -1,10 +1,11 @@
 import Foundation
+import SwiftData
 import Testing
 import ASTRAModels
 @testable import ASTRA
 
 /// Pins the invariant that made it safe to drop `sort: \AgentTask.queuePosition`
-/// from the sidebar, search, and workspace-home queries.
+/// from the task list of the bar, search, and workspace-home queries.
 ///
 /// That sort was ordering on an unindexed column holding 0 for every row, so
 /// SwiftData asked SQLite to build a temp B-tree and spill the whole result set
@@ -15,8 +16,9 @@ import ASTRAModels
 /// Deleting it is only safe because every consumer re-sorts in Swift and none
 /// of them depend on the order rows arrive in. These tests hold that line: if
 /// someone later introduces a consumer that *does* care about fetch order, it
-/// fails here rather than by silently reordering the sidebar in production.
-@Suite("Sidebar task ordering is invariant to fetch order")
+/// fails here rather than by silently reordering a list in production.
+@Suite("Task lists are invariant to fetch order")
+@MainActor
 struct SidebarTaskOrderInvarianceTests {
     /// Every comparator in play falls through to `updatedAt`, so distinct
     /// timestamps make the expected output a total order. Ties would make
@@ -62,39 +64,17 @@ struct SidebarTaskOrderInvarianceTests {
         ]
     }
 
-    @Test("SidebarTaskIndex produces the same lists whatever order tasks arrive in")
-    func sidebarIndexIsOrderInvariant() {
+    @Test("The All tasks page has the same groups and rows whatever order tasks arrive in")
+    func allTasksPageIsOrderInvariant() {
         let workspace = makeWorkspace(name: "DEID JSL")
         let tasks = makeOrderedTasks(workspace: workspace)
-        let expected = SidebarTaskIndex(tasks: tasks, searchText: "")
-
-        for permuted in permutations(of: tasks) {
-            let index = SidebarTaskIndex(tasks: permuted, searchText: "")
-            #expect(index.pinnedTasks.map(\.id) == expected.pinnedTasks.map(\.id))
-            #expect(index.unreadTasks.map(\.id) == expected.unreadTasks.map(\.id))
-            #expect(index.activeTasks.map(\.id) == expected.activeTasks.map(\.id))
-            #expect(index.allTasks.map(\.id) == expected.allTasks.map(\.id))
-            #expect(index.unreadRankedTaskIDs == expected.unreadRankedTaskIDs)
-            #expect(
-                index.reviewTasks(for: workspace).map(\.id)
-                    == expected.reviewTasks(for: workspace).map(\.id)
-            )
+        func rows(_ tasks: [AgentTask]) -> [[String]] {
+            AllTasksContent(tasks: tasks, activities: [:]).sections.map { $0.rows.map(\.title) }
         }
-    }
-
-    @Test("Search-filtered workspace groups keep their order too")
-    func sidebarIndexSearchGroupsAreOrderInvariant() {
-        let workspace = makeWorkspace(name: "DEID JSL")
-        let tasks = makeOrderedTasks(workspace: workspace)
-        let expected = SidebarTaskIndex(tasks: tasks, searchText: "Goal")
-
+        let expected = rows(tasks)
+        #expect(expected.flatMap(\.self).contains("Pinned"))
         for permuted in permutations(of: tasks) {
-            let index = SidebarTaskIndex(tasks: permuted, searchText: "Goal")
-            #expect(index.allTasks.map(\.id) == expected.allTasks.map(\.id))
-            #expect(
-                index.reviewTasks(for: workspace, matchingSearch: true).map(\.id)
-                    == expected.reviewTasks(for: workspace, matchingSearch: true).map(\.id)
-            )
+            #expect(rows(permuted) == expected)
         }
     }
 
@@ -102,25 +82,17 @@ struct SidebarTaskOrderInvarianceTests {
     func searchPanelResultsAreOrderInvariant() {
         let workspace = makeWorkspace(name: "DEID JSL")
         let tasks = makeOrderedTasks(workspace: workspace)
-        let expectedRecent = SearchPanelOverlayResults.recentTasks(tasks, workspaces: [workspace])
-        let expectedFiltered = SearchPanelOverlayResults.filteredTasks(
-            searchText: "Goal",
-            tasks: tasks,
-            workspaces: [workspace]
-        )
-
-        for permuted in permutations(of: tasks) {
-            #expect(
-                SearchPanelOverlayResults.recentTasks(permuted, workspaces: [workspace]).map(\.id)
-                    == expectedRecent.map(\.id)
-            )
-            #expect(
-                SearchPanelOverlayResults.filteredTasks(
-                    searchText: "Goal",
-                    tasks: permuted,
-                    workspaces: [workspace]
-                ).map(\.id) == expectedFiltered.map(\.id)
-            )
+        func rows(_ searchText: String, _ tasks: [AgentTask]) -> [PersistentIdentifier] {
+            SearchPanelOverlayResults.navigationList(
+                searchText: searchText, tasks: tasks, workspaces: [workspace]
+            ).rowIDs
+        }
+        for searchText in ["", "Goal"] {
+            let expected = rows(searchText, tasks)
+            #expect(!expected.isEmpty)
+            for permuted in permutations(of: tasks) {
+                #expect(rows(searchText, permuted) == expected)
+            }
         }
     }
 

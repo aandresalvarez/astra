@@ -78,18 +78,6 @@ struct ShelfDocumentOnDiskTests {
         #expect(try folder.text(of: "report.md") == "mine")
     }
 
-    @Test("The shelf without tabs has no question, and writes as before")
-    func shelfWithoutTabs() async throws {
-        let folder = try FilesTestFolder(), session = ShelfMarkdownSession()
-        let file = try folder.write("before", to: "report.md")
-        session.load(file)
-        session.updateSelectedContent("mine")
-        try folder.write("theirs", to: "report.md")
-        session.saveSelectedDocument()
-        #expect(try folder.text(of: "report.md") == "mine")
-        #expect(!session.isSelectedDocumentDirty)
-    }
-
     // MARK: Reading again
 
     @Test("A document that comes back on screen is read again only when its file changed")
@@ -132,7 +120,7 @@ struct ShelfDocumentOnDiskTests {
         #expect(await !read.value)
         #expect(session.document(withID: file.path)?.content == "mine")
         #expect(session.document(withID: file.path)?.isDirty == false)
-        #expect(!session.isLoadingDocument)
+        #expect(session.loadingDocumentID == nil)
     }
 
     // MARK: One file, two paths

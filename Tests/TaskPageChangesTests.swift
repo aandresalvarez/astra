@@ -251,7 +251,7 @@ struct TaskPageChangesTests {
         let session = UUID()
         registry.update(
             endpoint: "http://127.0.0.1:49152", currentURL: "https://example.org", currentTitle: "Example",
-            taskID: with.id, taskOwnerID: ShelfBrowserOwner(with).modelID, sessionID: session, isPresented: true, isEnabled: true
+            taskID: with.id, taskOwnerID: ShelfBrowserOwner(with).modelID, sessionID: session, isPresented: true
         )
         defer { registry.remove(sessionID: session) }
 
@@ -321,7 +321,7 @@ struct TaskPageChangesTests {
         let session = UUID()
         registry.update(
             endpoint: "http://127.0.0.1:49152", currentURL: "https://example.org", currentTitle: "Example",
-            taskID: task.id, taskOwnerID: ShelfBrowserOwner(task).modelID, sessionID: session, isPresented: true, isEnabled: true
+            taskID: task.id, taskOwnerID: ShelfBrowserOwner(task).modelID, sessionID: session, isPresented: true
         )
         defer { registry.remove(sessionID: session) }
 

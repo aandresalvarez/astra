@@ -33,8 +33,8 @@ struct WorkspaceBarPreferencesTests {
         #expect(!WorkspaceBarPreferences(defaults: defaults).isOthersOpen)
     }
 
-    @Test("The order is the one the sidebar stored")
-    func readsSidebarOrder() {
+    @Test("The order is the one that was stored")
+    func readsStoredOrder() {
         let alpha = workspace("Alpha"), beta = workspace("Beta"), starred = workspace("Zulu", starred: true)
         let all = [alpha, beta, starred]
         let defaults = InMemoryDefaults([

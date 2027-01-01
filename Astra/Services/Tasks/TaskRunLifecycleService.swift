@@ -5,14 +5,12 @@ import ASTRAPersistence
 
 enum TaskRunInterruptionSource {
     case userAction
-    case queueStopped
     case appRestart
     case supersededByNewRun
 
     var auditSource: String {
         switch self {
         case .userAction: return "user_action"
-        case .queueStopped: return "queue_stopped"
         case .appRestart: return "startup_recovery"
         case .supersededByNewRun: return "superseded_by_new_run"
         }
@@ -21,7 +19,7 @@ enum TaskRunInterruptionSource {
     var eventType: TaskEventType {
         switch self {
         case .appRestart, .supersededByNewRun: return TaskEventTypes.Task.interrupted
-        case .userAction, .queueStopped: return TaskEventTypes.Task.cancelled
+        case .userAction: return TaskEventTypes.Task.cancelled
         }
     }
 
@@ -29,8 +27,6 @@ enum TaskRunInterruptionSource {
         switch self {
         case .userAction:
             return "Task cancelled by user."
-        case .queueStopped:
-            return "Task cancelled because the running queue was stopped."
         case .appRestart:
             return "Task run was interrupted because ASTRA restarted before the worker finished."
         case .supersededByNewRun:
@@ -41,7 +37,6 @@ enum TaskRunInterruptionSource {
     var runStopReason: TaskRunStopReason {
         switch self {
         case .userAction: return .cancelled
-        case .queueStopped: return "queue_cancelled"
         case .appRestart: return .appRestarted
         case .supersededByNewRun: return .superseded
         }
@@ -49,14 +44,14 @@ enum TaskRunInterruptionSource {
 
     var alwaysCancelTask: Bool {
         switch self {
-        case .userAction, .queueStopped: return true
+        case .userAction: return true
         case .appRestart, .supersededByNewRun: return false
         }
     }
 
     var cancelsActiveTaskStatus: Bool {
         switch self {
-        case .userAction, .queueStopped, .appRestart: return true
+        case .userAction, .appRestart: return true
         case .supersededByNewRun: return false
         }
     }
@@ -105,26 +100,6 @@ enum TaskRunLifecycleService {
             source: source,
             at: finishedAt
         )
-    }
-
-    @discardableResult
-    static func cancelAllRunningTasks(
-        modelContext: ModelContext,
-        source: TaskRunInterruptionSource = .queueStopped,
-        at finishedAt: Date = Date()
-    ) -> TaskRunInterruptionSummary {
-        let tasks = fetchIncompleteTasks(modelContext: modelContext)
-        var summary = TaskRunInterruptionSummary()
-        for task in tasks where task.status == .running {
-            summary.add(finalizeInterruptedRuns(
-                for: task,
-                modelContext: modelContext,
-                source: source,
-                at: finishedAt
-            ))
-        }
-        persist(summary: summary, modelContext: modelContext)
-        return summary
     }
 
     @discardableResult

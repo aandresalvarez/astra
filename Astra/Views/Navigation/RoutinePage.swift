@@ -10,7 +10,7 @@ struct RoutinePage: View {
     /// What is on in the workspace, nil while it is read.
     let capabilities: [WorkspaceHomeCapabilityRow]?
     let actions: RoutinePageActions
-    let dayChanges: Int
+    let changes: Int
     @Environment(\.modelContext) private var modelContext
     @Environment(\.isWorkspaceArchived) private var isArchived
     @Environment(\.capabilityAttention) private var attention
@@ -59,7 +59,17 @@ struct RoutinePage: View {
             RoutineTimingRow(routine: routine, state: state, workspaceID: workspace.id, editor: editor, words: words)
             RoutineAnswersRow(answers: Binding(get: { routine.answers }, set: setAnswers))
                 .id(state.failureCount)
-            RoutineCanUseRow(capabilities: capabilities, openCapabilities: actions.openCapabilities)
+            if routine.namedSkillIDs.isEmpty {
+                RoutineCanUseRow(
+                    capabilities: capabilities, getsWrittenSkills: routine.agent == .asInNewTasks,
+                    openCapabilities: actions.openCapabilities
+                )
+            } else {
+                RoutineChosenSkillsRow(
+                    routine: routine, workspace: workspace, openCapabilities: actions.openCapabilities,
+                    useSkillsOfWorkspace: useSkillsOfWorkspace
+                )
+            }
             RoutineNameRow(routine: routine, state: state, workspaceID: workspace.id, editor: editor)
         }
     }
@@ -67,6 +77,11 @@ struct RoutinePage: View {
     private func setAnswers(_ answers: RoutineAnswers) {
         guard routine.isLive else { return }
         state.change(in: workspace.id) { try editor.setAnswers(answers, of: routine) }
+    }
+
+    private func useSkillsOfWorkspace() {
+        guard routine.isLive else { return }
+        state.change(in: workspace.id) { try editor.useSkillsOfWorkspace(routine) }
     }
 
     private func remove() {
@@ -148,7 +163,7 @@ private struct RoutineRequestPart: View {
                 state.setRequest(routine.requestText, of: routine, in: workspace.id)
             }
             CapabilityPrimaryButton("Save", action: save)
-                .keyboardShortcut("s", modifiers: .command)
+                .pageShortcut("s")
                 .disabled(!RoutinePagesState.canSave(state.request(of: routine, in: workspace.id)))
                 .help("Save (⌘S)")
         }

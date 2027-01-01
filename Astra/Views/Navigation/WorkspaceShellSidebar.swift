@@ -1,16 +1,11 @@
 import SwiftUI
 
-/// The widths of the sidebar column in one of its states.
+/// The widths of the column of the workspace bar in one of its states.
 struct SidebarColumnWidths: Equatable {
     let minimum: CGFloat
     let ideal: CGFloat
     let maximum: CGFloat
 
-    static let taskSidebar = SidebarColumnWidths(
-        minimum: SidebarColumnLayout.expandedMinimumWidth,
-        ideal: SidebarColumnLayout.expandedIdealWidth,
-        maximum: SidebarColumnLayout.expandedMaximumWidth
-    )
     static let wideBar = SidebarColumnWidths(minimum: 240, ideal: 272, maximum: 340)
     static let narrowBar = SidebarColumnWidths(
         minimum: WorkspaceBarLayout.narrowWidth,
@@ -31,8 +26,8 @@ struct SidebarColumnWidthRequest: Equatable {
     let width: CGFloat
 }
 
-/// The left column with workspace navigation: the band with the traffic lights,
-/// and the workspace bar under it. The band moves the window. It holds the
+/// The left column of the window: the band with the traffic lights, and the
+/// workspace bar under it. The band moves the window. It holds the
 /// button that hides the names; a narrow bar has no room beside the lights and
 /// shows its own button below them.
 struct WorkspaceShellSidebar<Bar: View>: View {

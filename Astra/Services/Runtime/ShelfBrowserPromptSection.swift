@@ -36,13 +36,12 @@ enum ShelfBrowserPromptSection {
         contextText: String,
         enabledBrowserAdapters: [String],
         runtime: AgentRuntimeID,
-        runtimeCapabilityProfile: AgentRuntimeCapabilityProfile?,
-        usesWorkspacePages: Bool = WorkspaceNavigationPreferences.isEnabled()
+        runtimeCapabilityProfile: AgentRuntimeCapabilityProfile?
     ) -> [PromptContextSection] {
-        guard TaskCapabilityResolver.shouldExposeBrowserBridge(for: task, contextText: contextText) else {
+        guard TaskCapabilityResolver.shouldExposeBrowserBridge(for: task) else {
             let canCarryBridge = BrowserBridgeRuntimeLaunchGuard.canCarryBridge(
                 runtime: runtime, runtimeCapabilityProfile: runtimeCapabilityProfile)
-            return usesWorkspacePages && canCarryBridge ? noPageSections(for: task, contextText: contextText) : []
+            return canCarryBridge ? noPageSections(for: task, contextText: contextText) : []
         }
         guard BrowserBridgeRuntimeLaunchGuard.canCarryBridge(
             runtime: runtime,

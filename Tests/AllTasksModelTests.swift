@@ -71,8 +71,6 @@ struct AllTasksModelTests {
 
         model.showAllTasks()
         #expect(titles(model) == [.thisWeek: ["Example"]])
-        model.stop()
-        #expect(model.allTasks == nil)
     }
 
     @Test("A streamed answer publishes nothing to the page")
@@ -124,8 +122,6 @@ struct AllTasksModelTests {
             needsYou: 1, live: SidebarWorkspaceActivityCounts(running: 2), unread: 1))
         #expect(model.byWorkspace.values.reduce(WorkspaceBarActivity(), +) == WorkspaceBarActivity(
             needsYou: 1, live: SidebarWorkspaceActivityCounts(running: 1)))
-        model.stop()
-        #expect(model.total.isEmpty)
     }
 
     @Test("The page and the total follow an archive and a restore, and the open workspace keeps its tasks")

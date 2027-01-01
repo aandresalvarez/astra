@@ -4,9 +4,7 @@ import ASTRACore
 import ASTRAModels
 import ASTRAPersistence
 
-/// The workspace bar with its data. It takes the place of
-/// `TaskSidebarContainerView` when the window shows workspace navigation, and
-/// keeps its names for the closures both have.
+/// The workspace bar with its data.
 ///
 /// The window has a query for workspaces, which have a relationship to tasks, so
 /// it builds the bar again for each piece of a streamed answer. The bar is
@@ -14,8 +12,6 @@ import ASTRAPersistence
 /// a binding made of closures runs the view that holds it at every update of
 /// the window.
 struct WorkspaceBarContainerView: View, Equatable {
-    @Query private var apps: [WorkspaceApp]
-
     @Environment(\.modelContext) private var modelContext
     @StateObject private var preferences = WorkspaceBarPreferences()
 
@@ -38,7 +34,6 @@ struct WorkspaceBarContainerView: View, Equatable {
     let onNewWorkspace: () -> Void
     let onImportWorkspace: () -> Void
     let onNewTask: (Workspace?) -> Void
-    var onOpenWorkspaceConfiguration: ((Workspace) -> Void)?
     var onOpenApps: ((Workspace) -> Void)?
     var onEditWorkspace: ((Workspace) -> Void)?
     var onShowConfigure: (() -> Void)?
@@ -117,9 +112,8 @@ struct WorkspaceBarContainerView: View, Equatable {
             move: { preferences.move($0, onto: $1, workspaces: workspaces) },
             open: onOpenWorkspace,
             newTask: { onNewTask($0) },
-            openConfiguration: onOpenWorkspaceConfiguration,
             openApps: onOpenApps,
-            workspacesWithApps: Set(apps.map(\.workspaceID)),
+            workspacesWithApps: activityModel.workspacesWithApps,
             editDetails: onEditWorkspace,
             toggleStarred: toggleStarred,
             rename: { onRenameWorkspace?($0) },

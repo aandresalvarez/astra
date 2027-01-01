@@ -33,7 +33,6 @@ struct WorkspaceAppDetailPresentationTests {
         let presentation = ContentDetailPresentation.resolve(
             selectedTask: nil,
             effectiveWorkspace: workspace,
-            isComposingTask: false,
             selectedWorkspaceApp: makeApp(workspace)
         )
         #expect(presentation == .workspaceApp)
@@ -46,7 +45,6 @@ struct WorkspaceAppDetailPresentationTests {
         let presentation = ContentDetailPresentation.resolve(
             selectedTask: nil,
             effectiveWorkspace: workspace,
-            isComposingTask: false,
             selectedWorkspaceApp: makeApp(workspace, lifecycleStatus: .draft)
         )
         #expect(presentation == .workspaceAppStudio)
@@ -59,7 +57,6 @@ struct WorkspaceAppDetailPresentationTests {
         let presentation = ContentDetailPresentation.resolve(
             selectedTask: nil,
             effectiveWorkspace: workspace,
-            isComposingTask: false,
             selectedWorkspaceApp: nil,
             isComposingWorkspaceApp: true
         )
@@ -71,8 +68,7 @@ struct WorkspaceAppDetailPresentationTests {
     func noEffectiveWorkspaceResolvesToNoWorkspace() {
         let presentation = ContentDetailPresentation.resolve(
             selectedTask: nil,
-            effectiveWorkspace: nil,
-            isComposingTask: false
+            effectiveWorkspace: nil
         )
         #expect(presentation == .noWorkspace)
     }
@@ -86,23 +82,9 @@ struct WorkspaceAppDetailPresentationTests {
         let presentation = ContentDetailPresentation.resolve(
             selectedTask: task,
             effectiveWorkspace: workspace,
-            isComposingTask: false,
             selectedWorkspaceApp: makeApp(workspace)
         )
         #expect(presentation == .existingTask)
-    }
-
-    @MainActor
-    @Test("new task composition takes precedence over a selected app")
-    func newTaskCompositionTakesPrecedenceOverApp() {
-        let workspace = Workspace(name: "WS", primaryPath: "/tmp/f7")
-        let presentation = ContentDetailPresentation.resolve(
-            selectedTask: nil,
-            effectiveWorkspace: workspace,
-            isComposingTask: true,
-            selectedWorkspaceApp: makeApp(workspace)
-        )
-        #expect(presentation == .newTaskComposer)
     }
 
     @MainActor
@@ -112,7 +94,6 @@ struct WorkspaceAppDetailPresentationTests {
         let presentation = ContentDetailPresentation.resolve(
             selectedTask: nil,
             effectiveWorkspace: workspace,
-            isComposingTask: false,
             selectedWorkspaceApp: makeApp(workspace),
             isComposingWorkspaceApp: true
         )

@@ -5,24 +5,16 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
     static let shared = ShelfBrowserBridgeRegistry()
 
     struct PromptState: Sendable, Equatable {
-        var isEnabled: Bool
-        var isPresented: Bool
         var isTaskBound: Bool
         var hasEndpoint: Bool
-        var hasCurrentURL: Bool
-        var enabledBrowserAdapters: [String]
-        /// The person gave this page to the task, so it counts also when it is
-        /// empty or off screen.
-        var isGiven = false
 
         var isExposed: Bool {
-            isEnabled && isTaskBound && hasEndpoint
+            isTaskBound && hasEndpoint
         }
     }
 
     private struct Registration {
-        var isLaunchSelected: Bool
-        var owner: ShelfBrowserOwner?
+        var owner: ShelfBrowserOwner
         var endpoint: String?
         var currentURL: String?
         var currentTitle: String?
@@ -30,9 +22,7 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         var accessToken: String?
         var access: BrowserBridgeAccess?
         var isPresented: Bool
-        var isEnabled: Bool
         var enabledBrowserAdapters: [String]
-        var isGiven: Bool
     }
 
     private let lock = NSLock()
@@ -46,20 +36,18 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
     /// teardown cannot replace or erase another window/session's endpoint.
     func update(
         endpoint: String?, currentURL: String?, currentTitle: String?,
-        backend: String = "embedded WebKit", taskID: UUID?,
+        backend: String = "embedded WebKit", taskID: UUID,
         taskOwnerID: PersistentIdentifier? = nil, sessionID: UUID,
-        accessToken: String? = nil, access: BrowserBridgeAccess? = nil, isPresented: Bool, isEnabled: Bool,
-        enabledBrowserAdapters: [String] = [], isLaunchSelected: Bool = true, isGiven: Bool = false
+        accessToken: String? = nil, access: BrowserBridgeAccess? = nil, isPresented: Bool,
+        enabledBrowserAdapters: [String] = []
     ) {
         lock.lock()
         defer { lock.unlock() }
         sessions[sessionID] = Registration(
-            isLaunchSelected: isLaunchSelected,
-            owner: taskID.map { ShelfBrowserOwner(taskID: $0, modelID: taskOwnerID) },
+            owner: ShelfBrowserOwner(taskID: taskID, modelID: taskOwnerID),
             endpoint: endpoint, currentURL: currentURL, currentTitle: currentTitle,
             backend: backend, accessToken: accessToken, access: access, isPresented: isPresented,
-            isEnabled: isEnabled, enabledBrowserAdapters: normalizedAdapterList(enabledBrowserAdapters),
-            isGiven: isGiven)
+            enabledBrowserAdapters: normalizedAdapterList(enabledBrowserAdapters))
     }
 
     func reset() {
@@ -112,7 +100,7 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
     func runEnded(_ run: ShelfBrowserRun) {
         let wasOn = lock.withLock {
             guard runs.ended(run) else { return false }
-            if let id = run.sessionID, let token = run.token, let page = sessions[id], page.isGiven, page.owner == run.owner {
+            if let id = run.sessionID, let token = run.token, let page = sessions[id], page.owner == run.owner {
                 page.access?.refuse(token)
             }
             return true
@@ -148,7 +136,7 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
     /// the first run would not know the page. It gives up after two seconds.
     func waitForGivenPage(of owner: ShelfBrowserOwner) async {
         for _ in 0..<100 {
-            guard let page = registration(for: owner), page.isGiven, page.endpoint == nil else { return }
+            guard let page = registration(for: owner), page.endpoint == nil else { return }
             do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
         }
     }
@@ -156,43 +144,33 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
     private func registration(for owner: ShelfBrowserOwner) -> Registration? {
         lock.lock()
         defer { lock.unlock() }
-        let selected = sessions.values.filter { $0.owner == owner && $0.isLaunchSelected }
-        // The page that the person gave is the one the task has.
-        let given = selected.filter(\.isGiven)
-        let matches = given.isEmpty ? selected : given
-        // More than one window may show the same task. No arbitrary endpoint
-        // may become runtime authority when ownership is ambiguous.
+        let matches = sessions.values.filter { $0.owner == owner }
+        // No arbitrary endpoint may become runtime authority when ownership is
+        // ambiguous.
         guard matches.count == 1 else { return nil }
         return matches.first
     }
 
-    /// Set only for a page that the person gave to the task.
+    /// `astra-browser` waits longer for a page that the person can take over,
+    /// and knows what it means when nobody answers.
     static let pageVariable = "ASTRA_BROWSER_PAGE"
 
     func environmentVariables(for taskID: UUID, ownerID: PersistentIdentifier? = nil) -> [String: String] {
         guard let state = registration(for: ShelfBrowserOwner(taskID: taskID, modelID: ownerID)),
-              state.isEnabled, let endpoint = state.endpoint else { return [:] }
-        var variables = ["ASTRA_BROWSER_URL": endpoint]
+              let endpoint = state.endpoint else { return [:] }
+        var variables = ["ASTRA_BROWSER_URL": endpoint, Self.pageVariable: "1"]
         if let accessToken = state.access?.token ?? state.accessToken, !accessToken.isEmpty {
             variables["ASTRA_BROWSER_TOKEN"] = accessToken
         }
         if BrowserFailureDebugCapture.isEnabledByDefault() {
             variables[BrowserFailureDebugCapture.environmentVariable] = "1"
         }
-        // `astra-browser` waits longer for a page that the person can take over,
-        // and knows what it means when nobody answers.
-        if state.isGiven { variables[Self.pageVariable] = "1" }
         return variables
     }
 
-    func promptState(for taskID: UUID, ownerID: PersistentIdentifier? = nil,
-                     enabledBrowserAdapters override: [String]? = nil) -> PromptState {
+    func promptState(for taskID: UUID, ownerID: PersistentIdentifier? = nil) -> PromptState {
         let state = registration(for: ShelfBrowserOwner(taskID: taskID, modelID: ownerID))
-        return PromptState(isEnabled: state?.isEnabled ?? false,
-            isPresented: state?.isPresented ?? false, isTaskBound: state != nil,
-            hasEndpoint: state?.endpoint != nil, hasCurrentURL: state?.currentURL?.isEmpty == false,
-            enabledBrowserAdapters: override.map(normalizedAdapterList) ?? state?.enabledBrowserAdapters ?? [],
-            isGiven: state?.isGiven ?? false)
+        return PromptState(isTaskBound: state != nil, hasEndpoint: state?.endpoint != nil)
     }
 
     func promptContext(for taskID: UUID, ownerID: PersistentIdentifier? = nil,
@@ -203,7 +181,6 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         let currentTitle = state?.currentTitle
         let backend = state?.backend ?? "embedded WebKit"
         let isVisible = state?.isPresented ?? false
-        let shouldExpose = state?.isEnabled ?? false
         let storedAdapterIDs = state?.enabledBrowserAdapters ?? []
         let adapterIDs = override.map(normalizedAdapterList) ?? storedAdapterIDs
         let hasGoogleDriveAdapter = adapterIDs.contains(BrowserSiteAdapterID.googleDrive)
@@ -213,12 +190,11 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         let hasGitHubAdapter = adapterIDs.contains(BrowserSiteAdapterID.github)
 
         let isTaskBound = state != nil
-        let isExposed = shouldExpose && isTaskBound && endpoint != nil
+        let isExposed = isTaskBound && endpoint != nil
         AppLogger.audit(.shelfBrowserContext, category: "Browser", taskID: taskID, fields: [
             "event": "prompt_context_requested",
             "exposed": String(isExposed),
             "is_presented": String(isVisible),
-            "is_enabled": String(shouldExpose),
             "is_task_bound": String(isTaskBound),
             "has_endpoint": String(endpoint != nil),
             "has_current_url": String(currentURL?.isEmpty == false),
@@ -246,15 +222,8 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
             ? "Enabled browser site adapters: none"
             : "Enabled browser site adapters: \(adapterIDs.joined(separator: ", "))"
 
-        let isGiven = state?.isGiven == true
-        let opening = isGiven ? ShelfBrowserPagePrompt.opening : """
-        Shelf Browser Session:
-        A user-controlled browser is open in ASTRA's Shelf. It may contain authenticated pages the user opened manually.
-        """
-        let pageRules = isGiven ? "\n" + ShelfBrowserPagePrompt.rules : ""
-
         return """
-        \(opening)
+        \(ShelfBrowserPagePrompt.opening)
         Backend: \(backend)
         Task thread: \(taskID.uuidString)
         Bridge endpoint: \(endpoint)
@@ -305,7 +274,8 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         - Batch actions to reduce round trips: `astra-browser batch '{"actions":[{"action":"keypress","key":"h","modifiers":["command","shift"]}],"snapshotMode":"summary"}'`
 
         Safety rules:
-        - Use only this bridge for browser operation. Do not use osascript, System Events, AppleScript, macOS UI automation, or external browser automation as a fallback. If a needed browser action is missing, report the missing bridge capability.\(pageRules)
+        - Use only this bridge for browser operation. Do not use osascript, System Events, AppleScript, macOS UI automation, or external browser automation as a fallback. If a needed browser action is missing, report the missing bridge capability.
+        \(ShelfBrowserPagePrompt.rules)
         - Never ask the user for passwords, MFA codes, or OAuth secrets. Let the user enter those directly in the browser.
         - Do not send emails, submit tickets/forms, delete data, approve access, make purchases, or commit externally visible changes without explicit user confirmation in the chat.
         - On mail pages, read-only tasks must not click Reply, Reply all, Forward, Send, Delete, Archive, Move, Mark read/unread, Junk, Report phishing, or Discard; these controls are blocked unless the user explicitly confirms the mailbox mutation.

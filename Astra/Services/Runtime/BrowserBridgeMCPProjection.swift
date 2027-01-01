@@ -26,11 +26,10 @@ enum BrowserBridgeMCPProjection {
     /// a browser. Offered routes attach where the transport can carry them.
     static func resolvedServer(
         for task: AgentTask,
-        contextText: String,
         taskEnvironment: [String: String] = [:]
     ) -> MCPRuntimeProjection.ResolvedServer? {
         guard BrowserBridgeRuntimeLaunchGuard.isBrowserBridgeAttached(environment: taskEnvironment)
-            || TaskCapabilityResolver.shouldExposeBrowserBridge(for: task, contextText: contextText) else {
+            || TaskCapabilityResolver.shouldExposeBrowserBridge(for: task) else {
             return nil
         }
         return MCPRuntimeProjection.ResolvedServer(

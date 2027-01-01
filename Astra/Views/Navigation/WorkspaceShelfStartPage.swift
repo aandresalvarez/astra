@@ -101,13 +101,20 @@ struct WorkspaceShelfStartPage: View {
     private var address: WorkspaceShelfAddress { offers.canUseBrowser ? WorkspaceShelfAddress(query) : .none }
 
     private func submit() {
-        if case .certain(let address) = address {
-            actions.openAddress(address)
-        } else if let hit = finder.hits.first, !query.isEmpty {
-            actions.openFile(hit.url)
-        } else if !finder.isSearching, let address = address.address {
-            actions.openAddress(address)
+        guard !query.isEmpty else { return }
+        switch WorkspaceShelfStartPick(
+            query, firstFile: finder.hits.first?.url, isSearching: finder.isSearching, canUseBrowser: offers.canUseBrowser
+        ) {
+        case .openAddress(let address): actions.openAddress(address)
+        case .openFile(let url): actions.openFile(url)
+        case .searchWeb(let words): searchWeb(words)
+        case nil: break
         }
+    }
+
+    /// The search that the address field of an open page makes of such words.
+    private func searchWeb(_ words: String) {
+        if let url = ShelfBrowserAddress.searchURL(for: words) { actions.openAddress(url.absoluteString) }
     }
 
     @ViewBuilder
@@ -138,6 +145,14 @@ struct WorkspaceShelfStartPage: View {
                 Text(WorkspaceFileSearch.nothingFound(partialCount: finder.partialCount))
                     .font(Stanford.ui(14))
                     .foregroundStyle(Stanford.textSecondary)
+            }
+        }
+        // Not before the files: they would push it away under the pointer.
+        if offers.canUseBrowser, !hits.isEmpty || !finder.isSearching,
+           let words = WorkspaceShelfAddress.webSearch(for: query) {
+            let title = "Search the web for “\(words)”"
+            WorkspaceShelfFileRow(symbolName: "magnifyingglass", name: title, folder: "", help: title) {
+                searchWeb(words)
             }
         }
     }

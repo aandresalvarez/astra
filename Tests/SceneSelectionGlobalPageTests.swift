@@ -10,11 +10,6 @@ import ASTRAPersistence
 @Suite("Scene selection of the All tasks page")
 @MainActor
 struct SceneSelectionGlobalPageTests {
-    private func makeSelection() -> SceneSelectionModel {
-        let model = SceneSelectionModel()
-        model.usesWorkspaceSections = true
-        return model
-    }
 
     private func makeWorkspace(_ name: String = "Example reports") -> Workspace {
         Workspace(name: name, primaryPath: "/tmp/example/\(name)")
@@ -53,7 +48,7 @@ struct SceneSelectionGlobalPageTests {
             { $0.composeApp(workspace: workspace) }
         ]
         for open in before {
-            let model = makeSelection()
+            let model = SceneSelectionModel()
             open(model)
             let section = model.workspaceSection
             model.openAllTasks()
@@ -64,7 +59,6 @@ struct SceneSelectionGlobalPageTests {
             #expect(model.selectedTask == nil)
             #expect(model.selectedWorkspaceApp == nil)
             #expect(!model.isComposingTask && !model.isComposingWorkspaceApp)
-            #expect(model.newTaskComposerWorkspaceID == nil)
         }
     }
 
@@ -81,7 +75,6 @@ struct SceneSelectionGlobalPageTests {
             ("open another workspace", { $0.openWorkspace(other) }, .workspace(other.id)),
             ("open a section", { $0.openSection(.context) }, .workspace(workspace.id)),
             ("open a board", { $0.openSection(.tasks, in: other) }, .workspace(other.id)),
-            ("configuration", { $0.openWorkspaceConfiguration(workspace) }, .workspace(workspace.id)),
             ("open a task", { $0.openTask(task) }, .task(task.id)),
             ("open a task without a workspace", { $0.openTask(loose) }, .task(loose.id)),
             ("open an app", { $0.openApp(app) }, .workspaceApp(app.id)),
@@ -94,7 +87,7 @@ struct SceneSelectionGlobalPageTests {
             ("clear", { $0.clear() }, .workspace(workspace.id))
         ]
         for (name, intent, surface) in intents {
-            let model = makeSelection()
+            let model = SceneSelectionModel()
             model.openWorkspace(workspace)
             model.openAllTasks()
             intent(model)
@@ -107,13 +100,12 @@ struct SceneSelectionGlobalPageTests {
     func allCapabilities() {
         let workspace = makeWorkspace()
         let task = makeTask(in: workspace)
-        let model = makeSelection()
+        let model = SceneSelectionModel()
         model.openTask(task)
         model.openAllCapabilities()
         #expect(model.activeSurface == .globalPage(.allCapabilities))
         #expect(model.selectedTask == nil)
         #expect(model.selectedWorkspace === workspace)
-        #expect(model.newTaskComposerWorkspaceID == nil)
 
         model.openAllTasks()
         #expect(model.globalPage == .allTasks)
@@ -128,16 +120,11 @@ struct SceneSelectionGlobalPageTests {
         #expect(model.activeSurface == .workspace(workspace.id))
         #expect(model.workspaceSection == .capabilities)
         #expect(model.sectionRequest == request + 1)
-
-        let off = SceneSelectionModel()
-        off.openWorkspace(workspace)
-        off.openAllCapabilities()
-        #expect(off.globalPage == nil)
     }
 
     @Test("To let go of a task or an app shows nothing by itself, so the page stays")
     func intentsThatKeepIt() {
-        let model = makeSelection()
+        let model = SceneSelectionModel()
         model.openWorkspace(makeWorkspace())
         model.openAllTasks()
         model.openTask(nil)
@@ -149,7 +136,7 @@ struct SceneSelectionGlobalPageTests {
 
     @Test("New task from the page opens the composer of the chosen workspace")
     func newTaskFromThePage() {
-        let model = makeSelection()
+        let model = SceneSelectionModel()
         let chosen = makeWorkspace("Example site")
         model.openWorkspace(makeWorkspace())
         model.openSection(.routines)
@@ -158,7 +145,7 @@ struct SceneSelectionGlobalPageTests {
         // The window lets go of the open task first.
         model.openTask(nil)
         model.composeTask(workspace: chosen)
-        #expect(model.newTaskComposerWorkspaceID == chosen.id)
+        #expect(model.activeSurface == .taskComposer(chosen.id))
         #expect(model.workspaceSection == .tasks)
         #expect(model.composerFocusRequest == cursor + 1)
     }
@@ -167,7 +154,7 @@ struct SceneSelectionGlobalPageTests {
     func links() {
         let workspace = makeWorkspace()
         let task = makeTask(in: makeWorkspace("Example site"))
-        let model = makeSelection()
+        let model = SceneSelectionModel()
         model.openWorkspace(workspace)
 
         model.openAllTasks()
@@ -183,7 +170,7 @@ struct SceneSelectionGlobalPageTests {
 
     @Test("A new and an imported workspace end it; an import without one does not")
     func newWorkspaces() {
-        let model = makeSelection()
+        let model = SceneSelectionModel()
         model.openWorkspace(makeWorkspace())
         model.openAllTasks()
         model.apply(coordinator(model).importWorkspace(nil))
@@ -197,7 +184,7 @@ struct SceneSelectionGlobalPageTests {
         model.apply(coordinator(model).importWorkspace(imported))
         #expect(model.activeSurface == .workspace(imported.id))
 
-        let first = makeSelection()
+        let first = SceneSelectionModel()
         first.openAllTasks()
         #expect(first.globalPage == .allTasks)
         first.apply(coordinator(first).create(workspace: created))
@@ -215,7 +202,7 @@ struct SceneSelectionGlobalPageTests {
         let last = makeWorkspace("Example archive")
         for workspace in [selected, next, last] { context.insert(workspace) }
         try context.save()
-        let model = makeSelection()
+        let model = SceneSelectionModel()
         model.openWorkspace(selected)
         model.openAllTasks()
 
@@ -236,7 +223,6 @@ struct SceneSelectionGlobalPageTests {
         try delete(last, next: selected)
         try delete(selected, next: next)
         try delete(next, next: nil)
-        #expect(model.newTaskComposerWorkspaceID == nil)
     }
 
     @Test("An import that replaces the selected workspace ends it")
@@ -248,7 +234,7 @@ struct SceneSelectionGlobalPageTests {
         let selected = makeWorkspace()
         context.insert(selected)
         try context.save()
-        let model = makeSelection()
+        let model = SceneSelectionModel()
         model.openWorkspace(selected)
         model.openAllTasks()
 
@@ -260,26 +246,5 @@ struct SceneSelectionGlobalPageTests {
         try context.save()
         model.apply(coordinator.importWorkspace(replacement))
         #expect(model.activeSurface == .workspace(replacement.id))
-    }
-
-    @Test("Without workspace navigation it does not exist, and it ends when that goes off")
-    func switchedOff() {
-        let model = SceneSelectionModel()
-        let workspace = makeWorkspace()
-        model.openWorkspace(workspace)
-        model.composeTask()
-        model.openAllTasks()
-        #expect(model.globalPage == nil)
-        #expect(model.activeSurface == .taskComposer(workspace.id))
-
-        model.usesWorkspaceSections = true
-        model.openAllTasks()
-        #expect(model.globalPage == .allTasks)
-        model.usesWorkspaceSections = false
-        #expect(model.globalPage == nil)
-        #expect(model.activeSurface == .workspace(workspace.id))
-        #expect(model.newTaskComposerWorkspaceID == workspace.id)
-        model.usesWorkspaceSections = true
-        #expect(model.globalPage == nil)
     }
 }

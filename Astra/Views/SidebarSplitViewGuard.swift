@@ -2,19 +2,33 @@ import AppKit
 import AstraObjCSupport
 import SwiftUI
 
-/// Watches the AppKit split-view column that hosts the SwiftUI sidebar.
+/// How the width of the split view's left column is read.
+enum SidebarColumnLayout {
+    static func shouldCollapseVisibleSplitWidth(
+        _ width: CGFloat,
+        minimumExpandedWidth: CGFloat,
+        isRevealInProgress: Bool
+    ) -> Bool {
+        guard !isRevealInProgress else { return false }
+        return width.isFinite && width > 0 && width < minimumExpandedWidth
+    }
+
+    static func shouldCompleteSidebarReveal(width: CGFloat, minimumExpandedWidth: CGFloat) -> Bool {
+        width.isFinite && width >= minimumExpandedWidth
+    }
+}
+
+/// Watches the AppKit split-view column that hosts the workspace bar.
 ///
 /// SwiftUI's `navigationSplitViewColumnWidth(min:ideal:max:)` is a sizing
 /// preference, not a hard guarantee while the user drags the split divider.
-/// When AppKit temporarily squeezes the visible sidebar below ASTRA's readable
-/// minimum, the SwiftUI sidebar can keep its own wider layout and get clipped
-/// from the leading edge. This probe observes the actual split subview frame and
-/// lets the owner collapse the sidebar before row margins and trailing metadata
-/// degrade into a clipped strip.
+/// When AppKit temporarily squeezes the column below the width that names need,
+/// the SwiftUI bar can keep its own wider layout and get clipped from the
+/// leading edge. This probe observes the actual split subview frame and lets the
+/// owner hide the names before the rows degrade into a clipped strip.
 struct SidebarSplitViewGuard: NSViewRepresentable {
     let minimumExpandedWidth: CGFloat
     let isRevealInProgress: Bool
-    var columnColor: NSColor = Stanford.sidebarNSColor
     /// A width to give the column once, as soon as it is open.
     var widthRequest: SidebarColumnWidthRequest?
     let onReadableWidth: (CGFloat) -> Void
@@ -48,7 +62,6 @@ struct SidebarSplitViewGuard: NSViewRepresentable {
     }
 
     private func update(_ coordinator: Coordinator) {
-        coordinator.columnColor = columnColor
         coordinator.widthRequest = widthRequest
         coordinator.onWidthRequestHandled = onWidthRequestHandled
     }
@@ -71,7 +84,6 @@ struct SidebarSplitViewGuard: NSViewRepresentable {
         }
         var onReadableWidth: (CGFloat) -> Void
         var onCollapse: () -> Void
-        var columnColor: NSColor = Stanford.sidebarNSColor
         var widthRequest: SidebarColumnWidthRequest?
         var onWidthRequestHandled: (SidebarColumnWidthRequest) -> Void = { _ in }
 
@@ -142,7 +154,6 @@ struct SidebarSplitViewGuard: NSViewRepresentable {
                     // the sidebar pane's frame changes.
                     self?.fadeSystemDivider()
                     self?.paintSidebarColumn()
-                    self?.paintSidebarColumn()
                     self?.enforceReadableSidebarWidth()
                 }
             ]
@@ -199,10 +210,10 @@ struct SidebarSplitViewGuard: NSViewRepresentable {
         }
 
         /// Covers the column's system material, titlebar band included, with the
-        /// sidebar token (see `SidebarColumnBacking`); a no-op once installed.
+        /// color of the bar (see `SidebarColumnBacking`); a no-op once installed.
         private func paintSidebarColumn() {
             guard let sidebarSubview = observedSidebarSubview else { return }
-            if SidebarColumnBacking.install(in: sidebarSubview, color: columnColor) {
+            if SidebarColumnBacking.install(in: sidebarSubview) {
                 AppLogger.info("sidebar_column_backing_installed", category: "UI")
             }
         }
