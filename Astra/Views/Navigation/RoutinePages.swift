@@ -84,7 +84,7 @@ struct RoutineSwitch: View {
     }
 
     private var toggle: some View {
-        Toggle(isOn: Binding(get: { routine.isEnabled }, set: turn)) { Text(routine.name) }
+        Toggle(isOn: Binding(of: routine, get: { routine.isEnabled }, set: turn)) { Text(routine.name) }
             .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.small)

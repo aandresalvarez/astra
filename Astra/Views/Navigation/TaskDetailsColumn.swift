@@ -118,8 +118,14 @@ struct TaskDetailsContent: View, Equatable {
         }
     }
 
+    /// The column asks for a group again by itself.
     @ViewBuilder
     private func group(_ kind: TaskDetailsGroupKind) -> some View {
+        if task.isLive, workspace.isLive { liveGroup(kind) }
+    }
+
+    @ViewBuilder
+    private func liveGroup(_ kind: TaskDetailsGroupKind) -> some View {
         switch kind {
         case .changes:
             if let git = model.git(for: task, in: workspace) {

@@ -63,13 +63,16 @@ struct WorkspaceAppsPage: View {
             if !apps.isEmpty {
                 WorkspacePageCard {
                     ForEach(apps) { app in
-                        WorkspaceSectionRow(
-                            isFirst: app.id == apps.first?.id,
-                            symbolName: app.icon.isEmpty ? WorkspaceSection.apps.symbolName : app.icon,
-                            title: app.name,
-                            detail: WorkspaceAppRowText.detail(of: app),
-                            onOpen: Self.opens(app, isArchived: isArchived) ? { onOpen(app) } : nil
-                        )
+                        // The list asks for a row again by itself.
+                        if app.isLive {
+                            WorkspaceSectionRow(
+                                isFirst: app === apps.first,
+                                symbolName: app.icon.isEmpty ? WorkspaceSection.apps.symbolName : app.icon,
+                                title: app.name,
+                                detail: WorkspaceAppRowText.detail(of: app),
+                                onOpen: Self.opens(app, isArchived: isArchived) ? { onOpen(app) } : nil
+                            )
+                        }
                     }
                 }
             }

@@ -89,8 +89,8 @@ struct KanbanPageLaneView: View {
 
     private func card(_ task: AgentTask) -> some View {
         let activity = activities.isEmpty ? nil : activities[task.persistentModelID]
-        let stop = stops.isEmpty || task.status != .failed ? nil : stops[task.persistentModelID]
         // The row can outlive its task by one pass, and a deleted one is not read.
+        let stop = stops.isEmpty || !task.isLive || task.status != .failed ? nil : stops[task.persistentModelID]
         let wait = waits.byTask.isEmpty || !task.isLive ? nil : waits.wait(of: task, activity: activity)
         return KanbanPageCardRow(
             task: task,

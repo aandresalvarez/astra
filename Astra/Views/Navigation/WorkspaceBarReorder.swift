@@ -69,7 +69,7 @@ extension View {
             onDrop(
                 of: [WorkspaceSidebarDragPayload.type],
                 isTargeted: Binding(
-                    get: { reorder.isTarget(workspace) },
+                    of: workspace, get: { reorder.isTarget(workspace) },
                     set: { reorder.setTarget(workspace, isTargeted: $0) }
                 )
             ) { reorder.drop($0, onto: workspace, move: move) }

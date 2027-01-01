@@ -58,7 +58,7 @@ struct RoutinePage: View {
     private func howItRuns(_ words: RoutineWords) -> some View {
         CapabilityPart(RoutinePageText.howItRuns) {
             RoutineTimingRow(routine: routine, state: state, workspaceID: workspace.id, editor: editor, words: words)
-            RoutineAnswersRow(answers: Binding(get: { routine.answers }, set: setAnswers))
+            RoutineAnswersRow(answers: Binding(of: routine, get: { routine.answers }, set: setAnswers))
                 .id(state.failureCount)
             if routine.namedSkillIDs.isEmpty {
                 RoutineCanUseRow(
@@ -158,9 +158,10 @@ private struct RoutineRequestPart: View {
 
     /// An archived workspace shows what is saved. The rest waits for the restore.
     private var text: Binding<String> {
-        Binding(
-            get: { isArchived ? routine.requestText : state.request(of: routine, in: workspace.id) },
-            set: { if routine.isLive, !isArchived { state.setRequest($0, of: routine, in: workspace.id) } }
+        let workspaceID = workspace.id
+        return Binding(
+            of: routine, get: { isArchived ? routine.requestText : state.request(of: routine, in: workspaceID) },
+            set: { if !isArchived { state.setRequest($0, of: routine, in: workspaceID) } }
         )
     }
 
@@ -200,7 +201,7 @@ private struct RoutineTimingRow: View {
         if routine.isLive {
             let waiting = isArchived ? nil : edit.waiting
             RoutineWhenRow(
-                timing: Binding(get: { waiting ?? RoutineTiming(routine) }, set: change), words: words,
+                timing: Binding(of: routine, get: { waiting ?? RoutineTiming(routine) }, set: change), words: words,
                 error: waiting == nil ? nil : RoutinePageText.timeHasPassed
             )
             .id(state.failureCount)

@@ -74,12 +74,13 @@ struct RoutineNewPage: View {
     }
 
     private func binding<Value>(_ part: WritableKeyPath<RoutineDraft, Value>) -> Binding<Value> {
-        Binding(
-            get: { (state.draft(in: workspace.id) ?? RoutineDraft())[keyPath: part] },
+        let workspaceID = workspace.id
+        return Binding(
+            of: workspace, get: { (state.draft(in: workspaceID) ?? RoutineDraft())[keyPath: part] },
             set: { value in
-                guard workspace.isLive, var draft = state.draft(in: workspace.id) else { return }
+                guard var draft = state.draft(in: workspaceID) else { return }
                 draft[keyPath: part] = value
-                state.setDraft(draft, in: workspace.id)
+                state.setDraft(draft, in: workspaceID)
             }
         )
     }
