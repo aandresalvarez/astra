@@ -103,7 +103,7 @@ struct WorkspaceShellHeader: View, Equatable {
                     .environment(\.workspaceShellTaskMenu, task.map {
                         actions.taskMenu(
                             for: $0, activity: activity, rename: renameTask,
-                            togglePinned: { togglePinned($0) }
+                            togglePinned: { TaskPinning.toggle($0, in: modelContext) }
                         )
                     })
             },
@@ -156,11 +156,6 @@ struct WorkspaceShellHeader: View, Equatable {
     private func rename(_ task: AgentTask, to title: String) {
         task.title = title
         task.updatedAt = Date()
-        WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
-    }
-
-    private func togglePinned(_ task: AgentTask) {
-        task.isPinned.toggle()
         WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
     }
 }

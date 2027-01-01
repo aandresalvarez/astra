@@ -172,7 +172,7 @@ private struct WorkspaceTaskPickerRow: View {
                     .foregroundStyle(entry.state.color)
                     .frame(width: 18)
                 Text(entry.title)
-                    .font(Stanford.ui(14, weight: entry.isUnread ? .semibold : .regular))
+                    .font(Stanford.ui(14, weight: entry.hasNewResult ? .semibold : .regular))
                     .foregroundStyle(Stanford.black)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -182,7 +182,8 @@ private struct WorkspaceTaskPickerRow: View {
                         .foregroundStyle(Stanford.textTertiary)
                 }
                 Spacer(minLength: 8)
-                Text(Formatters.relativeShort(entry.updatedAt))
+                if entry.hasNewResult { NewResultDot() }
+                Text(Formatters.relativeShort(entry.lastActivity))
                     .font(Stanford.ui(13))
                     .monospacedDigit()
                     .foregroundStyle(Stanford.textSecondary)
@@ -195,7 +196,7 @@ private struct WorkspaceTaskPickerRow: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("\(entry.title)\n\(entry.state.detail) · \(Formatters.fullDate(entry.updatedAt))")
+        .help("\(entry.title)\n\(entry.state.detail) · \(Formatters.fullDate(entry.lastActivity))")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(entry.title)
         .accessibilityValue(accessibilityValue)
@@ -211,9 +212,9 @@ private struct WorkspaceTaskPickerRow: View {
     private var accessibilityValue: String {
         [
             entry.state.detail,
-            entry.isUnread ? "Unread" : nil,
+            entry.hasNewResult ? "New result" : nil,
             entry.isPinned ? "Pinned" : nil,
-            Formatters.fullDate(entry.updatedAt)
+            Formatters.fullDate(entry.lastActivity)
         ]
         .compactMap { $0 }
         .joined(separator: ", ")

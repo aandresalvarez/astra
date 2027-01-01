@@ -36,15 +36,27 @@ enum SearchPanelKeyboardPolicy {
 @MainActor
 final class SearchPanelKeyboard {
     fileprivate weak var holder: SearchPanelKeyboardHolder?
+    private var returnEndedComposition = false
 
     func release() {
         holder?.release()
     }
 
-    /// Whether an input method is still composing what the user types. Escape
-    /// then belongs to the composition, not to the panel.
+    /// Whether an input method is still composing what the user types. Escape,
+    /// Return and the arrows then belong to the composition, not to the panel.
     var isComposing: Bool {
         holder?.isComposing ?? false
+    }
+
+    /// The field ends a composition before it submits, so whose Return it was
+    /// has to be known when the key goes down.
+    func returnWentDown() {
+        returnEndedComposition = isComposing
+    }
+
+    /// Whether what the field submits is a Return for the panel.
+    var isSubmitting: Bool {
+        !isComposing && !returnEndedComposition
     }
 }
 

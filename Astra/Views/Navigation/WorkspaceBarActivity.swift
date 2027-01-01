@@ -39,50 +39,87 @@ struct WorkspaceBarActivity: Equatable, Sendable {
     }
 }
 
-extension WorkspaceBarActivity {
-    /// The counts of every workspace, in one pass over the tasks the bar
-    /// already holds. A workspace with nothing to say has no entry.
-    ///
-    /// Running, waiting and unread follow `SidebarTaskIndex`. A task needs the
-    /// person when its status says so, or when its saved message waits for
-    /// their decision. Each task joins one of the first three counts: one that
-    /// asked and is running again no longer asks.
-    static func byWorkspace(
-        tasks: [AgentTask],
-        activities: [PersistentIdentifier: TaskActivityPresentation]
-    ) -> [UUID: WorkspaceBarActivity] {
-        var result: [UUID: WorkspaceBarActivity] = [:]
-        for task in tasks {
-            let activity = activities[task.persistentModelID]
-            // Most tasks are quiet. Leave them before the relationship is read.
-            guard activity != nil || task.status == .pendingUser || task.unreadAt != nil else { continue }
-            let own = Self(task: task, activity: activity)
-            guard !own.isEmpty, let workspaceID = task.workspace?.id else { continue }
-            result[workspaceID] = (result[workspaceID] ?? Self()) + own
-        }
-        return result
-    }
+/// What one task has going on. The counts of the bar and the groups of All
+/// tasks both come from here, so they cannot disagree.
+enum WorkspaceBarTaskState: Hashable, Sendable {
+    case needsYou
+    case running
+    case waiting
+    case newResult
 
-    private init(task: AgentTask, activity: TaskActivityPresentation?) {
+    /// The first that applies, or nil for a quiet task.
+    ///
+    /// The states follow `SidebarTaskIndex`, but a task has only one: who sent
+    /// a new message has seen the last result. A task needs the person when its
+    /// status says so, or when its saved message waits for their decision. One
+    /// that asked and is running again no longer asks.
+    init?(task: AgentTask, activity: TaskActivityPresentation?) {
         if let activity, activity.isRunning {
             // A closed task counts only while a message sent to it runs.
-            live.running = !task.isDone || activity.request != nil ? 1 : 0
+            guard !task.isDone || activity.request != nil else { return nil }
+            self = .running
         } else if let activity, activity.isWaiting {
-            if activity.waitsForDecision { needsYou = 1 } else { live.waiting = 1 }
+            self = activity.waitsForDecision ? .needsYou : .waiting
         } else if task.status == .pendingUser, !task.isDone {
-            needsYou = 1
+            self = .needsYou
+        } else if task.status == .queued, !task.isDone {
+            // The person put it back in the queue of the board. It has no
+            // message that waits, and the board shows it as queued.
+            self = .waiting
+        } else if SidebarTaskIndex.isUnreadTask(task) {
+            self = .newResult
+        } else {
+            return nil
         }
-        // The question already asks for the person; a dot would say it twice.
-        unread = needsYou == 0 && SidebarTaskIndex.isUnreadTask(task) ? 1 : 0
     }
 }
 
-private extension TaskActivityPresentation {
+extension WorkspaceBarActivity {
+    struct Counts: Equatable {
+        /// A workspace with nothing to say has no entry.
+        var byWorkspace: [UUID: WorkspaceBarActivity] = [:]
+        /// Of every task, also of one that belongs to no workspace.
+        var total = WorkspaceBarActivity()
+    }
+
+    /// The counts in one pass over the tasks the bar already holds. Each task
+    /// joins one of them.
+    static func counts(
+        tasks: [AgentTask],
+        activities: [PersistentIdentifier: TaskActivityPresentation]
+    ) -> Counts {
+        var counts = Counts()
+        for task in tasks {
+            let activity = activities[task.persistentModelID]
+            // Most tasks are quiet. Leave them before the relationship is read.
+            let status = task.status
+            guard activity != nil || status == .pendingUser || status == .queued || task.unreadAt != nil,
+                  let state = WorkspaceBarTaskState(task: task, activity: activity) else { continue }
+            counts.total.add(state)
+            if let workspaceID = task.workspace?.id { counts.byWorkspace[workspaceID, default: Self()].add(state) }
+        }
+        return counts
+    }
+
+    private mutating func add(_ state: WorkspaceBarTaskState) {
+        switch state {
+        case .needsYou: needsYou += 1
+        case .running: live.running += 1
+        case .waiting: live.waiting += 1
+        case .newResult: unread += 1
+        }
+    }
+}
+
+extension TaskActivityPresentation {
     /// The wait the task dock titles "Waiting for you".
     var waitsForDecision: Bool {
         kind == .waitingForResource
             && request?.blockerSummary?.hasPrefix(RuntimeWorkspaceReviewWording.decisionPrefix) == true
     }
+
+    /// What that wait asks. `TaskWaitingText` only knows tasks that stopped.
+    var decisionText: String? { waitsForDecision ? blockerDetail : nil }
 }
 
 /// What the bar and the header say about the tasks of every workspace: one for
@@ -95,6 +132,10 @@ private extension TaskActivityPresentation {
 @Observable
 final class WorkspaceBarActivityModel {
     private(set) var byWorkspace: [UUID: WorkspaceBarActivity] = [:]
+    private(set) var total = WorkspaceBarActivity()
+    /// The groups of the All tasks page. Nil while no page shows them: they
+    /// read every task, and nothing else needs them.
+    private(set) var allTasks: AllTasksContent?
     /// Nil until the first count: a number must not start at 0 and jump.
     private var taskCounts: [UUID: Int]?
 
@@ -103,6 +144,7 @@ final class WorkspaceBarActivityModel {
     /// The latest live requests. A refresh that waits out its window reads
     /// these, not the ones of the change that scheduled it.
     @ObservationIgnored private var requests: [TaskTurnRequest] = []
+    @ObservationIgnored private var allTasksViewers = 0
 
     /// How many tasks the board of a workspace has.
     func taskCount(in workspaceID: UUID) -> Int? {
@@ -142,7 +184,28 @@ final class WorkspaceBarActivityModel {
         taskStore = SidebarTaskStore()
         requests = []
         if !byWorkspace.isEmpty { byWorkspace = [:] }
+        if !total.isEmpty { total = WorkspaceBarActivity() }
         if taskCounts != nil { taskCounts = nil }
+        if allTasks != nil { allTasks = nil }
+    }
+
+    /// The page came on screen. Its groups are there before it is drawn, and
+    /// follow each refresh until `hideAllTasks()`. Before the first refresh of
+    /// the window there are no tasks yet, and a page must not say that.
+    func showAllTasks() {
+        allTasksViewers += 1
+        if taskCounts != nil { rebuild() }
+    }
+
+    func hideAllTasks() {
+        allTasksViewers = max(0, allTasksViewers - 1)
+        if allTasksViewers == 0, allTasks != nil { allTasks = nil }
+    }
+
+    /// Skips the window of `scheduleRefresh`: for what the person just did on
+    /// the page, and for a new day, which moves tasks and changes no task.
+    func refreshAllTasks() {
+        if allTasksViewers > 0, taskCounts != nil { rebuild() }
     }
 
     private func rebuild() {
@@ -152,13 +215,15 @@ final class WorkspaceBarActivityModel {
             requests: requests.filter(\.isLive),
             candidates: taskStore.rows(withTaskIDs:)
         )
-        let rebuilt = WorkspaceBarActivity.byWorkspace(
-            tasks: tasks,
-            activities: TaskActivityPresentation.resolveByOwner(tasks: tasks, owned: owned)
-        )
-        if rebuilt != byWorkspace { byWorkspace = rebuilt }
+        let activities = TaskActivityPresentation.resolveByOwner(tasks: tasks, owned: owned)
+        let live = WorkspaceBarActivity.counts(tasks: tasks, activities: activities)
+        if live.byWorkspace != byWorkspace { byWorkspace = live.byWorkspace }
+        if live.total != total { total = live.total }
         let counts = Self.taskCounts(of: tasks)
         if counts != taskCounts { taskCounts = counts }
+        guard allTasksViewers > 0 else { return }
+        let page = AllTasksContent(tasks: tasks, activities: activities)
+        if page != allTasks { allTasks = page }
     }
 
     /// The tasks on each board: the rule of `WorkspaceOverviewLatestTasks.total`.
@@ -208,5 +273,15 @@ extension WorkspaceBarActivityModel {
 
     func task(_ id: PersistentIdentifier) -> AgentTask? {
         taskStore.tasks.first { $0.persistentModelID == id }
+    }
+
+    /// In the order of the ids, without the tasks that are gone.
+    func tasks(withIDs ids: [PersistentIdentifier]) -> [AgentTask] {
+        guard !ids.isEmpty else { return [] }
+        let wanted = Set(ids)
+        let found = Dictionary(
+            taskStore.tasks.lazy.filter { wanted.contains($0.persistentModelID) }.map { ($0.persistentModelID, $0) },
+            uniquingKeysWith: { first, _ in first })
+        return ids.compactMap { found[$0] }
     }
 }

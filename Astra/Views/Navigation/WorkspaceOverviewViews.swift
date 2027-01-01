@@ -203,9 +203,7 @@ struct WorkspaceOverviewTaskRowView: View {
                     .help(row.title)
                 Spacer(minLength: 12)
                 if row.isUnread {
-                    Circle()
-                        .fill(Stanford.statusInfo)
-                        .frame(width: 8, height: 8)
+                    NewResultDot()
                 }
                 HStack(spacing: 6) {
                     Image(systemName: row.state.symbolName)
@@ -222,7 +220,7 @@ struct WorkspaceOverviewTaskRowView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(row.title)
-        .accessibilityValue(row.isUnread ? "\(row.state.title), unread" : row.state.title)
+        .accessibilityValue(row.isUnread ? "\(row.state.title), new result" : row.state.title)
         .accessibilityHint("Opens the task")
     }
 }

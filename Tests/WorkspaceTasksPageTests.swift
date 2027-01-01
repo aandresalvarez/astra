@@ -29,6 +29,27 @@ struct WorkspaceTasksPageTests {
         #expect(WorkspaceTasksPageContent.boardTasks(tasks).map(\.status) == Array(statuses.dropFirst()))
     }
 
+    @Test("A finished task with a message that waits is at work, and the others are not")
+    func boardActivities() throws {
+        let container = try ModelContainer(
+            for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        let waiting = AgentTask(title: "waiting", goal: "goal")
+        let finished = AgentTask(title: "finished", goal: "goal")
+        for task in [waiting, finished] {
+            context.insert(task)
+            task.status = .completed
+        }
+        let request = TaskTurnRequest(task: waiting, messageEventID: UUID(), sequence: 1, state: .waitingForWorker)
+        context.insert(request)
+
+        let activities = WorkspaceTasksPageContent.activities(of: [waiting, finished], requests: [request])
+        #expect(Set(activities.keys) == [waiting.persistentModelID])
+        #expect(WorkspaceTasksPageContent.activities(of: [waiting, finished], requests: []).isEmpty)
+    }
+
     // MARK: What the panel shows while it has no conversation
 
     @Test("Without a page the new-task panel keeps its hero")

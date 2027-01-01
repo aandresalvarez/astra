@@ -1037,6 +1037,39 @@ final class TaskLifecycleCoordinator {
         if isDone, isSaved { workspaceContainerCleanup.discardStopped(WorkspaceContainerCleanup.containerNames(of: [task])) }
     }
 
+    /// `setDoneState(_:to:)` for many tasks, with one save and one mirror per
+    /// workspace. Returns the tasks it changed.
+    ///
+    /// Closing one task asks first when an active routine continues it. Many at
+    /// once cannot ask for each, so such a task stays open and is left out of
+    /// the answer.
+    @discardableResult
+    func setDoneState(_ tasks: [AgentTask], to isDone: Bool) -> [AgentTask] {
+        let changed = tasks.filter {
+            $0.isLive && $0.isDone != isDone && (!isDone || activeSameThreadSchedules(for: $0).isEmpty)
+        }
+        guard !changed.isEmpty else { return [] }
+        let now = Date()
+        for task in changed {
+            task.isDone = isDone
+            task.updatedAt = now
+            task.markRead()
+        }
+        var seen: Set<UUID> = []
+        let workspaces = changed.compactMap(\.workspace).filter { seen.insert($0.id).inserted }
+        let isSaved = WorkspacePersistenceCoordinator.saveAndAutoExport(
+            workspace: workspaces.first,
+            modelContext: modelContext,
+            auditFields: ["operation": "apply_done_state", "task_count": String(changed.count)]
+        )
+        guard isSaved else { return changed }
+        for workspace in workspaces.dropFirst() {
+            WorkspacePersistenceCoordinator.scheduleSavedMirrorExport(workspace: workspace, modelContext: modelContext)
+        }
+        if isDone { workspaceContainerCleanup.discardStopped(WorkspaceContainerCleanup.containerNames(of: changed)) }
+        return changed
+    }
+
     func activeSameThreadSchedules(for task: AgentTask) -> [TaskSchedule] {
         task.workspace?.schedules
             .filter { $0.isEnabled && $0.resultMode == .sameThread && $0.sourceTaskID == task.id }

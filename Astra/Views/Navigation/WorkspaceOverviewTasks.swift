@@ -31,10 +31,10 @@ struct WorkspaceOverviewLatestTasks: Equatable {
         self.total = total
     }
 
-    /// The most recent tasks on the board and saved conversations, those that
-    /// wait for the person first. One pass that reads each task once: a
-    /// workspace can have hundreds, and reading models inside a sort's
-    /// comparison costs more than the sort.
+    /// The tasks on the board and saved conversations where something happened
+    /// last, those that wait for the person first. One pass that reads each
+    /// task once: a workspace can have hundreds, and reading models inside a
+    /// sort's comparison costs more than the sort.
     init(tasks: [AgentTask]) {
         var latest: [Candidate] = []
         for task in tasks {
@@ -46,7 +46,7 @@ struct WorkspaceOverviewLatestTasks: Equatable {
             let candidate = Candidate(
                 task: task,
                 needsPerson: task.status == .pendingUser && !task.isDone,
-                updatedAt: task.updatedAt
+                lastActivity: TaskLastActivity.date(of: task)
             )
             let place = latest.firstIndex { candidate.comes(before: $0) } ?? latest.endIndex
             guard place < Self.limit else { continue }
@@ -65,11 +65,11 @@ struct WorkspaceOverviewLatestTasks: Equatable {
     private struct Candidate {
         let task: AgentTask
         let needsPerson: Bool
-        let updatedAt: Date
+        let lastActivity: Date
 
         func comes(before other: Candidate) -> Bool {
             if needsPerson != other.needsPerson { return needsPerson }
-            if updatedAt != other.updatedAt { return updatedAt > other.updatedAt }
+            if lastActivity != other.lastActivity { return lastActivity > other.lastActivity }
             // Equal dates must not let the order change between two renders.
             return task.id.uuidString < other.task.id.uuidString
         }
@@ -82,9 +82,16 @@ extension WorkspaceOverviewTaskRow {
             id: task.id,
             title: KanbanTaskCardView.displayTitle(for: task.title),
             state: .resolve(status: task.status, isDone: task.isDone),
-            // "Needs input" already says it, and more exactly than a dot.
-            isUnread: SidebarTaskIndex.isUnreadTask(task) && task.status != .pendingUser,
+            isUnread: NewResultDot.isShown(for: task),
             isOnBoard: !TaskHygiene.isHiddenFromBoard(task)
         )
+    }
+}
+
+extension NewResultDot {
+    /// A question is not a result: "Needs input" and the bar's own mark say
+    /// that already, and more exactly than a dot.
+    static func isShown(for task: AgentTask) -> Bool {
+        task.status != .pendingUser && SidebarTaskIndex.isUnreadTask(task)
     }
 }

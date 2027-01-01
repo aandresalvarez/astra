@@ -11,7 +11,7 @@ import ASTRACore
 // against its architecture line budget.
 
 struct SearchPanelOverlayContainer: View {
-    // Unsorted on purpose: `SearchPanelOverlayResults` re-sorts by `updatedAt`
+    // Unsorted on purpose: `SearchPanelOverlayResults` orders by date itself
     // before it takes a prefix, so a SQL `ORDER BY` on the unindexed, all-zero
     // `queuePosition` bought nothing and cost a full external sort of the
     // table. See `TaskSidebarContainerView` for the full story.
@@ -41,9 +41,10 @@ struct SearchPanelOverlay: View {
     @Binding var isActive: Bool
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.usesWorkspaceShell) private var usesWorkspaceShell
     @State private var searchText = ""
     @State private var keyboard = SearchPanelKeyboard()
-    @State private var selectedIndex = 0
+    @State private var selection = SearchPanelSelectionModel()
 
     private var presentationAnimation: Animation? {
         AstraMotion.disclosure(reduceMotion: reduceMotion)
@@ -66,196 +67,163 @@ struct SearchPanelOverlay: View {
         return true
     }
 
-    private var filteredTasks: [AgentTask] {
-        SearchPanelOverlayResults.filteredTasks(searchText: searchText, tasks: tasks, workspaces: workspaces)
+    // MARK: Results
+
+    /// Reads every task, so `body` calls it once and hands the result around.
+    private func makeList() -> SearchPanelList {
+        usesWorkspaceShell
+            ? SearchPanelOverlayResults.navigationList(searchText: searchText, tasks: tasks, workspaces: workspaces)
+            : SearchPanelOverlayResults.classicList(searchText: searchText, tasks: tasks, workspaces: workspaces)
     }
 
-    private var filteredWorkspaces: [Workspace] {
-        SearchPanelOverlayResults.filteredWorkspaces(
-            searchText: searchText,
-            workspaces: workspaces,
-            taskCount: tasks.count
-        )
+    /// A key can arrive before the view has drawn the last letter.
+    private func upToDate(_ shown: SearchPanelList) -> SearchPanelList {
+        shown.query == SearchPanelList.query(of: searchText) ? shown : makeList()
     }
 
-    private func toggleStarred(for workspace: Workspace) {
-        workspace.isStarred.toggle()
-        workspace.updatedAt = Date()
-        WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: workspace, modelContext: modelContext)
+    /// A text field writes its text again on Return, before it submits. The
+    /// selection starts over only when the person searches for something else.
+    private func setSearchText(_ text: String, _ scroll: ScrollViewProxy) {
+        guard text != searchText else { return }
+        let isSameSearch = SearchPanelList.query(of: text) == SearchPanelList.query(of: searchText)
+        searchText = text
+        guard !isSameSearch else { return }
+        selection.restart()
+        scroll.scrollTo(SearchPanelResultsView.topID, anchor: .top)
     }
 
-    private func togglePinned(for task: AgentTask) {
-        task.isPinned.toggle()
-        task.updatedAt = Date()
-        WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
+    /// The arrows stay with an input method that is composing.
+    private func moveSelection(by offset: Int, in shown: SearchPanelList, _ scroll: ScrollViewProxy) -> KeyPress.Result {
+        guard !keyboard.isComposing else { return .ignored }
+        let list = upToDate(shown)
+        selection.move(by: offset, in: list)
+        reveal(selection.rowID(in: list), in: list, scroll)
+        return .handled
     }
+
+    /// The first row brings its heading into sight, and the last one the space
+    /// under it.
+    private func reveal(_ id: PersistentIdentifier?, in list: SearchPanelList, _ scroll: ScrollViewProxy) {
+        guard let id else { return }
+        if id == list.rowIDs.first {
+            scroll.scrollTo(SearchPanelResultsView.topID, anchor: .top)
+        } else if id == list.rowIDs.last {
+            scroll.scrollTo(SearchPanelResultsView.bottomID, anchor: .bottom)
+        } else {
+            scroll.scrollTo(id)
+        }
+    }
+
+    private func openSelection(in shown: SearchPanelList) {
+        guard keyboard.isSubmitting else { return }
+        let list = upToDate(shown)
+        if let row = list.row(selection.rowID(in: list)) { open(row) }
+    }
+
+    private func open(_ row: SearchPanelRow) {
+        switch row.target {
+        case .workspace(let workspace):
+            guard workspace.isLive else { return }
+            selectedWorkspace = workspace
+            selectedTask = nil
+        case .task(let task):
+            guard task.isLive else { return }
+            selectedTask = task
+        }
+        dismiss()
+    }
+
+    private func toggleMark(_ row: SearchPanelRow) {
+        switch row.target {
+        case .workspace(let workspace):
+            guard workspace.isLive else { return }
+            workspace.isStarred.toggle()
+            workspace.updatedAt = Date()
+            WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: workspace, modelContext: modelContext)
+        case .task(let task):
+            guard task.isLive else { return }
+            TaskPinning.toggle(task, in: modelContext)
+        }
+    }
+
+    // MARK: View
+
+    /// The one of the number pad too: the field submits on both.
+    private static let returnKeys: Set<KeyEquivalent> = [.return, KeyEquivalent("\u{3}")]
 
     var body: some View {
+        let list = makeList()
         ZStack {
             Stanford.scrim.opacity(0.25)
                 .ignoresSafeArea()
                 .onTapGesture { dismiss() }
 
-            VStack(spacing: 0) {
-                // Search field
-                HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass")
-                        .font(Stanford.ui(15))
-                        .foregroundStyle(.secondary)
-
-                    TextField("Search tasks and workspaces", text: $searchText)
-                        .textFieldStyle(.plain)
-                        .font(Stanford.ui(16))
-                        .takesKeyboardWhenPresented(keyboard)
-                        // The panel's `onExitCommand` misses an Escape pressed
-                        // just after opening on macOS 15.
-                        .onKeyPress(.escape) { dismissOnEscape() ? .handled : .ignored }
-                        .onSubmit {
-                            if let task = filteredTasks.first {
-                                selectedTask = task
-                                dismiss()
-                            }
-                        }
+            ScrollViewReader { scroll in
+                VStack(spacing: 0) {
+                    searchField(list, scroll)
+                    Divider()
+                    SearchPanelResultsView(
+                        list: list,
+                        selection: selection,
+                        usesNavigationStyle: usesWorkspaceShell,
+                        hasText: !searchText.isEmpty,
+                        actions: SearchPanelRowActions(open: open, toggleMark: toggleMark)
+                    )
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-
-                Divider()
-
-                // Results
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if !filteredWorkspaces.isEmpty {
-                            Text("Workspaces")
-                                .font(Stanford.caption(11).weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 16)
-                                .padding(.top, 10)
-                                .padding(.bottom, 4)
-
-                            ForEach(filteredWorkspaces) { ws in
-                                HStack(spacing: 6) {
-                                    Button {
-                                        selectedWorkspace = ws
-                                        selectedTask = nil
-                                        dismiss()
-                                    } label: {
-                                        HStack(spacing: 10) {
-                                            Image(systemName: "folder.fill")
-                                                .font(Stanford.ui(13))
-                                                .foregroundStyle(.secondary)
-                                                .frame(width: 18)
-                                            Text(ws.name)
-                                                .font(Stanford.ui(14))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(1)
-                                                .truncationMode(.middle)
-                                                .help(ws.name)
-                                            Spacer()
-                                        }
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-
-                                    Button {
-                                        toggleStarred(for: ws)
-                                    } label: {
-                                        Image(systemName: ws.isStarred ? "star.fill" : "star")
-                                            .font(Stanford.ui(13, weight: .semibold))
-                                            .foregroundStyle(ws.isStarred ? Stanford.lagunita : .secondary)
-                                            .frame(width: 26, height: 24)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(ws.isStarred ? "Unstar workspace" : "Star workspace")
-                                    .accessibilityLabel(ws.isStarred ? "Unstar \(ws.name)" : "Star \(ws.name)")
-                                }
-                                .padding(.leading, 16)
-                                .padding(.trailing, 12)
-                                .padding(.vertical, 7)
-                            }
-                        }
-
-                        Text(searchText.isEmpty ? "Recent tasks" : "Tasks")
-                            .font(Stanford.caption(11).weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 16)
-                            .padding(.top, filteredWorkspaces.isEmpty ? 10 : 14)
-                            .padding(.bottom, 4)
-
-                        ForEach(Array(filteredTasks.enumerated()), id: \.element.id) { idx, task in
-                            HStack(spacing: 6) {
-                                Button {
-                                    selectedTask = task
-                                    dismiss()
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: "bubble.left")
-                                            .font(Stanford.ui(13))
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 18)
-                                        SidebarTaskTitleText(
-                                            presentation: Formatters.sidebarTaskTitlePresentation(task.title),
-                                            font: Stanford.ui(14, weight: task.shouldShowUnread ? .semibold : .regular)
-                                        )
-                                        .layoutPriority(1)
-                                        Spacer()
-                                        if let ws = task.workspace {
-                                            Text(Formatters.shortenIdentifierTokens(ws.name, maxTokenLength: 24, keepEachSide: 8))
-                                                .font(Stanford.caption(11))
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                                .truncationMode(.tail)
-                                                .help(ws.name)
-                                        }
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-
-                                Button {
-                                    togglePinned(for: task)
-                                } label: {
-                                    Image(systemName: task.isPinned ? "pin.fill" : "pin")
-                                        .font(Stanford.ui(13, weight: .semibold))
-                                        .foregroundStyle(task.isPinned ? Stanford.lagunita : .secondary)
-                                        .frame(width: 26, height: 24)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .help(task.isPinned ? "Unpin task" : "Pin task")
-                                .accessibilityLabel(task.isPinned ? "Unpin \(task.title)" : "Pin \(task.title)")
-                            }
-                            .padding(.leading, 16)
-                            .padding(.trailing, 12)
-                            .padding(.vertical, 7)
-                            .background(idx == selectedIndex ? Color.primary.opacity(0.06) : .clear)
-                        }
-
-                        if filteredTasks.isEmpty && filteredWorkspaces.isEmpty {
-                            HStack {
-                                Spacer()
-                                Text("No results found")
-                                    .font(Stanford.ui(13))
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                            }
-                            .padding(.vertical, 20)
-                        }
-                    }
-                    .padding(.bottom, 8)
-                }
-                .frame(maxHeight: 350)
             }
-            .frame(width: 520)
-            .background(Stanford.cardBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .shadow(color: .black.opacity(0.2), radius: 20, y: 8)
-            .padding(.top, 60)
-            .frame(maxHeight: .infinity, alignment: .top)
+            .modifier(SearchPanelSurface(usesNavigationStyle: usesWorkspaceShell))
             .onExitCommand { dismissOnEscape() }
-            .onChange(of: searchText) { _, _ in selectedIndex = 0 }
         }
         .transition(.opacity)
+    }
+
+    private func searchField(_ list: SearchPanelList, _ scroll: ScrollViewProxy) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(Stanford.ui(15))
+                .foregroundStyle(.secondary)
+
+            TextField(
+                usesWorkspaceShell ? "Search workspaces and tasks" : "Search tasks and workspaces",
+                text: Binding(get: { searchText }, set: { setSearchText($0, scroll) })
+            )
+            .textFieldStyle(.plain)
+            .font(Stanford.ui(16))
+            .takesKeyboardWhenPresented(keyboard)
+            .onKeyPress(.downArrow) { moveSelection(by: 1, in: list, scroll) }
+            .onKeyPress(.upArrow) { moveSelection(by: -1, in: list, scroll) }
+            // The panel's `onExitCommand` misses an Escape pressed
+            // just after opening on macOS 15.
+            .onKeyPress(.escape) { dismissOnEscape() ? .handled : .ignored }
+            .onKeyPress(keys: Self.returnKeys) { _ in
+                keyboard.returnWentDown()
+                return .ignored
+            }
+            .onSubmit { openSelection(in: list) }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(height: usesWorkspaceShell ? 50 : nil)
+    }
+}
+
+/// The card, and where it hangs in the window.
+private struct SearchPanelSurface: ViewModifier {
+    let usesNavigationStyle: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Stanford.radiusLarge)
+        content
+            .frame(width: usesNavigationStyle ? 580 : 520)
+            .background(Stanford.cardBackground)
+            .clipShape(shape)
+            .overlay { if usesNavigationStyle { shape.strokeBorder(Stanford.borderRest) } }
+            .shadow(color: .black.opacity(usesNavigationStyle ? 0.25 : 0.2), radius: 20, y: 8)
+            .padding(.top, usesNavigationStyle ? 90 : 60)
+            .padding(.bottom, usesNavigationStyle ? 24 : 0)
+            .frame(maxHeight: .infinity, alignment: .top)
+            // The header row of the window reaches under the title bar, and the
+            // panel hangs from the same edge.
+            .ignoresSafeArea(.container, edges: usesNavigationStyle ? .top : [])
     }
 }
