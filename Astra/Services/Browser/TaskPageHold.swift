@@ -47,7 +47,7 @@ enum TaskPageAnswers {
     static var needsApproval: BrowserBridgeResponse {
         .json([
             "ok": false, "error": "page_change_needs_approval",
-            "message": "Nothing was changed. The person has to approve this change of the page first. Make it with the `browser` tool of astra_browser, and ASTRA asks the person. Without that tool, run `astra-browser` alone in the shell, with every value written out and not from a variable or a script. Do not try another way."
+            "message": "Nothing was changed. The person has to approve this change of the page first. Make it with the `browser` tool of astra_browser, and ASTRA asks the person. Without that tool, run `astra-browser` alone in the shell, with every value written out and not from a variable, a file or a script. Do not try another way."
         ], statusCode: 403)
     }
 

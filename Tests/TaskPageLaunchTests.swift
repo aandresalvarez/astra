@@ -77,7 +77,7 @@ struct TaskPageLaunchTests {
         )
         let seen = Seen()
         let registry = f.registry, owner = f.a
-        let earlier = ShellCommandRiskClassifier.browserApprovalGrants(command: "astra-browser fill --label Note")
+        let earlier = ShellCommandRiskClassifier.browserApprovalGrants(command: "astra-browser fill --label Note --text a")
         _ = await runner.runRuntimeProcess(
             adapter: PageRunAdapter(plan: plan), prompt: "Synthetic", task: f.tasks.a, workspacePath: folder,
             executablePath: plan.executablePath, homeDirectory: folder, permissionPolicy: .restricted,
@@ -88,7 +88,8 @@ struct TaskPageLaunchTests {
             },
             onLine: { line, _ in if line.contains("answered") { seen.add(registry.currentRun(of: owner)?.pageChanges) } }
         )
-        let fill = BrowserCommandKey.key(of: ["fill", "--label", "Note"]), click = BrowserCommandKey.key(of: ["click", "--label", "Save"])
+        let fill = try #require(BrowserChangeKey.key(of: ["fill", "--label", "Note", "--text", "a"]))
+        let click = try #require(BrowserChangeKey.key(of: ["click", "--label", "Save"]))
         #expect(seen.all == [.approved([fill]), .approved(isAllowed ? [fill, click] : [fill])])
     }
 }

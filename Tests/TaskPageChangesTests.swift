@@ -28,7 +28,6 @@ struct TaskPageChangesTests {
             ("/batch", #"{"actions":[{"action":"waitText","text":"a"},{"action":"click","selector":"b"}]}"#)
         ] {
             #expect(!changes.allow(Self.request("POST", path, body)), "\(path)")
-            #expect(!changes.allow(Self.request("POST", path, body, words: ["click"])), "\(path)")
         }
     }
 
@@ -49,7 +48,12 @@ struct TaskPageChangesTests {
         let texts = ["Save", "It's late", "Two  words, \"quoted\"", "C:\\files"] + ["Hello; world\nand more | than one"] + (way == .shell ? [] : ["$(date) `date`"])
         for words in [["click", "--label"], ["insert-text", "--text"], ["double-click", "--label"], ["batch", "--json"]] {
             for text in texts {
-                let words = words + [text], other = words.dropLast() + ["Delete"]
+                func last(_ text: String) throws -> String {
+                    guard words[0] == "batch" else { return text }
+                    let steps = ["actions": [["action": "click", "label": text]]]
+                    return String(decoding: try JSONSerialization.data(withJSONObject: steps), as: UTF8.self)
+                }
+                let words = words + [try last(text)], other = words.dropLast() + [try last("Delete")]
                 let used = try Self.call(words, way: way)
                 let runtime: AgentRuntimeID = switch way { case .codex: .codexCLI; case .copilot: .copilotCLI; default: .claudeCode }
                 let ask = AgentRuntimePolicyGuard(manifest: Self.manifest(level: .review, runtime: runtime, shell: way == .shell))
@@ -61,21 +65,54 @@ struct TaskPageChangesTests {
                 #expect(AgentRuntimePolicyGuard(manifest: next).violation(for: unlike)?.requiresApproval == true)
 
                 let changes = TaskPageChanges(manifest: next)
-                #expect(changes.allow(Self.request("POST", "/click", "{}", words: words)), "\(words)")
-                #expect(!changes.allow(Self.request("POST", "/click", "{}", words: Array(other))))
-                #expect(!changes.allow(Self.request("POST", "/click", "{}")), "A script that names no command")
+                #expect(changes.allow(try .sent(words)), "\(words)")
+                #expect(!changes.allow(try .sent(Array(other))))
             }
         }
     }
 
+    /// The agent has the address of the page and its token, so it can also write
+    /// a request by itself.
+    @Test("What was approved is the change, and not whoever names it")
+    func request() throws {
+        let words = ["fill", "--label", "Note", "--text", "a"], sent = try BrowserBridgeRequest.sent(words)
+        let changes = TaskPageChanges.approved(TaskPageChanges.commands(in: PermissionBroker.approvalGrants(
+            for: .shell(command: "astra-browser " + words.joined(separator: " "), toolName: "Bash")
+        )))
+        let body = String(decoding: sent.body, as: UTF8.self), key = try Self.key(words)
+        func allow(_ body: String, path: String = "/fill", query: [String: String] = [:]) -> Bool {
+            changes.allow(BrowserBridgeRequest(
+                method: "POST", path: path, headers: ["x-astra-browser-command": key], queryItems: query, body: Data(body.utf8)
+            ))
+        }
+        #expect(allow(body))
+        for path in ["/type", "/setValue", "/text", "/click", "/act"] { #expect(!allow(body, path: path), "\(path)") }
+        #expect(!allow(#"{"actions":[\#(body.replacingOccurrences(of: "{", with: #"{"action":"fill","#))]}"#, path: "/batch"))
+        for (old, new) in [
+            (#""a""#, #""b""#), (#""Note""#, #""Pay""#), ("false", "true"), ("}", #","selector":"a"}"#),
+            ("}", #","text":"b"}"#), ("}", "} ")
+        ] {
+            let other = body.replacingOccurrences(of: old, with: new)
+            #expect(other != body && !allow(other), "\(other)")
+        }
+        #expect(!allow(body, query: ["text": "b"]) && !allow("") && !allow("{}"))
+    }
+
+    @Test("Only what the person can read is approved: not the text of a file, and no command that makes no request", arguments: [
+        ["batch", "--file", "/tmp/changes.json"], ["fill", "--text", "a"], ["click", "--unknown", "a"], ["help"], []
+    ])
+    func noRequest(words: [String]) {
+        #expect(BrowserChangeKey.key(of: words) == nil)
+    }
+
     /// Codex runs each command inside another shell.
     @Test("An approved command in a shell reaches the page, also inside another shell")
-    func wrapped() {
-        let save = BrowserCommandKey.key(of: ["click", "--label", "Save it"]), note = BrowserCommandKey.key(of: ["fill", "--text", "a"])
+    func wrapped() throws {
+        let save = try Self.key(["click", "--label", "Save it"]), note = try Self.key(["text", "--text", "a"])
         for (command, keys) in [
             ("/bin/zsh -lc \"astra-browser click --label 'Save it'\"", [save]),
             ("astra-browser click --label 'Save it' 2>/dev/null", [save]),
-            ("/opt/tools/astra-browser click --label 'Save it' && astra-browser fill --text a", [save, note]),
+            ("/opt/tools/astra-browser click --label 'Save it' && astra-browser text --text a", [save, note]),
             ("bash change-the-page.sh", []), ("astra-browser '*'", []),
             ("cat > page.sh <<EOF\nastra-browser click --label 'Save it'\nEOF", [])
         ] as [(String, Set<String>)] {
@@ -91,30 +128,30 @@ struct TaskPageChangesTests {
         ("click --label Delete draft", ["click", "--label", "Delete draft"]),
         ("click --label Cancel --selector '' '#pay'", ["click", "--label", "Cancel", "--selector", "#pay"])
     ])
-    func words(approved: String, sent: [String]) {
+    func words(approved: String, sent: [String]) throws {
         for tool in ["Bash", Self.tool] {
             let keys = TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: "astra-browser " + approved, toolName: tool)))
-            #expect(keys.count == 1 && !keys.contains(BrowserCommandKey.key(of: sent)))
+            #expect(try keys.count == 1 && !keys.contains(Self.key(sent)))
         }
     }
 
     @Test("A command that differs in one sign is another one", arguments: [
         (#"fill --selector '#note' --text "Don't send""#, ["fill", "--selector", "#note", "--text", "Dont send"]),
         ("click --selector '#Review'", ["click", "--selector", "#review"]),
-        ("fill --text 'a  b'", ["fill", "--text", "a b"]), ("fill --text 'a\nb'", ["fill", "--text", "a b"]),
-        (#"fill --text 'C:\dir'"#, ["fill", "--text", "C:dir"]), ("fill --text ' a'", ["fill", "--text", "a"])
+        ("text --text 'a  b'", ["text", "--text", "a b"]), ("text --text 'a\nb'", ["text", "--text", "a b"]),
+        (#"text --text 'C:\dir'"#, ["text", "--text", "C:dir"]), ("text --text ' a'", ["text", "--text", "a"])
     ])
-    func oneSign(approved: String, other: [String]) {
+    func oneSign(approved: String, other: [String]) throws {
         for tool in ["Bash", Self.tool] {
             let keys = TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: "astra-browser " + approved, toolName: tool)))
-            #expect(keys.count == 1 && !keys.contains(BrowserCommandKey.key(of: other)), "\(approved)")
+            #expect(try keys.count == 1 && !keys.contains(Self.key(other)), "\(approved)")
         }
     }
 
-    @Test("The key of a command says where each word ends")
-    func wordEnds() {
+    @Test("The key of a change says where each of its parts ends")
+    func partEnds() {
         let all = [["a", "bc"], ["ab", "c"], ["abc"], ["a\u{1F}bc"], ["1:a2:bc"], ["a", "bc", ""], ["a", "", "bc"], ["A", "bc"]]
-        #expect(Set(all.map(BrowserCommandKey.key(of:))).count == all.count)
+        #expect(Set(all.map { BrowserChangeKey.digest($0.map { Data($0.utf8) }) }).count == all.count)
     }
 
     @Test("The words of a command are what the shell makes of its text", arguments: [
@@ -140,40 +177,40 @@ struct TaskPageChangesTests {
     }
 
     @Test("A call of the browser tool with a second command in it allows neither")
-    func toolWithTwoCommands() {
+    func toolWithTwoCommands() throws {
         let words = [["click", "--label", "ok"], ["click", "--label", "OK"]]
         let command = AgentRuntimePolicyGuard.browserCommand(fromInput: ["command": "click --label 'ok'; astra-browser click --label 'OK'"])
         let keys = TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: command, toolName: Self.tool)))
-        #expect(keys.isDisjoint(with: words.map(BrowserCommandKey.key(of:))))
+        #expect(try keys.isDisjoint(with: words.map(Self.key)))
     }
 
     @Test("An approved text of several commands lets exactly those through, and one that the shell fills in none")
-    func severalCommands() {
+    func severalCommands() throws {
         func keys(_ command: String) -> Set<String> {
             TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: command, toolName: "Bash")))
         }
-        #expect(keys("A=1 /opt/astra-browser click --label 'Save  It' && astra-browser fill --text 'Don''t' | head -5")
-            == [BrowserCommandKey.key(of: ["click", "--label", "Save  It"]), BrowserCommandKey.key(of: ["fill", "--text", "Dont"])])
-        #expect(keys("astra-browser click --label OK; astra-browser click --label ok")
-            == [BrowserCommandKey.key(of: ["click", "--label", "OK"]), BrowserCommandKey.key(of: ["click", "--label", "ok"])])
+        #expect(try keys("A=1 /opt/astra-browser click --label 'Save  It' && astra-browser text --text 'Don''t' | head -5")
+            == [Self.key(["click", "--label", "Save  It"]), Self.key(["text", "--text", "Dont"])])
+        #expect(try keys("astra-browser click --label OK; astra-browser click --label ok")
+            == [Self.key(["click", "--label", "OK"]), Self.key(["click", "--label", "ok"])])
         // It still asks for each text, and the page lets nothing through.
-        let filled = keys("astra-browser fill --text \"$NOTE\"")
-        #expect(filled.count == 1 && filled != keys("astra-browser fill --text \"$OTHER\""))
-        #expect(!filled.contains(BrowserCommandKey.key(of: ["fill", "--text", "$NOTE"])))
+        let filled = keys("astra-browser text --text \"$NOTE\"")
+        #expect(filled.count == 1 && filled != keys("astra-browser text --text \"$OTHER\""))
+        #expect(try !filled.contains(Self.key(["text", "--text", "$NOTE"])))
     }
 
     @Test("An approved text reaches the page, whatever signs it has", arguments: [
         ("fill --selector '#Review' --text \"Don't  send\"", ["fill", "--selector", "#Review", "--text", "Don't  send"]),
-        ("fill --text \"C:\\dir\"", ["fill", "--text", "C:\\dir"]), ("fill --text '\u{301}a'", ["fill", "--text", "\u{301}a"]),
-        ("fill --text \"Say \\\"hi\\\"\" 2>&1", ["fill", "--text", "Say \"hi\""]), ("fill --text 'use 2>&1 here'", ["fill", "--text", "use 2>&1 here"]),
-        ("fill --text 'it'\\''s late' 2>&1", ["fill", "--text", "it's late"]),
-        ("fill --label Note --text ''", ["fill", "--label", "Note", "--text", ""]), ("fill --text 'a; b'\"'\"'c'", ["fill", "--text", "a; b'c"]),
-        ("fill --text 'Año “2027”\nend' 2>/dev/null", ["fill", "--text", "Año “2027”\nend"]), ("fill --text 'a > b && c | d'", ["fill", "--text", "a > b && c | d"])
+        ("text --text \"C:\\dir\"", ["text", "--text", "C:\\dir"]), ("text --text '\u{301}a'", ["text", "--text", "\u{301}a"]),
+        ("text --text \"Say \\\"hi\\\"\" 2>&1", ["text", "--text", "Say \"hi\""]), ("text --text 'use 2>&1 here'", ["text", "--text", "use 2>&1 here"]),
+        ("text --text 'it'\\''s late' 2>&1", ["text", "--text", "it's late"]),
+        ("fill --label Note --text ''", ["fill", "--label", "Note", "--text", ""]), ("text --text 'a; b'\"'\"'c'", ["text", "--text", "a; b'c"]),
+        ("text --text 'Año “2027”\nend' 2>/dev/null", ["text", "--text", "Año “2027”\nend"]), ("text --text 'a > b && c | d'", ["text", "--text", "a > b && c | d"])
     ])
-    func signs(approved: String, sent: [String]) {
+    func signs(approved: String, sent: [String]) throws {
         for tool in ["Bash", "run_command"] {
             let keys = TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: "astra-browser " + approved, toolName: tool)))
-            #expect(keys == [BrowserCommandKey.key(of: sent)], "\(approved)")
+            #expect(try keys == [Self.key(sent)], "\(approved)")
         }
     }
 
@@ -229,9 +266,9 @@ struct TaskPageChangesTests {
         page.bridgeCommandHandlerForTesting = { done.append($0.path); return .json(["ok": true]) }
         #expect(f.pages.give(page, to: f.a))
         let run = try await f.begin(pageChanges: .approved([]))
-        let ask = PageCaller(page: page, token: run.token, words: ["click", "--label", "Save"])
+        let ask = PageCaller(page: page, token: run.token), save = ["click", "--label", "Save"]
         #expect(await ask("GET", "/snapshot").statusCode == 200)
-        let answer = await ask("POST", "/click", #"{"label":"Save"}"#)
+        let answer = try await ask(save)
         #expect(answer.statusCode == 403 && answer.error == "page_change_needs_approval")
         #expect(done == ["/snapshot"])
 
@@ -242,12 +279,12 @@ struct TaskPageChangesTests {
             _ = await asking(AgentInteractiveAskRequest(
                 requestID: "r", toolName: Self.tool, inputSummary: nil, browserCommand: AgentRuntimePolicyGuard.browserCommand(fromInput: input)
             ))
-            #expect(await ask("POST", "/click", #"{"label":"Save"}"#).statusCode == (label == "Save" && isAllowed ? 200 : 403))
+            #expect(try await ask(save).statusCode == (label == "Save" && isAllowed ? 200 : 403))
         }
         f.registry.runEnded(run)
         let next = try await f.begin(pageChanges: .approved([]))
-        let again = PageCaller(page: page, token: next.token, words: ["click", "--label", "Save"])
-        #expect(await again("POST", "/click", "{}").statusCode == 403, "The next run asks again")
+        let again = PageCaller(page: page, token: next.token)
+        #expect(try await again(save).statusCode == 403, "The next run asks again")
     }
 
     @Test("What a run leaves behind may do no more than the run")
@@ -349,10 +386,11 @@ struct TaskPageChangesTests {
         }
         #expect(f.pages.give(page, to: f.a))
         let id = analysis.controls[0].controlID, words = ["click", "--analysis", analysis.analysisID, "--control", id]
-        let run = try await f.begin(pageChanges: .approved(keys("astra-browser " + words.joined(separator: " "))))
-        let ask = PageCaller(page: page, token: run.token, words: words)
-        _ = await ask("POST", "/click", #"{"analysisID":"\#(analysis.analysisID)","controlID":"\#(id)"}"#)
-        _ = await ask("POST", "/click", #"{"label":"Delete","allowDangerous":true}"#)
+        let run = try await f.begin(pageChanges: .approved(keys("astra-browser " + words.joined(separator: " ")).union(keys("astra-browser click --label Delete"))))
+        let ask = PageCaller(page: page, token: run.token)
+        _ = try await ask(words)
+        _ = try await ask(["click", "--label", "Delete"])
+        #expect(await ask("POST", "/click", #"{"label":"Delete","allowDangerous":true}"#).statusCode == 403)
         #expect(confirmed == [true, false])
         #expect(!BrowserDangerousActionApproval.trustedProviderApproval(true))
     }
@@ -508,18 +546,17 @@ struct TaskPageChangesTests {
             "toolCallId": "1", "toolName": "astra_browser-browser", "arguments": input
         ]]))
         case .shell: [.toolUse(name: "Bash", id: "1", input: ["command": (["astra-browser"] + words.map {
-            $0.contains("'") ? "\"\($0)\"" : "'\($0)'"
+            $0.contains("'") && !$0.contains("\"") ? "\"\($0)\"" : "'\($0.replacingOccurrences(of: "'", with: "'\\''"))'"
         }).joined(separator: " ")])]
         }
         return try #require(events.first { if case .toolUse = $0 { true } else { false } })
     }
 
-    private static func request(_ method: String, _ path: String, _ body: String, words: [String]? = nil) -> BrowserBridgeRequest {
-        BrowserBridgeRequest(
-            method: method, path: path, headers: words.map { [BrowserCommandKey.header.lowercased(): BrowserCommandKey.key(of: $0)] } ?? [:],
-            queryItems: [:], body: Data(body.utf8)
-        )
+    private static func request(_ method: String, _ path: String, _ body: String) -> BrowserBridgeRequest {
+        BrowserBridgeRequest(method: method, path: path, headers: [:], queryItems: [:], body: Data(body.utf8))
     }
+
+    private static func key(_ words: [String]) throws -> String { try #require(BrowserChangeKey.key(of: words), "\(words)") }
 
     static func manifest(
         level: AgentPolicyLevel, runtime: AgentRuntimeID = .claudeCode, hasTool: Bool = true, shell: Bool = false,

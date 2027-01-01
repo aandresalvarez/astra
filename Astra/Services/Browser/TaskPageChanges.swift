@@ -11,7 +11,7 @@ import ASTRAModels
 enum TaskPageChanges: Equatable, Sendable {
     /// Auto.
     case free
-    /// Only these commands (`BrowserCommandKey`).
+    /// Only these (`BrowserChangeKey`).
     case approved(Set<String>)
 
     init(manifest: RunPermissionManifest?) {
@@ -27,12 +27,14 @@ enum TaskPageChanges: Equatable, Sendable {
         guard case .approved(let approved) = self else { return true }
         let route = ShelfBrowserBridgeCommandRouter.route(method: request.method, path: request.path)
         guard let route, TaskPageActivity(route, body: request.body) == .changing else { return true }
-        return request.headerValue(BrowserCommandKey.header).map(approved.contains) ?? false
+        // What it is asked to do, and not what the caller says about it.
+        return approved.contains(BrowserChangeKey.key(
+            method: request.method, path: request.path, hasQuery: !request.queryItems.isEmpty, body: request.body
+        ))
     }
 
     /// Whether the person approved exactly this click, and read the name that
     /// the page gives the control. Only then may it send, submit or delete.
-    /// It compares what the page is asked to do and not the name of the command.
     func isConfirmed(_ request: BrowserBridgeRequest) -> Bool {
         guard case .approved(let approved) = self else { return false }
         let click: String
@@ -65,7 +67,7 @@ enum TaskPageChanges: Equatable, Sendable {
 
     /// The key of a command has only hexadecimal digits, so none is the same.
     private static func named(_ click: String, analysis: String, control: String) -> String {
-        "named-" + BrowserCommandKey.key(of: [click, analysis, control])
+        "named-" + BrowserChangeKey.digest([click, analysis, control].map { Data($0.utf8) })
     }
 
     mutating func approve(_ commands: Set<String>) {

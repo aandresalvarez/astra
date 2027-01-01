@@ -116,7 +116,8 @@ enum ShellCommandRiskClassifier {
         let rough = BrowserShellText.rough(words)
         let exact = (exact ?? BrowserShellText.exactCommands(in: content)).map { Array($0.dropFirst()) }
             .filter { BrowserShellText.rough($0) == rough }
-            .map { PermissionGrant.shellCommand(executable: tool, pattern: contentGrantPrefix + BrowserCommandKey.key(of: $0)) }
+            .compactMap(BrowserChangeKey.key(of:))
+            .map { PermissionGrant.shellCommand(executable: tool, pattern: contentGrantPrefix + $0) }
         // The page lets none of these through, and another text asks again.
         return [.shellCommand(executable: tool, pattern: "\(name) *")]
             + (exact.isEmpty ? [contentGrant(executable: tool, segment: content)] : exact)

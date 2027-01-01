@@ -65,21 +65,37 @@ extension ShelfBrowserSession {
 struct PageCaller {
     let route: BrowserBridgeServer.RouteHandler
     var token: String?
-    /// The command that `astra-browser` runs.
-    var words: [String]?
 
-    init(page: ShelfBrowserSession, token: String?, words: [String]? = nil) {
+    init(page: ShelfBrowserSession, token: String?) {
         route = page.makeBridgeRoute()
         self.token = token
-        self.words = words
     }
 
     func callAsFunction(_ method: String, _ path: String, _ body: String = "") async -> BrowserBridgeResponse {
-        var headers = token.map { ["authorization": "Bearer \($0)"] } ?? [:]
-        headers[BrowserCommandKey.header.lowercased()] = words.map { BrowserCommandKey.key(of: $0) }
-        return await route(BrowserBridgeRequest(
-            method: method, path: path, headers: headers, queryItems: [:], body: Data(body.utf8)
+        await send(BrowserBridgeRequest(method: method, path: path, headers: [:], queryItems: [:], body: Data(body.utf8)))
+    }
+
+    /// As `astra-browser` does with these words.
+    func callAsFunction(_ words: [String]) async throws -> BrowserBridgeResponse {
+        try await send(.sent(words))
+    }
+
+    private func send(_ request: BrowserBridgeRequest) async -> BrowserBridgeResponse {
+        await route(BrowserBridgeRequest(
+            method: request.method, path: request.path, headers: token.map { ["authorization": "Bearer \($0)"] } ?? [:],
+            queryItems: request.queryItems, body: request.body
         ))
+    }
+}
+
+extension BrowserBridgeRequest {
+    /// What `astra-browser` sends for these words.
+    static func sent(_ words: [String]) throws -> BrowserBridgeRequest {
+        let request = try #require(try BrowserToolRequest.make(for: words) { try? String(contentsOfFile: $0, encoding: .utf8) })
+        return BrowserBridgeRequest(
+            method: request.method, path: request.path, headers: [:],
+            queryItems: Dictionary(uniqueKeysWithValues: request.queryItems.map { ($0.name, $0.value ?? "") }), body: request.body ?? Data()
+        )
     }
 }
 
