@@ -45,6 +45,16 @@ struct TaskPageQuestion: Hashable, Sendable {
             isForPerson = true
             return
         }
+        // Only a rule of the person asks before these.
+        if let name = words.first, !ShelfBrowserBridgeCommandRouter.commandChangesPage(name) {
+            let opens = ShelfBrowserBridgeCommandRouter.commandOpensPage(name)
+            let target = isNumbered ? numbered : quoted(first("--url", "--name", "--title") ?? rest.remainingText())
+            title = !opens ? "Read the page?" : target.map { "Open \($0) on the page?" } ?? "Open something on the page?"
+            body = "One of your rules asks before the agent uses the page. ASTRA lets this through in this run, and asks again before anything else."
+            check = opens ? "allow only if the page may go there." : "allow only if the agent may see what is on the page."
+            isForPerson = false
+            return
+        }
         let phrase: String? = switch action {
         case "click", "doubleclick":
             (place ?? quoted(first("--text") ?? first("--role"))).map { "Click \($0)" } ?? "Click"

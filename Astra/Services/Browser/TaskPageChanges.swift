@@ -29,7 +29,7 @@ enum TaskPageChanges: Equatable, Sendable {
         guard let route, TaskPageActivity(route, body: request.body) == .changing else { return true }
         // What it is asked to do, and not what the caller says about it.
         return approved.contains(BrowserChangeKey.key(
-            method: request.method, path: request.path, hasQuery: !request.queryItems.isEmpty, body: request.body
+            method: request.method, path: request.path, query: request.queryItems, body: request.body
         ))
     }
 

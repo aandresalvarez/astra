@@ -398,7 +398,7 @@ struct AgentRuntimePolicyGuard: Sendable {
                 if !isHidden, !([command] + plain).contains(where: { ruleAsksBefore($0, toolName: toolName) }) { return nil }
             }
             return AgentRuntimePolicyViolation(
-                reason: "The tool or command is configured as ask-first by the effective ASTRA policy",
+                reason: Self.askFirstRule,
                 toolName: toolName,
                 detail: observed.summary,
                 requiresApproval: true,
@@ -487,6 +487,18 @@ struct AgentRuntimePolicyGuard: Sendable {
             || toolMatches(BrowserBridgeMCPProjection.providerToolPermission, command: command, candidates: asked)
     }
 
+    /// Whether the person wants to be asked before this command of the browser
+    /// also when it only reads. A rule about every shell does not say that.
+    private func pageRuleAsks(before command: String) -> Bool {
+        let render = manifest.providerRender, tool = BrowserBridgeMCPProjection.toolCommand
+        let tools = render.askFirstTools.filter {
+            Self.normalizedToolName(String($0.prefix { $0 != "(" })) != "bash" || $0.contains(tool)
+        }
+        return tools.contains(where: Self.isBrowserBridgeTool)
+            || toolMatches(BrowserBridgeMCPProjection.providerToolPermission, command: command, candidates: tools)
+            || matchesAnyShellPattern(command, patterns: render.askFirstShellPatterns.filter { $0.contains(tool) })
+    }
+
     private var hasAddressRules: Bool {
         !manifest.providerRender.allowedURLPatterns.isEmpty || !manifest.providerRender.deniedURLPatterns.isEmpty
     }
@@ -511,13 +523,16 @@ struct AgentRuntimePolicyGuard: Sendable {
         toolName: String,
         request: PermissionRequest?
     ) -> AgentRuntimePolicyViolation? {
-        guard ExternalActionPolicy.asksUser(for: .agentCommand, level: manifest.policyLevel),
-              let pending = unapprovedExternalCommand(command) else {
-            return nil
-        }
-        let request = request ?? PermissionRequest.shell(command: pending, toolName: toolName)
+        guard ExternalActionPolicy.asksUser(for: .agentCommand, level: manifest.policyLevel) else { return nil }
+        // A rule about the browser tool holds in a shell too, also when the
+        // agent puts the words in quotes.
+        let isRule = command.contains(BrowserBridgeMCPProjection.toolCommand) && !commandApprovedByGrant(command)
+            && ([command] + BrowserShellText.exactCommands(in: command).map { $0.joined(separator: " ") }).contains(where: pageRuleAsks)
+        guard isRule || unapprovedExternalCommand(command) != nil else { return nil }
+        let request = request ?? PermissionRequest.shell(command: command, toolName: toolName)
         return AgentRuntimePolicyViolation(
-            reason: "The command is not on ASTRA's list of local work, so it asks first at this permission level",
+            reason: isRule ? Self.askFirstRule
+                : "The command is not on ASTRA's list of local work, so it asks first at this permission level",
             toolName: toolName,
             detail: command,
             violationCategory: "external_command_requires_approval",
@@ -571,6 +586,8 @@ struct AgentRuntimePolicyGuard: Sendable {
         return externalCommandApprovalViolation(command: command, toolName: toolName, request: nil)
     }
 
+    private static let askFirstRule = "The tool or command is configured as ask-first by the effective ASTRA policy"
+
     /// The browser MCP tool runs the same bridge commands as `astra-browser`,
     /// so a page change asks at Ask and Custom even when a rule allows the
     /// tool. It is judged, asked about, and approved as that CLI command, its
@@ -582,13 +599,14 @@ struct AgentRuntimePolicyGuard: Sendable {
         let toolName = BrowserBridgeMCPProjection.providerToolPermission
         let request = PermissionRequest.shell(command: equivalent, toolName: toolName)
         let grants = PermissionBroker.approvalGrants(for: request)
+        let changesPage = !LocalShellCommands.isLocal(equivalent)
         guard ExternalActionPolicy.asksUser(for: .agentCommand, level: manifest.policyLevel),
-              !LocalShellCommands.isLocal(equivalent),
+              changesPage || pageRuleAsks(before: equivalent),
               grants.isEmpty || !Set(grants).isSubset(of: Set(manifest.approvalGrants)) else {
             return nil
         }
         return AgentRuntimePolicyViolation(
-            reason: "The browser action changes a page, which asks first at this permission level",
+            reason: changesPage ? "The browser action changes a page, which asks first at this permission level" : Self.askFirstRule,
             toolName: toolName,
             detail: equivalent,
             violationCategory: "external_command_requires_approval",

@@ -14,14 +14,15 @@ public enum BrowserChangeKey {
         guard let request = try? BrowserToolRequest.make(for: words, readFile: { _ in nil }) else { return nil }
         return key(
             method: request.method, path: request.path,
-            hasQuery: !request.queryItems.isEmpty, body: request.body ?? Data()
+            query: Dictionary(request.queryItems.map { ($0.name, $0.value ?? "") }) { $1 }, body: request.body ?? Data()
         )
     }
 
     /// The bytes of the body count, not what one reader of JSON makes of them:
-    /// another one can read the same text differently. No change has a query.
-    public static func key(method: String, path: String, hasQuery: Bool, body: Data) -> String {
-        digest([Data(method.utf8), Data(path.utf8), Data((hasQuery ? "query" : "").utf8), body])
+    /// another one can read the same text differently.
+    public static func key(method: String, path: String, query: [String: String], body: Data) -> String {
+        digest([Data(method.utf8), Data(path.utf8), body]
+            + query.sorted { $0.key < $1.key }.flatMap { [Data($0.key.utf8), Data($0.value.utf8)] })
     }
 
     /// One short text for several parts. Their lengths count, so no sign in a

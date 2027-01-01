@@ -474,6 +474,30 @@ struct TaskPageChangesTests {
         #expect(click?.requiresApproval == true)
     }
 
+    @Test("A rule that asks before the browser asks before it reads too, once for each command", arguments: Way.allCases)
+    func askRule(way: Way) throws {
+        let runtime: AgentRuntimeID = switch way { case .codex: .codexCLI; case .copilot: .copilotCLI; default: .claudeCode }
+        func rules(
+            _ level: AgentPolicyLevel = .custom, _ asked: [String] = [], patterns: [String] = [], grants: [PermissionGrant] = []
+        ) -> AgentRuntimePolicyGuard {
+            AgentRuntimePolicyGuard(manifest: Self.manifest(
+                level: level, runtime: runtime, shell: way == .shell, asked: asked, askedPatterns: patterns, grants: grants
+            ))
+        }
+        let words = ["page", "--query", "a"], read = try Self.call(words, way: way)
+        for (asked, patterns) in [([Self.tool], []), (["*"], []), (["Bash(astra-browser:*)"], []), ([], ["astra-browser page:*"])] {
+            let violation = try #require(rules(.custom, asked, patterns: patterns).violation(for: read), "\(asked) \(patterns)")
+            #expect(violation.requiresApproval && !violation.approvalGrants.isEmpty)
+            let next = rules(.custom, asked, patterns: patterns, grants: violation.approvalGrants)
+            #expect(next.violation(for: read) == nil, "\(asked) \(patterns)")
+            #expect(next.violation(for: try Self.call(["page", "--query", "b"], way: way))?.requiresApproval == true)
+        }
+        // Auto asks nobody, and a rule about another command is not about this one.
+        #expect(rules(.autonomous, [Self.tool]).violation(for: read) == nil)
+        #expect(rules().violation(for: read) == nil && rules(patterns: ["rm:*", "astra-browser trace:*"]).violation(for: read) == nil)
+        if way != .shell { #expect(rules(.custom, ["Bash(*)", "WebFetch"]).violation(for: read) == nil) }
+    }
+
     // MARK: Claude asks before
 
     @Test("A read passes without a question, and a change asks with what it does")
@@ -580,7 +604,8 @@ struct TaskPageChangesTests {
 
     static func manifest(
         level: AgentPolicyLevel, runtime: AgentRuntimeID = .claudeCode, hasTool: Bool = true, shell: Bool = false,
-        patterns: [String] = [], denied: [String] = [], grants: [PermissionGrant] = []
+        patterns: [String] = [], denied: [String] = [], asked: [String] = [], askedPatterns: [String] = [],
+        grants: [PermissionGrant] = []
     ) -> RunPermissionManifest {
         let isAuto = level == .autonomous
         let render = ProviderPolicyRender(
@@ -588,8 +613,8 @@ struct TaskPageChangesTests {
             permissionMode: isAuto ? .autonomous : .restricted,
             // Copilot has names of its own for the tools of a server.
             allowedTools: ["Read"] + (hasTool ? [runtime == .copilotCLI ? "astra_browser(browser)" : tool] : []) + (shell ? ["Bash"] : []),
-            runtimeSupportTools: [], askFirstTools: shell ? [] : ["Bash"], deniedTools: [],
-            allowedShellPatterns: patterns, askFirstShellPatterns: [], deniedShellPatterns: denied,
+            runtimeSupportTools: [], askFirstTools: (shell ? [] : ["Bash"]) + asked, deniedTools: [],
+            allowedShellPatterns: patterns, askFirstShellPatterns: askedPatterns, deniedShellPatterns: denied,
             allowedURLPatterns: [], deniedURLPatterns: [], cliArgumentsSummary: [], settingsSummary: "test", generatedConfigPreview: "",
             enforcementTiers: [.astraBrokered], diagnostics: [], usesBroadProviderPermissions: isAuto
         )

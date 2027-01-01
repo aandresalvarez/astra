@@ -30,6 +30,19 @@ struct TaskPageQuestionTests {
         #expect(TaskPageQuestion(.shell(command: command, toolName: Self.tool), control: nil)?.title == title)
     }
 
+    @Test("A question of a rule about the browser says that it reads or opens, and not that it changes", arguments: [
+        (["read-page"], "Read the page?"), (["page", "--query", "a"], "Read the page?"),
+        (["navigate", "https://example.org/"], "Open “https://example.org/” on the page?"),
+        (["google-drive-open", "--name", "Notes"], "Open “Notes” on the page?"),
+        (["open", "--analysis", "a", "--control", "c"], "Open “Order 12” on the page?")
+    ] as [([String], String)])
+    func rule(words: [String], title: String) throws {
+        let command = AgentRuntimePolicyGuard.browserCommand(fromInput: ["command": words[0], "arguments": Array(words.dropFirst())])
+        let question = try #require(TaskPageQuestion(.shell(command: command, toolName: Self.tool), control: PageControlName(name: "Order 12")))
+        #expect(question.title == title && !question.isForPerson)
+        #expect(!question.body.contains("change"))
+    }
+
     @Test("The question tells two buttons with one name apart, and says which the person presses", arguments: [
         (["click", "--analysis", "a", "--control", "c"], PageControlName(name: "Open", position: "2 of 2"), "Click “Open” (2 of 2) on the page?"),
         (["click", "--analysis", "a", "--control", "c"], PageControlName(name: "Pay now", isForPerson: true), "“Pay now” is for you to press on the page"),

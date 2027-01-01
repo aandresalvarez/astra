@@ -312,6 +312,20 @@ struct WorkspaceShellNavigationTests {
         #expect(draft.fact != nil)
     }
 
+    @Test("⌘S leaves the text that waits in an archived workspace")
+    func saveKeyInAnArchivedWorkspace() throws {
+        let workspace = Workspace(name: "Example", primaryPath: "")
+        workspace.instructions = "Saved text"
+        try Self.context().insert(workspace)
+        let drafts = WorkspaceContextDraftStore()
+        drafts.draft(for: workspace).edit("New text")
+        #expect(WorkspaceShellSaveKey.draft(of: workspace, in: drafts)?.hasWorkForSaveKey == true)
+        workspace.archivedAt = Date()
+        #expect(WorkspaceShellSaveKey.draft(of: workspace, in: drafts) == nil)
+        workspace.archivedAt = nil
+        #expect(WorkspaceShellSaveKey.draft(of: workspace, in: drafts)?.hasWorkForSaveKey == true)
+    }
+
     // MARK: The capabilities of the header
 
     @Test("Loaded capabilities belong to one workspace and to what is on in it")

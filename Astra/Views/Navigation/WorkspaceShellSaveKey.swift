@@ -53,13 +53,12 @@ struct WorkspaceShellSaveKey: View {
     var body: some View {
         WorkspaceShellSaveKeyReader(
             coversPage: coversPage,
-            pageHasDraft: { workspace.isLive && contextDrafts.draft(for: workspace).hasWorkForSaveKey }
+            pageHasDraft: { Self.draft(of: workspace, in: contextDrafts)?.hasWorkForSaveKey == true }
         ) { target in
             switch target {
             case .page:
-                guard workspace.isLive else { return }
-                WorkspaceContextSaver(workspace: workspace, modelContext: modelContext)
-                    .saveForKey(contextDrafts.draft(for: workspace))
+                guard let draft = Self.draft(of: workspace, in: contextDrafts) else { return }
+                WorkspaceContextSaver(workspace: workspace, modelContext: modelContext).saveForKey(draft)
             case .shelf:
                 guard let document = shelf.document(withID: documentID),
                       document.canBeSaved, document.isDirty else { return }
@@ -67,6 +66,12 @@ struct WorkspaceShellSaveKey: View {
             }
         }
         .accessibilityHidden(true)
+    }
+
+    /// The text of the page that ⌘S saves. In an archived workspace the page
+    /// shows the saved text, and a draft with changes waits for the restore.
+    static func draft(of workspace: Workspace, in drafts: WorkspaceContextDraftStore) -> WorkspaceContextDraft? {
+        workspace.isLive && !workspace.isArchived ? drafts.draft(for: workspace) : nil
     }
 }
 
