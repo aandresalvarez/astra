@@ -396,35 +396,18 @@ struct TaskPageChangesTests {
         #expect(!BrowserDangerousActionApproval.trustedProviderApproval(true))
     }
 
-    @Test("A control in another row, or with another link, is not in the same place")
+    @Test("A control of another record, with another link or at another address is not in the same place")
     func place() throws {
-        func control(row: String, href: String = "") throws -> BrowserControl {
-            try #require(BrowserAnalysisBuilder.build(snapshot: ["url": "https://example.org/", "title": "", "text": "", "controls": [
-                ["selector": "tr button", "label": "Open", "tag": "button", "visible": true, "row": row, "href": href] as [String: Any]
+        func control(_ record: String, href: String = "", page: String = "1") throws -> BrowserControl {
+            try #require(BrowserAnalysisBuilder.build(snapshot: ["url": "https://example.org/?id=\(page)", "title": "", "text": "", "controls": [
+                ["selector": "tr button", "label": "Open", "tag": "button", "visible": true, "record": record, "href": href] as [String: Any]
             ]], backend: "test", engine: "test").controls.first)
         }
-        let first = try control(row: "a1", href: "https://example.org/1")
-        #expect(first.isInSamePlace(as: try control(row: "a1", href: "https://example.org/1")))
-        #expect(!first.isInSamePlace(as: try control(row: "b2", href: "https://example.org/1")))
-        #expect(!first.isInSamePlace(as: try control(row: "a1", href: "https://example.org/2")))
-    }
-
-    @Test("A row is known by all of its text")
-    func rows() throws {
-        #expect(BrowserAutomationScripts.snapshotScript.contains(BrowserAutomationScripts.rowScript))
-        let context = try #require(JSContext())
-        let whole = JSStringCreateWithCFString(BrowserAutomationScripts.snapshotScript as CFString)
-        defer { JSStringRelease(whole) }
-        #expect(JSCheckScriptSyntax(context.jsGlobalContextRef, whole, nil, 1, nil))
-        context.evaluateScript(BrowserAutomationScripts.rowScript)
-        let rowOf = try #require(context.evaluateScript("(text) => rowOf({ closest: () => text === null ? null : { textContent: text } })"))
-        func row(_ text: String?) throws -> String { try #require(rowOf.call(withArguments: [text as Any? ?? NSNull()])?.toString()) }
-        let long = String(repeating: "x", count: 5_000)
-        #expect(try row(long + " record 1") == row(long + "\n  record 1 "))
-        #expect(try row(long + " record 1") != row(long + " record 2"))
-        #expect(try row("Account aaF Delete") != row("Account afa Delete"))
-        #expect(try row(nil).isEmpty && row("").count == 32)
-        #expect(context.exception == nil)
+        let first = try control("a1", href: "https://example.org/1")
+        #expect(first.isInSamePlace(as: try control("a1", href: "https://example.org/1")))
+        #expect(!first.isInSamePlace(as: try control("b2", href: "https://example.org/1")))
+        #expect(!first.isInSamePlace(as: try control("a1", href: "https://example.org/2")))
+        #expect(!first.isInSamePlace(as: try control("a1", href: "https://example.org/1", page: "2")))
     }
 
     /// A page can have any text, and its end falls at each place of a block.
