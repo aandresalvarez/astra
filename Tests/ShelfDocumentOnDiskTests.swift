@@ -35,6 +35,28 @@ struct ShelfDocumentOnDiskTests {
         #expect(try folder.text(of: "report.md") == theirs)
     }
 
+    @Test("A file with other text is another one, also with the size and the date of the one that was read", arguments: [true, false])
+    func sameSizeAndDate(isReplaced: Bool) async throws {
+        let folder = try FilesTestFolder(), session = ShelfMarkdownSession()
+        let file = try await edited(folder, in: session)
+        let date = try #require(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+        try "theirs".write(to: file, atomically: isReplaced, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        session.saveDocument(file.path)
+        #expect(try folder.text(of: "report.md") == "theirs")
+        #expect(session.document(withID: file.path)?.isChangedOnDisk == true)
+    }
+
+    @Test("A file that was only touched, or written again with the same text, is no conflict")
+    func sameText() async throws {
+        let folder = try FilesTestFolder(), session = ShelfMarkdownSession()
+        let file = try await edited(folder, in: session)
+        try folder.write("before", to: "report.md")
+        session.saveDocument(file.path)
+        #expect(try folder.text(of: "report.md") == "mine")
+        #expect(session.document(withID: file.path)?.isChangedOnDisk == false)
+    }
+
     @Test("Save anyway writes, and the next save is an ordinary one")
     func saveAnyway() async throws {
         let folder = try FilesTestFolder(), session = ShelfMarkdownSession()

@@ -330,6 +330,25 @@ enum BrowserAutomationScripts {
         """
     }
 
+    /// A short number for the row that a control is in. It stands for all the text
+    /// of the row: two records can differ only at its end. Many controls can be in
+    /// one long row, so each row is read once.
+    static let rowScript = """
+    const knownRows = new Map();
+    const rowOf = (el) => {
+      const row = el.closest("tr, li, [role=row], [role=listitem]");
+      if (!row) return "";
+      if (!knownRows.has(row)) {
+        let sum = 5381;
+        for (const letter of String(row.textContent || "").replace(/\\s+/g, " ").trim()) {
+          sum = ((sum * 33) ^ letter.codePointAt(0)) >>> 0;
+        }
+        knownRows.set(row, sum.toString(36));
+      }
+      return knownRows.get(row);
+    };
+    """
+
     static let snapshotScript = """
     (() => {
       const esc = (value) => {
@@ -636,16 +655,7 @@ enum BrowserAutomationScripts {
         collect(document, 0, []);
         return out;
       };
-      // A short number for the row that the control is in.
-      const rowOf = (el) => {
-        const row = el.closest("tr, li, [role=row], [role=listitem]");
-        if (!row) return "";
-        let sum = 5381;
-        for (const letter of String(row.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 400)) {
-          sum = ((sum * 33) ^ letter.codePointAt(0)) >>> 0;
-        }
-        return sum.toString(36);
-      };
+      \(rowScript)
       const viewportInfoFor = (el) => {
         const rect = el.getBoundingClientRect();
         const inViewport = rect.bottom >= 0

@@ -1,4 +1,5 @@
 import Foundation
+import JavaScriptCore
 import SwiftData
 import Testing
 @testable import ASTRA
@@ -367,6 +368,21 @@ struct TaskPageChangesTests {
         #expect(first.isInSamePlace(as: try control(row: "a1", href: "https://example.org/1")))
         #expect(!first.isInSamePlace(as: try control(row: "b2", href: "https://example.org/1")))
         #expect(!first.isInSamePlace(as: try control(row: "a1", href: "https://example.org/2")))
+    }
+
+    @Test("The number of a row stands for all of its text, also of a long one")
+    func longRows() throws {
+        #expect(BrowserAutomationScripts.snapshotScript.contains(BrowserAutomationScripts.rowScript))
+        let context = try #require(JSContext())
+        context.evaluateScript(BrowserAutomationScripts.rowScript + """
+        const inRow = (row) => ({ closest: () => row });
+        const long = "x".repeat(5000), first = { textContent: long + " record 1" };
+        """)
+        func value(_ script: String) -> Bool { context.evaluateScript(script)?.toBool() == true }
+        #expect(value("rowOf(inRow(first)) !== '' && rowOf(inRow(first)) === rowOf(inRow({ textContent: long + '\\n  record 1 ' }))"))
+        #expect(!value("rowOf(inRow(first)) === rowOf(inRow({ textContent: long + ' record 2' }))"))
+        #expect(value("rowOf(inRow(null)) === ''"))
+        #expect(context.exception == nil)
     }
 
     // MARK: The rules of a run that has a page

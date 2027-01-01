@@ -389,7 +389,8 @@ final class ShelfMarkdownSession: ObservableObject {
             return
         }
         if !overwriting, let read = documents[index].file,
-           let current = ShelfDocumentFile(at: documents[index].fileURL), current != read {
+           let current = ShelfDocumentFile(at: documents[index].fileURL), current != read,
+           !current.hasText(documents[index].savedContent, at: documents[index].fileURL) {
             documents[index].isChangedOnDisk = true
             return
         }
