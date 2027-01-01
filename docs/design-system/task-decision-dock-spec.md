@@ -15,6 +15,16 @@ implementation rules.
 > "suppress the dock Details when the thread shows run details" rule — the
 > no-duplication goal is unchanged; ownership moved to the dock.
 
+> Amendment (2026-12-31): the header of the workspace has the buttons
+> `Close task` / `Reopen task` and `Details` (the column beside the
+> conversation), so the dock repeats neither. It closes or opens a task only
+> where the header has no button for it: a task that asks for input, a queued
+> one, or one without a workspace
+> (`WorkspaceHeaderTask.stripTogglesDone`). The run inspector opens from the
+> dock's own status (icon, title, evidence and a chevron), not from a button
+> named `Details`. `Close anyway` and `Close without running plan` follow the
+> same rule, because they do what `Close task` does.
+
 The dock is not a replacement for the conversation, run details, Mission
 Control, artifact cards, or task state evidence. It is the final decision
 surface for the current task state.

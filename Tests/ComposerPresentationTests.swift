@@ -178,6 +178,20 @@ struct ComposerPresentationTests {
         #expect(TaskComposerPresentation.decisionDockBottomPadding == 6)
     }
 
+    /// The header has a button named Details, for the column beside the
+    /// conversation. A second one here opened something else.
+    @Test("the status of the decision dock opens the run details, without a second button named Details")
+    func decisionDockHasNoSecondDetailsButton() throws {
+        let source = try sourceFile("Astra/Views/TaskDecisionDockView.swift")
+        #expect(!source.contains("Text(\"Details\")"))
+        let start = try #require(source.range(of: "private var status: some View"))
+        let end = try #require(source.range(of: "private var statusTitleCluster: some View", range: start.upperBound..<source.endIndex))
+        let status = source[start.lowerBound..<end.lowerBound]
+        #expect(status.contains("isExpanded.toggle()"))
+        #expect(status.contains("detailsPopover"))
+        #expect(status.contains(".accessibilityHint(\"Shows the run details\")"))
+    }
+
     @Test("bottom toolbar adds borders without expanding control scale")
     func bottomToolbarAddsBordersWithoutExpandingControlScale() {
         #expect(ComposerToolbarPresentation.addButtonUsesRoundedSquare == true)

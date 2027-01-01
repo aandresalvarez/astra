@@ -862,7 +862,7 @@ struct TaskDecisionDockPresentation: Equatable {
             icon: "checkmark.circle.fill",
             tone: .closed,
             title: "Task closed",
-            summary: "Reopen it here if you need to continue with this task.",
+            summary: "Reopen it if you need to continue with this task.",
             metrics: metrics(context),
             details: details(context),
             primaryAction: context.canToggleDone ? action(.reopenTask, title: TaskPresentationState.reopenTaskActionTitle, systemImage: "arrow.uturn.backward") : nil,

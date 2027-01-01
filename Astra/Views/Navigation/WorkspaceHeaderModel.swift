@@ -101,6 +101,15 @@ struct WorkspaceHeaderTask: Equatable, Identifiable {
         isDone && status != .running
     }
 
+    /// Whether the strip over the composer closes or opens the task. Only where
+    /// the row has no button for it, so both never show at once: a task that
+    /// asks for input, or one without a workspace, whose row has only its name.
+    static func stripTogglesDone(status: TaskStatus, isDone: Bool, isInWorkspace: Bool) -> Bool {
+        guard status != .running, status != .draft else { return false }
+        guard isInWorkspace else { return true }
+        return !canClose(status: status, isDone: isDone) && !canReopen(status: status, isDone: isDone)
+    }
+
     /// The title to save after a rename, or nil when there is nothing to save.
     static func renamed(from title: String, to text: String) -> String? {
         let name = text.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -379,6 +379,29 @@ struct TaskDecisionDockPresentationTests {
         #expect(dock.secondaryDecisionActions.map(\.kind) == [.closeTask])
     }
 
+    @Test("with the button in the header the dock neither closes nor opens the task, and keeps the rest", arguments: [
+        TaskStatus.completed, .failed, .cancelled, .budgetExceeded
+    ], [false, true])
+    func headerOwnsClosing(status: TaskStatus, isClosed: Bool) throws {
+        let closing: Set<TaskDecisionDockActionKind> = [.closeTask, .closeAnyway, .closeWithoutRunningPlan, .reopenTask]
+        func kinds(_ dock: TaskDecisionDockPresentation) -> [TaskDecisionDockActionKind] {
+            ([dock.primaryAction].compactMap { $0 } + dock.secondaryDecisionActions + dock.utilityActions).map(\.kind)
+        }
+        for hasNoUsableResult in [false, true] {
+            var input = context(status: status, artifactPaths: ["/tmp/index.html"], visibleThreadAffordances: [])
+            input.isClosed = isClosed
+            input.latestRunHasNoUsableResult = hasNoUsableResult
+            let before = try #require(TaskDecisionDockPresentation.build(input))
+            input.canToggleDone = false
+            let after = try #require(TaskDecisionDockPresentation.build(input))
+            #expect(!closing.isDisjoint(with: kinds(before)))
+            #expect(kinds(after) == kinds(before).filter { !closing.contains($0) })
+            #expect(after.title == before.title && after.compactMeta == before.compactMeta)
+            // The status still opens the details of the run.
+            #expect(after.showsDetailsToggle)
+        }
+    }
+
     @Test("artifact open is suppressed when thread already shows artifact card")
     func artifactOpenIsSuppressedWhenThreadAlreadyShowsArtifactCard() throws {
         let presentation = TaskDecisionDockPresentation.build(context(

@@ -839,7 +839,7 @@ struct TaskMainView: View {
     private func taskControlBar(decisionDockVisible: Bool) -> some View {
         HStack(spacing: 6) {
             filesButton
-            // While the dock is visible its Details inspector owns the
+            // While the dock is visible its run details own the
             // diagnostics entry ("Open Diagnostics"); showing the header chip
             // too reads as a second diagnostics button.
             if diagnosticFileCount > 0, !decisionDockVisible {
@@ -3784,7 +3784,7 @@ struct TaskMainView: View {
     }
 
     /// The full run-activity sections for EVERY run, newest first, shown
-    /// inside the dock's Details popover — the single run inspector. Multi-run
+    /// inside the popover of the dock's status — the single run inspector. Multi-run
     /// threads get a compact header above each run so an older blocked run's
     /// policy/stats stay reachable after a retry completes.
     @ViewBuilder
@@ -3960,7 +3960,9 @@ struct TaskMainView: View {
     }
 
     private var canToggleTaskDoneFromDecisionDock: Bool {
-        task.status != .running && task.status != .draft
+        WorkspaceHeaderTask.stripTogglesDone(
+            status: task.status, isDone: task.isDone, isInWorkspace: task.workspace != nil
+        )
     }
 
     private func toggleTaskDoneFromDecisionDock() {

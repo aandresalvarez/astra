@@ -154,6 +154,24 @@ struct WorkspaceHeaderModelTests {
         #expect(shown.title == task.title)
     }
 
+    @Test("The strip over the composer never repeats the button of the header", arguments: TaskStatus.allCases, [false, true])
+    func stripKeepsWhatTheHeaderLacks(status: TaskStatus, isDone: Bool) {
+        let header = WorkspaceHeaderTask.canClose(status: status, isDone: isDone)
+            || WorkspaceHeaderTask.canReopen(status: status, isDone: isDone)
+        let changesNow = status != .running && status != .draft
+        #expect(WorkspaceHeaderTask.stripTogglesDone(status: status, isDone: isDone, isInWorkspace: true)
+            == (changesNow && !header))
+        // The row of a task without a workspace has only its name.
+        #expect(WorkspaceHeaderTask.stripTogglesDone(status: status, isDone: isDone, isInWorkspace: false) == changesNow)
+    }
+
+    @Test("A task that asks for input can still be closed beside its question")
+    func stripClosesTaskThatAsks() {
+        #expect(WorkspaceHeaderTask.stripTogglesDone(status: .pendingUser, isDone: false, isInWorkspace: true))
+        #expect(!WorkspaceHeaderTask.stripTogglesDone(status: .completed, isDone: false, isInWorkspace: true))
+        #expect(!WorkspaceHeaderTask.stripTogglesDone(status: .completed, isDone: true, isInWorkspace: true))
+    }
+
     @Test("A rename saves a trimmed name that is new, and nothing else")
     func renaming() {
         #expect(WorkspaceHeaderTask.renamed(from: "Report", to: "  Weekly report \n") == "Weekly report")

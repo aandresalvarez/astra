@@ -165,7 +165,7 @@ enum TaskRunNoticePresentationRules {
         }
     }
 
-    /// The dock's Details popover is the single run inspector: while the dock
+    /// The popover of the dock's status is the single run inspector: while the dock
     /// is visible, NO finished run renders an in-thread disclosure — the
     /// inspector stacks every run's sections instead, so the rule is
     /// homogeneous across statuses and multi-run threads. The only exception

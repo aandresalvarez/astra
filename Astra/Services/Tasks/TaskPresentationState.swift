@@ -76,7 +76,7 @@ enum TaskPresentationState {
                 composerHelp: "You closed this task. Reopen it to continue working.",
                 tone: .closed,
                 decisionTitle: "Task closed",
-                decisionDetail: "Reopen it here if you need to continue with this task."
+                decisionDetail: "Reopen it if you need to continue with this task."
             )
         }
 
