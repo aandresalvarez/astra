@@ -52,6 +52,7 @@ struct WorkspaceAppsPage: View {
 
     var body: some View {
         let copy = WorkspaceSectionPageCopy.apps
+        let apps = apps.filter(\.isLive)
 
         WorkspacePage {
             WorkspacePageHeader(

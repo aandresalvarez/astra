@@ -16,7 +16,8 @@ struct RoutinePage: View {
     @Environment(\.capabilityAttention) private var attention
 
     var body: some View {
-        // A removed routine runs this body once more before it leaves the screen.
+        // A removed routine runs this body once more before it leaves the screen,
+        // and each part of it that reads the routine.
         if routine.isLive, workspace.isLive { liveBody } else { Color.clear }
     }
 
@@ -93,9 +94,15 @@ struct RoutinePage: View {
 
 /// The name of a page and its state, with the switch of an open routine.
 struct RoutineTitle<Trailing: View>: View {
-    let name: String
-    let line: String
-    @ViewBuilder let trailing: () -> Trailing
+    private let name: String
+    private let line: String
+    private let trailing: Trailing
+
+    init(name: String, line: String, @ViewBuilder trailing: () -> Trailing) {
+        self.name = name
+        self.line = line
+        self.trailing = trailing()
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
@@ -110,7 +117,7 @@ struct RoutineTitle<Trailing: View>: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            trailing().padding(.top, 7)
+            trailing.padding(.top, 7)
         }
     }
 }
@@ -125,8 +132,12 @@ private struct RoutineRequestPart: View {
     @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
+        if routine.isLive, workspace.isLive { liveBody }
+    }
+
+    private var liveBody: some View {
         let isEdited = !isArchived && state.isEdited(routine, in: workspace.id)
-        CapabilityPart(RoutinePageText.request) {
+        return CapabilityPart(RoutinePageText.request) {
             VStack(alignment: .leading, spacing: 10) {
                 RoutineRequestEditor(
                     label: RoutinePageText.request, hint: RoutinePageText.requestHint, text: text, isEditable: !isArchived
@@ -212,6 +223,10 @@ private struct RoutineNameRow: View {
     @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
+        if routine.isLive { liveBody }
+    }
+
+    private var liveBody: some View {
         CapabilityFormRow("Name", detail: RoutinePageText.nameDetail) {
             if isArchived {
                 RoutineValueText(routine.name)

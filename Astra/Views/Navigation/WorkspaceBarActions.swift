@@ -45,7 +45,8 @@ struct WorkspaceBarOptionsMenu: View {
     let actions: WorkspaceBarActions
 
     var body: some View {
-        if workspace.isArchived { archivedItems } else { items }
+        // "Delete forever" is one of its actions.
+        if !workspace.isLive { EmptyView() } else if workspace.isArchived { archivedItems } else { items }
     }
 
     @ViewBuilder
@@ -105,6 +106,10 @@ struct WorkspaceBarOptionsButton: View {
     static let width: CGFloat = 24
 
     var body: some View {
+        if workspace.isLive { menu }
+    }
+
+    private var menu: some View {
         Menu {
             WorkspaceBarOptionsMenu(workspace: workspace, actions: actions)
         } label: {

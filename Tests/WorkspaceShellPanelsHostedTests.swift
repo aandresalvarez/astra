@@ -59,8 +59,11 @@ struct WorkspaceShellPanelsHostedTests {
         #expect(await window.turn { !scene.widths.isEmpty })
         for isShown in [true, false, true] {
             // The button moves between the row and the strip, which takes a turn.
-            #expect(await window.turn { window.takesShelfShortcut() })
-            #expect(await window.turn { scene.request.wantsShelf == isShown })
+            // Until then the one that leaves can take the shortcut, and it does
+            // what was done before.
+            #expect(await window.turn {
+                window.takesShelfShortcut() && scene.request.wantsShelf == isShown
+            })
             #expect(await window.turn { (scene.widths.last?.showsShelf ?? false) == isShown })
         }
     }

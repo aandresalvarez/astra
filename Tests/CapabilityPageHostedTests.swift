@@ -162,11 +162,9 @@ struct CapabilityPageHostedTests {
         defer { stage.close() }
         stage.state.show(Self.connection)
         try await stage.type("Support Jira", over: "Team Jira")
-        // The view learns a turn later that the field has the cursor.
-        for _ in 0..<20 {
-            Self.turnRunLoop()
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        // The view learns a turn later that the field has the cursor. Without a
+        // pause: the window of another test would take the keyboard in it.
+        for _ in 0..<20 { Self.turnRunLoop() }
         #expect(names.isEmpty)
         let nothing = WorkspaceWindowText(documents: [], routines: [], capabilities: [])
         // Nobody waits here: after a yes the app is gone.

@@ -17,7 +17,7 @@ struct RoutineAdvancedPart: View {
             Button { isOpen.toggle() } label: { title }
                 .buttonStyle(.plain)
                 .accessibilityValue(isOpen ? "Open" : "Closed")
-            if isOpen { card }
+            if isOpen, routine.isLive { card }
         }
     }
 

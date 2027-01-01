@@ -108,7 +108,9 @@ private struct WorkspaceFilesTreeContent: View {
     }
 
     var body: some View {
-        let filesKey = FilesKey(places: places, refresh: refreshCount, taskStatus: task?.status.rawValue)
+        let filesKey = FilesKey(
+            places: places, refresh: refreshCount, taskStatus: task.flatMap { $0.isLive ? $0.status.rawValue : nil }
+        )
         VStack(spacing: 0) {
             WorkspaceFilesSearchField(text: $searchText, place: place, onSubmit: openBestHit)
                 .padding(place.padding)

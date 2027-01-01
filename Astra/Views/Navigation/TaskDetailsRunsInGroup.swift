@@ -35,6 +35,11 @@ private struct TaskDetailsPlaceRows: View {
     @State private var isExpanded = false
 
     var body: some View {
+        if task.isLive, workspace.isLive { rows }
+    }
+
+    @ViewBuilder
+    private var rows: some View {
         let isLoaded = model.containers(for: task) != nil
         let presentation = isLoaded ? docker.presentation : nil
         let place = isLoaded

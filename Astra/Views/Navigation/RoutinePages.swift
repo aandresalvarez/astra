@@ -80,6 +80,10 @@ struct RoutineSwitch: View {
     @Environment(\.modelContext) private var modelContext
 
     var body: some View {
+        if routine.isLive { toggle }
+    }
+
+    private var toggle: some View {
         Toggle(isOn: Binding(get: { routine.isEnabled }, set: turn)) { Text(routine.name) }
             .labelsHidden()
             .toggleStyle(.switch)

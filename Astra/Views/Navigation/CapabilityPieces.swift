@@ -136,16 +136,16 @@ struct CapabilityPart<Trailing: View, Content: View>: View {
     private let title: String
     private let detail: String
     private let trailing: Trailing
-    private let content: () -> Content
+    private let content: Content
 
     init(
         _ title: String, detail: String = "",
-        @ViewBuilder trailing: () -> Trailing, @ViewBuilder content: @escaping () -> Content
+        @ViewBuilder trailing: () -> Trailing, @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.detail = detail
         self.trailing = trailing()
-        self.content = content
+        self.content = content()
     }
 
     var body: some View {
@@ -165,13 +165,13 @@ struct CapabilityPart<Trailing: View, Content: View>: View {
                 Spacer(minLength: 8)
                 trailing
             }
-            WorkspacePageCard(content: content)
+            WorkspacePageCard { content }
         }
     }
 }
 
 extension CapabilityPart where Trailing == EmptyView {
-    init(_ title: String, detail: String = "", @ViewBuilder content: @escaping () -> Content) {
+    init(_ title: String, detail: String = "", @ViewBuilder content: () -> Content) {
         self.init(title, detail: detail, trailing: { EmptyView() }, content: content)
     }
 }

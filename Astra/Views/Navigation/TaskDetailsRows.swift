@@ -13,9 +13,15 @@ enum TaskDetailsLayout {
 
 /// A quiet title and its rows, without a box.
 struct TaskDetailsGroup<Accessory: View, Content: View>: View {
-    let title: String
-    @ViewBuilder let accessory: () -> Accessory
-    @ViewBuilder let content: () -> Content
+    private let title: String
+    private let accessory: Accessory
+    private let content: Content
+
+    init(title: String, @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.accessory = accessory()
+        self.content = content()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -25,16 +31,16 @@ struct TaskDetailsGroup<Accessory: View, Content: View>: View {
                     .foregroundStyle(Stanford.textSecondary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                accessory()
+                accessory
             }
             .frame(minHeight: TaskDetailsLayout.titleHeight)
-            content()
+            content
         }
     }
 }
 
 extension TaskDetailsGroup where Accessory == EmptyView {
-    init(title: String, @ViewBuilder content: @escaping () -> Content) {
+    init(title: String, @ViewBuilder content: () -> Content) {
         self.init(title: title, accessory: { EmptyView() }, content: content)
     }
 }

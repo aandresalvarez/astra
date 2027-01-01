@@ -218,9 +218,14 @@ struct KanbanPageCardView: View {
     private var title: String { KanbanTaskCardView.displayTitle(for: task.title) }
 
     var body: some View {
+        // A deleted task can be drawn once more before the board leaves it out.
+        if task.isLive { card }
+    }
+
+    private var card: some View {
         let line = KanbanPageCardLine(
             task: task, category: category, activity: activity, stop: stop, wait: wait, now: now)
-        VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 if isNewResult {
                     NewResultDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }

@@ -158,6 +158,10 @@ private struct TaskDetailsLifecycle: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        if task.isLive, workspace.isLive { watched(content) } else { content }
+    }
+
+    private func watched(_ content: Content) -> some View {
         content
             .task(id: Rail.RepositoryContext(workspace: workspace, task: task)) {
                 guard await deferViewUpdate() else { return }

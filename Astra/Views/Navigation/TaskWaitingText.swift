@@ -81,7 +81,14 @@ enum TaskWaitingText {
         "host_control_broker_unavailable": "ASTRA could not set up its own tools, so the run did not start.",
         "credential_native_access_unavailable": "The provider cannot use the Git or SSH credentials this task needs.",
         "provider_native_file_read_unavailable": "The provider cannot read a file this task needs.",
-        "repository_instruction_policy_unsupported": "Copilot needs an update, or another instruction setting, to run this task."
+        "repository_instruction_policy_unsupported": "Copilot needs an update, or another instruction setting, to run this task.",
+        "docker_daemon_unavailable": "Docker is not running or not installed, so the run did not start.",
+        "docker_image_unavailable": "The container image of this task is not available, so the run did not start.",
+        "docker_context_unapproved": "Docker is set to use another computer, so the run did not start.",
+        "docker_mount_failed": "Docker could not open the folders of this task, so the run did not start.",
+        "docker_launch_failed": "Docker could not start the container of this task.",
+        "docker_provider_executable_missing": "The container image does not have what this task needs to run.",
+        "workspace_not_found": "The folder of this workspace was not found, so the run did not start."
     ]
 
     /// One line that ends like a sentence.

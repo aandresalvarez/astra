@@ -18,6 +18,11 @@ struct WorkspaceBarRow: View {
     @State private var isHovered = false
 
     var body: some View {
+        // A deleted one can be drawn once more before the list leaves it out.
+        if workspace.isLive { row }
+    }
+
+    private var row: some View {
         Button { actions.open(workspace) } label: {
             label
                 .contentShape(Rectangle())
