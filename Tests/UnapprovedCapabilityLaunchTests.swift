@@ -111,4 +111,122 @@ struct UnapprovedCapabilityLaunchTests {
         #expect(approved.inventory == ["New Capability"])
         #expect(approved.launch == ["New Capability"] && approved.activation == ["New Capability"])
     }
+
+    /// The relevance matcher drops ordinary words, so it cannot see this name.
+    @Test("asking by a name made only of ordinary words still stops")
+    func namingItWithOrdinaryWordsStillBlocks() throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-generic-name")
+        var package = CapabilityPackageFactory.makePackage(name: "Data App", description: "",
+            behaviorInstructions: "Follow the team's checklist.")
+        package.governance = .localDraft()
+        workspace.testEnabledCapabilityIDs = [package.id]
+        context.insert(workspace)
+        let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
+        context.insert(task)
+        try context.save()
+        let found = CapabilityRuntimeIntegrityService.issues(for: task, packages: [package], checkExecutables: false,
+            policyContext: .workspaceUser(workspace: workspace, currentAppVersion: SemanticVersion(1, 0, 0), approvalRecords: []),
+            scope: .providerLaunch(contextText: "use Data App"))
+        #expect(found.map(\.resourceKind) == [.policy])
+    }
+
+    /// A task can carry the package's skill itself: pinned as a row, with its
+    /// tool, or as the snapshot an earlier run saved.
+    @Test("a pinned skill, its tool and a saved snapshot of a withheld package stay out of the launch")
+    func pinnedAndSavedCopiesAreWithheld() throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-pinned")
+        var package = CapabilityPackageFactory.makePackage(name: "New Capability", description: "",
+            behaviorInstructions: "Follow the team's checklist.")
+        package.governance = .localDraft()
+        workspace.testEnabledCapabilityIDs = [package.id]
+        workspace.launchPluginDefinitions = [package]
+        context.insert(workspace)
+        let pinned = Skill(name: "New Capability", behaviorInstructions: "Withheld instructions.")
+        pinned.originPackageID = package.id
+        pinned.originComponentID = "pinned-copy"
+        pinned.environmentKeys = ["WITHHELD_KEY"]
+        pinned.environmentValues = ["withheld"]
+        pinned.workspace = workspace
+        let own = Skill(name: "Own skill", behaviorInstructions: "Own instructions.")
+        own.workspace = workspace
+        context.insert(pinned)
+        context.insert(own)
+        let tool = LocalTool(name: "Withheld tool", toolDescription: "", command: "withheld-cli")
+        tool.originPackageID = package.id
+        tool.skill = pinned
+        let ownTool = LocalTool(name: "Own tool", toolDescription: "", command: "own-cli")
+        ownTool.skill = own
+        context.insert(tool)
+        context.insert(ownTool)
+        let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
+        context.insert(task)
+        task.skills = [pinned, own]
+        TaskCapabilitySnapshotter.capture(for: task)
+        try context.save()
+        #expect(task.skillSnapshots.count == 2)
+
+        let turn = "okay new one to review"
+        func capture(_ digest: String) -> (TaskCapabilityResolutionSnapshot, [CapabilityRuntimeIntegrityIssue]) {
+            let record = CapabilityApprovalRecord(packageID: package.id, packageVersion: package.version, status: .approved,
+                approvedBy: "ASTRA Create", approvedAt: Date(), reviewNotes: "", sourceDigest: digest)
+            return CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [record] }) {
+                let snapshot = TaskCapabilityResolutionSnapshot.capture(for: task, providerLaunchContextText: turn)
+                return (snapshot, CapabilityRuntimeIntegrityService.issues(for: task, packages: [package],
+                    checkExecutables: false,
+                    policyContext: .workspaceUser(workspace: workspace, currentAppVersion: SemanticVersion(1, 0, 0),
+                        approvalRecords: [record]),
+                    scope: .providerLaunch(contextText: turn), capabilityResolutionSnapshot: snapshot))
+            }
+        }
+
+        let (stale, staleIssues) = capture("digest-of-older-contents")
+        let launch = stale.providerLaunch
+        #expect(launch.reachableLocalTools.map(\.command) == ["own-cli"])
+        #expect(!launch.resolver.effectiveSnapshots.contains { $0.name == "New Capability" })
+        #expect(!launch.reachableBehaviorInstructions.contains("Withheld instructions."))
+        #expect(launch.reachableBehaviorInstructions.contains("Own instructions."))
+        #expect(launch.resolver.resolvedEnvironmentVariables["WITHHELD_KEY"] == nil)
+        #expect(staleIssues.isEmpty, "\(staleIssues.map(\.message))")
+        // History and the inventory keep everything.
+        #expect(task.skillSnapshots.count == 2)
+        #expect(stale.fullInventory.localTools.contains { $0.command == "withheld-cli" })
+
+        let (approved, _) = capture(try CapabilityApprovalDigest.digest(for: package))
+        #expect(approved.providerLaunch.reachableLocalTools.contains { $0.command == "withheld-cli" })
+    }
+
+    @Test("a saved snapshot stays out after its skill row is gone")
+    func snapshotWithoutARowIsWithheld() throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-snapshot")
+        var package = CapabilityPackageFactory.makePackage(name: "New Capability", description: "",
+            behaviorInstructions: "Follow the team's checklist.")
+        package.governance = .localDraft()
+        workspace.testEnabledCapabilityIDs = [package.id]
+        workspace.launchPluginDefinitions = [package]
+        context.insert(workspace)
+        let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
+        context.insert(task)
+        task.skillSnapshots = [
+            SkillSnapshotConfig(skill: Skill(name: "New Capability", behaviorInstructions: "Withheld instructions.")),
+            SkillSnapshotConfig(skill: Skill(name: "New helper", behaviorInstructions: "Own instructions."))
+        ]
+        try context.save()
+        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [] }) {
+            let resolver = TaskCapabilityResolver(task: task)
+            for scope in [resolver.promptScope(contextText: "okay new one"), resolver.activationScope(contextText: "okay new one")] {
+                #expect(scope.resolver.effectiveSnapshots.map(\.name) == ["New helper"])
+                #expect(scope.reachableBehaviorInstructions == ["Own instructions."])
+            }
+        }
+        #expect(task.skillSnapshots.count == 2)
+    }
 }

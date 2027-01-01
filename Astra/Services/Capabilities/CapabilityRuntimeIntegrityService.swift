@@ -92,13 +92,18 @@ enum CapabilityRuntimeIntegrityService {
         var checks: [(PluginPackage, CapabilityRuntimeIntegrityIssue.Source)] = []
         for package in packages where rawEnabledPackageIDs.contains(package.id) && !heldContracts.contains(package.id) {
             if requestedScope.isProviderLaunch, let policyContext,
-               CapabilityCatalogPolicy.decision(for: package, context: policyContext).awaitsApprovalOnly,
-               !launchNeedsUnapprovedPackage(
-                   package,
-                   task: task,
-                   contextText: requestedScope.contextText,
-                   resolvedScope: (resolvedSkills, resolvedConnectors, resolvedTools)
-               ) {
+               CapabilityCatalogPolicy.decision(for: package, context: policyContext).awaitsApprovalOnly {
+                // Decided here, not by the relevance matcher below: it drops
+                // ordinary words, so it would miss "use Data App".
+                if launchNeedsUnapprovedPackage(
+                    package,
+                    task: task,
+                    contextText: requestedScope.contextText,
+                    resolvedScope: (resolvedSkills, resolvedConnectors, resolvedScope.reachableLocalTools)
+                ) {
+                    checks.append((package, .enabledPackage))
+                    continue
+                }
                 AppLogger.audit(.capabilityRuntimeIntegrity, category: "Capabilities", taskID: task.id, fields: [
                     "result": "withheld_pending_approval",
                     "package_id": package.id
@@ -666,12 +671,12 @@ enum CapabilityRuntimeIntegrityService {
         return "connector \(displayName) is configured but not active for this workspace"
     }
 
-    /// The launch scope already leaves a package waiting for approval out
-    /// (`CapabilityRuntimeResourceMatcher.launchablePackages`), so the run can
-    /// go on without it. It stops only when the turn asks for that package by
-    /// name, or when a row the package owns reaches the run another way (a
-    /// skill pinned to the task). One shared word is not asking: "okay new one
-    /// to review" stopped every launch in a workspace with "New Capability".
+    /// The launch scope already leaves a package waiting for approval out, with
+    /// its pinned skills, tools and snapshots (`TaskCapabilityResolver`), so the
+    /// run can go on without it. It stops only when the turn asks for that
+    /// package by name, or if a row the package owns still reaches the run.
+    /// One shared word is not asking: "okay new one to review" stopped every
+    /// launch in a workspace with "New Capability".
     private static func launchNeedsUnapprovedPackage(
         _ package: PluginPackage,
         task: AgentTask,

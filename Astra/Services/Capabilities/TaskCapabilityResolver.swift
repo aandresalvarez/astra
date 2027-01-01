@@ -114,10 +114,30 @@ struct TaskCapabilityResolver {
     /// read shares the same projected skills and their attached account copies.
     private let memo = Memo()
 
+    /// What a launch leaves out because its package waits for approval. The
+    /// package list alone is not enough: a task can carry the package's skill
+    /// pinned as a row, with its tools, or saved as a snapshot. A snapshot
+    /// records no origin, so it is known by the row it copied or by name.
+    private struct WithheldCapabilities {
+        var packageIDs = Set<String>()
+        var skillIDs = Set<String>()
+        var skillNames = Set<String>()
+
+        func owns(_ originPackageID: String?) -> Bool {
+            originPackageID.map(packageIDs.contains) ?? false
+        }
+
+        func owns(_ snapshot: SkillSnapshotConfig) -> Bool {
+            snapshot.id.map(skillIDs.contains) == true
+                || skillNames.contains(CapabilityRuntimeResourceMatcher.normalizedName(snapshot.name))
+        }
+    }
+
     private final class Memo {
         var projection: PluginRuntimeProjection?
         var pendingLegacySkills: [Skill]?
         var enabledCapabilityPackages: [PluginPackage]?
+        var withheld = WithheldCapabilities()
         var globalSkills: [Skill]?
         var globalConnectors: [Connector]?
         var globalLocalTools: [LocalTool]?
@@ -237,8 +257,10 @@ struct TaskCapabilityResolver {
             }
         }
 
+        // An approved plugin may still bind an account a withheld one created.
         var seen = Set<UUID>()
         let unique = all
+            .filter { projectedIDs.contains($0.id) || !memo.withheld.owns($0.originPackageID) }
             .filter { seen.insert($0.id).inserted }
             .filter(ConnectorSecurityPolicy.isRuntimeSafe)
         // Inventory ranking may use configuration/readiness, but never task
@@ -268,7 +290,7 @@ struct TaskCapabilityResolver {
 
         var seen = Set<UUID>()
         return all.filter {
-            seen.insert($0.id).inserted
+            !memo.withheld.owns($0.originPackageID) && seen.insert($0.id).inserted
                 && LocalToolSecurityPolicy.isSafe(command: $0.command, arguments: $0.arguments)
         }
     }
@@ -371,6 +393,7 @@ struct TaskCapabilityResolver {
     private func permitsLegacyOrigin(_ pluginID: String?, id: UUID, shared: Bool,
                                      kind: WorkspaceCapabilityActivation.SharedResourceKind) -> Bool {
         guard let workspace = task.workspace else { return true }
+        guard !memo.withheld.owns(pluginID) else { return false }
         return WorkspaceCapabilityActivation.permitsPendingLegacyResource(pluginID, id: id, shared: shared, kind: kind, in: workspace)
     }
 
@@ -612,6 +635,18 @@ struct TaskCapabilityResolver {
         let resolver = TaskCapabilityResolver(task: task, additionalCredentialGrants: additionalCredentialGrants,
                                               runtime: runtime, secretStore: secretStore)
         resolver.memo.enabledCapabilityPackages = launchable
+        let launchableIDs = Set(launchable.map(\.id))
+        let withheld = enabled.filter { !launchableIDs.contains($0.id) }
+        let packageIDs = Set(withheld.map(\.id))
+        let ownedRows = (task.skills + workspaceSkills()).filter { $0.originPackageID.map(packageIDs.contains) ?? false }
+        // An override row names no origin; it is the plugin's while only the
+        // inventory projects it.
+        let projected = Set(enabledPackageSkills().map(\.id)).subtracting(resolver.enabledPackageSkills().map(\.id))
+        resolver.memo.withheld = WithheldCapabilities(
+            packageIDs: packageIDs,
+            skillIDs: Set((ownedRows.map(\.id) + projected).map(\.uuidString)),
+            skillNames: Set(withheld.flatMap(\.skills).map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) })
+        )
         return resolver
     }
 
@@ -802,16 +837,22 @@ struct TaskCapabilityResolver {
         )
     }
 
+    /// The task's saved snapshots this resolution may use. The task keeps all
+    /// of them; a launch leaves out the ones a withheld package owns.
+    private var skillSnapshots: [SkillSnapshotConfig] {
+        task.skillSnapshots.filter { !memo.withheld.owns($0) }
+    }
+
     private var effectiveSkillSnapshots: [SkillSnapshotConfig] {
         let liveSnapshots = allBehaviorSkills.map(SkillSnapshotConfig.init(skill:))
-        guard !task.skillSnapshots.isEmpty else { return liveSnapshots }
-        guard !liveSnapshots.isEmpty else { return task.skillSnapshots }
+        guard !skillSnapshots.isEmpty else { return liveSnapshots }
+        guard !liveSnapshots.isEmpty else { return skillSnapshots }
 
         var combined = liveSnapshots
         var seenIDs = Set(liveSnapshots.compactMap(\.id))
         var seenNames = Set(liveSnapshots.map { $0.name.lowercased() })
 
-        for snapshot in task.skillSnapshots {
+        for snapshot in skillSnapshots {
             let hasMatchingID = snapshot.id.map { seenIDs.contains($0) } ?? false
             let nameKey = snapshot.name.lowercased()
             guard !hasMatchingID && !seenNames.contains(nameKey) else { continue }
@@ -826,14 +867,14 @@ struct TaskCapabilityResolver {
     }
 
     private var detachedSkillSnapshots: [SkillSnapshotConfig] {
-        guard !task.skillSnapshots.isEmpty else { return [] }
+        guard !skillSnapshots.isEmpty else { return [] }
         let liveSkills = allBehaviorSkills
-        guard !liveSkills.isEmpty else { return task.skillSnapshots }
+        guard !liveSkills.isEmpty else { return skillSnapshots }
 
         let liveIDs = Set(liveSkills.map { $0.id.uuidString })
         let liveNames = Set(liveSkills.map { $0.name.lowercased() })
 
-        return task.skillSnapshots.filter { snapshot in
+        return skillSnapshots.filter { snapshot in
             if let id = snapshot.id, liveIDs.contains(id) {
                 return false
             }
@@ -876,7 +917,7 @@ struct TaskCapabilityResolver {
                 .map(\.command)
         )
 
-        var detachedSnapshots = task.skillSnapshots.filter { snapshot in
+        var detachedSnapshots = skillSnapshots.filter { snapshot in
             if let id = snapshot.id, liveSnapshotIDs.contains(id) {
                 return false
             }
