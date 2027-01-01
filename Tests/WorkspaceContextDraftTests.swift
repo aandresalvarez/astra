@@ -161,11 +161,25 @@ struct WorkspaceContextDraftTests {
         // The next try asks no question about a text from somewhere else.
         fails = false
         #expect(saver.saveInstructions(of: draft))
-        #expect(draft.failedSaves == 0 && draft.conflictingText == nil && draft.note == .saved)
+        #expect(draft.failedSaves == 2 && draft.conflictingText == nil && draft.note == .saved)
         saver.saveFact(of: draft)
+        #expect(draft.failedSaves == 0)
         #expect(workspace.instructions == "New text")
         #expect(workspace.memories == ["One, changed"])
         #expect(!draft.hasUnsavedChanges)
+    }
+
+    @Test("Closing a fact leaves the notice about the instructions")
+    func factLeavesTheNotice() throws {
+        let workspace = try Self.makeWorkspace("Saved text", facts: ["One"])
+        let draft = WorkspaceContextDraftStore().draft(for: workspace)
+        draft.edit("New text")
+        WorkspaceContextSaver(workspace: workspace) { _ in throw SaveFailed() }.saveInstructions(of: draft)
+        draft.openFact(WorkspaceContextFactEdit(opening: "One", at: 0))
+        draft.closeFact()
+        #expect(draft.failedSaves == 1)
+        draft.hideFailedSaves()
+        #expect(draft.failedSaves == 0 && draft.text == "New text")
     }
 
     @Test("Cancel takes the notice of a failed save away")

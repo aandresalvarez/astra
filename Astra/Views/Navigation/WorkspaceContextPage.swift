@@ -30,7 +30,7 @@ struct WorkspaceContextSaver {
     @discardableResult
     func saveInstructions(of draft: WorkspaceContextDraft) -> Bool {
         guard workspace.isLive, let text = draft.textToSave(over: workspace.instructions),
-              store(text, in: \.instructions, from: draft) else { return false }
+              store(text, in: \.instructions, as: .instructions, from: draft) else { return false }
         draft.didSave(text)
         return true
     }
@@ -39,7 +39,7 @@ struct WorkspaceContextSaver {
         guard workspace.isLive, let fact = draft.fact, fact.canSave else { return }
         if fact.isChanged {
             let facts = WorkspaceContextFacts.saving(fact, in: workspace.memories)
-            guard store(facts, in: \.memories, from: draft) else { return }
+            guard store(facts, in: \.memories, as: .facts, from: draft) else { return }
         }
         draft.closeFact()
     }
@@ -48,7 +48,7 @@ struct WorkspaceContextSaver {
         guard workspace.isLive else { return }
         let remaining = WorkspaceContextFacts.removing(fact, at: index, from: workspace.memories)
         if remaining != workspace.memories {
-            guard store(remaining, in: \.memories, from: draft) else { return }
+            guard store(remaining, in: \.memories, as: .facts, from: draft) else { return }
         }
         draft.closeFact()
     }
@@ -56,7 +56,8 @@ struct WorkspaceContextSaver {
     /// When the save fails, the workspace is as it was and the draft keeps what
     /// the person wrote, so they can try again. The save logs the reason.
     private func store<Value>(
-        _ value: Value, in field: ReferenceWritableKeyPath<Workspace, Value>, from draft: WorkspaceContextDraft
+        _ value: Value, in field: ReferenceWritableKeyPath<Workspace, Value>,
+        as part: WorkspaceContextDraft.SavedPart, from draft: WorkspaceContextDraft
     ) -> Bool {
         let before = (value: workspace[keyPath: field], updatedAt: workspace.updatedAt)
         workspace[keyPath: field] = value
@@ -67,7 +68,7 @@ struct WorkspaceContextSaver {
         } catch {
             workspace[keyPath: field] = before.value
             workspace.updatedAt = before.updatedAt
-            draft.saveFailed()
+            draft.saveFailed(part)
             return false
         }
     }
@@ -399,7 +400,7 @@ private struct WorkspaceContextFailureLine: View {
     let draft: WorkspaceContextDraft
 
     var body: some View {
-        WorkspaceCapabilityFailureLine(text: WorkspaceContextSaver.notSaved) { draft.hideFailedSave() }
+        WorkspaceCapabilityFailureLine(text: WorkspaceContextSaver.notSaved) { draft.hideFailedSaves() }
             // The same words again are another failure.
             .id(draft.failedSaves)
             .frame(maxWidth: WorkspacePageLayout.columnWidth)

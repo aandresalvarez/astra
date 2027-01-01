@@ -137,10 +137,15 @@ final class BrowserControlNames: @unchecked Sendable {
 
     /// The name of the control in a command of the browser tool.
     func name(for request: PermissionRequest) -> PageControlName? {
-        guard let command = TaskPageQuestion.command(of: request) else { return nil }
+        guard let command = TaskPageQuestion.command(of: request),
+              let (analysis, control) = Self.numbers(in: command) else { return nil }
+        return lock.withLock { known.last { $0.analysis == analysis }?.controls[control] }
+    }
+
+    static func numbers(in command: [String]) -> (analysis: String, control: String)? {
         var words = BrowserToolArgumentCursor(command)
         guard let analysis = words.value(after: "--analysis") ?? words.value(after: "--analysis-id"),
               let control = words.value(after: "--control") ?? words.value(after: "--control-id") else { return nil }
-        return lock.withLock { known.last { $0.analysis == analysis }?.controls[control] }
+        return (analysis, control)
     }
 }

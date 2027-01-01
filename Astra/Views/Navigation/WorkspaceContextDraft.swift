@@ -18,6 +18,8 @@ protocol WorkspaceContextDraftEditor: AnyObject {
 @MainActor
 @Observable
 final class WorkspaceContextDraft {
+    enum SavedPart { case instructions, facts }
+
     enum Note: Equatable {
         case saved
         /// Kept so that one click brings it back.
@@ -38,8 +40,9 @@ final class WorkspaceContextDraft {
     private(set) var conflictingText: String?
     private(set) var note: Note?
     private(set) var fact: WorkspaceContextFactEdit?
-    /// How many saves failed since one worked. The page says so while it is not 0.
-    private(set) var failedSaves = 0
+    /// The saves that failed since one of the same worked. The page says so
+    /// while there is one.
+    private var failures: [SavedPart: Int] = [:]
 
     @ObservationIgnored fileprivate var onUnsavedChange: ((Bool) -> Void)?
     @ObservationIgnored private var reportedUnsaved = false
@@ -86,7 +89,7 @@ final class WorkspaceContextDraft {
     func didSave(_ saved: String) {
         savedText = saved
         refresh()
-        hideFailedSave()
+        saveWorked(.instructions)
         note = .saved
     }
 
@@ -152,16 +155,23 @@ final class WorkspaceContextDraft {
 
     func closeFact() {
         fact = nil
-        hideFailedSave()
+        saveWorked(.facts)
         reportUnsaved()
     }
 
     // MARK: - A save that failed
 
-    func saveFailed() { failedSaves += 1 }
+    var failedSaves: Int { failures.values.reduce(0, +) }
 
-    func hideFailedSave() {
-        if failedSaves != 0 { failedSaves = 0 }
+    func saveFailed(_ part: SavedPart) { failures[part, default: 0] += 1 }
+
+    func hideFailedSaves() {
+        if !failures.isEmpty { failures = [:] }
+    }
+
+    /// Or nothing of it is left to save.
+    private func saveWorked(_ part: SavedPart) {
+        if failures[part] != nil { failures[part] = nil }
     }
 
     // MARK: - Editors
@@ -181,7 +191,7 @@ final class WorkspaceContextDraft {
         let discarded = text
         savedText = saved
         conflictingText = nil
-        hideFailedSave()
+        saveWorked(.instructions)
         setText(saved, except: nil)
         note = .discarded(discarded)
     }

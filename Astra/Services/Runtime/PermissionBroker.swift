@@ -228,10 +228,11 @@ enum PermissionBroker {
         case .shell(let command, let toolName):
             // The browser tool gives its words as they are, so they are not read
             // as a shell reads them: a text can have a `;` or several lines.
+            let named = TaskPageChanges.namedClick(in: request).map { [$0] } ?? []
             if let toolName, AgentRuntimePolicyGuard.isBrowserBridgeTool(toolName) {
-                return ShellCommandRiskClassifier.browserApprovalGrants(command: command)
+                return ShellCommandRiskClassifier.browserApprovalGrants(command: command) + named
             }
-            return shellApprovalGrants(command: command)
+            return shellApprovalGrants(command: command) + named
         case .fileWrite(let path, let toolName):
             var grants: [PermissionGrant] = [
                 .filePath(path: path, access: "write")

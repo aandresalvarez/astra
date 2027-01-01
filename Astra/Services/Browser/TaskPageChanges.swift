@@ -35,30 +35,37 @@ enum TaskPageChanges: Equatable, Sendable {
     /// It compares what the page is asked to do and not the name of the command.
     func isConfirmed(_ request: BrowserBridgeRequest) -> Bool {
         guard case .approved(let approved) = self else { return false }
-        let names: [String]
+        let click: String
         switch ShelfBrowserBridgeCommandRouter.route(method: request.method, path: request.path) {
-        case .click: names = ["click"]
-        case .doubleClick: names = ["double-click", "doubleclick", "double_click"]
-        case .clickControl: names = ["click-control", "clickcontrol"]
+        case .click: click = "click"
+        case .doubleClick: click = "doubleclick"
+        case .clickControl: click = "clickcontrol"
         default: return false
         }
         guard let command = try? request.decodeJSON(ClickCommand.self),
               let analysis = command.analysisID, let control = command.controlID,
               BrowserControlNames.shared.canConfirm(control, of: analysis) else { return false }
-        return Self.spellings(of: names, analysis: analysis, control: control).contains { approved.contains(BrowserCommandKey.key(of: $0)) }
+        return approved.contains(Self.named(click, analysis: analysis, control: control))
     }
 
-    /// Each way `astra-browser` lets an agent write one click on a numbered
-    /// control. The person approved one of them, and the page hears only the
-    /// numbers.
-    private static func spellings(of names: [String], analysis: String, control: String) -> [[String]] {
-        names.flatMap { name in
-            ["--analysis", "--analysis-id"].flatMap { first in
-                ["--control", "--control-id"].flatMap { second in
-                    [[name, first, analysis, second, control], [name, second, control, first, analysis]]
-                }
-            }
-        }
+    /// What the word of the person adds when the question said which button it
+    /// is (`TaskPageQuestion`). A question about several commands does not, and
+    /// neither does one that shows the text of a shell.
+    static func namedClick(in request: PermissionRequest) -> PermissionGrant? {
+        guard let words = TaskPageQuestion.command(of: request), words.count > 1 else { return nil }
+        let click = words[1].lowercased().filter(\.isLetter)
+        guard ["click", "doubleclick", "clickcontrol"].contains(click),
+              let (analysis, control) = BrowserControlNames.numbers(in: words),
+              BrowserControlNames.shared.name(for: request)?.name != nil else { return nil }
+        return .shellCommand(
+            executable: BrowserBridgeMCPProjection.toolCommand,
+            pattern: ShellCommandRiskClassifier.contentGrantPrefix + named(click, analysis: analysis, control: control)
+        )
+    }
+
+    /// The key of a command has only hexadecimal digits, so none is the same.
+    private static func named(_ click: String, analysis: String, control: String) -> String {
+        "named-" + BrowserCommandKey.key(of: [click, analysis, control])
     }
 
     mutating func approve(_ commands: Set<String>) {

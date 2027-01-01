@@ -125,21 +125,39 @@ struct WorkspaceComposerDraftStoreTests {
         #expect(screen.contents?.files == ["/tmp/a.png", "/tmp/b.png"])
     }
 
-    @Test("A file that was not sent is there each time a saved conversation comes back")
-    func conversationComesBack() async throws {
+    /// `ChatPanelView` loads inside of the modifier. Both orders are right.
+    @Test("A file that was not sent is there each time a saved conversation comes back", arguments: [true, false])
+    func conversationComesBack(loadsInside: Bool) async throws {
         store.keep(WorkspaceComposerDraft(text: "And the table", files: ["/tmp/b.png"]), for: workspace)
         let screen = ComposerScreen(store: store)
         defer { screen.tearDown() }
         for _ in 0..<2 {
-            await screen.show(workspace, loading: WorkspaceComposerContents(text: "", files: ["/tmp/a.png"], messageCount: 3))
+            await screen.show(workspace, loading: WorkspaceComposerContents(text: "", files: ["/tmp/a.png"], messageCount: 3), inside: loadsInside)
             #expect(screen.contents == WorkspaceComposerContents(text: "And the table", files: ["/tmp/a.png", "/tmp/b.png"], messageCount: 3))
             #expect(store.draft(for: workspace)?.files == ["/tmp/b.png"])
             await screen.show(nil)
         }
         // And it goes with the next message.
-        await screen.show(workspace, loading: WorkspaceComposerContents(text: "", files: ["/tmp/a.png"], messageCount: 3))
+        await screen.show(workspace, loading: WorkspaceComposerContents(text: "", files: ["/tmp/a.png"], messageCount: 3), inside: loadsInside)
         await screen.edit(text: "", files: ["/tmp/a.png", "/tmp/b.png"], messageCount: 5)
         #expect(store.draft(for: workspace) == nil)
+    }
+
+    @Test("A file alone is there again in a saved draft that has nothing of its own", arguments: [true, false])
+    func fileOfAnEmptyDraft(loadsInside: Bool) async throws {
+        store.keep(WorkspaceComposerDraft(text: "", files: ["/tmp/b.png"]), for: workspace)
+        let screen = ComposerScreen(store: store)
+        defer { screen.tearDown() }
+        for _ in 0..<2 {
+            await screen.show(workspace, loading: WorkspaceComposerContents(text: "", files: [], messageCount: 0), inside: loadsInside)
+            #expect(screen.contents?.files == ["/tmp/b.png"])
+            #expect(store.draft(for: workspace)?.files == ["/tmp/b.png"])
+            await screen.show(nil)
+        }
+        // The person takes it out, and it stays out.
+        await screen.show(workspace, loading: WorkspaceComposerContents(text: "", files: [], messageCount: 0), inside: loadsInside)
+        await screen.edit(text: "", files: [])
+        #expect(screen.contents?.files == [] && store.draft(for: workspace) == nil)
     }
 
     @Test("What was typed under a task is there again when the task is")
@@ -208,12 +226,14 @@ private final class ComposerScreen {
     }
 
     /// `loading`: what the composer reads from its draft when it appears.
-    func show(_ workspaceID: UUID?, files: [String] = [], loading loaded: WorkspaceComposerContents? = nil) async {
+    func show(
+        _ workspaceID: UUID?, files: [String] = [], loading loaded: WorkspaceComposerContents? = nil, inside: Bool = true
+    ) async {
         probe.contents = nil
         host.rootView = workspaceID.map { id in
             AnyView(ComposerStandIn(
                 slot: store.map { WorkspaceComposerDraftSlot(store: $0, ownerID: id) },
-                probe: probe, loaded: loaded, files: files
+                probe: probe, loaded: loaded, loadsInside: inside, files: files
             ).id(id))
         } ?? AnyView(EmptyView())
         await settle()
@@ -247,6 +267,7 @@ private struct ComposerStandIn: View {
     let slot: WorkspaceComposerDraftSlot?
     let probe: ComposerProbe
     let loaded: WorkspaceComposerContents?
+    let loadsInside: Bool
     @State var files: [String] = []
 
     @State private var text = ""
@@ -264,13 +285,15 @@ private struct ComposerStandIn: View {
                 }
             }
             .onChange(of: contents, initial: true) { probe.contents = contents }
+            .onAppear { if loadsInside { load() } }
             .keepsUnsentDraft(in: slot, text: $text, files: $files, messages: messages)
-            // Outside of it, as in `ChatPanelView`.
-            .onAppear {
-                guard let loaded else { return }
-                files = loaded.files
-                messages = Self.messages(loaded.messageCount)
-            }
+            .onAppear { if !loadsInside { load() } }
+    }
+
+    private func load() {
+        guard let loaded else { return }
+        files = loaded.files
+        messages = Self.messages(loaded.messageCount)
     }
 
     private static func messages(_ count: Int) -> [ChatMessage] {

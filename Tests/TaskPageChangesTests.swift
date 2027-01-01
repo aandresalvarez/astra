@@ -216,25 +216,28 @@ struct TaskPageChangesTests {
             ]], backend: "test", engine: "test"
         )
         BrowserControlNames.shared.remember(analysis)
-        func click(_ index: Int, approved: [String]? = nil, path: String = "/click", also: String = "") -> Bool {
+        func keys(_ command: String, tool: String = Self.tool) -> Set<String> {
+            TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: command, toolName: tool)))
+        }
+        func click(_ index: Int, approved: String? = nil, path: String = "/click") -> Bool {
             let id = analysis.controls[index].controlID
-            let words = approved ?? ["click", "--analysis", analysis.analysisID, "--control", id]
-            let body = #"{"analysisID":"\#(analysis.analysisID)","controlID":"\#(id)"\#(also)}"#
-            return TaskPageChanges.approved([BrowserCommandKey.key(of: words)]).isConfirmed(Self.request("POST", path, body, words: words))
+            let words = approved ?? "click --analysis \(analysis.analysisID) --control \(id)"
+            let body = #"{"analysisID":"\#(analysis.analysisID)","controlID":"\#(id)"}"#
+            return TaskPageChanges.approved(keys("astra-browser " + words)).isConfirmed(Self.request("POST", path, body))
         }
         #expect(analysis.controls.count == 4)
         #expect(click(0))
         #expect(!click(1), "Money is for the person")
         #expect(!click(2), "The person read no name")
-        #expect(!click(0, approved: ["click", "--label", "Save the note"]))
-        #expect(!click(0, approved: ["click", "--analysis", analysis.analysisID, "--control", analysis.controls[3].controlID]), "Another button was approved")
+        #expect(!click(0, approved: "click --label 'Save the note'"))
+        #expect(!click(0, approved: "click --analysis \(analysis.analysisID) --control \(analysis.controls[3].controlID)"), "Another button was approved")
         #expect(!click(0, path: "/act") && !click(0, path: "/open"))
 
         // The agent chooses the order of the options and how it writes them.
         let (number, send) = (analysis.analysisID, analysis.controls[0].controlID)
-        func asked(_ command: String, path: String = "/click") -> Bool {
-            let keys = TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: "astra-browser " + command, toolName: Self.tool)))
-            return TaskPageChanges.approved(keys).isConfirmed(Self.request("POST", path, #"{"analysisID":"\#(number)","controlID":"\#(send)"}"#))
+        func asked(_ command: String, path: String = "/click", tool: String = Self.tool) -> Bool {
+            TaskPageChanges.approved(keys("astra-browser " + command, tool: tool))
+                .isConfirmed(Self.request("POST", path, #"{"analysisID":"\#(number)","controlID":"\#(send)"}"#))
         }
         for (names, path) in [(["click"], "/click"), (["double-click", "doubleclick", "double_click"], "/doubleClick"), (["click-control", "clickcontrol"], "/clickControl")] {
             for name in names {
@@ -247,6 +250,25 @@ struct TaskPageChangesTests {
         #expect(!asked("click --control \(analysis.controls[3].controlID) --analysis \(number)"), "Another button was approved")
         #expect(!asked("click --analysis \(send) --control \(number)"), "The numbers changed places")
         #expect(!asked("double-click --control \(send) --analysis \(number)"), "One click is not two")
+        #expect(asked("click --task T --analysis \(number) --control \(send)"), "The tool leaves this option out")
+        #expect(asked("click --analysis \(number) --control \(send)", tool: "Bash"))
+
+        // Each of these asks without the name of the button, or not about it alone.
+        let plain = "click --analysis \(number) --control \(send)"
+        for (hidden, tools) in [
+            ("click --ANALYSIS \(number) --CONTROL \(send)", ["Bash", Self.tool]),
+            ("click --analysis \(number) --control \(send.uppercased())", ["Bash", Self.tool]),
+            ("click --analysis \(number) --\"'\"control \(send)", ["Bash", Self.tool]),
+            // Only a shell takes these for two commands.
+            ("\(plain) && astra-browser click --label Next", ["Bash"]), ("\(plain); rm -rf build", ["Bash"])
+        ] {
+            for tool in tools {
+                let request = PermissionRequest.shell(command: "astra-browser " + hidden, toolName: tool)
+                let title = TaskPageQuestion(request, control: BrowserControlNames.shared.name(for: request))?.title
+                #expect(title?.contains("Save the note") != true, "\(hidden)")
+                #expect(!asked(hidden, tool: tool), "\(hidden) \(tool)")
+            }
+        }
         #expect(!TaskPageChanges.free.isConfirmed(Self.request("POST", "/click", "{}")), "Auto asked nobody")
 
         // What reaches the page.
@@ -260,7 +282,7 @@ struct TaskPageChangesTests {
         }
         #expect(f.pages.give(page, to: f.a))
         let id = analysis.controls[0].controlID, words = ["click", "--analysis", analysis.analysisID, "--control", id]
-        let run = try await f.begin(pageChanges: .approved([BrowserCommandKey.key(of: words)]))
+        let run = try await f.begin(pageChanges: .approved(keys("astra-browser " + words.joined(separator: " "))))
         let ask = PageCaller(page: page, token: run.token, words: words)
         _ = await ask("POST", "/click", #"{"analysisID":"\#(analysis.analysisID)","controlID":"\#(id)"}"#)
         _ = await ask("POST", "/click", #"{"label":"Delete","allowDangerous":true}"#)

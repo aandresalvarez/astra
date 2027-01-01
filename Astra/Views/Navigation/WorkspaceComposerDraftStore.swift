@@ -142,17 +142,27 @@ private struct WorkspaceComposerDraftKeeper: ViewModifier {
     @State private var sentFiles: Set<String> = []
     @State private var returning: [String] = []
 
+    /// A draft that loads can leave the composer as it was. `returning` is part
+    /// of it, so that the files come back then too.
+    private struct Watched: Equatable {
+        var contents: WorkspaceComposerContents
+        var returning: [String]
+    }
+
     func body(content: Content) -> some View {
         content
             .onAppear(perform: restore)
-            .onChange(of: WorkspaceComposerContents(text: text, files: files, messageCount: messageCount)) { old, new in
+            .onChange(of: Watched(
+                contents: WorkspaceComposerContents(text: text, files: files, messageCount: messageCount), returning: returning
+            )) { old, state in
+                let new = state.contents
                 var sent = sentFiles
-                slot.store.keep(new.unsent(after: old, returning: returning, sentFiles: &sent), for: slot.ownerID)
+                slot.store.keep(new.unsent(after: old.contents, returning: state.returning, sentFiles: &sent), for: slot.ownerID)
                 if sent != sentFiles { sentFiles = sent }
-                guard !returning.isEmpty else { return }
+                guard !state.returning.isEmpty else { return }
                 // A saved draft loads after `restore`, and its files replaced
                 // these.
-                files = new.files + returning.filter { !new.files.contains($0) }
+                files = new.files + state.returning.filter { !new.files.contains($0) }
                 returning = []
             }
     }
