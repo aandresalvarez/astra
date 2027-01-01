@@ -58,7 +58,7 @@ struct WorkspaceOverviewCardView: View {
 
     /// A list keeps one line per name; a text wraps.
     private var isList: Bool {
-        !card.isInvitation && (card.section == .folders || card.section == .apps)
+        !card.isInvitation && (card.section == .files || card.section == .apps)
     }
 
     var body: some View {

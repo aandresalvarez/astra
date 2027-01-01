@@ -27,7 +27,7 @@ struct WorkspaceShellNavigationTests {
     @Test("Overview and Tasks are one view, so a change between them keeps the text")
     func pageOfEachSection() {
         let pages = WorkspaceSection.allCases.map { WorkspaceShellPageKind($0) }
-        #expect(pages == [.composer, .composer, .list, .list, .context, .list, .list])
+        #expect(pages == [.composer, .composer, .list, .files, .context, .list, .list])
     }
 
     @Test("Apps has a tab with an app, and while its page is open")
@@ -58,7 +58,7 @@ struct WorkspaceShellNavigationTests {
     func linkLandsOnOverview() {
         let model = makeSelection()
         let workspace = makeWorkspace()
-        model.openSection(.folders, in: workspace)
+        model.openSection(.files, in: workspace)
         let page = model.sectionRequest
 
         func update(_ policy: ContentWorkspaceSelectionUpdate.WorkspaceAppSurfacePolicy) -> ContentWorkspaceSelectionUpdate {
@@ -69,7 +69,7 @@ struct WorkspaceShellNavigationTests {
             )
         }
         _ = model.apply(update(.preserveIfWorkspaceMatches))
-        #expect(model.workspaceSection == .folders)
+        #expect(model.workspaceSection == .files)
         #expect(model.sectionRequest == page)
 
         _ = model.apply(update(.clear))
@@ -152,70 +152,59 @@ struct WorkspaceShellNavigationTests {
     func railNeedsTask() {
         let defaults = InMemoryDefaults()
         let model = RightPanelPresentationModel(defaults: defaults)
+        model.setUsesShelfTabs(true)
         model.presentRail()
-        model.setNeedsOpenTask(true)
         #expect(!model.isRailPresented(hasOpenTask: false))
         #expect(!model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: false))
         #expect(model.isRailPresented(hasOpenTask: true))
         #expect(model.isRailShown)
-        #expect(RightPanelPresentationModel(defaults: defaults).isRailShown)
 
-        model.setNeedsOpenTask(false)
+        model.setUsesShelfTabs(false)
         #expect(model.isRailPresented(hasOpenTask: false))
+    }
+
+    @Test("Details comes back after a launch as the person left it, and not because the old rail was open")
+    func detailsAfterLaunch() {
+        func launch(_ defaults: InMemoryDefaults) -> RightPanelPresentationModel {
+            let model = RightPanelPresentationModel(defaults: defaults, opensClosed: true)
+            model.setUsesShelfTabs(true)
+            return model
+        }
+        let defaults = InMemoryDefaults(["isWorkspaceRightRailVisible": true])
+        let first = launch(defaults)
+        #expect(!first.isRailPresented(hasOpenTask: true))
+        first.presentRail()
+        #expect(launch(defaults).isRailPresented(hasOpenTask: true))
+        #expect(!launch(defaults).isRailPresented(hasOpenTask: false))
+        first.dismissRail()
+        #expect(!launch(defaults).isRailPresented(hasOpenTask: true))
+        #expect(defaults.object(forKey: "isWorkspaceRightRailVisible") as? Bool == true)
     }
 
     @Test("A closed rail stays closed with a task, and a shelf counts without one")
     func railClosed() {
+        let owner = ShelfFilesOwner.ephemeral(UUID())
         let model = RightPanelPresentationModel(defaults: InMemoryDefaults())
-        model.setNeedsOpenTask(true)
+        model.setUsesShelfTabs(true)
         model.dismissRail()
         #expect(!model.isRailPresented(hasOpenTask: true))
-        model.presentCanvas(.markdown)
-        #expect(model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: false))
+        model.presentCanvas(.markdown, in: owner)
+        #expect(model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: false, shelfOwner: owner))
     }
 
-    @Test("A shelf on a page without a task leaves the choice for Details, in both navigations")
-    func shelfWithoutTaskKeepsDetails() {
-        let defaults = InMemoryDefaults()
-        let model = RightPanelPresentationModel(defaults: defaults)
-        model.presentRail()
-        model.setNeedsOpenTask(true)
-
-        model.presentCanvas(.markdown, hasOpenTask: false)
-        #expect(model.activeCanvasItem == .markdown)
-        model.setActiveCanvasItem(nil)
-        model.hideRailWithoutClearingCanvasItem(hasOpenTask: false)
-        #expect(model.isRailPresented(hasOpenTask: true))
-        #expect(RightPanelPresentationModel(defaults: defaults).isRailShown)
-
-        model.setNeedsOpenTask(false)
-        #expect(model.isRailPresented(hasOpenTask: false))
-    }
-
-    @Test("With a task open, and in today's navigation, a shelf takes the place of the rail")
-    func shelfTakesThePlaceOfTheRail() {
-        for (needsOpenTask, hasOpenTask) in [(true, true), (false, true), (false, false)] {
+    @Test("A shelf leaves the choice for Details, and takes the place of the rail in today's navigation")
+    func shelfAndDetails() {
+        for usesShelfTabs in [true, false] {
             let defaults = InMemoryDefaults()
             let model = RightPanelPresentationModel(defaults: defaults)
+            model.setUsesShelfTabs(usesShelfTabs)
             model.presentRail()
-            model.setNeedsOpenTask(needsOpenTask)
-            model.presentCanvas(.markdown, hasOpenTask: hasOpenTask)
-            #expect(!model.isRailShown)
-            #expect(!RightPanelPresentationModel(defaults: defaults).isRailShown)
+            model.presentCanvas(.markdown, in: .ephemeral(UUID()))
+            #expect(model.isRailPresented(hasOpenTask: true) == usesShelfTabs)
+            let next = RightPanelPresentationModel(defaults: defaults)
+            next.setUsesShelfTabs(usesShelfTabs)
+            #expect(next.isRailShown == usesShelfTabs)
         }
-    }
-
-    @Test("A task that opens beside an open shelf shows no Details until the shelf closes")
-    func taskOpensBesideAShelf() {
-        let model = RightPanelPresentationModel(defaults: InMemoryDefaults())
-        model.presentRail()
-        model.setNeedsOpenTask(true)
-        model.presentCanvas(.browser, hasOpenTask: false)
-
-        #expect(!model.isRailPresented(hasOpenTask: true))
-        #expect(model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: true))
-        model.setActiveCanvasItem(nil)
-        #expect(model.isRailPresented(hasOpenTask: true))
     }
 
     // MARK: The menu of a task
@@ -287,15 +276,28 @@ struct WorkspaceShellNavigationTests {
         #expect(!hasClosed(.sections))
     }
 
-    @Test("Command-S goes to the shelf only while the keyboard is in it")
+    @Test("Beside a page with a draft, Command-S goes to the shelf only while the keyboard is in it")
     func saveKeyFollowsTheKeyboard() {
         let shelf = CGRect(x: 800, y: 0, width: 400, height: 700)
-        #expect(WorkspaceShellSaveTarget.resolve(focus: nil, shelf: shelf) == .page)
-        #expect(WorkspaceShellSaveTarget.resolve(focus: .null, shelf: shelf) == .page)
-        #expect(WorkspaceShellSaveTarget.resolve(focus: CGRect(x: 300, y: 100, width: 400, height: 300), shelf: shelf) == .page)
-        #expect(WorkspaceShellSaveTarget.resolve(focus: CGRect(x: 810, y: 40, width: 380, height: 600), shelf: shelf) == .shelf)
+        func target(_ focus: CGRect?) -> WorkspaceShellSaveTarget {
+            .resolve(focus: focus, shelf: shelf, coversPage: false, pageHasDraft: true)
+        }
+        #expect(target(nil) == .page)
+        #expect(target(.null) == .page)
+        #expect(target(CGRect(x: 300, y: 100, width: 400, height: 300)) == .page)
+        #expect(target(CGRect(x: 810, y: 40, width: 380, height: 600)) == .shelf)
         // The window itself has the keyboard when nothing in it does.
-        #expect(WorkspaceShellSaveTarget.resolve(focus: CGRect(x: 0, y: 0, width: 1_200, height: 700), shelf: shelf) == .page)
+        #expect(target(CGRect(x: 0, y: 0, width: 1_200, height: 700)) == .page)
+    }
+
+    @Test("Command-S goes to the shelf when it covers the page, or when the page has nothing to save")
+    func saveKeyWithoutThePage() {
+        let shelf = CGRect(x: 800, y: 0, width: 400, height: 700)
+        let page = CGRect(x: 300, y: 100, width: 400, height: 300)
+        for focus in [nil, page] {
+            #expect(WorkspaceShellSaveTarget.resolve(focus: focus, shelf: shelf, coversPage: true, pageHasDraft: true) == .shelf)
+            #expect(WorkspaceShellSaveTarget.resolve(focus: focus, shelf: shelf, coversPage: false, pageHasDraft: false) == .shelf)
+        }
     }
 
     @Test("⌘S on the page saves changed instructions, and otherwise the open fact")
@@ -309,6 +311,7 @@ struct WorkspaceShellNavigationTests {
         let saver = WorkspaceContextSaver(workspace: workspace) { _ in saves += 1 }
 
         // Nothing to save.
+        #expect(!draft.hasWorkForSaveKey)
         saver.saveForKey(draft)
         #expect(saves == 0)
 
@@ -320,11 +323,13 @@ struct WorkspaceShellNavigationTests {
         #expect(workspace.instructions == "New text")
         #expect(workspace.memories == ["First fact"])
         #expect(draft.fact != nil)
+        #expect(draft.hasWorkForSaveKey)
 
         saver.saveForKey(draft)
         #expect(saves == 2)
         #expect(workspace.memories == ["First fact, longer"])
         #expect(draft.fact == nil)
+        #expect(!draft.hasWorkForSaveKey)
 
         // An empty fact cannot be saved. It stays open.
         draft.openFact(WorkspaceContextFactEdit(opening: workspace.memories[0], at: 0))

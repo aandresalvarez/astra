@@ -43,12 +43,6 @@ enum ShelfFileSelectionAlignment {
 }
 
 struct ShelfMarkdownPanelView: View {
-    private static let fileSizeFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useKB, .useMB, .useGB]
-        formatter.countStyle = .file
-        return formatter
-    }()
     private static let visibleNodeBatchLimit = 180
 
     @ObservedObject var session: ShelfMarkdownSession
@@ -200,8 +194,8 @@ struct ShelfMarkdownPanelView: View {
                 toolbarFileContext
             }
 
-            if shouldShowModePicker {
-                modePicker
+            if let kind = session.selectedDocumentKind, kind.hasPreviewAndSource {
+                ShelfDocumentModePicker(kind: kind, viewMode: $viewMode)
             }
         }
         .layoutPriority(1)
@@ -296,9 +290,13 @@ struct ShelfMarkdownPanelView: View {
                 Divider()
             }
             documentBody
-            if session.hasFile {
+            if let document = session.selectedDocument {
                 Divider()
-                statusBar
+                ShelfDocumentStatusBar(
+                    document: document,
+                    isEditing: isEditing,
+                    pausesLargePreview: shouldGateLargePreview(document)
+                )
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -875,7 +873,7 @@ struct ShelfMarkdownPanelView: View {
 
                 Spacer(minLength: 0)
 
-                let size = fileSizeLabel(node.size)
+                let size = ShelfDocumentFacts.sizeLabel(node.size)
                 if !size.isEmpty {
                     Text(size)
                         .font(Stanford.caption(9))
@@ -1329,42 +1327,6 @@ struct ShelfMarkdownPanelView: View {
         }
     }
 
-    private func fileSizeLabel(_ size: Int64) -> String {
-        guard size > 0 else { return "" }
-        return Self.fileSizeFormatter.string(fromByteCount: size)
-    }
-
-    private var shouldShowModePicker: Bool {
-        session.selectedDocumentKind == .markdown || session.selectedDocumentKind == .json
-    }
-
-    @ViewBuilder
-    private var modePicker: some View {
-        if session.selectedDocumentKind == .markdown {
-            Picker("", selection: $viewMode) {
-                Label("Preview", systemImage: "doc.richtext")
-                    .tag(ShelfTextViewMode.preview)
-                Label("Source", systemImage: "curlybraces")
-                    .tag(ShelfTextViewMode.source)
-            }
-            .pickerStyle(.segmented)
-            .controlSize(.small)
-            .frame(width: 142)
-            .help("Switch between rendered Markdown and source")
-        } else if session.selectedDocumentKind == .json {
-            Picker("", selection: $viewMode) {
-                Label("Pretty", systemImage: "curlybraces")
-                    .tag(ShelfTextViewMode.preview)
-                Label("Source", systemImage: "doc.plaintext")
-                    .tag(ShelfTextViewMode.source)
-            }
-            .pickerStyle(.segmented)
-            .controlSize(.small)
-            .frame(width: 136)
-            .help("Switch between formatted JSON and source")
-        }
-    }
-
     private var tabStrip: some View {
         ShelfTabStrip {
             ForEach(session.documents) { document in
@@ -1505,369 +1467,64 @@ struct ShelfMarkdownPanelView: View {
 
     @ViewBuilder
     private var documentBody: some View {
-        if session.isLoadingDocument && !session.hasFile {
-            ProgressView("Preparing preview…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let errorMessage = session.errorMessage {
-            fileUnavailableView(errorMessage)
-        } else if !session.hasFile {
-            VStack(spacing: 8) {
-                Image(systemName: "folder")
-                    .font(Stanford.ui(28, weight: .regular))
-                    .foregroundStyle(.tertiary)
-
-                Text("No file selected")
-                    .font(Stanford.body(16).weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                Text("Choose a task or workspace file to preview it here.")
-                    .font(Stanford.caption(12))
-                    .foregroundStyle(.tertiary)
-
-                Button {
-                    withAnimation(fileNavigatorAnimation) {
-                        isFileNavigatorPresented = true
-                    }
-                } label: {
-                    Label("Browse files", systemImage: "folder")
-                }
-                .buttonStyle(BrowseFilesToolbarButtonStyle(isActive: true))
-                .padding(.top, 8)
-                .accessibilityIdentifier("FilesShelfEmptyStateBrowseButton")
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.top, 120)
-            .frame(maxHeight: .infinity, alignment: .top)
-        } else if let document = session.selectedDocument, shouldGateLargePreview(document) {
-            largeFileOverview(document)
-        } else if let document = session.selectedDocument, document.kind == .image {
-            imagePreviewBody(document)
-        } else if let document = session.selectedDocument, document.kind == .unsupported {
-            unsupportedFileOverview(document)
-        } else if effectiveViewMode == .preview, session.selectedDocumentKind == .markdown {
-            if session.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ContentUnavailableView {
-                    Label("Empty Markdown file", systemImage: "doc.richtext")
-                } description: {
-                    Text("Switch to Source to edit this file.")
-                } actions: {
-                    Button("Edit Source") {
-                        viewMode = .source
-                        isEditing = true
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                SelectableMarkdownDocumentView(
-                    text: session.content,
-                    signature: session.contentSignature
-                )
-                .background(ShelfChrome.contentSurface)
-            }
-        } else if effectiveViewMode == .preview, session.selectedDocumentKind == .json {
-            jsonPreviewBody
-        } else if isEditing {
-            ShelfTextEditorView(
+        if let document = session.selectedDocument {
+            ShelfDocumentViewer(
+                document: document,
                 text: Binding(
                     get: { session.content },
                     set: { session.updateSelectedContent($0) }
                 ),
-                isEditable: true,
-                wrapLines: wrapLines
-            )
-            .background(ShelfChrome.contentSurface)
-        } else {
-            ShelfSyntaxHighlightedTextView(
-                text: session.content,
-                language: selectedSyntaxLanguage,
+                viewMode: $viewMode,
+                isEditing: $isEditing,
                 wrapLines: wrapLines,
-                signature: session.contentSignature
+                pausesLargePreview: shouldGateLargePreview(document),
+                actions: ShelfDocumentViewer.Actions(
+                    retry: { startDocumentLoad(document.fileURL, automatically: false) },
+                    openExternal: { session.openExternal() },
+                    revealInFinder: { session.revealInFinder() },
+                    allowLargePreview: { allowLargePreview(document) }
+                )
             )
-            .background(ShelfChrome.contentSurface)
-        }
-    }
-
-    private func fileUnavailableView(_ message: String) -> some View {
-        ContentUnavailableView {
-            Label("File unavailable", systemImage: "exclamationmark.triangle")
-        } description: {
-            Text(message)
-        } actions: {
-            HStack(spacing: 10) {
-                Button {
-                    if let fileURL = session.fileURL {
-                        startDocumentLoad(fileURL, automatically: false)
-                    }
-                } label: {
-                    Label("Retry", systemImage: "arrow.clockwise")
-                }
-
-                Button {
-                    session.openExternal()
-                } label: {
-                    Label("Open External", systemImage: "arrow.up.forward.square")
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    @ViewBuilder
-    private func imagePreviewBody(_ document: ShelfMarkdownDocument) -> some View {
-        if let preview = document.imagePreview {
-            GeometryReader { proxy in
-                ZStack {
-                    ShelfChrome.contentSurface
-
-                    ScrollView([.horizontal, .vertical]) {
-                        Image(nsImage: preview.image)
-                            .resizable()
-                            .interpolation(.medium)
-                            .scaledToFit()
-                            .frame(
-                                maxWidth: max(proxy.size.width - 48, 120),
-                                maxHeight: max(proxy.size.height - 48, 120)
-                            )
-                            .padding(24)
-                    }
-                }
-            }
+        } else if session.isLoadingDocument {
+            ProgressView("Preparing preview…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            unsupportedFileOverview(
-                document,
-                title: "Image preview unavailable",
-                message: "Open this file in its default app to inspect it."
-            )
+            noFileSelected
         }
     }
 
-    private func unsupportedFileOverview(
-        _ document: ShelfMarkdownDocument,
-        title: String = "No inline preview",
-        message: String = "This file type can be opened in its default app."
-    ) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: document.kind.systemImage)
-                .font(.system(size: 36, weight: .regular))
+    private var noFileSelected: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "folder")
+                .font(Stanford.ui(28, weight: .regular))
                 .foregroundStyle(.tertiary)
 
-            VStack(spacing: 5) {
-                Text(title)
-                    .font(Stanford.ui(20, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                Text(document.title)
-                    .font(Stanford.caption(12).weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(document.fileURL.path)
-
-                Text(message)
-                    .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                fileFactRow("Type", value: document.kind.displayName, systemImage: document.kind.systemImage)
-                fileFactRow("Size", value: fileSizeLabel(document.fileByteSize), systemImage: "externaldrive")
-                if let imageSize = document.imageSize {
-                    fileFactRow("Dimensions", value: imageSizeLabel(imageSize), systemImage: "aspectratio")
-                }
-                if let modifiedAt = document.modifiedAt {
-                    fileFactRow("Modified", value: modifiedAt.formatted(date: .abbreviated, time: .shortened), systemImage: "clock")
-                }
-                fileFactRow("Path", value: document.fileURL.path, systemImage: "point.topleft.down.curvedto.point.bottomright.up")
-            }
-            .frame(width: 360, alignment: .leading)
-
-            HStack(spacing: 10) {
-                Button {
-                    session.openExternal()
-                } label: {
-                    Label("Open External", systemImage: "arrow.up.forward.square")
-                }
-
-                Button {
-                    session.revealInFinder()
-                } label: {
-                    Label("Reveal", systemImage: "folder")
-                }
-
-                Button {
-                    copyPathToPasteboard(document.fileURL.path)
-                } label: {
-                    Label("Copy Path", systemImage: "doc.on.doc")
-                }
-            }
-            .controlSize(.small)
-        }
-        .padding(28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(ShelfChrome.contentSurface)
-    }
-
-    private func largeFileOverview(_ document: ShelfMarkdownDocument) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: "doc.text.magnifyingglass")
-                .font(.system(size: 34, weight: .regular))
-                .foregroundStyle(.tertiary)
-
-            VStack(spacing: 5) {
-                Text("Large file")
-                    .font(Stanford.ui(20, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                Text(document.title)
-                    .font(Stanford.caption(12).weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(document.fileURL.path)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                fileFactRow("Type", value: document.kind.displayName, systemImage: document.kind.systemImage)
-                fileFactRow("Size", value: fileSizeLabel(document.fileByteSize), systemImage: "externaldrive")
-                fileFactRow("Lines", value: "\(lineCount)", systemImage: "text.alignleft")
-                if let modifiedAt = document.modifiedAt {
-                    fileFactRow("Modified", value: modifiedAt.formatted(date: .abbreviated, time: .shortened), systemImage: "clock")
-                }
-            }
-            .frame(width: 320, alignment: .leading)
-
-            HStack(spacing: 10) {
-                Button {
-                    allowLargePreview(document)
-                    if document.kind == .json {
-                        viewMode = .preview
-                    }
-                } label: {
-                    Label(document.kind == .json ? "Open Pretty Preview" : "Preview Anyway", systemImage: "doc.text")
-                }
-
-                Button {
-                    allowLargePreview(document)
-                    viewMode = .source
-                    isEditing = false
-                } label: {
-                    Label("Open Source", systemImage: "doc.plaintext")
-                }
-
-                Button {
-                    session.openExternal()
-                } label: {
-                    Label("Open External", systemImage: "arrow.up.forward.square")
-                }
-            }
-            .controlSize(.small)
-        }
-        .padding(28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(ShelfChrome.contentSurface)
-    }
-
-    private func fileFactRow(_ title: String, value: String, systemImage: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: systemImage)
-                .font(Stanford.ui(11, weight: .medium))
-                .foregroundStyle(Stanford.lagunita)
-                .frame(width: 15)
-
-            Text(title)
-                .font(Stanford.caption(11).weight(.medium))
+            Text("No file selected")
+                .font(Stanford.body(16).weight(.semibold))
                 .foregroundStyle(.secondary)
-                .frame(width: 76, alignment: .leading)
 
-            Text(value.isEmpty ? "0 bytes" : value)
-                .font(Stanford.caption(11))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-    }
+            Text("Choose a task or workspace file to preview it here.")
+                .font(Stanford.caption(12))
+                .foregroundStyle(.tertiary)
 
-    @ViewBuilder
-    private var jsonPreviewBody: some View {
-        if let document = session.selectedDocument,
-           let errorMessage = document.jsonErrorMessage {
-            ContentUnavailableView {
-                Label("Invalid JSON", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(errorMessage)
-            } actions: {
-                Button("Open Source") {
-                    viewMode = .source
+            Button {
+                withAnimation(fileNavigatorAnimation) {
+                    isFileNavigatorPresented = true
                 }
+            } label: {
+                Label("Browse files", systemImage: "folder")
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(ShelfChrome.contentSurface)
-        } else {
-            ShelfSyntaxHighlightedTextView(
-                text: session.selectedDocument?.formattedJSONContent ?? session.content,
-                language: .json,
-                wrapLines: wrapLines,
-                signature: "\(session.contentSignature)|pretty-json"
-            )
-            .background(ShelfChrome.contentSurface)
+            .buttonStyle(BrowseFilesToolbarButtonStyle(isActive: true))
+            .padding(.top, 8)
+            .accessibilityIdentifier("FilesShelfEmptyStateBrowseButton")
         }
-    }
-
-    private var statusBar: some View {
-        HStack(spacing: 12) {
-            if let document = session.selectedDocument {
-                Label(document.kind.displayName, systemImage: document.kind.systemImage)
-                if !fileSizeLabel(document.fileByteSize).isEmpty {
-                    Text(fileSizeLabel(document.fileByteSize))
-                }
-                if let imageSize = document.imageSize {
-                    Text(imageSizeLabel(imageSize))
-                }
-                if document.kind.isTextBacked, document.errorMessage == nil {
-                    Text("\(lineCount) \(lineCount == 1 ? "line" : "lines")")
-                    Text("\(session.content.count) characters")
-                }
-                if shouldGateLargePreview(document) {
-                    Label("Large preview paused", systemImage: "pause.circle")
-                        .foregroundStyle(Stanford.poppy)
-                }
-                if document.isDirty {
-                    Label("Unsaved changes", systemImage: "circle.fill")
-                        .foregroundStyle(Stanford.cardinalRed)
-                }
-                if let saveErrorMessage = session.saveErrorMessage {
-                    Label(saveErrorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Stanford.poppy)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 0)
-                Label(isEditing ? "Editing" : "Read-only", systemImage: isEditing ? "pencil" : "lock")
-            }
-        }
-        .font(Stanford.caption(11))
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-    }
-
-    private var effectiveViewMode: ShelfTextViewMode {
-        guard session.selectedDocumentKind == .markdown || session.selectedDocumentKind == .json else { return .source }
-        return viewMode
-    }
-
-    private var lineCount: Int {
-        guard !session.content.isEmpty else { return 0 }
-        return session.content.split(separator: "\n", omittingEmptySubsequences: false).count
-    }
-
-    private var selectedSyntaxLanguage: ShelfSyntaxLanguage {
-        guard let document = session.selectedDocument else { return .plaintext }
-        return ShelfSyntaxLanguage.infer(from: document.fileURL, kind: document.kind)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, 120)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func normalizeViewMode() {
-        if session.selectedDocumentKind == .markdown || session.selectedDocumentKind == .json {
+        if session.selectedDocumentKind?.hasPreviewAndSource == true {
             if !isEditing {
                 viewMode = .preview
             }
@@ -1877,9 +1534,7 @@ struct ShelfMarkdownPanelView: View {
     }
 
     private func shouldGateLargePreview(_ document: ShelfMarkdownDocument) -> Bool {
-        document.isLargePreview
-            && !document.isDirty
-            && !largePreviewDocumentIDs.contains(document.id)
+        document.pausesLargePreview(isAllowed: largePreviewDocumentIDs.contains(document.id))
     }
 
     private func allowLargePreviewForSelectedDocument() {
@@ -1889,428 +1544,5 @@ struct ShelfMarkdownPanelView: View {
 
     private func allowLargePreview(_ document: ShelfMarkdownDocument) {
         largePreviewDocumentIDs.insert(document.id)
-    }
-
-    private func imageSizeLabel(_ size: CGSize) -> String {
-        "\(Int(size.width)) x \(Int(size.height))"
-    }
-
-    private func copyPathToPasteboard(_ path: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(path, forType: .string)
-    }
-}
-
-private enum ShelfTextViewMode: String, Hashable {
-    case preview
-    case source
-}
-
-enum ShelfSyntaxLanguage: Hashable {
-    case json
-    case swift
-    case javascript
-    case typescript
-    case html
-    case css
-    case python
-    case shell
-    case sql
-    case yaml
-    case markdown
-    case plaintext
-
-    static func infer(from url: URL, kind: ShelfTextDocumentKind) -> ShelfSyntaxLanguage {
-        switch kind {
-        case .json:
-            return .json
-        case .markdown:
-            return .markdown
-        case .image, .unsupported:
-            return .plaintext
-        case .text:
-            break
-        }
-
-        switch url.pathExtension.lowercased() {
-        case "swift":
-            return .swift
-        case "js", "jsx", "mjs", "cjs":
-            return .javascript
-        case "ts", "tsx":
-            return .typescript
-        case "html", "htm", "xml", "svg":
-            return .html
-        case "css", "scss", "sass", "less":
-            return .css
-        case "py", "pyw":
-            return .python
-        case "sh", "bash", "zsh", "fish", "command":
-            return .shell
-        case "sql":
-            return .sql
-        case "yml", "yaml", "toml":
-            return .yaml
-        case "md", "markdown", "qmd":
-            return .markdown
-        default:
-            let name = url.lastPathComponent.lowercased()
-            if ["dockerfile", "makefile", "rakefile", "gemfile"].contains(name) {
-                return .shell
-            }
-            return .plaintext
-        }
-    }
-}
-
-private struct ShelfSyntaxHighlightedTextView: NSViewRepresentable {
-    let text: String
-    let language: ShelfSyntaxLanguage
-    let wrapLines: Bool
-    let signature: String
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
-        scrollView.drawsBackground = false
-        scrollView.borderType = .noBorder
-        scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
-
-        let textView = NSTextView(); textView.selectedTextAttributes = Stanford.textSelectionAttributes
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.isRichText = true
-        textView.drawsBackground = false
-        textView.allowsUndo = false
-        textView.usesFindBar = true
-        textView.isIncrementalSearchingEnabled = true
-        textView.textContainerInset = NSSize(width: 18, height: 16)
-        textView.minSize = NSSize(width: 0, height: 0)
-        textView.maxSize = NSSize(
-            width: CGFloat.greatestFiniteMagnitude,
-            height: CGFloat.greatestFiniteMagnitude
-        )
-        textView.isVerticallyResizable = true
-        textView.backgroundColor = .clear
-
-        scrollView.documentView = textView
-        context.coordinator.textView = textView
-        updateNSView(scrollView, context: context)
-        return scrollView
-    }
-
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard let textView = context.coordinator.textView else { return }
-
-        configureWrapping(for: textView, in: scrollView)
-
-        let nextSignature = "\(signature)|\(language)|wrap:\(wrapLines)"
-        guard context.coordinator.lastSignature != nextSignature else { return }
-        context.coordinator.lastSignature = nextSignature
-        textView.textStorage?.setAttributedString(ShelfSyntaxHighlighter.attributedString(
-            for: text,
-            language: language
-        ))
-        textView.setSelectedRange(NSRange(location: 0, length: 0))
-        scrollView.contentView.scroll(to: .zero)
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-    }
-
-    private func configureWrapping(for textView: NSTextView, in scrollView: NSScrollView) {
-        scrollView.hasHorizontalScroller = !wrapLines
-        textView.isHorizontallyResizable = !wrapLines
-        textView.autoresizingMask = wrapLines ? [.width] : [.width, .height]
-        textView.textContainer?.widthTracksTextView = wrapLines
-        textView.textContainer?.containerSize = NSSize(
-            width: wrapLines ? scrollView.contentSize.width : CGFloat.greatestFiniteMagnitude,
-            height: CGFloat.greatestFiniteMagnitude
-        )
-    }
-
-    final class Coordinator {
-        weak var textView: NSTextView?
-        var lastSignature = ""
-    }
-}
-
-private struct FileNavigatorResizeHandle: View {
-    let isResizing: Bool
-    let onChanged: (CGSize) -> Void
-    let onEnded: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(Stanford.separator)
-                .frame(width: 1)
-                .allowsHitTesting(false)
-
-            Rectangle()
-                .fill(Stanford.lagunita.opacity(indicatorOpacity))
-                .frame(width: 2)
-                .allowsHitTesting(false)
-
-            Rectangle()
-                .fill(Color.clear)
-                .frame(width: 12)
-                .contentShape(Rectangle())
-                .background(FileNavigatorCursorRectView(cursor: .resizeLeftRight))
-                .gesture(
-                    DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                        .onChanged { value in onChanged(value.translation) }
-                        .onEnded { _ in onEnded() }
-                )
-        }
-        .frame(width: 8)
-        .frame(maxHeight: .infinity)
-        .onContinuousHover { phase in
-            switch phase {
-            case .active:
-                isHovered = true
-            case .ended:
-                isHovered = false
-            }
-        }
-        .animation(.easeOut(duration: 0.12), value: isHovered)
-        .animation(.easeOut(duration: 0.12), value: isResizing)
-        .help("Resize file explorer")
-    }
-
-    private var indicatorOpacity: Double {
-        if isResizing { return 0.55 }
-        if isHovered { return 0.30 }
-        return 0
-    }
-}
-
-private struct FileNavigatorCursorRectView: NSViewRepresentable {
-    let cursor: NSCursor
-
-    func makeNSView(context: Context) -> NSView {
-        FileNavigatorCursorRectNSView(cursor: cursor)
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard let view = nsView as? FileNavigatorCursorRectNSView else { return }
-        if view.cursor !== cursor {
-            view.cursor = cursor
-            view.window?.invalidateCursorRects(for: view)
-        }
-    }
-}
-
-private final class FileNavigatorCursorRectNSView: NSView {
-    var cursor: NSCursor
-
-    init(cursor: NSCursor) {
-        self.cursor = cursor
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: cursor)
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-private struct SelectableMarkdownDocumentView: NSViewRepresentable {
-    let text: String
-    let signature: String
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
-        scrollView.drawsBackground = false
-        scrollView.borderType = .noBorder
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
-        scrollView.autohidesScrollers = true
-
-        let textView = NSTextView(); textView.selectedTextAttributes = Stanford.textSelectionAttributes
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.isRichText = true
-        textView.drawsBackground = false
-        textView.allowsUndo = false
-        textView.textContainerInset = NSSize(width: 28, height: 24)
-        textView.minSize = NSSize(width: 0, height: 0)
-        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        textView.textContainer?.containerSize = NSSize(
-            width: scrollView.contentSize.width,
-            height: CGFloat.greatestFiniteMagnitude
-        )
-        textView.textContainer?.widthTracksTextView = true
-
-        scrollView.documentView = textView
-        context.coordinator.textView = textView
-        updateNSView(scrollView, context: context)
-        return scrollView
-    }
-
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard context.coordinator.lastSignature != signature,
-              let textView = context.coordinator.textView else {
-            return
-        }
-
-        context.coordinator.lastSignature = signature
-        textView.textStorage?.setAttributedString(MarkdownShelfTextRenderer.attributedString(for: text))
-        textView.setSelectedRange(NSRange(location: 0, length: 0))
-        scrollView.contentView.scroll(to: .zero)
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-    }
-
-    final class Coordinator {
-        weak var textView: NSTextView?
-        var lastSignature = ""
-    }
-}
-
-private enum MarkdownShelfTextRenderer {
-    static func attributedString(for text: String) -> NSAttributedString {
-        let result = NSMutableAttributedString()
-        let blocks = MarkdownTextView.parse(text)
-
-        for block in blocks {
-            switch block.kind {
-            case .heading(let level):
-                let size: CGFloat = level == 1 ? 28 : level == 2 ? 22 : 18
-                append(
-                    block.content + "\n\n",
-                    to: result,
-                    font: .systemFont(ofSize: size, weight: .bold),
-                    color: .labelColor,
-                    lineSpacing: 4,
-                    paragraphSpacing: 12
-                )
-            case .listItem(let depth, let marker):
-                let indent = String(repeating: "    ", count: depth)
-                append(
-                    "\(indent)\(marker) \(block.content)\n",
-                    to: result,
-                    font: .systemFont(ofSize: 15),
-                    color: .labelColor,
-                    lineSpacing: 5,
-                    paragraphSpacing: 6
-                )
-            case .codeBlock:
-                append(
-                    block.content + "\n\n",
-                    to: result,
-                    font: .monospacedSystemFont(ofSize: 13, weight: .regular),
-                    color: .labelColor,
-                    lineSpacing: 3,
-                    paragraphSpacing: 10,
-                    background: Stanford.cardNSColor.withAlphaComponent(0.22)
-                )
-            case .table:
-                let tableText = MarkdownTextView.monospacedTableText(block.content)
-                append(
-                    tableText + "\n\n",
-                    to: result,
-                    font: .monospacedSystemFont(ofSize: 13, weight: .regular),
-                    color: .labelColor,
-                    lineSpacing: 4,
-                    paragraphSpacing: 10
-                )
-            case .blockquote:
-                append(
-                    block.content + "\n\n",
-                    to: result,
-                    font: .systemFont(ofSize: 15).withTraits(.italicFontMask),
-                    color: .secondaryLabelColor,
-                    lineSpacing: 5,
-                    paragraphSpacing: 10
-                )
-            case .notice:
-                append(
-                    block.content + "\n\n",
-                    to: result,
-                    font: .systemFont(ofSize: 14, weight: .medium),
-                    color: .labelColor,
-                    lineSpacing: 4,
-                    paragraphSpacing: 10
-                )
-            case .label:
-                append(
-                    block.content + "\n",
-                    to: result,
-                    font: .systemFont(ofSize: 15, weight: .semibold),
-                    color: .labelColor,
-                    lineSpacing: 5,
-                    paragraphSpacing: 6
-                )
-            case .divider:
-                append("────────\n\n", to: result, font: .systemFont(ofSize: 13), color: .separatorColor)
-            case .blank:
-                result.append(NSAttributedString(string: "\n"))
-            case .text:
-                append(
-                    block.content + "\n\n",
-                    to: result,
-                    font: .systemFont(ofSize: 16),
-                    color: .labelColor,
-                    lineSpacing: 7,
-                    paragraphSpacing: 12
-                )
-            }
-        }
-
-        return result
-    }
-
-    private static func append(
-        _ text: String,
-        to result: NSMutableAttributedString,
-        font: NSFont,
-        color: NSColor,
-        lineSpacing: CGFloat = 5,
-        paragraphSpacing: CGFloat = 8,
-        background: NSColor? = nil
-    ) {
-        let attributed = NSMutableAttributedString(attributedString: NSAttributedString(MarkdownLinkifier.markdownAttributed(text)))
-        let range = NSRange(location: 0, length: attributed.length)
-        guard range.length > 0 else { return }
-
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = lineSpacing
-        paragraph.paragraphSpacing = paragraphSpacing
-        paragraph.lineBreakMode = .byWordWrapping
-
-        attributed.addAttribute(.font, value: font, range: range)
-        attributed.addAttribute(.foregroundColor, value: color, range: range)
-        attributed.addAttribute(.paragraphStyle, value: paragraph, range: range)
-        if let background {
-            attributed.addAttribute(.backgroundColor, value: background, range: range)
-        }
-        attributed.enumerateAttribute(.link, in: range) { value, linkRange, _ in
-            guard value != nil else { return }
-            attributed.addAttribute(.foregroundColor, value: NSColor.linkColor, range: linkRange)
-            attributed.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: linkRange)
-        }
-
-        result.append(attributed)
-    }
-}
-
-private extension NSFont {
-    func withTraits(_ traits: NSFontTraitMask) -> NSFont {
-        NSFontManager.shared.convert(self, toHaveTrait: traits)
     }
 }

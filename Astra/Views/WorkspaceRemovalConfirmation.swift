@@ -53,11 +53,31 @@ struct WorkspaceRemovalQuestion: Equatable {
     }
 }
 
+private struct WorkspaceDocumentStoreKey: EnvironmentKey {
+    static let defaultValue: ShelfMarkdownSessionStore? = nil
+}
+
+extension EnvironmentValues {
+    /// The open documents of the window, for the questions about unsaved text.
+    /// Nil without workspace navigation: then removing a workspace does not ask.
+    var workspaceDocumentStore: ShelfMarkdownSessionStore? {
+        get { self[WorkspaceDocumentStoreKey.self] }
+        set { self[WorkspaceDocumentStoreKey.self] = newValue }
+    }
+}
+
 /// Keeps alert type inference separate from the large view trees that ask. They
 /// still own the pending workspace through this binding.
 struct WorkspaceRemovalConfirmation: ViewModifier {
     @Binding var pendingWorkspace: Workspace?
     let onRemove: ((Workspace) -> Void)?
+    @Environment(\.workspaceDocumentStore) private var documentStore
+    @State private var failure: WorkspaceUnsavedWork.Failure?
+
+    init(pendingWorkspace: Binding<Workspace?>, onRemove: ((Workspace) -> Void)?) {
+        _pendingWorkspace = pendingWorkspace
+        self.onRemove = onRemove
+    }
 
     var isPresented: Binding<Bool> {
         Binding<Bool>(
@@ -67,12 +87,43 @@ struct WorkspaceRemovalConfirmation: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let question = pendingWorkspace.flatMap { $0.isLive ? WorkspaceRemovalQuestion($0) : nil }
+        let workspace = pendingWorkspace.flatMap { $0.isLive ? $0 : nil }
+        let question = workspace.map { WorkspaceRemovalQuestion($0) }
+        let unsaved = workspace.map { unsavedWork(of: $0, in: documentStore) } ?? WorkspaceUnsavedWork()
         content.alert(question?.title ?? "", isPresented: isPresented) {
             Button("Cancel", role: .cancel, action: cancel)
+            if !unsaved.isEmpty {
+                Button("Save and remove") { confirm(saving: unsaved) }
+            }
             Button(WorkspaceRemovalQuestion.verb, role: .destructive, action: confirm)
         } message: {
-            Text(question?.message ?? "")
+            let message = question?.message ?? ""
+            Text(unsaved.isEmpty ? message : "\(unsaved.removalNote)\n\n\(message)")
+        }
+        .alert(
+            failure?.title ?? "",
+            isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(failure?.reason ?? "")
+        }
+    }
+
+    /// Only documents: they stay on the Mac without what was not saved. The
+    /// unsaved instructions go with the workspace either way.
+    func unsavedWork(of workspace: Workspace, in store: ShelfMarkdownSessionStore?) -> WorkspaceUnsavedWork {
+        let session = store?.openSession(forWorkspaceID: workspace.id, ownerID: workspace.persistentModelID)
+        return .documents(in: session.map { [$0] } ?? [])
+    }
+
+    /// A file that cannot be written keeps the workspace.
+    func confirm(saving unsaved: WorkspaceUnsavedWork) {
+        if let failure = unsaved.save() {
+            cancel()
+            self.failure = failure
+        } else {
+            confirm()
         }
     }
 

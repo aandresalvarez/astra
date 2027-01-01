@@ -36,7 +36,7 @@ enum WorkspaceOverviewCards {
         var cards = [
             context(instructions: instructions, memoryCount: memoryCount),
             self.capabilities(capabilities),
-            self.folders(folders)
+            files(folders)
         ]
         if !apps.isEmpty {
             cards.append(WorkspaceOverviewCard(section: .apps, verb: "See all", lines: capped(apps)))
@@ -91,16 +91,16 @@ enum WorkspaceOverviewCards {
         )
     }
 
-    private static func folders(_ folders: [String]) -> WorkspaceOverviewCard {
+    private static func files(_ folders: [String]) -> WorkspaceOverviewCard {
         guard !folders.isEmpty else {
             return WorkspaceOverviewCard(
-                section: .folders,
+                section: .files,
                 verb: "Open",
                 lines: ["Folders and servers where the tasks here can work."],
                 isInvitation: true
             )
         }
-        return WorkspaceOverviewCard(section: .folders, verb: "Open", lines: capped(folders))
+        return WorkspaceOverviewCard(section: .files, verb: "Open", lines: capped(folders))
     }
 
     /// The last line gives the rest a count, and never stands for a single name.

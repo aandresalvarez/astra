@@ -12,7 +12,11 @@ struct ShelfChromeTests {
         "ShelfQueryPanelView.swift",
         "ShelfBrowserPanelView.swift",
         "ShelfWorkspaceAppPreviewView.swift",
-        "Components/ShelfFileNavigatorComponents.swift"
+        "Components/ShelfFileNavigatorComponents.swift",
+        "ShelfDocumentViewer.swift",
+        "ShelfDocumentControls.swift",
+        "ShelfDocumentTextViews.swift",
+        "ShelfFileNavigatorResizeHandle.swift"
     ]
 
     /// Specialized styles with no shared equivalent: the tinted Browse files

@@ -16,6 +16,9 @@ struct RailRemoteJobRow: View {
     let job: RemoteWorkspaceJobRecord
     /// Another task's request waits on this task's jobs: they stay checked.
     var awaited = false
+    /// The details column has a narrower grid than the rail.
+    var iconWidth = RailLayout.leadingIconFrame
+    var inset: CGFloat = 6
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -31,7 +34,7 @@ struct RailRemoteJobRow: View {
                 HStack(spacing: 8) {
                     CapabilityLeadingIcon(systemImage: row.systemImage, brand: nil, pointSize: RailLayout.leadingIconFontSize)
                         .foregroundStyle(.secondary)
-                        .frame(width: RailLayout.leadingIconFrame)
+                        .frame(width: iconWidth)
                     // Labels share prefixes ("… attempt 2"): keep both ends.
                     Text(row.title)
                         .font(Stanford.ui(RailLayout.rowTitleFontSize))
@@ -56,13 +59,13 @@ struct RailRemoteJobRow: View {
             .buttonStyle(.plain)
             .help(row.title)
             .accessibilityValue(row.value ?? "")
-            .padding(.leading, 6)
-            .padding(.trailing, 4)
+            .padding(.leading, inset)
+            .padding(.trailing, min(inset, 4))
 
             if isExpanded {
                 details
-                    .padding(.leading, RailLayout.leadingIconFrame + 8 + 6)
-                    .padding(.trailing, 4)
+                    .padding(.leading, iconWidth + 8 + inset)
+                    .padding(.trailing, min(inset, 4))
                     .padding(.bottom, 8)
             }
         }

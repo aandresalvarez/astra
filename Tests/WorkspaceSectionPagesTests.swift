@@ -7,14 +7,14 @@ import ASTRAModels
 import ASTRAPersistence
 @testable import ASTRA
 
-/// The Capabilities, Folders, Apps and Routines pages of a workspace.
+/// The Capabilities, Apps and Routines pages of a workspace.
 @Suite("Workspace section pages")
 @MainActor
 struct WorkspaceSectionPagesTests {
     /// Retained for the process: a released container traps a later suite.
     private static var retained: [ModelContainer] = []
 
-    private static let listSections: [WorkspaceSection] = [.capabilities, .folders, .apps, .routines]
+    private static let listSections: [WorkspaceSection] = [.capabilities, .apps, .routines]
 
     private static func makeContext() throws -> ModelContext {
         let container = try ModelContainer(
@@ -41,12 +41,19 @@ struct WorkspaceSectionPagesTests {
     @Test("Each list section has its own page, and the others have none here")
     func sectionsMapToTheirPage() {
         #expect(WorkspaceSectionPageCopy(.capabilities) == .capabilities)
-        #expect(WorkspaceSectionPageCopy(.folders) == .folders)
         #expect(WorkspaceSectionPageCopy(.apps) == .apps)
         #expect(WorkspaceSectionPageCopy(.routines) == .routines)
         for section in WorkspaceSection.allCases where !Self.listSections.contains(section) {
             #expect(WorkspaceSectionPageCopy(section) == nil, "\(section)")
         }
+    }
+
+    @Test("Files took the place of Folders, between Apps and Context")
+    func filesSection() {
+        #expect(WorkspaceSection.files.title == "Files")
+        #expect(WorkspaceSection.allCases == [.overview, .tasks, .apps, .files, .context, .capabilities, .routines])
+        #expect(WorkspaceSection.visible(hasApps: false).contains(.files))
+        #expect(!WorkspaceSection.files.hasComposer)
     }
 
     @Test("The old home keeps its default tab and every tab the pages took over")
@@ -75,7 +82,6 @@ struct WorkspaceSectionPagesTests {
     @Test("An empty page offers something, and never reads as unfinished setup")
     func emptyPagesDoNotReadAsUnfinished() throws {
         let empty = try Self.listSections.map { try #require(WorkspaceSectionPageCopy($0)).emptyDetail }
-            + [WorkspaceSectionPageCopy.serversEmptyDetail]
         for sentence in empty {
             let words = Set(sentence.lowercased().split { !$0.isLetter }.map(String.init))
             #expect(words.isDisjoint(with: ["no", "none", "not", "yet", "missing", "setup", "configured", "needs"]), "\(sentence)")

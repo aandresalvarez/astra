@@ -5,14 +5,16 @@ import ASTRAModels
 /// and a change between them must keep what the person wrote.
 enum WorkspaceShellPageKind: Equatable {
     case composer
+    case files
     case context
     case list
 
     init(_ section: WorkspaceSection) {
         switch section {
         case .overview, .tasks: self = .composer
+        case .files: self = .files
         case .context: self = .context
-        case .apps, .folders, .capabilities, .routines: self = .list
+        case .apps, .capabilities, .routines: self = .list
         }
     }
 }
@@ -28,6 +30,9 @@ struct WorkspaceShellPages {
     let composerDrafts: WorkspaceComposerDraftStore
     let contextDrafts: WorkspaceContextDraftStore
     let capabilityRows: WorkspaceShellCapabilityRows
+    let files: WorkspaceFilesStore
+    let documents: ShelfMarkdownSession
+    let onOpenGeneratedFile: (String) -> Void
     let onOpenSectionFromOverview: (WorkspaceSection) -> Void
 }
 
@@ -81,6 +86,15 @@ struct WorkspaceShellPage: View {
                 onStartWorkspaceAppStudio: onStartWorkspaceAppStudio,
                 onStartMCPInstallReview: onStartMCPInstallReview
             )
+        case .files:
+            WorkspaceFilesPage(
+                workspace: workspace,
+                session: pages.documents,
+                files: pages.files,
+                serversReloadTrigger: sshReloadTrigger,
+                onAddServer: onAddSSHConnection,
+                onOpenGeneratedFile: pages.onOpenGeneratedFile
+            )
         case .context:
             WorkspaceContextPage(
                 workspace: workspace, drafts: pages.contextDrafts, startsWithCursor: pages.startsWithCursor
@@ -95,8 +109,6 @@ struct WorkspaceShellPage: View {
                 onOpenWorkspaceApp: onOpenWorkspaceApp,
                 onNewSchedule: onNewSchedule,
                 onEditSchedule: onEditSchedule,
-                onAddSSHConnection: onAddSSHConnection,
-                sshReloadTrigger: sshReloadTrigger,
                 capabilityRows: pages.capabilityRows
             )
         }

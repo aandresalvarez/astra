@@ -60,4 +60,21 @@ struct MemoryLifecycleTests {
         #expect(releasedTaskSession == nil)
         #expect(releasedWorkspaceSession == nil)
     }
+
+    @Test("The list of open document sessions keeps none of them in memory")
+    func markdownRegistryKeepsNothing() {
+        // The table reads some of its older members while it adds one, so a
+        // single pair of sessions does not show this every time.
+        var kept = 0
+        for _ in 0..<500 {
+            weak var older: ShelfMarkdownSession?
+            do {
+                let first = ShelfMarkdownSession(), second = ShelfMarkdownSession()
+                older = first
+                withExtendedLifetime(second) {}
+            }
+            if older != nil { kept += 1 }
+        }
+        #expect(kept == 0)
+    }
 }

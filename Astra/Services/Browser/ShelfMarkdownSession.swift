@@ -81,9 +81,17 @@ struct ShelfMarkdownDocument: Identifiable, Equatable {
     var previewFailure: ShelfPreviewFailure? = nil
     var saveErrorMessage: String?
     var contentSignature: String
+    /// The file that `savedContent` came from. Nil when there was none.
+    var file: ShelfDocumentFile? = nil
+    /// A save found that something else wrote the file, and wrote nothing.
+    var isChangedOnDisk = false
 
     var isDirty: Bool {
         content != savedContent
+    }
+
+    var canBeSaved: Bool {
+        kind.isTextBacked && errorMessage == nil
     }
 }
 
@@ -151,14 +159,32 @@ final class ShelfMarkdownSession: ObservableObject {
     private var taskBinding: ShelfFilesOwner = .unscoped
     private let documentLoader: any ShelfDocumentLoading
     private var documentLoadGeneration = 0
+    /// Documents that a page opened and nobody selected, edited or opened in
+    /// the shelf since. Only these leave again without being closed.
+    private var backgroundDocumentIDs: Set<String> = []
+    /// The newest background read of each document.
+    private var backgroundLoads: [String: Int] = [:]
+    private var backgroundLoadCount = 0
+
+    /// Every session that is in use, in all windows: quitting asks about the
+    /// unsaved text in them.
+    static var inUse: [ShelfMarkdownSession] { registry.allObjects }
+    private static let registry = NSHashTable<ShelfMarkdownSession>.weakObjects()
 
     init(documentLoader: any ShelfDocumentLoading = DefaultShelfDocumentLoader()) {
         self.documentLoader = documentLoader
+        // The table reads its older members while it adds one. Without its own
+        // pool that keeps a closed one in memory until the turn ends.
+        autoreleasepool { Self.registry.add(self) }
     }
 
     var selectedDocument: ShelfMarkdownDocument? {
         guard let selectedDocumentID else { return nil }
-        return documents.first { $0.id == selectedDocumentID }
+        return document(withID: selectedDocumentID)
+    }
+
+    func document(withID id: String) -> ShelfMarkdownDocument? {
+        documents.first { $0.id == id }
     }
 
     var fileURL: URL? {
@@ -194,7 +220,7 @@ final class ShelfMarkdownSession: ObservableObject {
     }
 
     var canSaveSelectedDocument: Bool {
-        selectedDocument?.kind.isTextBacked == true && selectedDocument?.errorMessage == nil
+        selectedDocument?.canBeSaved == true
     }
 
     var displayPath: String {
@@ -284,6 +310,83 @@ final class ShelfMarkdownSession: ObservableObject {
         }
 
         applyLoadedDocument(document)
+        logPreviewLoad(of: document, startedAt: startedAt)
+        return true
+    }
+
+    /// Reads a file into the open documents, or refreshes it there, for a page
+    /// that shows a document of its own. The selection stays, and so does a
+    /// load that the shelf has started.
+    ///
+    /// False when nothing was taken over: the document has unsaved text, it was
+    /// closed meanwhile, or a newer read of it is on its way.
+    @discardableResult
+    func loadInBackground(_ url: URL) async -> Bool {
+        await loadInBackground(url, replacesUnsavedText: false)
+    }
+
+    /// For a document that comes back on screen: reads it again when something
+    /// else wrote the file meanwhile. Unsaved text stays.
+    func refreshDocument(_ id: String) async {
+        guard let url = document(withID: id)?.fileURL else { return }
+        let file = await Task.detached(priority: .userInitiated) { ShelfDocumentFile(at: url) }.value
+        guard !Task.isCancelled, let document = document(withID: id), !document.isDirty,
+              file == nil || file != document.file else { return }
+        await loadInBackground(url)
+    }
+
+    /// Gives up the unsaved text for what the file has now. When the file cannot
+    /// be read, the text stays.
+    func useFileOnDisk(_ id: String) async {
+        guard let url = document(withID: id)?.fileURL else { return }
+        await loadInBackground(url, replacesUnsavedText: true)
+    }
+
+    /// The open document of the same file, also when that one was opened with
+    /// another path. Two documents of one file would write over each other.
+    func openDocumentID(of url: URL) async -> String? {
+        if document(withID: url.path) != nil { return url.path }
+        let path = await Task.detached(priority: .userInitiated) { ShelfDocumentFile.resolvedPath(of: url) }.value
+        return documents.first { $0.file?.path == path }?.id
+    }
+
+    @discardableResult
+    private func loadInBackground(_ url: URL, replacesUnsavedText: Bool) async -> Bool {
+        let id = url.path
+        guard replacesUnsavedText || document(withID: id)?.isDirty != true else { return false }
+        dismissedDocumentPaths.remove(id)
+        backgroundLoadCount &+= 1
+        let load = backgroundLoadCount
+        backgroundLoads[id] = load
+        let startedAt = DispatchTime.now().uptimeNanoseconds
+        let loaded = await documentLoader.loadDocument(at: url)
+        guard backgroundLoads[id] == load else { return false }
+        backgroundLoads[id] = nil
+        guard !Task.isCancelled, !dismissedDocumentPaths.contains(id) else { return false }
+        let existing = document(withID: id)
+        if existing?.isDirty == true {
+            guard replacesUnsavedText else { return false }
+            if let problem = loaded.errorMessage {
+                if let index = documents.firstIndex(where: { $0.id == id }) { documents[index].saveErrorMessage = problem }
+                return false
+            }
+        }
+        store(loaded)
+        if existing == nil { backgroundDocumentIDs.insert(id) }
+        logPreviewLoad(of: loaded, startedAt: startedAt)
+        return true
+    }
+
+    /// Lets go of a document that `loadInBackground` opened and the page no
+    /// longer shows. It stays when it became more than that: selected, or edited.
+    func releaseBackgroundDocument(_ id: String) {
+        guard backgroundDocumentIDs.contains(id), selectedDocumentID != id,
+              let index = documents.firstIndex(where: { $0.id == id }), !documents[index].isDirty else { return }
+        backgroundDocumentIDs.remove(id)
+        documents.remove(at: index)
+    }
+
+    private func logPreviewLoad(of document: ShelfMarkdownDocument, startedAt: UInt64) {
         FilesShelfResponsivenessTelemetry.logPreviewLoad(
             durationMilliseconds: PerformanceTelemetry.elapsedMilliseconds(since: startedAt),
             kind: document.kind,
@@ -303,19 +406,22 @@ final class ShelfMarkdownSession: ObservableObject {
                 taskID: boundTaskID
             )
         }
-        return true
     }
 
     private func applyLoadedDocument(_ document: ShelfMarkdownDocument) {
+        store(document)
+        if selectedDocumentID != document.id {
+            selectDocumentID(document.id)
+        }
+    }
+
+    private func store(_ document: ShelfMarkdownDocument) {
         if let index = documents.firstIndex(where: { $0.id == document.id }) {
             if documents[index] != document {
                 documents[index] = document
             }
         } else {
             documents.append(document)
-        }
-        if selectedDocumentID != document.id {
-            selectDocumentID(document.id)
         }
     }
 
@@ -361,6 +467,7 @@ final class ShelfMarkdownSession: ObservableObject {
             cancelPendingDocumentLoad()
         }
         dismissedDocumentPaths.insert(id)
+        backgroundDocumentIDs.remove(id)
         let wasSelected = selectedDocumentID == id
         documents.remove(at: index)
 
@@ -379,6 +486,7 @@ final class ShelfMarkdownSession: ObservableObject {
     /// the last open tab.
     private func selectDocumentID(_ id: String?) {
         selectedDocumentID = id
+        if let id { backgroundDocumentIDs.remove(id) }
         let binding = taskBinding
         selectionIntentsByTask[binding] = id.map(ShelfMarkdownSelectionIntent.document) ?? .cleared
     }
@@ -401,13 +509,18 @@ final class ShelfMarkdownSession: ObservableObject {
     }
 
     func updateSelectedContent(_ content: String) {
-        guard let selectedDocumentID,
-              let index = documents.firstIndex(where: { $0.id == selectedDocumentID }),
+        guard let selectedDocumentID else { return }
+        updateContent(content, ofDocument: selectedDocumentID)
+    }
+
+    func updateContent(_ content: String, ofDocument id: String) {
+        guard let index = documents.firstIndex(where: { $0.id == id }),
               documents[index].kind.isTextBacked,
               documents[index].content != content else {
             return
         }
 
+        backgroundDocumentIDs.remove(id)
         documents[index].content = content
         let jsonPreview = Self.makeJSONPreview(content: content, kind: documents[index].kind)
         documents[index].formattedJSONContent = jsonPreview.content
@@ -423,10 +536,25 @@ final class ShelfMarkdownSession: ObservableObject {
         )
     }
 
+    /// For the shelf without tabs. It has no place to ask what to do with a file
+    /// that changed, so it writes, as it always did.
     func saveSelectedDocument() {
-        guard let selectedDocumentID,
-              let index = documents.firstIndex(where: { $0.id == selectedDocumentID }),
+        guard let selectedDocumentID else { return }
+        saveDocument(selectedDocumentID, overwriting: true)
+    }
+
+    /// Writes the text of a document to its file. A failure is kept as the
+    /// document's `saveErrorMessage`, and the text stays unsaved. It stays
+    /// unsaved too when something else wrote the file after it was read: then
+    /// the document `isChangedOnDisk`, and the person chooses.
+    func saveDocument(_ id: String, overwriting: Bool = false) {
+        guard let index = documents.firstIndex(where: { $0.id == id }),
               documents[index].kind.isTextBacked else {
+            return
+        }
+        if !overwriting, let read = documents[index].file,
+           let current = ShelfDocumentFile(at: documents[index].fileURL), current != read {
+            documents[index].isChangedOnDisk = true
             return
         }
 
@@ -437,6 +565,11 @@ final class ShelfMarkdownSession: ObservableObject {
                 encoding: .utf8
             )
             documents[index].savedContent = documents[index].content
+            documents[index].file = ShelfDocumentFile(at: documents[index].fileURL)
+            documents[index].isChangedOnDisk = false
+            // A read that is on its way can still have the text from before.
+            backgroundLoads[id] = nil
+            if loadingDocumentID == id { cancelPendingDocumentLoad() }
             let metadata = try? Self.fileMetadata(for: documents[index].fileURL)
             let fileByteSize = metadata?.fileByteSize ?? Int64(documents[index].content.utf8.count)
             documents[index].fileByteSize = fileByteSize
@@ -456,22 +589,43 @@ final class ShelfMarkdownSession: ObservableObject {
         }
     }
 
+    /// After the person said that it can go.
+    func discardUnsavedText() {
+        for document in documents where document.isDirty {
+            updateContent(document.savedContent, ofDocument: document.id)
+        }
+    }
+
     func openExternal() {
-        guard let fileURL else { return }
+        guard let selectedDocumentID else { return }
+        openExternal(documentID: selectedDocumentID)
+    }
+
+    func openExternal(documentID: String) {
+        guard let fileURL = document(withID: documentID)?.fileURL else { return }
         NSWorkspace.shared.open(fileURL)
     }
 
     func copyContentToPasteboard() {
         NSPasteboard.general.clearContents()
-        if selectedDocument?.kind.isTextBacked == true {
-            NSPasteboard.general.setString(content, forType: .string)
-        } else if let fileURL {
-            NSPasteboard.general.setString(fileURL.path, forType: .string)
-        }
+        guard let selectedDocumentID else { return }
+        copyContentToPasteboard(documentID: selectedDocumentID)
+    }
+
+    /// The text of a document, or its path when it has none.
+    func copyContentToPasteboard(documentID: String, pasteboard: NSPasteboard = .general) {
+        guard let document = document(withID: documentID) else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(document.kind.isTextBacked ? document.content : document.fileURL.path, forType: .string)
     }
 
     func revealInFinder() {
-        guard let fileURL else { return }
+        guard let selectedDocumentID else { return }
+        revealInFinder(documentID: selectedDocumentID)
+    }
+
+    func revealInFinder(documentID: String) {
+        guard let fileURL = document(withID: documentID)?.fileURL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([fileURL])
     }
 
@@ -487,6 +641,14 @@ final class ShelfMarkdownSession: ObservableObject {
     }
 
     nonisolated static func makeDocument(for url: URL) -> ShelfMarkdownDocument {
+        // Before the text: what is written in between then counts as a change.
+        let file = ShelfDocumentFile(at: url)
+        var document = readDocument(at: url)
+        document.file = file
+        return document
+    }
+
+    nonisolated private static func readDocument(at url: URL) -> ShelfMarkdownDocument {
         let kind = ShelfTextDocumentKind.infer(from: url)
         let content: String
         let errorMessage: String?
