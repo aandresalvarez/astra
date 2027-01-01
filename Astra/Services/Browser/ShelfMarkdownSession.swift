@@ -261,8 +261,13 @@ final class ShelfMarkdownSession: ObservableObject {
         let existing = document(withID: id)
         if let existing, existing.isDirty {
             guard existing.content == unsavedText else { return false }
-            if let problem = loaded.errorMessage {
-                if let index = documents.firstIndex(where: { $0.id == id }) { documents[index].saveErrorMessage = problem }
+            // Only text takes the place of text. A file in another format has no
+            // text and no error either.
+            guard loaded.canBeSaved else {
+                if let index = documents.firstIndex(where: { $0.id == id }) {
+                    documents[index].saveErrorMessage = loaded.errorMessage
+                        ?? "ASTRA cannot read \(url.lastPathComponent) as text now. Your text stays here."
+                }
                 return false
             }
         }

@@ -122,6 +122,24 @@ struct ShelfDocumentOnDiskTests {
         #expect(try folder.text(of: "report.md") == "mine")
     }
 
+    @Test("A file that is no longer text that ASTRA reads leaves the text, and says why")
+    func otherFormatOnDisk() async throws {
+        let folder = try FilesTestFolder(), session = ShelfMarkdownSession()
+        let file = try await edited(folder, in: session)
+        let theirs = try #require("theirs é".data(using: .utf16))
+        try theirs.write(to: file)
+        session.saveDocument(file.path)
+        await session.useFileOnDisk(file.path)
+        let document = try #require(session.document(withID: file.path))
+        #expect(document.content == "mine" && document.isDirty && document.kind == .markdown)
+        #expect(document.saveErrorMessage?.contains("report.md") == true)
+        // The question stays, and both files too.
+        #expect(document.isChangedOnDisk)
+        #expect(try Data(contentsOf: file) == theirs)
+        session.saveDocument(file.path, overwriting: true)
+        #expect(try folder.text(of: "report.md") == "mine")
+    }
+
     // MARK: Reading again
 
     @Test("A document that comes back on screen is read again only when its file changed")
