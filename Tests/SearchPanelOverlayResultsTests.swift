@@ -92,6 +92,22 @@ struct SearchPanelOverlayResultsTests {
         #expect(list("alpha").rows.map(\.title) == ["Alpha", "Unrelated", "Ship alpha"])
     }
 
+    @Test("without workspace navigation archived workspaces also show only in a search, at the end")
+    @MainActor
+    func classicArchived() {
+        let old = Workspace(name: "Alpha", primaryPath: "/tmp/a")
+        old.archivedAt = Date()
+        let site = Workspace(name: "Beta alpha", primaryPath: "/tmp/b")
+        let tasks = [
+            makeTask(title: "alpha old", workspace: old, updatedAt: 9), makeTask(title: "alpha", workspace: site, updatedAt: 1)
+        ]
+        func titles(_ text: String) -> [String] {
+            SearchPanelOverlayResults.classicList(searchText: text, tasks: tasks, workspaces: [old, site]).rows.map(\.title)
+        }
+        #expect(titles("") == ["alpha"])
+        #expect(titles("alpha") == ["Beta alpha", "Alpha", "alpha", "alpha old"])
+    }
+
     private func makeTask(
         title: String,
         goal: String = "",

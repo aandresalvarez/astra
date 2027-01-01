@@ -9,7 +9,8 @@ import ASTRAModels
 /// that take it to the Keychain.
 @MainActor
 struct CapabilityPageActions {
-    /// Where something can be turned on, in the order of the menus.
+    /// Where something can be turned on, in the order of the menus. No archived
+    /// ones.
     var workspaces: [CapabilityWorkspaceRef] = []
     /// Where the person was before these pages.
     var currentWorkspace: UUID?
@@ -43,9 +44,16 @@ struct CapabilityPageActions {
     var identifiers: (UUID) async -> CapabilityConnectionIdentifiers = { _ in .init() }
     /// Asks the service. The answer comes with the connection itself.
     var check: (UUID) async -> Void = { _ in }
-    /// Asks what needs the person in every workspace, also in those that nobody
-    /// opened yet: the list speaks for all of them.
+    /// Asks what needs the person in every workspace in use, also in those that
+    /// nobody opened yet: the list speaks for all of them.
     var checkWorkspaces: () async -> Void = {}
+
+    /// The workspace that something starts in: the one the person came from,
+    /// or the last one on screen. Each of them can be archived.
+    func startWorkspace(from origin: UUID?) -> UUID? {
+        let choices = Set(workspaces.map(\.id))
+        return [origin, currentWorkspace].lazy.compactMap { $0 }.first(where: choices.contains) ?? workspaces.first?.id
+    }
 }
 
 /// The question before a capability or a connection is removed. It keeps what
@@ -66,12 +74,15 @@ struct CapabilityRemoval: Equatable {
     let scope: Scope
     var hasKeys = true
     var turnsOff: [TurnedOff] = []
+    /// They lose it too, so the question counts them and says which they are.
+    var archived: Set<UUID> = []
 
     var workspaceNames: [String] {
-        switch scope {
-        case .capability(let scope): scope.workspaces.map(\.name)
-        case .connection(let scope, of: _): scope.workspaces.map(\.name)
+        let places = switch scope {
+        case .capability(let scope): scope.workspaces.map { ($0.id, $0.name) }
+        case .connection(let scope, of: _): scope.workspaces.map { ($0.id, $0.name) }
         }
+        return places.map { Workspace.nameInSentence($0.1, isArchived: archived.contains($0.0)) }
     }
 
     var question: String { "Remove \(name)\(isCapability ? " from ASTRA" : "")?" }
@@ -138,7 +149,8 @@ struct CapabilityTurnOnMenu<Label: View>: View {
 // MARK: - Live
 
 extension CapabilityPageActions {
-    /// The actions of the window. `workspace` finds a live one by its ID.
+    /// The actions of the window. `workspaces` are those in use, and
+    /// `workspace` finds one of them by its ID.
     static func live(
         state: CapabilityPagesState, directory: CapabilityDirectory, attention: CapabilityAttentionModel?,
         modelContext: ModelContext, workspaces: [CapabilityWorkspaceRef], currentWorkspace: UUID?,
@@ -152,7 +164,10 @@ extension CapabilityPageActions {
         actions.currentWorkspace = currentWorkspace
         actions.show = { state.show($0) }
         actions.openWorkspace = openWorkspace
-        let editorWorkspace = { state.origin?.id ?? currentWorkspace ?? workspaces.first?.id }
+        let editorWorkspace = { [actions] in actions.startWorkspace(from: state.origin?.id) }
+        let archived = {
+            Set(try modelContext.fetch(FetchDescriptor<Workspace>()).filter { $0.isLive && $0.isArchived }.map(\.id))
+        }
         actions.openAllSettings = { packageID in
             guard let place = editorWorkspace() else { return }
             state.editor = CapabilityEditorRequest(subject: .capability(packageID), workspace: place)
@@ -179,7 +194,7 @@ extension CapabilityPageActions {
             var removal: CapabilityRemoval?
             work.onPage {
                 let scope = try PluginRemovalScope.capture(pluginID: packageID, modelContext: modelContext)
-                removal = CapabilityRemoval(name: entry.name, scope: .capability(scope))
+                removal = CapabilityRemoval(name: entry.name, scope: .capability(scope), archived: try archived())
             }
             return removal
         }
@@ -194,7 +209,8 @@ extension CapabilityPageActions {
                     turnsOff: effects.turnsOff.map { off in
                         .init(name: directory.entry(off.key)?.name ?? off.key, workspaces: off.value)
                     }
-                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending },
+                    archived: try archived()
                 )
             }
             return removal

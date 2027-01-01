@@ -77,7 +77,7 @@ struct WorkspaceComposerPage: View {
             idleLayout: idleLayout,
             composerFocusRequest: composerFocusRequest,
             onConversationChange: { session.conversationChanged(isActive: $0) },
-            unsentDraft: WorkspaceComposerDraftSlot(store: drafts, workspaceID: workspaceID)
+            unsentDraft: WorkspaceComposerDraftSlot(store: drafts, ownerID: workspaceID)
         )
         .id(session.composerIdentity(in: workspaceID))
         .background(Stanford.panelBackground)

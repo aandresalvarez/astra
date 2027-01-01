@@ -273,5 +273,21 @@ struct WorkspaceCapabilityChangesTests {
         #expect(page.state.openRow == "example")
         page.actions.open(group(.package(takesConnections: false)))
         #expect(page.state.openRow == nil)
+
+        // In an archived workspace only the last kind has something to read.
+        #expect(WorkspaceCapabilityActions.opensInPlace(group(.package(takesConnections: false))))
+        #expect(!WorkspaceCapabilityActions.opensInPlace(group(.package(takesConnections: false), .missing)))
+        #expect(!WorkspaceCapabilityActions.opensInPlace(group(.own(.skill, UUID(), isShared: false))))
+    }
+
+    @Test("Nothing is turned on or off in an archived workspace")
+    func archivedWorkspace() throws {
+        let page = try Page()
+        page.workspace.archivedAt = Date()
+        page.actions.turn(try page.group("github-workflow"), on: false)
+        #expect(page.workspace.enabledCapabilityIDs == ["github-workflow"])
+        #expect(page.actions.setProjects("ENG", for: Self.connection, of: Self.jira) != nil)
+        #expect(page.store.projects.isEmpty)
+        #expect(page.state.changes.messages.isEmpty)
     }
 }

@@ -36,7 +36,9 @@ struct WorkspaceOverviewLatestTasks: Equatable {
     /// last, those that wait for the person first. One pass that reads each
     /// task once: a workspace can have hundreds, and reading models inside a
     /// sort's comparison costs more than the sort.
-    init(tasks: [AgentTask], stops: [PersistentIdentifier: CapabilityStop] = [:]) {
+    ///
+    /// In an archived workspace nothing waits, so the order is only by date.
+    init(tasks: [AgentTask], stops: [PersistentIdentifier: CapabilityStop] = [:], isArchived: Bool = false) {
         var latest: [Candidate] = []
         for task in tasks {
             if !TaskHygiene.isHiddenFromBoard(task) {
@@ -48,7 +50,7 @@ struct WorkspaceOverviewLatestTasks: Equatable {
             let candidate = Candidate(
                 task: task,
                 stop: stop,
-                needsPerson: (task.status == .pendingUser || stop != nil) && !task.isDone,
+                needsPerson: !isArchived && (task.status == .pendingUser || stop != nil) && !task.isDone,
                 lastActivity: TaskLastActivity.date(of: task)
             )
             let place = latest.firstIndex { candidate.comes(before: $0) } ?? latest.endIndex
@@ -56,7 +58,7 @@ struct WorkspaceOverviewLatestTasks: Equatable {
             latest.insert(candidate, at: place)
             if latest.count > Self.limit { latest.removeLast() }
         }
-        rows = latest.map { WorkspaceOverviewTaskRow(task: $0.task, stop: $0.stop) }
+        rows = latest.map { WorkspaceOverviewTaskRow(task: $0.task, stop: $0.stop, isArchived: isArchived) }
     }
 
     /// A conversation that is not a task yet. No page lists it, so without a
@@ -81,12 +83,13 @@ struct WorkspaceOverviewLatestTasks: Equatable {
 }
 
 extension WorkspaceOverviewTaskRow {
-    init(task: AgentTask, stop: CapabilityStop? = nil) {
+    init(task: AgentTask, stop: CapabilityStop? = nil, isArchived: Bool = false) {
+        let state = WorkspaceHeaderTaskState.resolve(status: task.status, isDone: task.isDone, stop: stop)
         self.init(
             id: task.id,
             title: KanbanTaskCardView.displayTitle(for: task.title),
-            state: .resolve(status: task.status, isDone: task.isDone, stop: stop),
-            isUnread: stop == nil && NewResultDot.isShown(for: task),
+            state: isArchived ? state.asRecord : state,
+            isUnread: !isArchived && stop == nil && NewResultDot.isShown(for: task),
             isOnBoard: !TaskHygiene.isHiddenFromBoard(task)
         )
     }

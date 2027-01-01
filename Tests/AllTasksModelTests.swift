@@ -128,6 +128,38 @@ struct AllTasksModelTests {
         #expect(model.total.isEmpty)
     }
 
+    @Test("The page and the total follow an archive and a restore, and the open workspace keeps its tasks")
+    func archiveAndRestore() throws {
+        let context = try makeContext()
+        let old = Workspace(name: "Old site", primaryPath: "")
+        context.insert(old)
+        let asks = task("Asks", .pendingUser, in: old, context)
+        try context.save()
+        let model = WorkspaceBarActivityModel()
+        model.taskStore.loadIfNeeded(context: context)
+        model.refresh(requests: [])
+        model.showAllTasks()
+        #expect(model.total == WorkspaceBarActivity(needsYou: 1))
+
+        old.archivedAt = Date()
+        try context.save()
+        turnRunLoop()
+        model.refresh(requests: [])
+        #expect(model.total.isEmpty)
+        #expect(titles(model)?.isEmpty == true)
+        // Its own pages still show them.
+        #expect(model.taskCount(in: old.id) == 1)
+        #expect(model.pickerEntries(in: old, requests: []).count == 1)
+        #expect(model.task(asks.persistentModelID) === asks)
+
+        old.archivedAt = nil
+        try context.save()
+        turnRunLoop()
+        model.refresh(requests: [])
+        #expect(model.total == WorkspaceBarActivity(needsYou: 1))
+        #expect(titles(model)?.isEmpty == false)
+    }
+
     @Test("The page in a window follows a pin, and survives a deleted task and a deleted workspace")
     func pageInAWindow() async throws {
         let context = try makeContext()
@@ -178,7 +210,10 @@ struct AllTasksModelTests {
 
         try await wait { hasRow("Deleted") && hasRow("Goes with its workspace") }
         #expect(model.allTasks?.needsYouTaskIDs == [deleted.persistentModelID])
-        TaskPinning.set(true, for: kept, in: context)
+        // Not `TaskPinning`: the mirror it asks for cannot be written without a
+        // folder, and it would wait on for the tests that count what waits.
+        kept.isPinned = true
+        try context.save()
         try await wait { model.allTasks?.sections.first { $0.group == .pinned }?.rows.map(\.title) == ["Kept"] }
 
         let id = deleted.persistentModelID

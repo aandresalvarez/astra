@@ -1263,7 +1263,7 @@ struct ChatPanelView: View {
     private func sendMessage() {
         let input = messageText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty, isCapabilitySnapshotCurrent,
-              !isThinking, !isPreparingWorktree, canSubmitWorktreeSelection else { return }
+              !isThinking, !isPreparingWorktree, canSubmitWorktreeSelection, !refusesArchivedWorkspace() else { return }
         taskCreationError = nil
 
         // Check for slash commands — route through the provider conversation with context
@@ -1388,7 +1388,7 @@ struct ChatPanelView: View {
                     utilityRuntime: planningUtilityRuntime(for: planningDraft)
                 )
                 try Task.checkCancellation()
-                guard planningDraft?.isLive != false else { return }
+                guard planningDraft?.isLive != false, workspace?.isArchived != true else { return }
                 isThinking = false
                 switch result {
                 case .success(let response):
@@ -1484,7 +1484,8 @@ struct ChatPanelView: View {
 
     /// Generate a concrete plan candidate from the full planning conversation.
     private func generatePlanFromConversation() {
-        guard !isConsultationMode, !messages.isEmpty, !isThinking, !isPreparingWorktree, canSubmitWorktreeSelection else { return }
+        guard !isConsultationMode, !messages.isEmpty, !isThinking, !isPreparingWorktree, canSubmitWorktreeSelection,
+              !refusesArchivedWorkspace() else { return }
 
         isThinking = true
         taskCreationError = nil
@@ -1536,7 +1537,7 @@ struct ChatPanelView: View {
                     utilityRuntime: planningUtilityRuntime(for: planningDraft)
                 )
                 try Task.checkCancellation()
-                guard planningDraft?.isLive != false else { return }
+                guard planningDraft?.isLive != false, workspace?.isArchived != true else { return }
                 isThinking = false
                 switch result {
                 case .success(let response):
@@ -1592,7 +1593,7 @@ struct ChatPanelView: View {
 
     private func runApprovedPlan(_ plan: TaskPlanPayload, worktreeReady: Bool = false) {
         guard !isConsultationMode, let task = draftTask,
-              task.status != .running, worktreeReady || !isPreparingWorktree else { return }
+              task.status != .running, worktreeReady || !isPreparingWorktree, !refusesArchivedWorkspace() else { return }
 
         if let readOnlyReason = TaskForkPolicyService.readOnlyReason(for: task) {
             TaskForkPolicyService.recordReadOnlyBlock(

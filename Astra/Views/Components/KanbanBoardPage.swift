@@ -23,6 +23,7 @@ struct KanbanBoardPage: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.capabilityAttention) private var attention
+    @Environment(\.isWorkspaceArchived) private var isArchived
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var today = Date()
@@ -39,13 +40,15 @@ struct KanbanBoardPage: View {
 
     var body: some View {
         let stops = attention?.stops.byTask ?? [:]
+        let activities = isArchived ? [:] : activities
         let content = cache.content(for: tasks, context: KanbanPageContent.Context(
             now: today,
             busy: Set(activities.keys),
             asking: Set(activities.lazy.filter { $0.value.waitsForDecision }.map(\.key)).union(stops.keys),
-            reopened: reopened
+            reopened: reopened,
+            isArchived: isArchived
         ))
-        columns(content)
+        columns(content, activities: activities)
             .overlay(alignment: .topLeading) { KanbanPageDragPreview(drag: drag, now: today) }
             // Over the card in hand, which is as wide as a column and would hide it.
             .overlay(alignment: .bottom) {
@@ -81,7 +84,9 @@ struct KanbanBoardPage: View {
             }
     }
 
-    private func columns(_ content: KanbanPageContent) -> some View {
+    private func columns(
+        _ content: KanbanPageContent, activities: [PersistentIdentifier: TaskActivityPresentation]
+    ) -> some View {
         let categories = content.lanes.map(\.category)
         return ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: KanbanBoardLayout.columnSpacing) {
@@ -90,15 +95,17 @@ struct KanbanBoardPage: View {
                         lane: lane,
                         columns: categories,
                         now: today,
-                        emptyText: Self.emptyText(for: lane.category, isBoardEmpty: content.isEmpty),
-                        waitingTexts: lane.category == .review ? waitingTexts.texts : [:],
+                        emptyText: Self.emptyText(
+                            for: lane.category, isBoardEmpty: content.isEmpty, isArchived: isArchived
+                        ),
+                        waitingTexts: lane.category == .review && !isArchived ? waitingTexts.texts : [:],
                         activities: lane.category == .review ? activities : [:],
                         stops: lane.category == .review ? attention?.stops.byTask ?? [:] : [:],
                         actions: actions,
                         drag: drag,
                         dropGeometry: dropGeometry,
-                        fold: lane.category == .review ? fold(lane.older) : nil,
-                        onDeleteAll: lane.category == .done ? { asksToDeleteAllClosed = true } : nil
+                        fold: lane.category == .review && !isArchived ? fold(lane.older) : nil,
+                        onDeleteAll: lane.category == .done && !isArchived ? { asksToDeleteAllClosed = true } : nil
                     )
                 }
             }
@@ -107,8 +114,9 @@ struct KanbanBoardPage: View {
         }
     }
 
-    static func emptyText(for category: KanbanCategory, isBoardEmpty: Bool) -> String {
+    static func emptyText(for category: KanbanCategory, isBoardEmpty: Bool, isArchived: Bool = false) -> String {
         guard category == .review else { return "No closed tasks" }
+        if isArchived, isBoardEmpty { return WorkspaceArchiveWords.noTasks }
         return isBoardEmpty ? "Tasks you start here appear on this board." : "Nothing to review"
     }
 
@@ -124,7 +132,8 @@ struct KanbanBoardPage: View {
             togglePin: { TaskPinning.toggle($0, in: modelContext) },
             moveTargets: moveTargets,
             move: move,
-            askToDelete: { taskToDelete = $0 }
+            askToDelete: { taskToDelete = $0 },
+            isReadOnly: isArchived
         )
     }
 

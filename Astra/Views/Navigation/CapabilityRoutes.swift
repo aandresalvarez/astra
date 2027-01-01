@@ -64,11 +64,12 @@ struct CapabilityEditorRequest: Identifiable, Equatable, Sendable {
         }
     }
 
-    /// The editor lists only the connections that its workspace knows.
+    /// The editor lists only the connections that its workspace knows. An
+    /// archived one is the last choice.
     static func workspace(for connection: CapabilityConnection, preferred: UUID?) -> UUID? {
         let known = connection.onIn + connection.offIn
         if let preferred, known.contains(where: { $0.id == preferred }) { return preferred }
-        return known.first?.id ?? preferred
+        return (known.first { !$0.isArchived } ?? known.first)?.id ?? preferred
     }
 }
 

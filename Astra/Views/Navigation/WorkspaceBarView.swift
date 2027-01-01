@@ -16,6 +16,8 @@ struct WorkspaceBarView<Footer: View>: View {
     var globalPage: WorkspaceGlobalPage?
     var isNarrow = false
     let sortMode: WorkspaceSidebarSortMode
+    /// For the note about a workspace that just left the list.
+    var archive: WorkspaceArchiveModel?
     let actions: WorkspaceBarActions
     @ViewBuilder let footer: () -> Footer
 
@@ -30,12 +32,9 @@ struct WorkspaceBarView<Footer: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if isNarrow { narrowHeader } else { header }
-            if list.entries.isEmpty {
-                emptyNote
-                Spacer(minLength: 0)
-            } else {
-                rows
-            }
+            if list.inUseCount == 0 { emptyNote }
+            if list.entries.isEmpty { Spacer(minLength: 0) } else { rows }
+            if let archive { WorkspaceArchiveNote(model: archive, isNarrow: isNarrow) }
             WorkspaceBarDivider()
             footer()
         }
@@ -107,7 +106,7 @@ struct WorkspaceBarView<Footer: View>: View {
     }
 
     private var addMenu: some View {
-        WorkspaceBarAddMenu(sortMode: sortMode, canSort: list.entries.count > 1, actions: actions)
+        WorkspaceBarAddMenu(sortMode: sortMode, canSort: list.inUseCount > 1, actions: actions)
     }
 
     private var emptyNote: some View {
@@ -160,13 +159,14 @@ struct WorkspaceBarView<Footer: View>: View {
     private func row(_ entry: WorkspaceBarList.Entry) -> some View {
         switch entry {
         case .workspace(let workspace):
+            let isInUse = !workspace.isArchived
             WorkspaceBarRow(
                 workspace: workspace,
-                activity: activity[workspace.id] ?? WorkspaceBarActivity(),
+                activity: (isInUse ? activity[workspace.id] : nil) ?? WorkspaceBarActivity(),
                 isSelected: workspace.id == selectedID && globalPage == nil,
                 isNarrow: isNarrow,
                 isFocused: isFocused(entry.id),
-                reorder: sortMode == .manual ? reorder : nil,
+                reorder: sortMode == .manual && isInUse ? reorder : nil,
                 actions: actions
             )
         case .others(let others):
@@ -175,6 +175,12 @@ struct WorkspaceBarView<Footer: View>: View {
                 isNarrow: isNarrow,
                 isFocused: isFocused(entry.id),
                 action: toggleOthers
+            )
+        case .archived(let archived):
+            WorkspaceBarArchivedRow(
+                archived: archived,
+                isFocused: isFocused(entry.id),
+                action: toggleArchived
             )
         }
     }
@@ -203,6 +209,7 @@ struct WorkspaceBarView<Footer: View>: View {
         switch entry {
         case .workspace(let workspace): actions.open(workspace)
         case .others: toggleOthers()
+        case .archived: toggleArchived()
         }
         return .handled
     }
@@ -211,6 +218,13 @@ struct WorkspaceBarView<Footer: View>: View {
         guard case .others(let others)? = list.entries.first(where: { $0.id == .others }) else { return }
         withAnimation(AstraMotion.disclosure(reduceMotion: reduceMotion)) {
             actions.setOthersOpen(!others.isOpen)
+        }
+    }
+
+    private func toggleArchived() {
+        guard case .archived(let archived)? = list.entries.first(where: { $0.id == .archived }) else { return }
+        withAnimation(AstraMotion.disclosure(reduceMotion: reduceMotion)) {
+            actions.setArchivedOpen(!archived.isOpen)
         }
     }
 
@@ -296,18 +310,57 @@ private struct WorkspaceBarOthersRow: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: WorkspaceBarLayout.narrowIconRowHeight)
         } else {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(Stanford.ui(10, weight: .semibold))
-                    .rotationEffect(.degrees(others.isOpen ? 90 : 0))
-                Text(WorkspaceBarText.others(others.count)).font(Stanford.ui(13)).lineLimit(1)
-                Spacer(minLength: 4)
+            WorkspaceBarDisclosureLabel(title: WorkspaceBarText.others(others.count), isOpen: others.isOpen) {
                 WorkspaceBarSignals(activity: others.hiddenActivity)
             }
-            .foregroundStyle(Stanford.textSecondary)
-            .padding(.leading, WorkspaceBarLayout.rowLeadingPadding)
-            .padding(.trailing, WorkspaceBarLayout.rowTrailingPadding)
-            .frame(height: Stanford.sidebarWorkspaceRowHeight)
         }
+    }
+}
+
+/// The disclosure of the workspaces nobody uses any more. The narrow bar does
+/// not have it.
+private struct WorkspaceBarArchivedRow: View {
+    let archived: WorkspaceBarList.Archived
+    let isFocused: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            WorkspaceBarDisclosureLabel(
+                title: WorkspaceBarText.archived(archived.count), isOpen: archived.isOpen
+            ) { EmptyView() }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background { WorkspaceBarRowBackground(isSelected: false, isHovered: isHovered, isFocused: isFocused) }
+        .padding(.leading, WorkspaceBarLayout.leadingInset)
+        .padding(.top, 6)
+        .onHover { isHovered = $0 }
+        .help(archived.isOpen ? "Hide the archived workspaces" : "Show the archived workspaces")
+        .accessibilityLabel(WorkspaceBarText.archived(archived.count))
+        .accessibilityValue(archived.isOpen ? "Open" : "Closed")
+    }
+}
+
+private struct WorkspaceBarDisclosureLabel<Trailing: View>: View {
+    let title: String
+    let isOpen: Bool
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "chevron.right")
+                .font(Stanford.ui(10, weight: .semibold))
+                .rotationEffect(.degrees(isOpen ? 90 : 0))
+            Text(title).font(Stanford.ui(13)).lineLimit(1)
+            Spacer(minLength: 4)
+            trailing()
+        }
+        .foregroundStyle(Stanford.textSecondary)
+        .padding(.leading, WorkspaceBarLayout.rowLeadingPadding)
+        .padding(.trailing, WorkspaceBarLayout.rowTrailingPadding)
+        .frame(height: Stanford.sidebarWorkspaceRowHeight)
     }
 }

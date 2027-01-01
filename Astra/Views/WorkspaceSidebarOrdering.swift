@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 import ASTRAModels
 
 /// User-selectable ordering inside each workspace group. Starred workspaces
-/// remain a distinct first group in every mode; changing sort never mutates
-/// durable workspace state.
+/// remain a distinct first group in every mode, and archived ones the last;
+/// changing sort never mutates durable workspace state.
 enum WorkspaceSidebarSortMode: String, CaseIterable, Identifiable {
     case name
     case recent
@@ -54,13 +54,20 @@ struct WorkspaceSidebarGroup: Identifiable {
     enum Kind: String {
         case starred
         case other
+        case archived
     }
 
     let kind: Kind
     let workspaces: [Workspace]
 
     var id: Kind { kind }
-    var title: String { kind == .starred ? "Starred" : "Other workspaces" }
+    var title: String {
+        switch kind {
+        case .starred: "Starred"
+        case .other: "Other workspaces"
+        case .archived: "Archived"
+        }
+    }
 }
 
 enum WorkspaceSidebarOrdering {
@@ -73,6 +80,7 @@ enum WorkspaceSidebarOrdering {
         let manualRanks = Dictionary(uniqueKeysWithValues: manualOrder.enumerated().map { ($0.element, $0.offset) })
 
         return workspaces.sorted { lhs, rhs in
+            if lhs.isArchived != rhs.isArchived { return rhs.isArchived }
             if lhs.isStarred != rhs.isStarred {
                 return lhs.isStarred && !rhs.isStarred
             }
@@ -98,12 +106,14 @@ enum WorkspaceSidebarOrdering {
     }
 
     static func groups(_ workspaces: [Workspace]) -> [WorkspaceSidebarGroup] {
-        let starred = workspaces.filter(\.isStarred)
-        let other = workspaces.filter { !$0.isStarred }
+        let archived = workspaces.filter(\.isArchived)
+        let starred = workspaces.filter { $0.isStarred && !$0.isArchived }
+        let other = workspaces.filter { !$0.isStarred && !$0.isArchived }
         return [
-            starred.isEmpty ? nil : WorkspaceSidebarGroup(kind: .starred, workspaces: starred),
-            other.isEmpty ? nil : WorkspaceSidebarGroup(kind: .other, workspaces: other)
-        ].compactMap { $0 }
+            WorkspaceSidebarGroup(kind: .starred, workspaces: starred),
+            WorkspaceSidebarGroup(kind: .other, workspaces: other),
+            WorkspaceSidebarGroup(kind: .archived, workspaces: archived)
+        ].filter { !$0.workspaces.isEmpty }
     }
 
     static func normalizedManualOrderIDs(_ storedIDs: [UUID], workspaces: [Workspace]) -> [UUID] {
@@ -136,9 +146,13 @@ enum WorkspaceSidebarOrdering {
         return ordered(workspaces, mode: currentMode, state: state).map(\.id)
     }
 
-    /// Moves a workspace relative to another workspace in the same star group.
-    /// Cross-group drops are rejected because reordering must never star or
-    /// unstar a workspace as a hidden side effect.
+    /// A drop on another group is rejected: reordering must never star, unstar,
+    /// archive or restore a workspace as a hidden side effect.
+    static func shareGroup(_ first: Workspace, _ second: Workspace) -> Bool {
+        first.isStarred == second.isStarred && first.isArchived == second.isArchived
+    }
+
+    /// Moves a workspace relative to another workspace in the same group.
     static func reorderedManualIDs(
         moving sourceID: UUID,
         onto targetID: UUID,
@@ -148,7 +162,7 @@ enum WorkspaceSidebarOrdering {
         guard sourceID != targetID,
               let source = workspaces.first(where: { $0.id == sourceID }),
               let target = workspaces.first(where: { $0.id == targetID }),
-              source.isStarred == target.isStarred else {
+              shareGroup(source, target) else {
             return nil
         }
 
@@ -203,6 +217,16 @@ enum WorkspaceSidebarFilter {
 enum WorkspaceSidebarGroupingPresentation {
     static func showsLabels(groupCount: Int, showStarredOnly: Bool) -> Bool {
         groupCount > 1 || (showStarredOnly && groupCount == 1)
+    }
+
+    /// The archived workspaces always have their label. The others have theirs
+    /// as if there were no archived ones.
+    static func showsLabel(
+        of group: WorkspaceSidebarGroup, in groups: [WorkspaceSidebarGroup], showStarredOnly: Bool
+    ) -> Bool {
+        group.kind == .archived || showsLabels(
+            groupCount: groups.filter { $0.kind != .archived }.count, showStarredOnly: showStarredOnly
+        )
     }
 }
 

@@ -49,9 +49,9 @@ struct WorkspaceNavigationFoundationTests {
     @Test("A workspace keeps its color, and the colors are all used")
     func tintIsStable() throws {
         let id = try #require(UUID(uuidString: "6F0C2B1E-8C56-4E0B-9E0B-6B1C5C1D2A3F"))
-        #expect(WorkspaceIdentity.tintIndex(for: id) == WorkspaceIdentity.tintIndex(for: id))
-        let used = Set((0..<200).map { _ in WorkspaceIdentity.tintIndex(for: UUID()) })
-        #expect(used == Set(WorkspaceIdentity.tints.indices))
+        #expect(WorkspaceIdentity.automaticColor(for: id) == WorkspaceIdentity.automaticColor(for: id))
+        let used = Set((0..<200).map { _ in WorkspaceIdentity.automaticColor(for: UUID()) })
+        #expect(used == Set(WorkspaceTileColor.automatic))
     }
 
     // MARK: Sections

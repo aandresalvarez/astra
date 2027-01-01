@@ -10,7 +10,7 @@ final class TaskLifecycleCoordinator {
     let taskQueue: TaskQueue
     private let worktreeCleanupStore: TaskWorktreeCleanupStore
     private let workspaceDeletionCleanupStore: WorkspaceDeletionCleanupStore
-    private let persistWorkspaceChange: @MainActor (Workspace?, ModelContext) -> Bool
+    let persistWorkspaceChange: @MainActor (Workspace?, ModelContext) -> Bool
     /// Removes a task's container with the task (tests substitute it).
     var workspaceContainerCleanup = WorkspaceContainerCleanup()
     /// Re-runs a repair's own check before Resume (tests substitute it).
@@ -659,6 +659,7 @@ final class TaskLifecycleCoordinator {
 
     @discardableResult
     func approveTask(_ task: AgentTask) -> Task<Void, Never>? {
+        guard !WorkspaceArchiveGate.refuses(task) else { return nil }
         if hasOpenRuntimePermissionApprovalRequest(task) {
             return approveRuntimePermissionAndContinue(task)
         }
@@ -914,8 +915,12 @@ final class TaskLifecycleCoordinator {
     /// Returns every request row of the tasks, for the deletion to remove,
     /// or nil when they can't be read: a failed lookup would otherwise stop
     /// workers with nothing cancelled and leave rows orphaned.
-    private func cancelDurably(_ tasks: [AgentTask]) -> [TaskTurnRequest]? {
-        for task in tasks {
+    ///
+    /// `jobsFirst`: a deletion removes the receipts of its tasks, so what their
+    /// jobs on other machines are told has to be saved before. Archiving keeps
+    /// the receipts and tells the jobs once it is saved.
+    func cancelDurably(_ tasks: [AgentTask], jobsFirst: Bool = true) -> [TaskTurnRequest]? {
+        for task in tasks where jobsFirst {
             guard RemoteWorkspaceJobMonitor.shared.requestCancellation(task: task, context: modelContext) else { return nil }
         }
         typealias Snapshot = (
@@ -1117,7 +1122,8 @@ final class TaskLifecycleCoordinator {
     func deleteWorkspace(_ ws: Workspace, existingWorkspaces: [Workspace]) -> (
         persisted: Bool, nextWorkspace: Workspace?, cleanup: Task<Bool, Never>?
     ) {
-        let next = existingWorkspaces.first(where: { $0.id != ws.id })
+        let others = existingWorkspaces.filter { $0.id != ws.id }
+        let next = others.first { !$0.isArchived } ?? others.first
         let containers = WorkspaceContainerCleanup.containerNames(of: ws.tasks)
         let hostFolders = TaskHostFolders.paths(of: ws.tasks)
         // Mirrors and Keychain items can't be rolled back, so they are removed
@@ -1196,6 +1202,7 @@ final class TaskLifecycleCoordinator {
             cleanupStore: worktreeCleanupStore,
             delete: {
                 for request in requests { modelContext.delete(request) }
+                try WorkspaceAppRecords.delete(ofWorkspace: ws.id, in: modelContext)
                 try TaskEventOwnership.deleteOrThrow(ws, in: modelContext)
             },
             persist: persistWorkspaceChange
@@ -1467,6 +1474,7 @@ final class TaskLifecycleCoordinator {
                     guard var config = exportedConfig else { return insertWorkspaceFromFolder(name: name, path: url.path) }
                     config.name = name
                     config.primaryPath = url.path
+                    config.archivedAt = nil
                     return WorkspaceConfigManager.importWorkspace(
                         from: config, modelContext: modelContext,
                         scheduleTrustPolicy: .preserveEnabledState, taskRecoveryTrustPolicy: .trustedLocalRecovery,

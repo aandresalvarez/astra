@@ -383,12 +383,14 @@ struct SchemaVersionTests {
         #expect(!ASTRASchemaV21.models.contains { $0 == TaskEvent.self })
     }
 
-    @Test("V22 lists the live models, without a task's events list")
+    @Test("V22 is frozen, without a task's events list")
     func v22VersionIdentifier() {
         #expect(ASTRASchemaV22.versionIdentifier == Schema.Version(22, 0, 0))
         #expect(ASTRASchemaV22.models.count == 22)
-        #expect(ASTRASchemaV22.models.contains { $0 == AgentTask.self })
-        #expect(ASTRASchemaV22.models.contains { $0 == TaskEvent.self })
+        #expect(ASTRASchemaV22.models.contains { $0 == ASTRASchemaV22Models.AgentTask.self })
+        #expect(!ASTRASchemaV22.models.contains { $0 == Workspace.self })
+        #expect(!ASTRASchemaV22.models.contains { $0 == AgentTask.self })
+        #expect(!ASTRASchemaV22.models.contains { $0 == TaskEvent.self })
         let task = Schema(versionedSchema: ASTRASchemaV22.self).entitiesByName["AgentTask"]
         #expect(task?.relationshipsByName["events"] == nil)
         #expect(task?.relationshipsByName["runs"] != nil)
@@ -396,30 +398,48 @@ struct SchemaVersionTests {
         #expect(frozen?.relationshipsByName["events"] != nil)
     }
 
+    @Test("V23 lists the live models, and adds only what an archived workspace keeps")
+    func v23VersionIdentifier() {
+        #expect(ASTRASchemaV23.versionIdentifier == Schema.Version(23, 0, 0))
+        #expect(ASTRASchemaV23.models.count == 22)
+        #expect(ASTRASchemaV23.models.contains { $0 == Workspace.self })
+        #expect(ASTRASchemaV23.models.contains { $0 == AgentTask.self })
+        let before = Schema(versionedSchema: ASTRASchemaV22.self).entitiesByName
+        let after = Schema(versionedSchema: ASTRASchemaV23.self).entitiesByName
+        #expect(Set(before.keys) == Set(after.keys))
+        for (name, entity) in after {
+            let added = Set(entity.attributesByName.keys).subtracting(before[name]?.attributesByName.keys.map { $0 } ?? [])
+            #expect(added == (name == "Workspace" ? ["archivedAt", "tileLetters", "tileColorName"] : []), "\(name)")
+            #expect(entity.attributesByName.count == (before[name]?.attributesByName.count ?? 0) + added.count, "\(name)")
+            #expect(Set(entity.relationshipsByName.keys) == Set(before[name]?.relationshipsByName.keys.map { $0 } ?? []), "\(name)")
+            #expect(added.allSatisfy { entity.attributesByName[$0]?.isOptional == true })
+        }
+    }
+
     @Test("Advertised current schema matches the compiled current model")
     func advertisedCurrentSchemaMatchesCompiledModel() {
-        #expect(ASTRASchema.currentVersion == 22)
-        #expect(ASTRASchemaV22.versionIdentifier == Schema.Version(ASTRASchema.currentVersion, 0, 0))
+        #expect(ASTRASchema.currentVersion == 23)
+        #expect(ASTRASchemaV23.versionIdentifier == Schema.Version(ASTRASchema.currentVersion, 0, 0))
     }
 
-    @Test("Migration plan lists SchemaV1 through SchemaV22")
+    @Test("Migration plan lists SchemaV1 through SchemaV23")
     func migrationPlanHasVersions() {
-        #expect(ASTRAMigrationPlan.schemas.count == 22)
+        #expect(ASTRAMigrationPlan.schemas.count == 23)
     }
 
-    @Test("Migration plan has V1 to V22 lightweight stages")
+    @Test("Migration plan has V1 to V23 lightweight stages")
     func migrationPlanHasStage() {
-        #expect(ASTRAMigrationPlan.stages.count == 21)
+        #expect(ASTRAMigrationPlan.stages.count == 22)
     }
 
     @Test("Orphan recovery plan keeps the colliding V12 isolated")
     func orphanRecoveryPlanIsIsolated() {
         // The isolated V12 recovery plans migrate their colliding-V12 store
         // forward to current: V12x → V13 → … → V19 → V20.
-        #expect(ASTRAOrphanedV12MigrationPlan.schemas.count == 11)
-        #expect(ASTRAOrphanedV12MigrationPlan.stages.count == 10)
-        #expect(ASTRAFeedbackOnlyV12MigrationPlan.schemas.count == 11)
-        #expect(ASTRAFeedbackOnlyV12MigrationPlan.stages.count == 10)
+        #expect(ASTRAOrphanedV12MigrationPlan.schemas.count == 12)
+        #expect(ASTRAOrphanedV12MigrationPlan.stages.count == 11)
+        #expect(ASTRAFeedbackOnlyV12MigrationPlan.schemas.count == 12)
+        #expect(ASTRAFeedbackOnlyV12MigrationPlan.stages.count == 11)
     }
 
     @Test("Frozen V12 and V13 schemas match all observed on-disk fingerprints")
@@ -486,6 +506,64 @@ struct SchemaVersionTests {
         )
         let checksum = try modelChecksum(for: ASTRASchemaV21.self)
         #expect(checksum == "5PObKQVApyScK208aNmlwbEPA1bQbTczEg3JSz0JkT4=", "Actual production V21 checksum: \(checksum)")
+    }
+
+    @Test("Production V22 schema fingerprint stays frozen")
+    func frozenV22FingerprintMatchesExistingStore() throws {
+        // Read from the metadata of an existing V22 store, written while V22
+        // still listed the live models. V23 freezes V22 into
+        // ASTRASchemaV22Models; if this moves, that copy drifted from what is
+        // on disk - fix the frozen class, never the pin.
+        let digest = try modelDigest(for: ASTRASchemaV22.self)
+        #expect(
+            digest == "MbuJrVRjCj15+kS+p0hL8LNyjS2Fc9nGvw3XRGL0MnqoZMnZXkaDoWJTIF7ZTOJScP7y6cxlVI308Om9eWi8Ww==",
+            "Actual V22 digest: \(digest)"
+        )
+        let checksum = try modelChecksum(for: ASTRASchemaV22.self)
+        #expect(checksum == "+IyCldXrX6E4rd6cb5sMs6/j7kU0pU3qcA4lcHFp0MA=", "Actual V22 checksum: \(checksum)")
+    }
+
+    @Test("A V22 store opens with every workspace in use and no letters or color chosen")
+    func v22StoreOpensWithWorkspacesInUse() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("astra-v22-archive-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storeURL = root.appendingPathComponent("store.store")
+        do {
+            let container = try ModelContainer(
+                for: Schema(versionedSchema: ASTRASchemaV22.self),
+                configurations: [ModelConfiguration(url: storeURL)]
+            )
+            let context = ModelContext(container)
+            let workspace = ASTRASchemaV22Models.Workspace()
+            workspace.name = "Existing V22"
+            workspace.isStarred = true
+            context.insert(workspace)
+            let task = ASTRASchemaV22Models.AgentTask()
+            task.title = "Kept"
+            task.workspace = workspace
+            context.insert(task)
+            try context.save()
+        }
+        for pass in 0..<2 {
+            let container = try ModelContainer(
+                for: ASTRASchema.current, migrationPlan: ASTRAMigrationPlan.self,
+                configurations: [ModelConfiguration(url: storeURL)]
+            )
+            let context = ModelContext(container)
+            let workspace = try #require(try context.fetch(FetchDescriptor<Workspace>()).first)
+            #expect(workspace.name == "Existing V22")
+            #expect(workspace.isStarred)
+            #expect(workspace.tasks.map(\.title) == ["Kept"])
+            #expect(workspace.isArchived == (pass == 1))
+            #expect(workspace.tileLetters == (pass == 1 ? "EX" : nil))
+            #expect(workspace.tileColorName == (pass == 1 ? "green" : nil))
+            workspace.archivedAt = Date()
+            workspace.tileLetters = "EX"
+            workspace.tileColorName = "green"
+            try context.save()
+        }
     }
 
     @Test("A V21 store keeps its history when a task stops listing its events")

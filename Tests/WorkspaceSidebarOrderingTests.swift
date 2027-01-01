@@ -87,6 +87,50 @@ struct WorkspaceSidebarOrderingTests {
         #expect(WorkspaceSidebarGroupingPresentation.showsLabels(groupCount: 1, showStarredOnly: true))
     }
 
+    @Test("Archived workspaces come after all others in every order", arguments: WorkspaceSidebarSortMode.allCases)
+    func archivedComeLast(mode: WorkspaceSidebarSortMode) {
+        let starred = workspace("Zulu", starred: true)
+        let regular = workspace("Yankee")
+        let archived = workspace("Bravo", archived: true)
+        let archivedStarred = workspace("Alpha", starred: true, archived: true)
+        let state = WorkspaceSidebarOrderingState(
+            manualOrderIDs: [archivedStarred.id, archived.id, regular.id, starred.id],
+            recentUseDates: [archived.id: Date(timeIntervalSince1970: 10), archivedStarred.id: Date(timeIntervalSince1970: 20)]
+        )
+        let ordered = WorkspaceSidebarOrdering.ordered(
+            [archived, archivedStarred, regular, starred], mode: mode, state: state
+        )
+        #expect(ordered.map(\.name) == ["Zulu", "Yankee", "Alpha", "Bravo"])
+    }
+
+    @Test("Archived is a group of its own that always says its name")
+    func archivedGroup() {
+        let regular = workspace("Regular")
+        let archived = workspace("Old", starred: true, archived: true)
+        let groups = WorkspaceSidebarOrdering.groups([regular, archived])
+        #expect(groups.map(\.title) == ["Other workspaces", "Archived"])
+        // The others have no name to say as long as they are the only group.
+        #expect(groups.map {
+            WorkspaceSidebarGroupingPresentation.showsLabel(of: $0, in: groups, showStarredOnly: false)
+        } == [false, true])
+
+        let three = WorkspaceSidebarOrdering.groups([workspace("Starred", starred: true), regular, archived])
+        #expect(three.allSatisfy {
+            WorkspaceSidebarGroupingPresentation.showsLabel(of: $0, in: three, showStarredOnly: false)
+        })
+        #expect(WorkspaceSidebarOrdering.groups([regular]).map(\.title) == ["Other workspaces"])
+    }
+
+    @Test("A drag neither archives nor restores")
+    func dragStaysOutOfTheArchive() {
+        let regular = workspace("Regular")
+        let archived = workspace("Old", archived: true)
+        #expect(!WorkspaceSidebarOrdering.shareGroup(regular, archived))
+        #expect(WorkspaceSidebarOrdering.reorderedManualIDs(
+            moving: regular.id, onto: archived.id, workspaces: [regular, archived], storedIDs: []
+        ) == nil)
+    }
+
     @Test("Manual drag reorders within a group and rejects cross-group drops")
     func manualDragHonorsStarBoundary() throws {
         let first = workspace("First", starred: true)
@@ -284,9 +328,10 @@ struct WorkspaceSidebarOrderingTests {
         #expect(AppStorageKeys.workspaceSidebarOrderingState == "astra.sidebar.workspaceOrderingState.v1")
     }
 
-    private func workspace(_ name: String, starred: Bool = false) -> Workspace {
+    private func workspace(_ name: String, starred: Bool = false, archived: Bool = false) -> Workspace {
         let workspace = Workspace(name: name, primaryPath: "/tmp/\(UUID().uuidString)")
         workspace.isStarred = starred
+        workspace.archivedAt = archived ? Date(timeIntervalSince1970: 1) : nil
         return workspace
     }
 }

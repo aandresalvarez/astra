@@ -42,6 +42,10 @@ struct ContentExternalRouteResolver {
             }
             return .openTask(task)
 
+        case .createTask(let workspaceID, _, _) where isArchived(workspaceID, in: workspaces),
+             .continueLatestUnfinishedTask(let workspaceID) where isArchived(workspaceID, in: workspaces):
+            return .unresolved(AstraWorkspaceIntentRules.archivedMessage)
+
         case .createTask(let workspaceID, let goal, let shouldRun):
             guard let task = createTask(
                 workspaceID: workspaceID,
@@ -108,6 +112,11 @@ struct ContentExternalRouteResolver {
         ])
 
         return task
+    }
+
+    /// A link can open an archived workspace, and starts nothing in it.
+    private func isArchived(_ id: UUID, in workspaces: [Workspace]) -> Bool {
+        workspace(for: id, in: workspaces)?.isArchived ?? false
     }
 
     private func workspace(for id: UUID, in workspaces: [Workspace]) -> Workspace? {

@@ -1,4 +1,5 @@
 import SwiftUI
+import ASTRAModels
 
 // MARK: - Logo
 
@@ -326,10 +327,22 @@ struct CapabilityBadge: View {
 struct CapabilityWorkspaceRef: Hashable, Identifiable, Sendable {
     let id: UUID
     let name: String
+    let tile: WorkspaceTileLook
+    let isArchived: Bool
+
+    init(id: UUID, name: String, tile: WorkspaceTileLook? = nil, isArchived: Bool = false) {
+        self.id = id
+        self.name = name
+        self.tile = tile ?? WorkspaceTileLook(name: name, id: id)
+        self.isArchived = isArchived
+    }
+
+    /// Only for a workspace that is there: it reads the row.
+    init(_ workspace: Workspace) { self.init(CapabilityPlace(workspace)) }
 }
 
-/// The tiles of the workspaces that use something. The rest is a number; the
-/// tooltip and VoiceOver have the names.
+/// The tiles of the workspaces that use something now, so without the archived
+/// ones. The rest is a number; the tooltip and VoiceOver have the names.
 struct CapabilityWorkspaceTiles: View {
     /// A tooltip as tall as the screen is no help.
     static let maximumNames = 20
@@ -357,7 +370,7 @@ struct CapabilityWorkspaceTiles: View {
     var body: some View {
         let split = Self.split(workspaces.count, limit: limit)
         HStack(spacing: 4) {
-            ForEach(workspaces.prefix(split.tiles)) { WorkspaceTile(name: $0.name, id: $0.id, size: 20) }
+            ForEach(workspaces.prefix(split.tiles)) { WorkspaceTile(look: $0.tile, size: 20) }
             if split.rest > 0 {
                 Text("+\(split.rest)").font(Stanford.ui(12)).foregroundStyle(Stanford.textSecondary)
             }

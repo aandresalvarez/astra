@@ -8,7 +8,11 @@ import ASTRAModels
 struct WorkspaceHeaderModel: Equatable {
     var workspaceID: UUID
     var workspaceName: String
+    /// What the tile shows, with what a person chose for it.
+    var chosenTile: WorkspaceTileLook?
     var isStarred = false
+    /// Everything can still be opened from here, and nothing started or changed.
+    var isArchived = false
     var sections: [WorkspaceSection] = WorkspaceSection.visible(hasApps: false)
     var selectedSection: WorkspaceSection = .overview
     /// How many tasks, capabilities, routines and apps there are. A page with
@@ -21,9 +25,11 @@ struct WorkspaceHeaderModel: Equatable {
     var openTask: WorkspaceHeaderTask?
     var isDetailsShown = false
 
+    var tile: WorkspaceTileLook { chosenTile ?? WorkspaceTileLook(name: workspaceName, id: workspaceID) }
+
     /// Overview and Tasks hold the composer, so a button there would be a
     /// second way to the same field.
-    var showsNewTask: Bool { openTask != nil || !selectedSection.hasComposer }
+    var showsNewTask: Bool { !isArchived && (openTask != nil || !selectedSection.hasComposer) }
 
     func count(for section: WorkspaceSection) -> Int? {
         switch section {
@@ -60,7 +66,7 @@ struct WorkspaceHeaderTask: Equatable, Identifiable {
     /// Imported copies can share the portable `AgentTask.id`; this one is unique.
     let id: PersistentIdentifier
     let title: String
-    let state: WorkspaceHeaderTaskState
+    var state: WorkspaceHeaderTaskState
     let canClose: Bool
     let canReopen: Bool
 
@@ -102,6 +108,13 @@ struct WorkspaceHeaderTaskState: Equatable {
     var detail: String
     /// Whether the words are for the person, and not only a record.
     var needsPerson = false
+
+    /// The same words in an archived workspace: what the task ended with, and
+    /// not something to do now.
+    var asRecord: WorkspaceHeaderTaskState {
+        guard needsPerson else { return self }
+        return WorkspaceHeaderTaskState(title, symbolName, Stanford.textSecondary, detail: detail)
+    }
 
     private init(
         _ title: String, _ symbolName: String, _ color: Color,
@@ -201,7 +214,10 @@ struct WorkspaceHeaderActions {
     var editWorkspaceDetails: (() -> Void)?
     var toggleWorkspaceStar: (() -> Void)?
     var openWorkspaceFolder: (() -> Void)?
-    var removeWorkspace: (() -> Void)?
+    var archiveWorkspace: (() -> Void)?
+    /// These two only for an archived workspace.
+    var restoreWorkspace: (() -> Void)?
+    var deleteWorkspaceForever: (() -> Void)?
 
     // The open task.
     /// Called once, when the list opens.

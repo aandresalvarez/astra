@@ -45,9 +45,12 @@ enum ContentWorkspaceSelectionResolver {
             return currentSelection
         }
 
-        return workspaces.first(where: { $0.id.uuidString == lastSelectedWorkspaceID }) ??
-            workspaces.first(where: { $0.primaryPath == lastSelectedWorkspacePath }) ??
-            workspaces.first
+        // An archived workspace opens only when the person asks for it, unless
+        // there is nothing else to show.
+        let inUse = workspaces.filter { !$0.isArchived }
+        return inUse.first(where: { $0.id.uuidString == lastSelectedWorkspaceID }) ??
+            inUse.first(where: { $0.primaryPath == lastSelectedWorkspacePath }) ??
+            inUse.first ?? workspaces.first
     }
 }
 
@@ -67,7 +70,8 @@ enum ContentDetailPresentation: Equatable {
         selectedWorkspaceApp: WorkspaceApp? = nil,
         isComposingWorkspaceApp: Bool = false,
         isShowingWorkspaceConfiguration: Bool = false,
-        usesWorkspaceSections: Bool = false
+        usesWorkspaceSections: Bool = false,
+        isArchived: Bool = false
     ) -> ContentDetailPresentation {
         if let selectedTask {
             return selectedTask.status == .draft ? .draftTask : .existingTask
@@ -77,7 +81,9 @@ enum ContentDetailPresentation: Equatable {
             return .noWorkspace
         }
 
-        if isComposingWorkspaceApp {
+        // The Studio builds an app, and in an archived workspace there is only
+        // something to read.
+        if isComposingWorkspaceApp, !isArchived {
             return .workspaceAppStudio
         }
 
@@ -87,7 +93,7 @@ enum ContentDetailPresentation: Equatable {
             return .newTaskComposer
         }
 
-        if let selectedWorkspaceApp {
+        if let selectedWorkspaceApp, !(isArchived && selectedWorkspaceApp.lifecycleStatus == .draft) {
             return selectedWorkspaceApp.lifecycleStatus == .draft ? .workspaceAppStudio : .workspaceApp
         }
 
@@ -192,17 +198,25 @@ struct ContentWorkspaceSelectionCoordinator {
     }
 
     func delete(workspace deleted: Workspace, nextWorkspace: Workspace?) -> ContentWorkspaceSelectionUpdate {
-        let deletedCurrentWorkspace = selectedWorkspace?.id == deleted.id
-        let deletedSelectedTaskWorkspace = selectedTask?.workspace?.id == deleted.id
+        deleting(deleted)(nextWorkspace)
+    }
 
-        return ContentWorkspaceSelectionUpdate(
-            selectedTask: deletedSelectedTaskWorkspace ? nil : selectedTask,
-            selectedWorkspace: deletedCurrentWorkspace ? nextWorkspace : selectedWorkspace,
-            isComposingTask: deletedSelectedTaskWorkspace ? false : isComposingTask,
-            workspaceAppSurfacePolicy: .preserveIfWorkspaceMatches,
-            shouldPresentRightRail: false,
-            shouldRememberShelfStateWhenPresentingRightRail: true
-        )
+    /// What the window shows once this workspace is deleted, asked before: the
+    /// workspace and its tasks cannot be read afterwards.
+    func deleting(_ workspace: Workspace) -> (_ nextWorkspace: Workspace?) -> ContentWorkspaceSelectionUpdate {
+        let deletedCurrentWorkspace = selectedWorkspace?.id == workspace.id
+        let deletedSelectedTaskWorkspace = selectedTask?.workspace?.id == workspace.id
+
+        return { nextWorkspace in
+            ContentWorkspaceSelectionUpdate(
+                selectedTask: deletedSelectedTaskWorkspace ? nil : selectedTask,
+                selectedWorkspace: deletedCurrentWorkspace ? nextWorkspace : selectedWorkspace,
+                isComposingTask: deletedSelectedTaskWorkspace ? false : isComposingTask,
+                workspaceAppSurfacePolicy: .preserveIfWorkspaceMatches,
+                shouldPresentRightRail: false,
+                shouldRememberShelfStateWhenPresentingRightRail: true
+            )
+        }
     }
 }
 

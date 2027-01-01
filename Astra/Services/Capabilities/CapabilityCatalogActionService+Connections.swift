@@ -301,7 +301,7 @@ extension CapabilityCatalogActionService {
         let emptied = PluginOperations.emptiedActivations(byRemoving: account, from: try PluginOperations.workspacesUsing(account))
         return CapabilityConnectionRemovalEffects(
             hasKeys: account.isStanfordOutlookMail || !account.credentialKeys.isEmpty,
-            turnsOff: Dictionary(grouping: emptied, by: \.1).mapValues { $0.map(\.0.name) }
+            turnsOff: Dictionary(grouping: emptied, by: \.1).mapValues { $0.map(\.0.nameInSentence) }
         )
     }
 

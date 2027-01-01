@@ -12,6 +12,10 @@ struct ShelfQueryPanelView: View {
     @Query(filter: #Predicate<Connector> { $0.isGlobal == true }) private var globalConnectors: [Connector]
     @Query(filter: #Predicate<LocalTool> { $0.isGlobal == true }) private var globalTools: [LocalTool]
 
+    /// A query of an archived workspace can be read and copied, and nothing is
+    /// sent to a database or a model for it.
+    @Environment(\.isWorkspaceArchived) private var isWorkspaceArchived
+
     @State private var selectedTab: QueryShelfTab = .results
     @State private var selectedSchemaTableID: String?
 
@@ -192,7 +196,7 @@ struct ShelfQueryPanelView: View {
             } label: {
                 Label("Generate AI Brief", systemImage: "sparkles")
             }
-            .disabled(!hasRunnableSQL || session.isGeneratingBrief)
+            .disabled(!canAskModel || session.isGeneratingBrief)
 
             Button {
                 selectedTab = .explain
@@ -209,7 +213,7 @@ struct ShelfQueryPanelView: View {
                 } label: {
                     Label("Explain result", systemImage: "text.magnifyingglass")
                 }
-                .disabled(session.isExplainingResult)
+                .disabled(session.isExplainingResult || isWorkspaceArchived)
             }
         } label: {
             QueryShelfToolbarMenuLabel(title: "Actions", systemImage: "ellipsis")
@@ -497,7 +501,7 @@ struct ShelfQueryPanelView: View {
         } else if let brief = session.aiBrief {
             QueryBriefView(
                 brief: brief,
-                onRefresh: generateBrief
+                onRefresh: isWorkspaceArchived ? nil : generateBrief
             )
         } else if let error = session.aiBriefErrorMessage {
             ContentUnavailableView {
@@ -510,7 +514,7 @@ struct ShelfQueryPanelView: View {
                 } label: {
                     Label("Retry", systemImage: "arrow.clockwise")
                 }
-                .disabled(!hasRunnableSQL)
+                .disabled(!canAskModel)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -524,7 +528,7 @@ struct ShelfQueryPanelView: View {
                 } label: {
                     Label("Generate Brief", systemImage: "sparkles")
                 }
-                .disabled(!hasRunnableSQL)
+                .disabled(!canAskModel)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -542,7 +546,7 @@ struct ShelfQueryPanelView: View {
         } else if let result = session.executionResult {
             QueryResultGrid(
                 result: result,
-                isExplainingResult: session.isExplainingResult,
+                isExplainingResult: session.isExplainingResult || isWorkspaceArchived,
                 onExplain: {
                     selectedTab = .explain
                     explainResult()
@@ -593,7 +597,7 @@ struct ShelfQueryPanelView: View {
                     QuerySafetyGateView(
                         review: safetyGate,
                         isCurrentApproval: session.hasApprovedSafetyGate(connection: selectedConnection),
-                        onApprove: session.hasCurrentPreparedRecovery(connection: selectedConnection) &&
+                        onApprove: !isWorkspaceArchived && session.hasCurrentPreparedRecovery(connection: selectedConnection) &&
                             !session.hasApprovedSafetyGate(connection: selectedConnection)
                             ? { session.approveSafetyGate(connection: selectedConnection) }
                             : nil
@@ -666,7 +670,7 @@ struct ShelfQueryPanelView: View {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
                 .controlSize(.small)
-                .disabled(selectedConnection.id == DatabaseConnection.editOnly.id || session.isLoadingSchema)
+                .disabled(!canLoadSchema || session.isLoadingSchema)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
@@ -712,12 +716,14 @@ struct ShelfQueryPanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var canAskModel: Bool { hasRunnableSQL && !isWorkspaceArchived }
+
     private var canExecute: Bool {
-        hasRunnableSQL && !session.isRunning && selectedConnection.id != DatabaseConnection.editOnly.id
+        canAskModel && !session.isRunning && selectedConnection.id != DatabaseConnection.editOnly.id
     }
 
     private var canSelfHeal: Bool {
-        hasRunnableSQL &&
+        canAskModel &&
             !session.isRunning &&
             !session.isGeneratingBrief &&
             !session.isExplainingResult &&
@@ -758,6 +764,7 @@ struct ShelfQueryPanelView: View {
     }
 
     private var actionWorkflowSubtitle: String {
+        if isWorkspaceArchived { return "Restore this workspace to check or run this query." }
         if !canExecute {
             return "Write SQL and choose a connection before checking or running."
         }
@@ -779,6 +786,7 @@ struct ShelfQueryPanelView: View {
     }
 
     private var runHelp: String {
+        if isWorkspaceArchived { return "Restore this workspace to run this query" }
         if session.requiresPreparedRecovery {
             if !session.hasCurrentPreparedRecovery(connection: selectedConnection) {
                 return "Prepare recovery before running mutations"
@@ -835,7 +843,7 @@ struct ShelfQueryPanelView: View {
                         Label(table.columns.isEmpty ? "Load Columns" : "Reload", systemImage: "arrow.down.doc")
                     }
                     .controlSize(.small)
-                    .disabled(session.isLoadingSchema)
+                    .disabled(!canLoadSchema || session.isLoadingSchema)
                 }
                 .padding(14)
 
@@ -854,7 +862,7 @@ struct ShelfQueryPanelView: View {
                         } label: {
                             Label("Retry", systemImage: "arrow.clockwise")
                         }
-                        .disabled(session.isLoadingSchema)
+                        .disabled(!canLoadSchema || session.isLoadingSchema)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if table.columns.isEmpty {
@@ -936,8 +944,12 @@ struct ShelfQueryPanelView: View {
         return tables.first
     }
 
+    private var canLoadSchema: Bool {
+        selectedConnection.id != DatabaseConnection.editOnly.id && !isWorkspaceArchived
+    }
+
     private func loadSchema(force: Bool) {
-        guard selectedConnection.id != DatabaseConnection.editOnly.id else { return }
+        guard canLoadSchema else { return }
         guard force || session.schemaCatalog == nil else { return }
         Task { await session.loadSchema(connection: selectedConnection) }
     }
@@ -1068,7 +1080,7 @@ private enum QueryShelfTab: String, CaseIterable, Identifiable {
 
 private struct QueryBriefView: View {
     let brief: QueryBrief
-    let onRefresh: () -> Void
+    let onRefresh: (() -> Void)?
 
     var body: some View {
         ScrollView {
@@ -1085,13 +1097,13 @@ private struct QueryBriefView: View {
                     }
                     Spacer()
                     QueryBriefRiskBadge(risk: brief.risk)
-                    Button {
-                        onRefresh()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
+                    if let onRefresh {
+                        Button(action: onRefresh) {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Regenerate AI Brief")
                     }
-                    .buttonStyle(.borderless)
-                    .help("Regenerate AI Brief")
                 }
 
                 HStack(spacing: 8) {

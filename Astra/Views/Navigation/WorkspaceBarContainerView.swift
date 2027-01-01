@@ -18,7 +18,6 @@ struct WorkspaceBarContainerView: View, Equatable {
 
     @Environment(\.modelContext) private var modelContext
     @StateObject private var preferences = WorkspaceBarPreferences()
-    @State private var pendingRemoval: Workspace?
 
     let appUpdateController: AppUpdateController
     /// The one of the window. The header reads it too.
@@ -43,8 +42,12 @@ struct WorkspaceBarContainerView: View, Equatable {
     var onOpenApps: ((Workspace) -> Void)?
     var onEditWorkspace: ((Workspace) -> Void)?
     var onShowConfigure: (() -> Void)?
-    var onDeleteWorkspace: ((Workspace) -> Void)?
     var onRenameWorkspace: ((Workspace) -> Void)?
+    /// Opens the letters and the color of the tile. Nil: the menu has no item
+    /// for them.
+    var onChangeTile: ((Workspace) -> Void)?
+    /// Archive, restore and delete, with their note at the bottom of the bar.
+    var archive: WorkspaceArchiveModel?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.selectedWorkspace === rhs.selectedWorkspace && lhs.isNarrow == rhs.isNarrow
@@ -55,6 +58,9 @@ struct WorkspaceBarContainerView: View, Equatable {
     var body: some View {
         let activity = activityModel.byWorkspace
         let selectedID = selectedWorkspace?.id
+        // An archived workspace is read, not used.
+        let isArchived = WorkspaceArchiveScope.isArchived(selectedWorkspace)
+        let usedID = isArchived ? nil : selectedID
         WorkspaceBarView(
             list: WorkspaceBarList(
                 // A workspace that was just deleted can still be in the list of
@@ -62,6 +68,8 @@ struct WorkspaceBarContainerView: View, Equatable {
                 ordered: preferences.ordered(workspaces.filter(\.isLive)),
                 selectedID: selectedID,
                 isOthersOpen: preferences.isOthersOpen,
+                isArchivedOpen: preferences.isArchivedOpen,
+                isNarrow: isNarrow,
                 activity: activity
             ),
             activity: activity,
@@ -70,22 +78,23 @@ struct WorkspaceBarContainerView: View, Equatable {
             globalPage: globalPage,
             isNarrow: isNarrow,
             sortMode: preferences.sortMode,
+            archive: archive,
             actions: actions
         ) {
             WorkspaceBarFooter(
                 appUpdateController: appUpdateController,
                 isNarrow: isNarrow,
-                onShowConfigure: onShowConfigure
+                // It opens the configuration of the selected workspace.
+                onShowConfigure: isArchived ? nil : onShowConfigure
             )
         }
         .navigationTitle(selectedWorkspace?.name ?? "ASTRA")
-        .modifier(WorkspaceRemovalConfirmation(pendingWorkspace: $pendingRemoval, onRemove: removeWorkspace))
         .onAppear {
             preferences.reload()
-            preferences.recordUse(of: selectedID, workspaces: workspaces)
+            preferences.recordUse(of: usedID, workspaces: workspaces)
         }
-        .onChange(of: selectedID) {
-            preferences.recordUse(of: selectedID, workspaces: workspaces)
+        .onChange(of: usedID) {
+            preferences.recordUse(of: usedID, workspaces: workspaces)
         }
         // A new name changes no task, which is all the feed watches.
         .onChange(of: globalPage == .allTasks ? workspaces.filter(\.isLive).map(\.name) : []) {
@@ -104,6 +113,7 @@ struct WorkspaceBarContainerView: View, Equatable {
             showNames: onShowNames,
             setSortMode: { preferences.setSortMode($0, workspaces: workspaces) },
             setOthersOpen: preferences.setOthersOpen,
+            setArchivedOpen: preferences.setArchivedOpen,
             move: { preferences.move($0, onto: $1, workspaces: workspaces) },
             open: onOpenWorkspace,
             newTask: { onNewTask($0) },
@@ -113,15 +123,11 @@ struct WorkspaceBarContainerView: View, Equatable {
             editDetails: onEditWorkspace,
             toggleStarred: toggleStarred,
             rename: { onRenameWorkspace?($0) },
-            remove: { pendingRemoval = $0 }
+            changeTile: onChangeTile,
+            archive: { archive?.requestArchive($0) },
+            restore: { archive?.restore($0) },
+            deleteForever: { archive?.requestDeleteForever($0) }
         )
-    }
-
-    /// Deleting a workspace deletes its tasks. The counts follow at once
-    /// instead of waiting for the store to notice.
-    private func removeWorkspace(_ workspace: Workspace) {
-        onDeleteWorkspace?(workspace)
-        activityModel.taskStore.refreshNow(context: modelContext)
     }
 
     private func toggleStarred(_ workspace: Workspace) {

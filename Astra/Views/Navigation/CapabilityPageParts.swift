@@ -47,7 +47,8 @@ struct CapabilityPageTitle<Trailing: View>: View {
 }
 
 /// Where it is on, and the way to turn it on in one more. A row opens that
-/// workspace, which has the switch.
+/// workspace, which has the switch. An archived one is in the list, because it
+/// loses this too when it is removed, and is not counted.
 struct CapabilityWorkspacesPart: View {
     /// Above this the card starts with four, and says how many there are.
     static let maximumShown = 5
@@ -68,10 +69,16 @@ struct CapabilityWorkspacesPart: View {
         showsAll || count <= maximumShown ? count : shownOfMany
     }
 
+    static func detail(_ workspaces: [CapabilityWorkspaceRef]) -> String {
+        let inUse = workspaces.count { !$0.isArchived }
+        if inUse > 0 { return "On in \(inUse)" }
+        return workspaces.isEmpty ? "Off in all of them" : AllCapabilitiesContent.onlyArchived
+    }
+
     var body: some View {
         let on = Set(workspaces.map(\.id))
         let shown = Self.shown(workspaces.count, showsAll: showsAll)
-        CapabilityPart("Workspaces", detail: workspaces.isEmpty ? "Off in all of them" : "On in \(workspaces.count)") {
+        CapabilityPart("Workspaces", detail: Self.detail(workspaces)) {
             CapabilityTurnOnMenu(workspaces: choices.filter { !on.contains($0.id) }, onChoose: turnOn) {
                 Text("Turn on in…")
             }
@@ -87,12 +94,13 @@ struct CapabilityWorkspacesPart: View {
                 if workspace.id != workspaces.first?.id { Divider() }
                 Button { open(workspace.id, opened) } label: {
                     HStack(spacing: 10) {
-                        WorkspaceTile(name: workspace.name, id: workspace.id, size: 20)
+                        WorkspaceTile(look: workspace.tile, size: 20)
                         Text(workspace.name)
                             .font(Stanford.ui(15))
                             .foregroundStyle(Stanford.black)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                        if workspace.isArchived { WorkspaceArchivedMark() }
                         Spacer(minLength: 12)
                         if let value = values[workspace.id] {
                             Text(value).font(Stanford.ui(13)).foregroundStyle(Stanford.textSecondary).lineLimit(1)

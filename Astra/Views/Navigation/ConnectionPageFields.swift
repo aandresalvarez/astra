@@ -115,6 +115,9 @@ extension CapabilityEntry {
 }
 
 extension CapabilityWorkspaceRef {
-    init(_ place: CapabilityPlace) { self.init(id: place.id, name: place.name) }
-    init(_ place: CapabilityConnectionPlace) { self.init(id: place.id, name: place.name) }
+    init(_ place: CapabilityPlace) {
+        self.init(id: place.id, name: place.name, tile: place.tile, isArchived: place.isArchived)
+    }
+
+    init(_ place: CapabilityConnectionPlace) { self.init(place.workspace) }
 }

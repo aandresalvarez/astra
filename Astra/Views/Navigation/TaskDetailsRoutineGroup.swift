@@ -2,41 +2,47 @@ import SwiftUI
 import ASTRAModels
 import ASTRAPersistence
 
-/// The routine that starts the open task, or the way to make one.
+/// The routine that starts the open task, or the way to make one. An archived
+/// workspace gets no new routine, so there it is only the first.
 struct TaskDetailsRoutineGroup: View {
     let task: AgentTask
     let workspace: Workspace
     let relay: TaskDetailsRelay
 
     @State private var draft: TaskDetailsRoutineDraft?
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
         if task.isLive, workspace.isLive {
             let routine = TaskDetailsRoutine(task: task, schedules: workspace.schedules)
-            TaskDetailsGroup(title: "Routine") {
-                TaskDetailsRoutineRow(name: routine?.schedule.name, detail: routine?.detail, help: routine?.help) {
-                    if let routine {
-                        relay.actions.openRoutine(routine.schedule)
-                    } else if let repeatTask = relay.actions.repeatTask {
-                        repeatTask()
-                    } else {
-                        beginRoutine()
-                    }
+            if routine != nil || !isArchived { group(routine) }
+        }
+    }
+
+    private func group(_ routine: TaskDetailsRoutine?) -> some View {
+        TaskDetailsGroup(title: "Routine") {
+            TaskDetailsRoutineRow(name: routine?.schedule.name, detail: routine?.detail, help: routine?.help) {
+                if let routine {
+                    relay.actions.openRoutine(routine.schedule)
+                } else if let repeatTask = relay.actions.repeatTask {
+                    repeatTask()
+                } else {
+                    beginRoutine()
                 }
             }
-            .sheet(item: $draft) { draft in
-                ScheduleEditorView(
-                    workspace: workspace,
-                    prefillName: draft.name,
-                    prefillGoal: draft.goal,
-                    prefillRuntimeID: draft.runtimeID,
-                    prefillModel: draft.model,
-                    prefillBudget: draft.tokenBudget,
-                    prefillSkillIDs: draft.skillIDs,
-                    prefillConversationContext: draft.conversationContext,
-                    prefillSourceTaskID: draft.id
-                )
-            }
+        }
+        .sheet(item: $draft) { draft in
+            ScheduleEditorView(
+                workspace: workspace,
+                prefillName: draft.name,
+                prefillGoal: draft.goal,
+                prefillRuntimeID: draft.runtimeID,
+                prefillModel: draft.model,
+                prefillBudget: draft.tokenBudget,
+                prefillSkillIDs: draft.skillIDs,
+                prefillConversationContext: draft.conversationContext,
+                prefillSourceTaskID: draft.id
+            )
         }
     }
 

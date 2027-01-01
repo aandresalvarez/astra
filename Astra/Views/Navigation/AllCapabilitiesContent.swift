@@ -91,18 +91,22 @@ enum AllCapabilitiesContent {
         )
     }
 
-    /// "2 connections · On in 4 workspaces".
+    /// "2 connections · On in 4 workspaces". The number is about use now, so
+    /// without the archived ones.
     static func line(for entry: CapabilityEntry) -> String {
         guard entry.isYours else { return "By \(maker(of: entry))" }
         if !entry.isInstalled { return "Its files are not on this Mac any more" }
         if !entry.accountKinds.isEmpty, entry.connections.isEmpty { return "Not set up" }
         let count = entry.connections.count
+        let inUse = entry.onIn.count { !$0.isArchived }
         let parts = [
             count > 1 ? "\(count) connections" : "",
-            entry.onIn.isEmpty ? "Off in every workspace" : "On in \(workspaces(entry.onIn.count))"
+            inUse > 0 ? "On in \(workspaces(inUse))" : entry.onIn.isEmpty ? "Off in every workspace" : onlyArchived
         ]
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
+
+    static let onlyArchived = "Only in archived workspaces"
 
     static func workspaces(_ count: Int) -> String { count == 1 ? "1 workspace" : "\(count) workspaces" }
 

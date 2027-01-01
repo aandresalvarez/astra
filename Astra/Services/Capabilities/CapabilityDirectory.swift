@@ -56,6 +56,9 @@ final class CapabilityDirectory {
     /// Reads everything again. Several calls become one load.
     func reload() { load(readingFiles: true) }
 
+    /// A workspace has another name or tile, or was archived or restored.
+    func workspacesChanged() { load(readingFiles: false) }
+
     func entry(_ packageID: String) -> CapabilityEntry? { entries.first { $0.id == packageID } }
 
     func connection(_ id: UUID) -> CapabilityConnection? {

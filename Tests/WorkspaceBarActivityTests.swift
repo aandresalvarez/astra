@@ -88,6 +88,29 @@ struct WorkspaceBarActivityTests {
         #expect(try counts(context).isEmpty)
     }
 
+    @Test("An archived workspace asks for nothing, and is not in the total")
+    func archivedWorkspaceIsQuiet() throws {
+        let container = try container()
+        let context = container.mainContext
+        let reports = Workspace(name: "Example reports", primaryPath: "")
+        let old = Workspace(name: "Old site", primaryPath: "")
+        for workspace in [reports, old] { context.insert(workspace) }
+        task(.pendingUser, in: reports, context: context)
+        task(.pendingUser, in: old, context: context)
+        task(.failed, in: old, unread: true, context: context)
+        old.archivedAt = Date()
+        let tasks = try context.fetch(FetchDescriptor<AgentTask>())
+        func counted() -> (byWorkspace: [UUID: WorkspaceBarActivity], total: WorkspaceBarActivity) {
+            let counts = WorkspaceBarActivity.counts(
+                tasks: tasks, activities: TaskActivityPresentation.resolveByOwner(tasks: tasks, requests: []))
+            return (counts.byWorkspace, counts.total)
+        }
+        #expect(counted().byWorkspace == [reports.id: WorkspaceBarActivity(needsYou: 1)])
+        #expect(counted().total == WorkspaceBarActivity(needsYou: 1))
+        old.archivedAt = nil
+        #expect(counted().total == WorkspaceBarActivity(needsYou: 2, unread: 1))
+    }
+
     @Test("A question that is also unread is one thing to do, not two")
     func questionIsNotAlsoUnread() throws {
         let container = try container()

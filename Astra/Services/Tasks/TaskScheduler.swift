@@ -61,7 +61,9 @@ final class TaskScheduler {
         modelContext: ModelContext,
         taskQueue: TaskQueue
     ) {
-        for schedule in schedules where schedule.nextFireDate <= now {
+        // In an archived workspace a routine keeps its date and does not run;
+        // `restoreWorkspace` moves it on to its next time.
+        for schedule in schedules where schedule.nextFireDate <= now && schedule.workspace?.isArchived != true {
             fireSchedule(schedule, modelContext: modelContext, taskQueue: taskQueue)
         }
     }

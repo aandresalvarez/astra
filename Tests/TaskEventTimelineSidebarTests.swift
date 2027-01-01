@@ -241,6 +241,24 @@ struct SidebarGroupingTests {
         #expect(index.reviewTasks(for: workspace).map(\.id) == [task.id])
     }
 
+    @Test("Sidebar task index invalidates when a workspace is archived or gets another tile")
+    func sidebarTaskIndexInvalidatesWithTheWorkspace() {
+        let workspace = makeWorkspace(name: "Bigquery Analyst")
+        let task = makeTask(title: "List BigQuery dataset tables", status: .completed, workspace: workspace)
+        func signature() -> Int { SidebarTaskIndexInvalidation.signature(for: [task]) }
+        let before = signature()
+        workspace.archivedAt = Date()
+        let archived = signature()
+        #expect(archived != before)
+        workspace.tileLetters = "ZZ"
+        let lettered = signature()
+        #expect(lettered != archived)
+        workspace.tileColorName = "gray"
+        #expect(signature() != lettered)
+        (workspace.archivedAt, workspace.tileLetters, workspace.tileColorName) = (nil, nil, nil)
+        #expect(signature() == before)
+    }
+
     /// The signature never reads `goal`, in search or out of it. It used to
     /// hash it whenever a search was active, which on a real store meant
     /// hashing 10.83 MB of text per call — and the call sat on the keystroke

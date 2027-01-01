@@ -186,6 +186,15 @@ final class SceneSelectionModel: ObservableObject {
         workspaceIDBehindGlobalPage = selectedWorkspace?.isLive == true ? selectedWorkspace?.id : nil
     }
 
+    /// The workspace the person was in left the list while a page over all of
+    /// them is open. That page stays, and the way back is another workspace.
+    func replaceWorkspaceBehindGlobalPage(with workspace: Workspace) {
+        guard globalPage != nil else { return }
+        selectedWorkspace = workspace
+        workspaceSection = .overview
+        workspaceIDBehindGlobalPage = workspace.id
+    }
+
     /// With nil it only lets go of the open task. That shows nothing by itself,
     /// so a page over all workspaces stays.
     func openTask(_ task: AgentTask?) {

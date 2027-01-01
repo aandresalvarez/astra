@@ -15,6 +15,8 @@ struct ChangedFileDiffSheet: View {
     let onDismiss: () -> Void
 
     @State private var isExpanded = false
+    /// The changes can then be read and copied, and not staged.
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     private var stageLabel: String {
         diff.file.isStaged ? "Unstage file" : "Stage file"
@@ -34,6 +36,7 @@ struct ChangedFileDiffSheet: View {
 
     private var canApplyHunks: Bool {
         diff.hasDiff
+            && !isArchived
             && !diff.file.isConflict
             && diff.kind != .untracked
             && diff.kind != .unavailable
@@ -220,12 +223,14 @@ struct ChangedFileDiffSheet: View {
             .controlSize(.small)
             .disabled(!canOpenFile)
 
-            Button(action: onStageToggle) {
-                Label(stageLabel, systemImage: diff.file.isStaged ? "minus.circle" : "plus.circle")
+            if !isArchived {
+                Button(action: onStageToggle) {
+                    Label(stageLabel, systemImage: diff.file.isStaged ? "minus.circle" : "plus.circle")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(diff.file.isConflict)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .disabled(diff.file.isConflict)
         }
         .font(Stanford.caption(12).weight(.medium))
         .padding(12)

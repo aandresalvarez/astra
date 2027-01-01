@@ -27,6 +27,8 @@ final class WorkspaceContextEditor: NSObject {
     /// characters out of a text that was replaced.
     let undoManager = UndoManager()
 
+    /// The text can then be selected, copied and searched, and nothing else.
+    private let isReadOnly: Bool
     private var wantsFocus: Bool
     private var isReplacingText = false
     private var isSettling = false
@@ -40,10 +42,11 @@ final class WorkspaceContextEditor: NSObject {
     /// the mark on what was clicked.
     private var chosenScrollPosition: CGFloat?
 
-    init(draft: WorkspaceContextDraft, startsWithCursor: Bool = false) {
+    init(draft: WorkspaceContextDraft, startsWithCursor: Bool = false, isReadOnly: Bool = false) {
         self.draft = draft
+        self.isReadOnly = isReadOnly
         // An empty page waits for text; a written one waits to be read.
-        wantsFocus = startsWithCursor || draft.isEmpty
+        wantsFocus = !isReadOnly && (startsWithCursor || draft.isEmpty)
         // Before the first layout: the outline takes width from the text.
         outline = WorkspaceContextOutline(headings: draft.headings)
         super.init()
@@ -61,6 +64,7 @@ final class WorkspaceContextEditor: NSObject {
         storage.mutableString.setString(draft.text)
         highlighter.styleAll(activeLines: nil)
         view.typingAttributes = highlighter.style.base
+        view.isEditable = !isReadOnly
         view.editor = self
         view.delegate = self
         storage.delegate = self
@@ -163,8 +167,9 @@ final class WorkspaceContextEditor: NSObject {
 
     /// The lines that show their marks. A long selection is there to be copied
     /// or deleted; showing its marks would only make the text jump.
+    /// Neither are they of use to someone who cannot write.
     private var activeLines: NSRange? {
-        guard let textView, textView.window?.firstResponder === textView else { return nil }
+        guard !isReadOnly, let textView, textView.window?.firstResponder === textView else { return nil }
         let selection = textView.selectedRange()
         let lines = (textView.string as NSString).lineRange(for: selection)
         return selection.length == 0 || lines.length <= 2_000 ? lines : nil

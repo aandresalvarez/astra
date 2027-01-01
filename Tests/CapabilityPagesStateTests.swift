@@ -176,6 +176,24 @@ struct CapabilityPagesStateTests {
         #expect(workspace(7, connection) == Fixture.id(1))
         #expect(workspace(nil, connection) == Fixture.id(1))
         #expect(workspace(7, Fixture.connection(1)) == Fixture.id(7))
+        // An archived one is the last choice.
+        let old = CapabilityConnectionPlace(CapabilityPlace(id: Fixture.id(3), name: "Old site", isArchived: true))
+        #expect(workspace(nil, Fixture.connection(1, onIn: [old], offIn: [place(2)])) == Fixture.id(2))
+        #expect(workspace(nil, Fixture.connection(1, onIn: [old])) == Fixture.id(3))
+    }
+
+    @Test("Something new starts in a workspace that the menus have")
+    func startWorkspace() {
+        var actions = CapabilityPageActions()
+        #expect(actions.startWorkspace(from: Fixture.id(1)) == nil)
+        actions.workspaces = [1, 2, 3].map { CapabilityWorkspaceRef(id: Fixture.id($0), name: "Example \($0)") }
+        actions.currentWorkspace = Fixture.id(2)
+        #expect(actions.startWorkspace(from: Fixture.id(3)) == Fixture.id(3))
+        #expect(actions.startWorkspace(from: nil) == Fixture.id(2))
+        // The person came from an archived workspace, and it is on screen too.
+        #expect(actions.startWorkspace(from: Fixture.id(9)) == Fixture.id(2))
+        actions.currentWorkspace = Fixture.id(9)
+        #expect(actions.startWorkspace(from: Fixture.id(9)) == Fixture.id(1))
     }
 
     @Test("A failure shows on the page for a button, and under the field for a field")

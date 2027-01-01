@@ -63,9 +63,18 @@ struct WorkspaceShellPage: View {
     let onOpenWorkspaceApp: ((WorkspaceApp) -> Void)?
     let onNewSchedule: () -> Void
     let onEditSchedule: (TaskSchedule) -> Void
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
         switch WorkspaceShellPageKind(pages.section) {
+        case .composer where isArchived:
+            WorkspaceArchivedHome(
+                workspace: workspace,
+                section: pages.section,
+                capabilityRows: pages.capabilityRows,
+                onOpenSection: pages.onOpenSectionFromOverview,
+                onOpenTask: onOpenTask
+            )
         case .composer:
             WorkspaceComposerPage(
                 workspace: workspace,

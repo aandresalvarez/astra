@@ -344,10 +344,11 @@ private struct CapabilityConnectionRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     Spacer(minLength: 12)
-                    if connection.onIn.isEmpty {
+                    let inUse = connection.onIn.filter { !$0.isArchived }
+                    if inUse.isEmpty {
                         Text("Not in use").font(Stanford.ui(13)).foregroundStyle(Stanford.textSecondary).fixedSize()
                     } else {
-                        CapabilityWorkspaceTiles(connection.onIn.map(CapabilityWorkspaceRef.init))
+                        CapabilityWorkspaceTiles(inUse.map(CapabilityWorkspaceRef.init))
                     }
                     chevron
                 }

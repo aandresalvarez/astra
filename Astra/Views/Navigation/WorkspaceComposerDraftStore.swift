@@ -8,7 +8,9 @@ struct WorkspaceComposerDraft: Equatable {
     var isEmpty: Bool { files.isEmpty && text.allSatisfy(\.isWhitespace) }
 }
 
-/// The unsent text of each workspace, for as long as its window is open.
+/// The unsent text of each workspace, for as long as its window is open. A task
+/// and a draft have a place of their own, under their own ID, for the message
+/// that was typed there.
 ///
 /// A page change removes the composer and what it holds, so the text needs an
 /// owner that stays. It is a plain class on purpose: it is written on each key,
@@ -46,10 +48,40 @@ final class WorkspaceComposerDraftStore {
     }
 }
 
-/// The place of one workspace in the store, for the composer that uses it.
+/// The place of one workspace, task or draft in the store, for the composer
+/// that uses it.
 struct WorkspaceComposerDraftSlot {
     let store: WorkspaceComposerDraftStore
-    let workspaceID: UUID
+    let ownerID: UUID
+}
+
+private struct UnsentTaskTextKey: EnvironmentKey {
+    static let defaultValue: WorkspaceComposerDraftStore? = nil
+}
+
+extension EnvironmentValues {
+    /// Keeps what was typed under a task when the window shows something else,
+    /// which archiving its workspace does too. Nil in today's sidebar.
+    var unsentTaskText: WorkspaceComposerDraftStore? {
+        get { self[UnsentTaskTextKey.self] }
+        set { self[UnsentTaskTextKey.self] = newValue }
+    }
+}
+
+/// Behind the composer of a task. It reads the text in its own body, so a key
+/// runs this and never the page of the task.
+struct TaskComposerDraftKeeper: View {
+    let taskID: UUID
+    let draft: TaskComposerDraft
+    @Binding var files: [String]
+    @Environment(\.unsentTaskText) private var store
+
+    var body: some View {
+        Color.clear.keepsUnsentDraft(
+            in: store.map { WorkspaceComposerDraftSlot(store: $0, ownerID: taskID) },
+            text: Bindable(draft).text, files: $files, messageCount: 0
+        )
+    }
 }
 
 /// What the composer holds after a change, compared as one value: a message
@@ -103,14 +135,15 @@ private struct WorkspaceComposerDraftKeeper: ViewModifier {
             .onAppear(perform: restore)
             .onChange(of: WorkspaceComposerContents(text: text, files: files, messageCount: messageCount)) { old, new in
                 var sent = sentFiles
-                slot.store.keep(new.unsent(after: old, sentFiles: &sent), for: slot.workspaceID)
+                slot.store.keep(new.unsent(after: old, sentFiles: &sent), for: slot.ownerID)
                 if sent != sentFiles { sentFiles = sent }
             }
     }
 
     private func restore() {
-        guard text.isEmpty, files.isEmpty, let draft = slot.store.draft(for: slot.workspaceID) else { return }
+        guard text.isEmpty, let draft = slot.store.draft(for: slot.ownerID) else { return }
         text = draft.text
-        files = draft.files
+        // A draft comes with the files of its conversation.
+        files += draft.files.filter { !files.contains($0) }
     }
 }

@@ -36,6 +36,7 @@ struct AllTasksRow: Equatable, Identifiable {
     struct Workspace: Equatable, Sendable {
         let id: UUID
         let name: String
+        let tile: WorkspaceTileLook
     }
 
     let id: PersistentIdentifier
@@ -62,8 +63,9 @@ struct AllTasksSection: Equatable, Identifiable {
     var id: AllTasksGroup { group }
 }
 
-/// Everything the page can show, grouped and ordered. `WorkspaceBarActivityModel`
-/// makes it, outside the view update.
+/// Everything the page can show, grouped and ordered. The tasks of an archived
+/// workspace are not on it. `WorkspaceBarActivityModel` makes it, outside the
+/// view update.
 struct AllTasksContent: Equatable {
     /// In the order of the page, without the empty ones.
     let sections: [AllTasksSection]
@@ -82,7 +84,7 @@ struct AllTasksContent: Equatable {
         let oldest = Self.firstRecentDay(now: now, calendar: calendar)
         // There are far fewer workspaces than tasks, and each read of a stored
         // property costs.
-        var workspaces: [ObjectIdentifier: AllTasksRow.Workspace?] = [:]
+        var workspaces: [ObjectIdentifier: (row: AllTasksRow.Workspace?, isArchived: Bool)] = [:]
         var groups: [AllTasksGroup: [(row: AllTasksRow, order: Date)]] = [:]
 
         for task in tasks {
@@ -98,15 +100,15 @@ struct AllTasksContent: Equatable {
                 of: task, activity: activity, isBlocked: stop != nil,
                 isDone: isDone, isPinned: isPinned, isOld: date < oldest
             ) else { continue }
-            let status = task.status
-            let workspace: AllTasksRow.Workspace? = task.workspace.flatMap { workspace in
+            let workspace = task.workspace.map { workspace in
                 let key = ObjectIdentifier(workspace)
                 if let known = workspaces[key] { return known }
-                let value = workspace.isLive
-                    ? AllTasksRow.Workspace(id: workspace.id, name: workspace.name) : nil
-                workspaces[key] = .some(value)
+                let value = Self.known(workspace)
+                workspaces[key] = value
                 return value
             }
+            guard workspace?.isArchived != true else { continue }
+            let status = task.status
             let isRunning = group == .running
             let shownStop = group == .needsYou && activity?.decisionText == nil ? stop : nil
             groups[group, default: []].append((
@@ -117,7 +119,7 @@ struct AllTasksContent: Equatable {
                     status: status,
                     isDone: isDone,
                     liveState: activity.map { .resolve(status: status, isDone: isDone, activity: $0) },
-                    workspace: workspace,
+                    workspace: workspace?.row,
                     // A streamed answer moves the date many times a second. The
                     // page shows minutes, so it must not change more often.
                     date: isRunning ? Self.minute(of: date) : date,
@@ -139,6 +141,12 @@ struct AllTasksContent: Equatable {
             }
             return AllTasksSection(group: group, rows: sorted.map(\.element.row))
         }
+    }
+
+    private static func known(_ workspace: Workspace) -> (row: AllTasksRow.Workspace?, isArchived: Bool) {
+        guard workspace.isLive else { return (nil, false) }
+        let row = AllTasksRow.Workspace(id: workspace.id, name: workspace.name, tile: WorkspaceTileLook(workspace))
+        return (row, workspace.isArchived)
     }
 
     /// Nil for a task that has no place here: a draft becomes a task when it is sent.

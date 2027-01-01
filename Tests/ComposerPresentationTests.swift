@@ -57,7 +57,7 @@ struct ComposerPresentationTests {
         // The binding is valid only while its repository is configured, and
         // the disk can change behind the cache, so submission refreshes it.
         #expect(creation.contains("configuredPaths: draft?.workspace.map"))
-        #expect(creation.contains("guard !isPreparingWorktree, !isThinking else { return }\n        refreshWorktreeBinding()"))
+        #expect(creation.contains("guard !isPreparingWorktree, !isThinking, !refusesArchivedWorkspace() else { return }\n        refreshWorktreeBinding()"))
         #expect(composer.contains("refreshWorktreeBinding()\n        guard !isThinking, !isPreparingWorktree, canSubmitWorktreeSelection else { return }"))
         #expect(!composer.contains(".disabled(isPreparingWorktree)"))
         #expect(composer.contains("onCancel: cancelTaskCreation"))

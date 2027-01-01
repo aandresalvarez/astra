@@ -175,8 +175,8 @@ struct SearchPanelNavigationRow: View {
     var body: some View {
         Button { actions.open(row) } label: {
             HStack(spacing: 10) {
-                if let name = row.workspaceName, let id = row.workspaceID {
-                    WorkspaceTile(name: name, id: id)
+                if let tile = row.tile {
+                    WorkspaceTile(look: tile)
                 } else {
                     Color.clear.frame(width: 22, height: 22)
                 }
@@ -196,6 +196,7 @@ struct SearchPanelNavigationRow: View {
                         .layoutPriority(1)
                         .help(name)
                 }
+                if row.isArchived { WorkspaceArchivedMark() }
                 Image(systemName: "return")
                     .font(Stanford.ui(11, weight: .semibold))
                     .foregroundStyle(Stanford.textSecondary)
@@ -214,11 +215,13 @@ struct SearchPanelNavigationRow: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
-            Button { actions.toggleMark(row) } label: {
-                if row.isTask {
-                    Label(row.isMarked ? "Unpin" : "Pin", systemImage: row.isMarked ? "pin.slash" : "pin")
-                } else {
-                    Label(row.isMarked ? "Remove star" : "Add star", systemImage: row.isMarked ? "star.slash" : "star")
+            if !row.isArchived {
+                Button { actions.toggleMark(row) } label: {
+                    if row.isTask {
+                        Label(row.isMarked ? "Unpin" : "Pin", systemImage: row.isMarked ? "pin.slash" : "pin")
+                    } else {
+                        Label(row.isMarked ? "Remove star" : "Add star", systemImage: row.isMarked ? "star.slash" : "star")
+                    }
                 }
             }
         }
@@ -258,21 +261,29 @@ struct SearchPanelClassicRow: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
 
-            Button { actions.toggleMark(row) } label: {
-                Image(systemName: markSymbolName)
-                    .font(Stanford.ui(13, weight: .semibold))
-                    .foregroundStyle(row.isMarked ? Stanford.lagunita : .secondary)
-                    .frame(width: 26, height: 24)
-                    .contentShape(Rectangle())
+            if row.isArchived {
+                WorkspaceArchivedMark(size: 11).frame(height: 24)
+            } else {
+                markButton
             }
-            .buttonStyle(.plain)
-            .help(row.isTask ? "\(markVerb) task" : "\(markVerb) workspace")
-            .accessibilityLabel("\(markVerb) \(row.title)")
         }
         .padding(.leading, 16)
         .padding(.trailing, 12)
         .padding(.vertical, 7)
         .background(isSelected ? Color.primary.opacity(0.06) : .clear)
+    }
+
+    private var markButton: some View {
+        Button { actions.toggleMark(row) } label: {
+            Image(systemName: markSymbolName)
+                .font(Stanford.ui(13, weight: .semibold))
+                .foregroundStyle(row.isMarked ? Stanford.lagunita : .secondary)
+                .frame(width: 26, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(row.isTask ? "\(markVerb) task" : "\(markVerb) workspace")
+        .accessibilityLabel("\(markVerb) \(row.title)")
     }
 
     @ViewBuilder

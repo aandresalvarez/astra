@@ -23,6 +23,16 @@ struct WorkspaceBarPreferencesTests {
         #expect(!WorkspaceBarPreferences(defaults: defaults).isOthersOpen)
     }
 
+    @Test("Archived starts closed and remembers that it was opened")
+    func archivedOpenPersists() {
+        let defaults = InMemoryDefaults()
+        let preferences = WorkspaceBarPreferences(defaults: defaults)
+        #expect(!preferences.isArchivedOpen)
+        preferences.setArchivedOpen(true)
+        #expect(WorkspaceBarPreferences(defaults: defaults).isArchivedOpen)
+        #expect(!WorkspaceBarPreferences(defaults: defaults).isOthersOpen)
+    }
+
     @Test("The order is the one the sidebar stored")
     func readsSidebarOrder() {
         let alpha = workspace("Alpha"), beta = workspace("Beta"), starred = workspace("Zulu", starred: true)

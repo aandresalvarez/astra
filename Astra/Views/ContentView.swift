@@ -9,6 +9,7 @@ struct NewWorkspaceDraft: Equatable {
     var instructions = ""
     var selectedCapabilityIDs: Set<String> = []
     var capabilityConfiguration = OnboardingCapabilityConfiguration()
+    var tile = WorkspaceTileChoice()
     var trimmedName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -35,6 +36,7 @@ struct NewWorkspaceDraft: Equatable {
         instructions = ""
         selectedCapabilityIDs = []
         capabilityConfiguration = OnboardingCapabilityConfiguration()
+        tile = WorkspaceTileChoice()
     }
 }
 
@@ -61,7 +63,7 @@ struct ContentView: View {
     @State var sshReloadTrigger = 0
     @State private var newWorkspaceDraft = NewWorkspaceDraft()
     @State private var workspaceCapabilityNotice: WorkspaceCapabilityNotice?
-    @StateObject private var browserSessionStore = ShelfBrowserSessionStore()
+    @StateObject var browserSessionStore = ShelfBrowserSessionStore()
     @StateObject var markdownSessionStore = ShelfMarkdownSessionStore()
     @StateObject var querySession = ShelfQuerySession()
     // App Studio is a conversation (center) + a docked live preview (the .appPreview shelf);
@@ -78,6 +80,9 @@ struct ContentView: View {
     @State private var linkedScheduleWarning: LinkedScheduleWarning?
     @State private var taskDeletionFailure: String?
     @State private var workspaceDeletionFailure: String?
+    @State var workspaceArchive = WorkspaceArchiveModel()
+    /// The workspace whose letters and color are being chosen.
+    @State var tileWorkspace: Workspace?
     @State private var externalRouteNotice = ""
     @State private var runningTaskCount = 0
     @AppStorage(AppStorageKeys.claudePath) private var claudePath = ""
@@ -135,7 +140,7 @@ struct ContentView: View {
     /// Text that a workspace page holds and no task has yet.
     @State private var composerDrafts = WorkspaceComposerDraftStore()
     @State private var workspaceCapabilityRows = WorkspaceShellCapabilityRows()
-    @State private var workspaceActivity = WorkspaceBarActivityModel()
+    @State var workspaceActivity = WorkspaceBarActivityModel()
     @State private var allTasksState = AllTasksPageState()
     @State var capabilityPages = CapabilityPagesState()
     /// The open folders of each tree, and the document of each Files page.
@@ -256,6 +261,12 @@ struct ContentView: View {
 
     var effectiveWorkspaceID: UUID? {
         sceneCoordinator.effectiveWorkspaceID
+    }
+
+    /// The workspace of what is on screen: an app can belong to another one
+    /// than the selected.
+    var shownWorkspace: Workspace? {
+        sceneCoordinator.workspace(for: selectedWorkspaceApp) ?? effectiveWorkspace
     }
 
     private var workspaceAppStudioWorkspace: Workspace? {
@@ -583,6 +594,7 @@ struct ContentView: View {
             onEditWorkspace: beginEditingWorkspace,
             onShowConfigure: openCapabilitiesManager,
             onDeleteWorkspace: deleteWorkspace,
+            onRestoreWorkspace: { workspaceArchive.restore($0) },
             onRenameWorkspace: beginRenamingWorkspace,
             onNewSchedule: showNewSchedule,
             onEditSchedule: beginEditingSchedule,
@@ -625,8 +637,9 @@ struct ContentView: View {
             onOpenApps: { openWorkspaceSection(.apps, in: $0) },
             onEditWorkspace: beginEditingWorkspace,
             onShowConfigure: openCapabilitiesManager,
-            onDeleteWorkspace: deleteWorkspace,
-            onRenameWorkspace: beginRenamingWorkspace
+            onRenameWorkspace: beginRenamingWorkspace,
+            onChangeTile: { tileWorkspace = $0 },
+            archive: workspaceArchive
         )
         .equatable()
     }
@@ -678,12 +691,14 @@ struct ContentView: View {
     private var detailColumn: some View {
         if !usesWorkspaceShell {
             detailArea
+                .modifier(WorkspaceArchiveScope(workspace: shownWorkspace))
+                .environment(\.restoreWorkspaceKeepingTask, restoreWorkspaceKeepingTask)
         } else if let page = openGlobalPage {
             switch page {
             case .allTasks: allTasksColumn
             case .allCapabilities: allCapabilitiesColumn
             }
-        } else if let workspace = sceneCoordinator.workspace(for: selectedWorkspaceApp) ?? effectiveWorkspace {
+        } else if let workspace = shownWorkspace {
             workspaceShellDetail { panels in
                 WorkspaceShellHeader(
                     workspace: workspace,
@@ -741,6 +756,11 @@ struct ContentView: View {
         ) {
             VStack(spacing: 0) {
                 topNoticeBanners.keepsRoomForSidePanels()
+                WorkspaceArchiveBandSlot(
+                    workspace: shownWorkspace,
+                    restore: { workspaceArchive.restore($0, keeping: selectedTask) },
+                    askToDelete: workspaceArchive.requestDeleteForever
+                )
                 detailArea
             }
         } details: {
@@ -748,6 +768,9 @@ struct ContentView: View {
         } shelf: {
             workspaceShelf(isBesideContextPage: sceneSelection.workspaceSection == .context && selectedTask == nil)
         }
+        .modifier(WorkspaceArchiveScope(workspace: shownWorkspace))
+        .environment(\.restoreWorkspaceKeepingTask, restoreWorkspaceKeepingTask)
+        .environment(\.unsentTaskText, composerDrafts)
         // Not `onChange`: a document that comes and goes in one frame counts too.
         .onReceive(workspaceDocuments.$documents) { [owner = shelfOwner] documents in
             reconcileShelf(of: owner, with: documents)
@@ -762,7 +785,9 @@ struct ContentView: View {
             newTask: { startComposingTask() },
             renameWorkspace: beginRenamingWorkspace,
             editWorkspace: { _ in showWorkspaceEditor() },
-            removeWorkspace: deleteWorkspace,
+            archiveWorkspace: workspaceArchive.requestArchive,
+            restoreWorkspace: { workspaceArchive.restore($0) },
+            deleteWorkspaceForever: workspaceArchive.requestDeleteForever,
             openTask: openExistingTask,
             toggleTaskDone: toggleDone,
             toggleDetails: { setRightRailPresented(!isDetailsShown) },
@@ -813,12 +838,13 @@ struct ContentView: View {
     private var detailPresentation: ContentDetailPresentation {
         ContentDetailPresentation.resolve(
             selectedTask: selectedTask,
-            effectiveWorkspace: sceneCoordinator.workspace(for: selectedWorkspaceApp) ?? effectiveWorkspace,
+            effectiveWorkspace: shownWorkspace,
             isComposingTask: isComposingTask,
             selectedWorkspaceApp: selectedWorkspaceApp,
             isComposingWorkspaceApp: isComposingWorkspaceApp,
             isShowingWorkspaceConfiguration: sceneSelection.isShowingWorkspaceConfiguration,
-            usesWorkspaceSections: usesWorkspaceShell
+            usesWorkspaceSections: usesWorkspaceShell,
+            isArchived: startsNothing(in: shownWorkspace)
         )
     }
 
@@ -918,6 +944,7 @@ struct ContentView: View {
         workspace targetWorkspace: Workspace? = nil
     ) {
         let studioWorkspace = targetWorkspace ?? effectiveWorkspace
+        guard !startsNothing(in: studioWorkspace) else { return }
         applySceneSelectionIntent {
             sceneSelection.composeApp(workspace: studioWorkspace)
         }
@@ -976,6 +1003,8 @@ struct ContentView: View {
     }
 
     private func setSelectedWorkspaceApp(_ app: WorkspaceApp?) {
+        // A draft opens in the Studio, which has nothing to do in an archived workspace.
+        if app?.lifecycleStatus == .draft, startsNothing(in: sceneCoordinator.workspace(for: app)) { return }
         let draftResolution = WorkspaceAppStudioDraftOpenResolver.resolve(app: app, workspaces: workspaces, fallbackWorkspace: effectiveWorkspace)
         if case .routed(let route) = draftResolution {
             startWorkspaceAppStudio(existingManifest: route.manifest, workspace: route.workspace)
@@ -1203,9 +1232,10 @@ struct ContentView: View {
             .environment(\.capabilityAttention, shellCapabilityAttention)
             .environment(\.openCapabilitiesPage, openCapabilitiesPage)
             .environment(capabilityDirectory)
-            .onChange(of: showsCapabilities, initial: true) {
-                if showsCapabilities { capabilityDirectory.start(modelContext: modelContext) }
-            }
+            .modifier(CapabilityDirectoryFeed(
+                isShown: showsCapabilities, workspaces: workspaces,
+                directory: capabilityDirectory, attention: shellCapabilityAttention
+            ))
             .onChange(of: usesWorkspaceShell) { applyWorkspaceNavigation() }
     }
 
@@ -1215,6 +1245,8 @@ struct ContentView: View {
         if usesWorkspaceShell { hiddenHotkey("s", modifiers: [.command, .option]) { presentation.toggle() } }
         // All tasks has a New task button of its own, which asks for the workspace.
         if usesWorkspaceShell, openGlobalPage != .allTasks, effectiveWorkspace != nil {
+            // It stays taken in an archived workspace, where it does nothing: the
+            // File menu would open a new window with it.
             hiddenHotkey("n", modifiers: .command) { startComposingTask() }
         }
     }
@@ -1323,9 +1355,7 @@ struct ContentView: View {
         )
         .sheet(isPresented: $showingWorkspaceEditor) {
             if let ws = effectiveWorkspace {
-                WorkspaceDetailView(workspace: ws, onDelete: {
-                    deleteWorkspace(ws)
-                })
+                WorkspaceDetailView(workspace: ws, onDelete: usesWorkspaceShell ? nil : { deleteWorkspace(ws) })
             }
         }
         .alert("Rename Workspace", isPresented: renameWorkspaceAlertBinding) {
@@ -1383,7 +1413,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showingNewSchedule) {
             if let ws = effectiveWorkspace {
+                // A sheet is outside the page that says so to its views.
                 ScheduleEditorView(workspace: ws)
+                    .environment(\.isWorkspaceArchived, WorkspaceArchiveScope.isArchived(ws))
             }
         }
         .sheet(item: $packageImportPresentation.presented, onDismiss: { packageImportPresentation.sheetDismissed() }) { request in
@@ -1401,12 +1433,14 @@ struct ContentView: View {
         .sheet(item: $editingSchedule) { schedule in
             if let ws = schedule.workspace ?? effectiveWorkspace {
                 ScheduleEditorView(workspace: ws, schedule: schedule)
+                    .environment(\.isWorkspaceArchived, WorkspaceArchiveScope.isArchived(ws))
             }
         }
         .sheet(isPresented: $showingNewWorkspace, onDismiss: resetNewWorkspaceDraft) {
             NewWorkspaceSheet(
                 draft: $newWorkspaceDraft,
                 rootPath: resolvedRoot,
+                tileNeighbors: usesWorkspaceShell ? workspaces : nil,
                 onCancel: {
                     resetNewWorkspaceDraft()
                     showingNewWorkspace = false
@@ -1418,6 +1452,8 @@ struct ContentView: View {
         .workspaceCapabilityEnableFailureAlert($workspaceCapabilityNotice)
         .taskDeletionFailureAlert($taskDeletionFailure)
         .workspaceDeletionFailureAlert($workspaceDeletionFailure)
+        .modifier(WorkspaceArchivePresentation(model: workspaceArchive))
+        .modifier(WorkspaceTilePresentation(workspace: $tileWorkspace, others: workspaces))
         .alert(item: $linkedScheduleWarning) { warning in
             Alert(
                 title: Text(warning.action.alertTitle),
@@ -1436,11 +1472,13 @@ struct ContentView: View {
         .id(uiScale)
         .onAppear {
             applyWorkspaceNavigation()
+            workspaceArchive.connect(workspaceArchiveActions)
             sidebarTitlebarCommands.installSidebarToggleHandler(handleSidebarToggle)
             sidebarTitlebarCommands.installNewWorkspaceHandler(createWorkspace)
             handleAppear()
         }
         .onDisappear {
+            workspaceArchive.disconnect()
             sidebarTitlebarCommands.clearSidebarToggleHandler()
             sidebarTitlebarCommands.clearNewWorkspaceHandler()
             TaskOpenResponsivenessTelemetry.cancel(scope: taskOpenResponsivenessScope, reason: "content_view_disappeared")
@@ -1555,6 +1593,7 @@ struct ContentView: View {
     }
 
     private func showNewSchedule() {
+        guard !startsNothing(in: effectiveWorkspace) else { return }
         showingNewSchedule = ScheduleCreationGate.canPresent(effectiveWorkspace: effectiveWorkspace)
     }
 
@@ -2391,7 +2430,7 @@ struct ContentView: View {
         navigateWorkspace { sceneSelection.openWorkspaceConfiguration(workspace) }
     }
 
-    private func selectWorkspaceFromSidebar(_ workspace: Workspace?) {
+    func selectWorkspaceFromSidebar(_ workspace: Workspace?) {
         navigateWorkspace { sceneSelection.openWorkspace(workspace) }
     }
 
@@ -2432,6 +2471,7 @@ struct ContentView: View {
     /// already selected. Selecting and composing are one transition, so a new
     /// task started from another workspace's row lands on its composer.
     private func startComposingTask(in workspace: Workspace? = nil) {
+        guard !startsNothing(in: workspace ?? effectiveWorkspace) else { return }
         let wasComposingWorkspaceApp = isComposingWorkspaceApp
         setSelectedTask(nil, recordsFinalHomeTransition: false)
         sceneSelection.composeTask(workspace: workspace)
@@ -2506,7 +2546,7 @@ struct ContentView: View {
         presentCanvas(.plan)
     }
 
-    private func openExistingTask(_ task: AgentTask) {
+    func openExistingTask(_ task: AgentTask) {
         setSelectedTask(task)
     }
 
@@ -2555,7 +2595,7 @@ struct ContentView: View {
 
     // MARK: - Coordinator
 
-    private var coordinator: TaskLifecycleCoordinator {
+    var coordinator: TaskLifecycleCoordinator {
         TaskLifecycleCoordinator(modelContext: modelContext, taskQueue: runtime.taskQueue)
     }
 
@@ -2621,7 +2661,7 @@ struct ContentView: View {
         }
     }
 
-    private func refreshRunningTaskCount() {
+    func refreshRunningTaskCount() {
         runningTaskCount = AppUpdateSafety.heldRunningTaskCount(in: modelContext)
     }
 
@@ -2732,13 +2772,22 @@ struct ContentView: View {
     }
 
     private func deleteWorkspace(_ ws: Workspace) {
+        if !deleteWorkspaceIfSaved(ws) { workspaceDeletionFailure = WorkspaceArchiveWords.notDeleted }
+    }
+
+    /// Returns false when the deletion could not be saved: the workspace is
+    /// still there.
+    func deleteWorkspaceIfSaved(_ ws: Workspace) -> Bool {
+        // Read before: nothing of a deleted workspace or task can be read.
         let filesOwnerID = ws.persistentModelID, filesID = ws.id
-        let result = coordinator.deleteWorkspace(ws, existingWorkspaces: workspaces)
-        guard result.persisted else { workspaceDeletionFailure = "ASTRA couldn't save the deletion, so the workspace was kept."; return }
-        markdownSessionStore.releaseSession(forWorkspaceID: ws.id, ownerID: filesOwnerID)
+        let selectionAfter = workspaceSelectionCoordinator.deleting(ws)
+        let result = coordinator.deleteWorkspace(ws, existingWorkspaces: workspacesInBarOrder)
+        guard result.persisted else { return false }
+        markdownSessionStore.releaseSession(forWorkspaceID: filesID, ownerID: filesOwnerID)
         rightPanel.forgetShelf(of: ShelfFilesOwner(id: filesID, ownerID: filesOwnerID))
         browserSessionStore.releaseSession(of: ShelfFilesOwner(id: filesID, ownerID: filesOwnerID))
-        applyWorkspaceSelectionUpdate(workspaceSelectionCoordinator.delete(workspace: ws, nextWorkspace: result.nextWorkspace))
+        applyWorkspaceSelectionUpdate(selectionAfter(result.nextWorkspace))
+        return true
     }
 
     private func importWorkspace() {
@@ -3871,24 +3920,29 @@ private struct ContentDetailContentView: View {
     let onPublishApp: (_ seedSampleData: Bool) -> Void
     let onDraftChanged: () -> Void
     let onCancelStudio: () -> Void
+    @Environment(\.isWorkspaceArchived) private var isWorkspaceArchived
 
     var body: some View {
         switch detailPresentation {
+        case .draftTask where isWorkspaceArchived:
+            if let task = selectedTask { WorkspaceArchivedDraft(task: task).id(task.persistentModelID) }
         case .draftTask:
             if let task = selectedTask, task.isLive {
+                let drafts = shellPages?.composerDrafts, draftID = task.id
                 ChatPanelView(
                     taskQueue: taskQueue,
                     workspace: task.workspace ?? effectiveWorkspace,
                     sshReloadTrigger: sshReloadTrigger,
                     draftToLoad: task,
-                    onQuickRun: onQuickRun,
-                    onTaskCreated: onTaskCreated,
+                    onQuickRun: { drafts?.textWasSent(from: draftID); onQuickRun($0) },
+                    onTaskCreated: { drafts?.textWasSent(from: draftID); onTaskCreated($0) },
                     onAddSSHConnection: onAddSSHConnection,
                     onManageSkills: onManageSkills,
                     isPlanCanvasVisible: isPlanCanvasVisible,
                     onOpenPlan: onOpenPlan,
                     onStartWorkspaceAppStudio: onStartWorkspaceAppStudio,
-                    onStartMCPInstallReview: onStartMCPInstallReview
+                    onStartMCPInstallReview: onStartMCPInstallReview,
+                    unsentDraft: drafts.map { WorkspaceComposerDraftSlot(store: $0, ownerID: draftID) }
                 )
                 .id(task.persistentModelID)
             }
@@ -4007,6 +4061,8 @@ struct WorkspaceSetupForm: View {
     @Query private var allConnectors: [Connector]
     let rootPath: String
     let mode: WorkspaceSetupFormMode
+    /// The other workspaces, for the field "Letters and color". Nil hides it.
+    let tileNeighbors: [Workspace]?
     @Binding var validationIssues: [String]
     @Binding var validationWarnings: [String]
     var onSubmit: (() -> Void)?
@@ -4031,6 +4087,7 @@ struct WorkspaceSetupForm: View {
         draft: Binding<NewWorkspaceDraft>,
         rootPath: String,
         mode: WorkspaceSetupFormMode,
+        tileNeighbors: [Workspace]? = nil,
         validationIssues: Binding<[String]>,
         validationWarnings: Binding<[String]> = .constant([]),
         onSubmit: (() -> Void)? = nil
@@ -4038,6 +4095,7 @@ struct WorkspaceSetupForm: View {
         self._draft = draft
         self.rootPath = rootPath
         self.mode = mode
+        self.tileNeighbors = tileNeighbors
         self._validationIssues = validationIssues
         self._validationWarnings = validationWarnings
         self.onSubmit = onSubmit
@@ -4079,6 +4137,10 @@ struct WorkspaceSetupForm: View {
                     .onSubmit {
                         onSubmit?()
                     }
+            }
+
+            if let tileNeighbors {
+                NewWorkspaceTileField(draft: $draft, others: tileNeighbors) { onSubmit?() }
             }
 
             VStack(alignment: .leading, spacing: 8) {

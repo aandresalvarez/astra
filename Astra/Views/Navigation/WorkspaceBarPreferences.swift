@@ -1,16 +1,21 @@
 import Foundation
 import ASTRAModels
 
-/// How this install orders the workspace bar, and whether "Other workspaces" is
-/// open. The order is the one of the sidebar the bar replaces, under the same
-/// keys, so both show the same list.
+/// How this install orders the workspace bar, and whether "Other workspaces" and
+/// "Archived" are open. The order is the one of the sidebar the bar replaces,
+/// under the same keys, so both show the same list.
+///
+/// An archived workspace keeps its place in the order for when it returns, so
+/// callers pass every workspace.
 @MainActor
 final class WorkspaceBarPreferences: ObservableObject {
     @Published private(set) var sortMode: WorkspaceSidebarSortMode
     @Published private(set) var ordering: WorkspaceSidebarOrderingState
     @Published private(set) var isOthersOpen: Bool
+    @Published private(set) var isArchivedOpen: Bool
 
     static let othersOpenKey = "astra.workspaceBar.othersOpen.v1"
+    static let archivedOpenKey = "astra.workspaceBar.archivedOpen.v1"
 
     private let defaults: UserDefaults
 
@@ -19,6 +24,7 @@ final class WorkspaceBarPreferences: ObservableObject {
         sortMode = Self.storedSortMode(in: defaults)
         ordering = WorkspaceSidebarOrderingStore.load(defaults: defaults)
         isOthersOpen = defaults.bool(forKey: Self.othersOpenKey)
+        isArchivedOpen = defaults.bool(forKey: Self.archivedOpenKey)
     }
 
     func ordered(_ workspaces: [Workspace]) -> [Workspace] {
@@ -34,12 +40,20 @@ final class WorkspaceBarPreferences: ObservableObject {
         if storedOrdering != ordering { ordering = storedOrdering }
         let storedOpen = defaults.bool(forKey: Self.othersOpenKey)
         if storedOpen != isOthersOpen { isOthersOpen = storedOpen }
+        let storedArchivedOpen = defaults.bool(forKey: Self.archivedOpenKey)
+        if storedArchivedOpen != isArchivedOpen { isArchivedOpen = storedArchivedOpen }
     }
 
     func setOthersOpen(_ isOpen: Bool) {
         guard isOpen != isOthersOpen else { return }
         isOthersOpen = isOpen
         defaults.set(isOpen, forKey: Self.othersOpenKey)
+    }
+
+    func setArchivedOpen(_ isOpen: Bool) {
+        guard isOpen != isArchivedOpen else { return }
+        isArchivedOpen = isOpen
+        defaults.set(isOpen, forKey: Self.archivedOpenKey)
     }
 
     func setSortMode(_ mode: WorkspaceSidebarSortMode, workspaces: [Workspace]) {

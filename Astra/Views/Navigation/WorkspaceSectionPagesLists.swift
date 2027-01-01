@@ -50,27 +50,16 @@ struct WorkspaceAppsPage: View {
     let onImport: () -> Void
     let onBrowseLibrary: () -> Void
     let onOpen: (WorkspaceApp) -> Void
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
         let copy = WorkspaceSectionPageCopy.apps
 
         WorkspacePage {
-            WorkspacePageHeader(title: copy.title, detail: copy.detail(isEmpty: apps.isEmpty)) {
-                // One button for every way to get an app: a click builds one,
-                // its arrow offers the two that bring in a finished one.
-                Menu {
-                    Button("Import app…", action: onImport)
-                    Button("Browse library…", action: onBrowseLibrary)
-                } label: {
-                    Label(copy.addTitle, systemImage: "plus")
-                } primaryAction: {
-                    onNewApp()
-                }
-                .menuStyle(.button)
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .fixedSize()
-                .help("Build an app, or open the menu to import one")
+            WorkspacePageHeader(
+                title: copy.title, detail: copy.detail(isEmpty: apps.isEmpty, isArchived: isArchived)
+            ) {
+                if !isArchived { addMenu(copy.addTitle) }
             }
             if !apps.isEmpty {
                 WorkspacePageCard {
@@ -80,12 +69,35 @@ struct WorkspaceAppsPage: View {
                             symbolName: app.icon.isEmpty ? WorkspaceSection.apps.symbolName : app.icon,
                             title: app.name,
                             detail: app.appDescription.trimmingCharacters(in: .whitespacesAndNewlines),
-                            onOpen: { onOpen(app) }
+                            onOpen: Self.opens(app, isArchived: isArchived) ? { onOpen(app) } : nil
                         )
                     }
                 }
             }
         }
+    }
+
+    /// A draft opens in the Studio, which only builds.
+    static func opens(_ app: WorkspaceApp, isArchived: Bool) -> Bool {
+        !isArchived || app.lifecycleStatus != .draft
+    }
+
+    /// One button for every way to get an app: a click builds one, its arrow
+    /// offers the two that bring in a finished one.
+    private func addMenu(_ title: String) -> some View {
+        Menu {
+            Button("Import app…", action: onImport)
+            Button("Browse library…", action: onBrowseLibrary)
+        } label: {
+            Label(title, systemImage: "plus")
+        } primaryAction: {
+            onNewApp()
+        }
+        .menuStyle(.button)
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .fixedSize()
+        .help("Build an app, or open the menu to import one")
     }
 }
 
@@ -95,6 +107,7 @@ struct WorkspaceRoutinesPage: View {
     let workspace: Workspace
     let onNew: (() -> Void)?
     let onEdit: ((TaskSchedule) -> Void)?
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
         if workspace.isLive { liveBody } else { Color.clear }
@@ -105,8 +118,10 @@ struct WorkspaceRoutinesPage: View {
         let copy = WorkspaceSectionPageCopy.routines
 
         return WorkspacePage {
-            WorkspacePageHeader(title: copy.title, detail: copy.detail(isEmpty: routines.isEmpty)) {
-                if let onNew {
+            WorkspacePageHeader(
+                title: copy.title, detail: copy.detail(isEmpty: routines.isEmpty, isArchived: isArchived)
+            ) {
+                if let onNew, !isArchived {
                     WorkspaceSectionAddButton(title: copy.addTitle, action: onNew)
                 }
             }
@@ -129,6 +144,7 @@ private struct WorkspaceRoutineRow: View {
     let routine: TaskSchedule
     let isFirst: Bool
     let onEdit: () -> Void
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
         WorkspaceSectionRow(
@@ -146,18 +162,29 @@ private struct WorkspaceRoutineRow: View {
                         .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(1)
                 }
-                Toggle(isOn: Binding(
-                    get: { routine.isEnabled },
-                    set: { _ in WorkspaceRoutineList.toggle(routine) }
-                )) {
-                    Text(routine.name)
+                if !isArchived {
+                    toggle
+                } else if !routine.isEnabled {
+                    // The ones that were on run again after the restore.
+                    Text("Off")
+                        .font(Stanford.ui(13))
+                        .foregroundStyle(Stanford.textSecondary)
                 }
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .tint(Stanford.lagunita)
-                .help(routine.isEnabled ? "Turn off" : "Turn on")
             }
         }
+    }
+
+    private var toggle: some View {
+        Toggle(isOn: Binding(
+            get: { routine.isEnabled },
+            set: { _ in WorkspaceRoutineList.toggle(routine) }
+        )) {
+            Text(routine.name)
+        }
+        .labelsHidden()
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .tint(Stanford.lagunita)
+        .help(routine.isEnabled ? "Turn off" : "Turn on")
     }
 }

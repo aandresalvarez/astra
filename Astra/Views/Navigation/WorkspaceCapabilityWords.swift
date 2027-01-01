@@ -27,6 +27,13 @@ enum WorkspaceCapabilityWords {
 
     typealias Connection = WorkspaceCapabilityGroup.Connection
 
+    /// The sentence at the top of the page. Two of the four lead to the link to
+    /// All capabilities.
+    static func pageDetail(isEmpty: Bool, isArchived: Bool) -> String {
+        if isArchived { return WorkspaceSectionPageCopy.capabilities.detail(isEmpty: isEmpty, isArchived: true) }
+        return isEmpty ? emptyDetail : detail
+    }
+
     /// The line under a capability that has more than one connection.
     static func detail(of group: WorkspaceCapabilityGroup) -> String {
         if let obstacle = obstacle(group.item.obstacle) { return obstacle }

@@ -44,7 +44,9 @@ enum PermissionApprovalResolutionService {
         heldGrants: [PermissionGrant],
         persist: (() throws -> Void)?
     ) -> Outcome {
-        guard let payload = TaskRuntimePermissionOpenRequestStore.latestRequestPayload(for: task),
+        // The request stays open, for when the workspace is restored.
+        guard !WorkspaceArchiveGate.refuses(task),
+              let payload = TaskRuntimePermissionOpenRequestStore.latestRequestPayload(for: task),
               TaskRuntimePermissionOpenRequestStore.hasOpenRequest(for: task) else { return .ignored }
         let snapshot = ExecutionMutationSnapshot(task)
         let approval = PermissionApprovalEventPayload.decoded(from: payload)

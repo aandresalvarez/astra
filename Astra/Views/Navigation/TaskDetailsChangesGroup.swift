@@ -7,6 +7,9 @@ import ASTRAModels
 /// The repository the open task works in: branch, changed files, pull request,
 /// and the one thing to do next. The actions and their sheets are those of the
 /// old details panel, with the same model.
+///
+/// In an archived workspace it says how the task left the repository, and
+/// changes nothing there.
 struct TaskDetailsChangesGroup: View {
     @ObservedObject var git: WorkspaceGitViewModel
     /// Why the worktree of this task cannot be used.
@@ -15,6 +18,7 @@ struct TaskDetailsChangesGroup: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isWorkspaceArchived) private var isArchived
     @State private var isChoosingRepository = false
     @State private var isChoosingCheckout = false
     @State private var isCommitting = false
@@ -33,7 +37,7 @@ struct TaskDetailsChangesGroup: View {
                 if let pullRequest = git.openPullRequest { pullRequestRow(pullRequest) }
                 if let comments = git.pullRequestComments, comments.hasComments { commentsRow(comments) }
                 notes(changes)
-                if let action = changes.nextAction { actionButton(action) }
+                if let action = changes.nextAction, !isArchived { actionButton(action) }
             }
             .modifier(TaskDetailsChangesSheets(git: git, isCommitting: $isCommitting, openFile: open))
         }
@@ -43,7 +47,10 @@ struct TaskDetailsChangesGroup: View {
 
     @ViewBuilder
     private func repositoryRow(_ changes: TaskDetailsChanges) -> some View {
-        if let name = changes.repositoryName {
+        if let name = changes.repositoryName, isArchived {
+            TaskDetailsRow(symbolName: "folder", title: "Repository", value: name)
+                .help(git.selectedRepositoryFullPath ?? name)
+        } else if let name = changes.repositoryName {
             Button { isChoosingRepository = true } label: {
                 TaskDetailsRow(symbolName: "folder", title: "Repository", value: name)
             }
@@ -55,21 +62,28 @@ struct TaskDetailsChangesGroup: View {
         }
     }
 
+    @ViewBuilder
     private func branchRow(_ changes: TaskDetailsChanges) -> some View {
-        Button { git.showBranchPickerPopover = true } label: {
-            TaskDetailsRow(symbolName: "arrow.triangle.branch", title: "Branch", value: changes.branch)
+        let row = TaskDetailsRow(symbolName: "arrow.triangle.branch", title: "Branch", value: changes.branch)
+        if isArchived {
+            row.help(changes.branch)
+        } else {
+            Button { git.showBranchPickerPopover = true } label: { row }
+                .buttonStyle(TaskDetailsRowButtonStyle())
+                .popover(isPresented: $git.showBranchPickerPopover, arrowEdge: .leading) {
+                    BranchPickerPopoverView(viewModel: git)
+                }
+                .help("\(changes.branch): switch branch")
         }
-        .buttonStyle(TaskDetailsRowButtonStyle())
-        .popover(isPresented: $git.showBranchPickerPopover, arrowEdge: .leading) {
-            BranchPickerPopoverView(viewModel: git)
-        }
-        .help("\(changes.branch): switch branch")
     }
 
     /// A task that ran keeps its checkout, so for it this is only a fact.
     @ViewBuilder
     private func checkoutRow(_ changes: TaskDetailsChanges) -> some View {
-        if let name = changes.checkoutName {
+        if let name = changes.checkoutName, isArchived {
+            TaskDetailsRow(symbolName: "square.split.2x1", title: "Worktree", value: name)
+                .help(git.activeWorkingPath ?? name)
+        } else if let name = changes.checkoutName {
             Button { isChoosingCheckout = true } label: {
                 TaskDetailsRow(symbolName: "square.split.2x1", title: "Worktree", value: name)
             }
@@ -98,8 +112,10 @@ struct TaskDetailsChangesGroup: View {
             }
             .buttonStyle(TaskDetailsRowButtonStyle())
             .contextMenu {
-                Button("Stage All") { git.stageAll() }
-                Button("Unstage All") { git.unstageAll() }
+                if !isArchived {
+                    Button("Stage All") { git.stageAll() }
+                    Button("Unstage All") { git.unstageAll() }
+                }
             }
             .help("\(showsFiles ? "Hide" : "Show") the changed files (+\(git.additions) −\(git.deletions) lines)")
         }
@@ -261,6 +277,7 @@ struct TaskDetailsChangedFileRow: View {
     let file: GitStatusFile
     let git: WorkspaceGitViewModel
     let open: () -> Void
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
         Button(action: open) {
@@ -283,8 +300,10 @@ struct TaskDetailsChangedFileRow: View {
         .help("\(file.displayPath)\n\(Self.statusText(file))")
         .contextMenu {
             Button("View Changes") { git.loadDiff(for: file) }
-            Button(file.isStaged ? "Unstage" : "Stage") {
-                if file.isStaged { git.unstage(file: file) } else { git.stage(file: file) }
+            if !isArchived {
+                Button(file.isStaged ? "Unstage" : "Stage") {
+                    if file.isStaged { git.unstage(file: file) } else { git.stage(file: file) }
+                }
             }
             Divider()
             Button("Copy Path") {
@@ -323,6 +342,7 @@ struct TaskDetailsComments: View {
     let answer: () -> Void
     let markRead: () -> Void
     let openAll: () -> Void
+    @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -340,10 +360,12 @@ struct TaskDetailsComments: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .help(comment.locationLabel)
             }
-            HStack(spacing: 14) {
-                TaskDetailsVerb("Answer in a new task", action: answer)
-                    .help("Start a task that addresses these comments")
-                if hasNew { TaskDetailsVerb("Mark read", action: markRead) }
+            if !isArchived {
+                HStack(spacing: 14) {
+                    TaskDetailsVerb("Answer in a new task", action: answer)
+                        .help("Start a task that addresses these comments")
+                    if hasNew { TaskDetailsVerb("Mark read", action: markRead) }
+                }
             }
             if comments.count > TaskDetailsShortList.commentLimit {
                 TaskDetailsVerb("All \(comments.count) on GitHub", action: openAll)

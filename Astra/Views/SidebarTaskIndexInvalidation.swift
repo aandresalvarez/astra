@@ -48,6 +48,10 @@ import ASTRAModels
 /// the fingerprint, and combining with `&+=` keeps the result independent of the
 /// order the snapshot arrives in.
 ///
+/// Of a workspace it reads the ID, whether it is archived, and the letters and
+/// color a person chose: the counts and the groups that the store feeds depend
+/// on them, and no task changes with them. Each workspace is read once.
+///
 /// **Do not call this from a SwiftUI `body`.** Reading a field off every task
 /// registers an observation dependency on all of them, so a view that
 /// fingerprints the snapshot inline re-runs on any field write to any task —
@@ -57,10 +61,11 @@ import ASTRAModels
 enum SidebarTaskIndexInvalidation {
     static func signature(for tasks: [AgentTask]) -> Int {
         let start = DispatchTime.now().uptimeNanoseconds
+        var workspaces: [ObjectIdentifier: Int] = [:]
         let signature = tasks.reduce(into: 0) { acc, task in
             var hasher = Hasher()
             hasher.combine(task.id)
-            hasher.combine(task.workspace?.id)
+            hasher.combine(task.workspace.map { workspaceSignature(of: $0, known: &workspaces) })
             hasher.combine(task.status.rawValue)
             hasher.combine(task.title)
             hasher.combine(task.isPinned)
@@ -75,6 +80,21 @@ enum SidebarTaskIndexInvalidation {
             thresholdMilliseconds: PerformanceTelemetry.uiFrameThresholdMilliseconds,
             fields: ["task_count": PerformanceTelemetryFields.count(tasks.count)]
         )
+        return signature
+    }
+
+    private static func workspaceSignature(of workspace: Workspace, known: inout [ObjectIdentifier: Int]) -> Int {
+        let key = ObjectIdentifier(workspace)
+        if let signature = known[key] { return signature }
+        var hasher = Hasher()
+        hasher.combine(workspace.id)
+        if workspace.isLive {
+            hasher.combine(workspace.archivedAt)
+            hasher.combine(workspace.tileLetters)
+            hasher.combine(workspace.tileColorName)
+        }
+        let signature = hasher.finalize()
+        known[key] = signature
         return signature
     }
 }

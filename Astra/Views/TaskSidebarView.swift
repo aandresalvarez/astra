@@ -43,6 +43,7 @@ struct TaskSidebarContainerView: View {
     var onEditWorkspace: ((Workspace) -> Void)?
     var onShowConfigure: (() -> Void)?
     var onDeleteWorkspace: ((Workspace) -> Void)?
+    var onRestoreWorkspace: ((Workspace) -> Void)?
     var onRenameWorkspace: ((Workspace) -> Void)?
     var onNewSchedule: (() -> Void)?
     var onEditSchedule: ((TaskSchedule) -> Void)?
@@ -75,6 +76,7 @@ struct TaskSidebarContainerView: View {
             onEditWorkspace: onEditWorkspace,
             onShowConfigure: onShowConfigure,
             onDeleteWorkspace: reconcilingAfter(onDeleteWorkspace),
+            onRestoreWorkspace: onRestoreWorkspace,
             onRenameWorkspace: onRenameWorkspace,
             onNewSchedule: onNewSchedule,
             onEditSchedule: onEditSchedule,
@@ -362,6 +364,7 @@ struct TaskSidebarView: View {
     var onEditWorkspace: ((Workspace) -> Void)?
     var onShowConfigure: (() -> Void)?
     var onDeleteWorkspace: ((Workspace) -> Void)?
+    var onRestoreWorkspace: ((Workspace) -> Void)?
     var onRenameWorkspace: ((Workspace) -> Void)?
     var onNewSchedule: (() -> Void)?
     var onEditSchedule: ((TaskSchedule) -> Void)?
@@ -449,7 +452,7 @@ struct TaskSidebarView: View {
 
     private var workspaceOrderSignature: String {
         WorkspaceSidebarOrdering.ordered(workspaces, mode: workspaceSortMode, state: workspaceOrderingState)
-            .map { "\($0.id.uuidString):\($0.isStarred)" }
+            .map { "\($0.id.uuidString):\($0.isStarred):\($0.isArchived)" }
             .joined(separator: "|")
     }
 
@@ -1330,10 +1333,6 @@ struct TaskSidebarView: View {
     private func workspaceSection(using taskIndex: SidebarTaskIndex) -> some View {
         let visibleWorkspaces = visibleWorkspaces(using: taskIndex)
         let workspaceGroups = WorkspaceSidebarOrdering.groups(visibleWorkspaces)
-        let showGroupLabels = WorkspaceSidebarGroupingPresentation.showsLabels(
-            groupCount: workspaceGroups.count,
-            showStarredOnly: showStarredWorkspacesOnly
-        )
         // Liveness invariant: running work whose own row is hidden (section
         // collapsed, or workspace filtered out by star/search) signals from
         // the header instead, so it is never invisible.
@@ -1365,7 +1364,9 @@ struct TaskSidebarView: View {
                 .padding(.vertical, 10)
             } else if isWorkspacesExpanded {
                 ForEach(workspaceGroups) { group in
-                    if showGroupLabels {
+                    if WorkspaceSidebarGroupingPresentation.showsLabel(
+                        of: group, in: workspaceGroups, showStarredOnly: showStarredWorkspacesOnly
+                    ) {
                         WorkspaceSidebarGroupLabel(title: group.title)
                     }
                     ForEach(group.workspaces) { workspace in
@@ -1439,7 +1440,11 @@ struct TaskSidebarView: View {
                     }
                     let _ = SidebarWorkspaceDrawerLog.record(workspace, empty: showsEmptyDrawer, tasks: workspaceTasks.count)
                     if showsEmptyDrawer {
-                        emptyWorkspaceRow(for: workspace)
+                        if workspace.isArchived {
+                            SidebarGroupLabel(text: "No tasks")
+                        } else {
+                            emptyWorkspaceRow(for: workspace)
+                        }
                     } else if hasTasks {
                         if showGroupLabels { SidebarGroupLabel(text: "Tasks") }
                         ForEach(visibleTasks, id: \.persistentModelID) { task in
@@ -1553,7 +1558,7 @@ struct TaskSidebarView: View {
                     guard let sourceID = workspaceDragSession.sourceID,
                           let source = workspaces.first(where: { $0.id == sourceID }),
                           let target = workspaces.first(where: { $0.id == workspaceID }),
-                          source.isStarred == target.isStarred else { return }
+                          WorkspaceSidebarOrdering.shareGroup(source, target) else { return }
                     workspaceDragSession.setDropTarget(workspaceID)
                 } else if workspaceDragSession.dropTargetID == workspaceID {
                     workspaceDragSession.setDropTarget(nil)
@@ -1747,7 +1752,8 @@ struct TaskSidebarView: View {
             openConfiguration: { openWorkspaceConfiguration(workspace) },
             toggleStarred: { toggleStarred(for: workspace) },
             rename: { onRenameWorkspace?(workspace) },
-            remove: { workspacePendingRemoval = workspace }
+            remove: { workspacePendingRemoval = workspace },
+            restore: { onRestoreWorkspace?(workspace) }
         )
     }
 

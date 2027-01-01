@@ -81,12 +81,12 @@ extension WorkspaceBarActivity {
     struct Counts: Equatable {
         /// A workspace with nothing to say has no entry.
         var byWorkspace: [UUID: WorkspaceBarActivity] = [:]
-        /// Of every task, also of one that belongs to no workspace.
+        /// Of every task in use, also of one that belongs to no workspace.
         var total = WorkspaceBarActivity()
     }
 
     /// The counts in one pass over the tasks the bar already holds. Each task
-    /// joins one of them.
+    /// joins one of them, but one of an archived workspace asks for nothing.
     static func counts(
         tasks: [AgentTask],
         activities: [PersistentIdentifier: TaskActivityPresentation],
@@ -101,8 +101,10 @@ extension WorkspaceBarActivity {
             let isBlocked = status == .failed && stops[id] != nil
             guard activity != nil || isBlocked || status == .pendingUser || status == .queued || task.unreadAt != nil,
                   let state = WorkspaceBarTaskState(task: task, activity: activity, isBlocked: isBlocked) else { continue }
+            let workspace = task.workspace
+            guard workspace?.isArchived != true else { continue }
             counts.total.add(state)
-            if let workspaceID = task.workspace?.id { counts.byWorkspace[workspaceID, default: Self()].add(state) }
+            if let workspaceID = workspace?.id { counts.byWorkspace[workspaceID, default: Self()].add(state) }
         }
         return counts
     }
@@ -239,12 +241,14 @@ final class WorkspaceBarActivityModel {
     }
 
     /// Names the tasks that failed and are still open. Why each one failed is
-    /// read elsewhere, and a change of the answer comes back as a refresh.
+    /// read elsewhere, and a change of the answer comes back as a refresh. An
+    /// archived workspace runs nothing, so nothing in it waits for a repair.
     private func lookForStops(tasks: [AgentTask], activities: [PersistentIdentifier: TaskActivityPresentation]) {
         guard let stops, let container = tasks.first?.modelContext?.container else { return }
         var failed: [AgentTask] = []
         for task in tasks where task.status == .failed && !task.isDone {
-            guard (activities[task.persistentModelID]?.kind ?? .idle) == .idle else { continue }
+            guard (activities[task.persistentModelID]?.kind ?? .idle) == .idle,
+                  task.workspace?.isArchived != true else { continue }
             failed.append(task)
         }
         let copies = Dictionary(

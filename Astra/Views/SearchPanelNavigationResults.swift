@@ -20,7 +20,7 @@ extension SearchPanelOverlayResults {
             resultFields: { ["result_count": PerformanceTelemetryFields.count($0.rows.count)] }
         ) {
             let sections = query.isEmpty
-                ? latest(of: tasks)
+                ? latest(of: tasks, archive: SearchPanelArchive(workspaces))
                 : matches(for: query, tasks: tasks, workspaces: workspaces)
             return SearchPanelList(searchText: searchText, sections: sections)
         }
@@ -29,10 +29,10 @@ extension SearchPanelOverlayResults {
     // MARK: Before typing
 
     @MainActor
-    private static func latest(of tasks: [AgentTask]) -> [SearchPanelList.Section] {
+    private static func latest(of tasks: [AgentTask], archive: SearchPanelArchive) -> [SearchPanelList.Section] {
         var pinned = NewestTasks(limit: pinnedLimit)
         var recent = NewestTasks(limit: recentLimit)
-        for task in tasks where task.isLive {
+        for task in tasks where task.isLive && !archive.holds(task) {
             var entry: NewestTasks.Entry? = .init(task: task, date: TaskLastActivity.date(of: task))
             // One that finds no place among the pinned ones is still recent.
             if task.isPinned, !task.isDone { entry = entry.flatMap { pinned.insert($0) } }
@@ -52,16 +52,27 @@ extension SearchPanelOverlayResults {
     ) -> [SearchPanelList.Section] {
         [
             .init(group: .workspaces, rows: matchingWorkspaces(query, in: workspaces).map(SearchPanelRow.init)),
-            .init(group: .tasks, rows: matchingTasks(query, in: tasks).map(SearchPanelRow.init))
+            .init(group: .tasks, rows: matchingTasks(
+                query, in: tasks, archive: SearchPanelArchive(workspaces)
+            ).map(SearchPanelRow.init))
         ]
+    }
+
+    /// The archived ones come after all that are in use.
+    @MainActor
+    private static func matchingWorkspaces(_ query: String, in workspaces: [Workspace]) -> [Workspace] {
+        let live = workspaces.filter(\.isLive)
+        let found = matchesByName(query, in: live.filter { !$0.isArchived })
+            + matchesByName(query, in: live.filter(\.isArchived))
+        return Array(found.prefix(workspaceLimit))
     }
 
     /// By name first: the list does not show the path, so a match in it is hard
     /// to understand and must not be what Return opens.
     @MainActor
-    private static func matchingWorkspaces(_ query: String, in workspaces: [Workspace]) -> [Workspace] {
+    private static func matchesByName(_ query: String, in workspaces: [Workspace]) -> [Workspace] {
         var byName: [Workspace] = [], byPath: [Workspace] = []
-        for workspace in workspaces where workspace.isLive {
+        for workspace in workspaces {
             if workspace.name.localizedCaseInsensitiveContains(query) {
                 byName.append(workspace)
             } else if workspace.primaryPath.localizedCaseInsensitiveContains(query) {
@@ -71,16 +82,30 @@ extension SearchPanelOverlayResults {
         func sorted(_ found: [Workspace]) -> [Workspace] {
             found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         }
-        return Array((sorted(byName) + sorted(byPath)).prefix(workspaceLimit))
+        return sorted(byName) + sorted(byPath)
+    }
+
+    /// Those of archived workspaces only take the room that is left.
+    @MainActor
+    private static func matchingTasks(
+        _ query: String, in tasks: [AgentTask], archive: SearchPanelArchive
+    ) -> [AgentTask] {
+        var inUse: [AgentTask] = [], archived: [AgentTask] = []
+        for task in tasks where task.isLive {
+            if archive.holds(task) { archived.append(task) } else { inUse.append(task) }
+        }
+        let found = matchingTasks(query, in: inUse, limit: taskLimit)
+        guard found.count < taskLimit, !archived.isEmpty else { return found }
+        return found + matchingTasks(query, in: archived, limit: taskLimit - found.count)
     }
 
     /// Those with the text in their title, then those with it in their goal or
     /// their workspace, each from new to old.
     @MainActor
-    private static func matchingTasks(_ query: String, in tasks: [AgentTask]) -> [AgentTask] {
-        var titled = NewestTasks(limit: taskLimit)
+    private static func matchingTasks(_ query: String, in tasks: [AgentTask], limit: Int) -> [AgentTask] {
+        var titled = NewestTasks(limit: limit)
         var others: [AgentTask] = []
-        for task in tasks where task.isLive {
+        for task in tasks {
             if task.title.localizedCaseInsensitiveContains(query) {
                 titled.insert(.init(task: task, date: TaskLastActivity.date(of: task)))
             } else {
@@ -88,7 +113,7 @@ extension SearchPanelOverlayResults {
             }
         }
         var found = titled.entries.map(\.task)
-        guard found.count < taskLimit else { return found }
+        guard found.count < limit else { return found }
 
         // A goal can be a whole document. From new to old, the search ends
         // when the list is full.
@@ -108,7 +133,7 @@ extension SearchPanelOverlayResults {
         for entry in byDate
         where isInMatchingWorkspace(entry.task) || entry.task.goal.localizedCaseInsensitiveContains(query) {
             found.append(entry.task)
-            if found.count == taskLimit { break }
+            if found.count == limit { break }
         }
         return found
     }

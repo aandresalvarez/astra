@@ -22,13 +22,14 @@ struct WorkspaceRowActions: View {
 
     private var hoverAnimation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.10) }
 
-    private var showsActions: Bool { isRowHovered || isNewTaskFocused }
+    /// The one action starts a task, which an archived workspace cannot do.
+    private var showsActions: Bool { !workspace.isArchived && (isRowHovered || isNewTaskFocused) }
 
     var body: some View {
         ZStack(alignment: .trailing) {
             metadata.opacity(showsActions ? 0 : 1).accessibilityHidden(showsActions)
                 .allowsHitTesting(false)
-            actions.opacity(showsActions ? 1 : 0).allowsHitTesting(showsActions)
+            if !workspace.isArchived { actions.opacity(showsActions ? 1 : 0).allowsHitTesting(showsActions) }
         }
         .frame(width: Self.trailingWidth(isNewTaskTarget: isNewTaskTarget), alignment: .trailing)
         .animation(hoverAnimation, value: showsActions)

@@ -4,19 +4,49 @@ import ASTRACore
 import ASTRAModels
 import ASTRAPersistence
 
-/// A workspace, as a page names it.
+/// A workspace, as a page names it. A list has those in use first, then the
+/// archived ones.
 struct CapabilityPlace: Identifiable, Hashable, Sendable {
     let id: UUID
     let name: String
+    let tile: WorkspaceTileLook
+    let isArchived: Bool
+
+    init(id: UUID, name: String, tile: WorkspaceTileLook? = nil, isArchived: Bool = false) {
+        self.id = id
+        self.name = name
+        self.tile = tile ?? WorkspaceTileLook(name: name, id: id)
+        self.isArchived = isArchived
+    }
+
+    init(_ workspace: Workspace) {
+        self.init(
+            id: workspace.id, name: workspace.name, tile: WorkspaceTileLook(workspace), isArchived: workspace.isArchived
+        )
+    }
 }
 
 /// A workspace that knows a connection.
 struct CapabilityConnectionPlace: Identifiable, Hashable, Sendable {
-    let id: UUID
-    let name: String
+    let workspace: CapabilityPlace
     var isDefault = false
     /// The projects of this workspace; empty when it uses the connection's own.
     var projects = ""
+
+    var id: UUID { workspace.id }
+    var name: String { workspace.name }
+    var isArchived: Bool { workspace.isArchived }
+    var nameInSentence: String { Workspace.nameInSentence(name, isArchived: isArchived) }
+
+    init(_ workspace: CapabilityPlace, isDefault: Bool = false, projects: String = "") {
+        self.workspace = workspace
+        self.isDefault = isDefault
+        self.projects = projects
+    }
+
+    init(id: UUID, name: String, isDefault: Bool = false, projects: String = "") {
+        self.init(CapabilityPlace(id: id, name: name), isDefault: isDefault, projects: projects)
+    }
 }
 
 enum CapabilityNewVersion: Equatable, Sendable {
@@ -69,7 +99,8 @@ struct CapabilityEntry: Identifiable, Equatable, Sendable {
     var includes: [String] = []
 
     var takesConnections: Bool { !kinds.isEmpty }
-    /// On, or with a connection, in some workspace. The others are "More to add".
+    /// On, or with a connection, in some workspace, also in an archived one: it
+    /// keeps its setup. The others are "More to add".
     var isYours: Bool { !onIn.isEmpty || !connections.isEmpty }
 }
 
@@ -112,7 +143,9 @@ enum CapabilityDirectoryBuilder {
     ) throws -> [CapabilityEntry] {
         let accounts = try modelContext.fetch(FetchDescriptor<Connector>()).filter { !$0.isDeleted }
         let uses = try modelContext.fetch(FetchDescriptor<Workspace>()).filter { !$0.isDeleted }.map(Use.init).sorted {
-            ($0.name.localizedLowercase, $0.id.uuidString) < ($1.name.localizedLowercase, $1.id.uuidString)
+            if $0.place.isArchived != $1.place.isArchived { return $1.place.isArchived }
+            return ($0.place.name.localizedLowercase, $0.place.id.uuidString)
+                < ($1.place.name.localizedLowercase, $1.place.id.uuidString)
         }
         let packages = Dictionary(catalog.packages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var connections: [String: [CapabilityConnection]] = [:]
@@ -140,8 +173,7 @@ enum CapabilityDirectoryBuilder {
     /// One workspace, read once.
     @MainActor
     private struct Use {
-        let id: UUID
-        let name: String
+        let place: CapabilityPlace
         let enabled: Set<String>
         let awaiting: [String: PluginActivation]
         /// Account → plugin → component.
@@ -152,8 +184,7 @@ enum CapabilityDirectoryBuilder {
         let activations: [PluginActivation]
 
         init(_ workspace: Workspace) {
-            id = workspace.id
-            name = workspace.name
+            place = CapabilityPlace(workspace)
             let state = WorkspaceCapabilityActivation.state(of: workspace)
             enabled = Set(state.capabilityIDs)
             activations = WorkspaceCapabilityActivation.activations(of: workspace)
@@ -175,7 +206,7 @@ enum CapabilityDirectoryBuilder {
 
         func place(of account: UUID) -> CapabilityConnectionPlace {
             let projects = activations.lazy.map { ConnectionSwitch.projects(of: account, on: $0) }.first { !$0.isEmpty }
-            return CapabilityConnectionPlace(id: id, name: name, isDefault: defaults.contains(account), projects: projects ?? "")
+            return CapabilityConnectionPlace(place, isDefault: defaults.contains(account), projects: projects ?? "")
         }
     }
 
@@ -205,8 +236,11 @@ enum CapabilityDirectoryBuilder {
         _ package: PluginPackage, isInstalled: Bool, catalog: CapabilityDirectoryCatalog, connections: [CapabilityConnection], uses: [Use]
     ) -> CapabilityEntry {
         let isShipped = CapabilityLibrary.trustedBuiltInPackageIDs.contains(package.id)
+        // An archived workspace asks for nothing: it can accept the version
+        // after a restore.
         let awaits = isInstalled && uses.contains { use in
-            use.awaiting[package.id].map { PluginRuntimeProjection.awaitsUpdate($0, to: package) } ?? false
+            !use.place.isArchived
+                && (use.awaiting[package.id].map { PluginRuntimeProjection.awaitsUpdate($0, to: package) } ?? false)
         }
         return CapabilityEntry(
             id: package.id, name: package.name, detail: package.description, symbolName: package.icon, package: package,
@@ -215,7 +249,7 @@ enum CapabilityDirectoryBuilder {
             newVersion: awaits ? .installed : catalog.offers[package.id].map(CapabilityNewVersion.offered),
             kinds: CapabilityConnectionFields.kinds(of: package),
             connections: connections.sorted { ($0.name.localizedLowercase, $0.id.uuidString) < ($1.name.localizedLowercase, $1.id.uuidString) },
-            onIn: uses.filter { $0.enabled.contains(package.id) }.map { CapabilityPlace(id: $0.id, name: $0.name) },
+            onIn: uses.filter { $0.enabled.contains(package.id) }.map(\.place),
             isInstalled: isInstalled, canRemove: !isShipped,
             includes: package.skills.map(\.name) + package.localTools.map(\.name) + package.mcpServers.map(\.displayName)
         )

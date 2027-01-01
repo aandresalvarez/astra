@@ -9,6 +9,7 @@ struct WorkspaceSidebarActions {
     let toggleStarred: () -> Void
     let rename: () -> Void
     let remove: () -> Void
+    let restore: () -> Void
 }
 
 struct WorkspaceOptionsMenu: View {
@@ -16,7 +17,11 @@ struct WorkspaceOptionsMenu: View {
     let workspace: Workspace
 
     var body: some View {
-        Button(action: actions.newTask) { Label("New Task", systemImage: "square.and.pencil") }
+        if workspace.isArchived {
+            Button(action: actions.restore) { Label("Restore", systemImage: "arrow.uturn.backward") }
+        } else {
+            Button(action: actions.newTask) { Label("New Task", systemImage: "square.and.pencil") }
+        }
         if let url = WorkspaceFinderDestination.url(for: workspace.primaryPath) {
             Button { NSWorkspace.shared.open(url) } label: { Label("Open in Finder", systemImage: "folder") }
         }
@@ -49,7 +54,18 @@ struct WorkspaceHoverCard: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 4)
+            if workspace.isArchived {
+                Label("Archived", systemImage: "archivebox")
+                    .font(Stanford.caption(12))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
+            }
             Divider()
+            if workspace.isArchived {
+                action("Restore", icon: "arrow.uturn.backward", perform: actions.restore)
+                Divider()
+            }
             if let url = WorkspaceFinderDestination.url(for: workspace.primaryPath) {
                 action((workspace.primaryPath as NSString).abbreviatingWithTildeInPath, icon: "folder") {
                     NSWorkspace.shared.open(url)

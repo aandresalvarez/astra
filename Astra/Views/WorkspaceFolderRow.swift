@@ -43,10 +43,12 @@ struct WorkspaceFolderRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(isExpanded ? "Collapse \(workspace.name)" : "Expand \(workspace.name)")
+        .accessibilityLabel((isExpanded ? "Collapse " : "Expand ") + spokenName)
         .accessibilityHint("Expands or collapses the workspace.")
-        .help(workspace.name)
+        .help(workspace.isArchived ? "\(workspace.name)\nArchived" : workspace.name)
     }
+
+    private var spokenName: String { workspace.isArchived ? "\(workspace.name), archived" : workspace.name }
 
     private var folderLabel: some View {
         HStack(spacing: SidebarLeanPresentation.workspaceRowElementSpacing) {
@@ -61,6 +63,7 @@ struct WorkspaceFolderRow: View {
                 .truncationMode(.tail)
             Spacer(minLength: 0)
         }
+        .opacity(workspace.isArchived ? WorkspaceBarRow.archivedOpacity : 1)
     }
 
     private var accessories: some View {

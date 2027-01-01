@@ -81,6 +81,21 @@ struct ContentSelectionResolverTests {
         #expect(restoredFirst?.id == first.id)
     }
 
+    @Test("Workspace restoration opens an archived workspace only when there is no other")
+    func workspaceRestorationLeavesArchivedOnes() {
+        let archived = makeWorkspace(name: "Archived"), used = makeWorkspace(name: "Used")
+        archived.archivedAt = Date()
+        func restored(_ workspaces: [Workspace], current: Workspace? = nil) -> UUID? {
+            ContentWorkspaceSelectionResolver.restoredWorkspace(
+                workspaces: workspaces, currentSelection: current,
+                lastSelectedWorkspaceID: archived.id.uuidString, lastSelectedWorkspacePath: archived.primaryPath
+            )?.id
+        }
+        #expect(restored([archived, used]) == used.id)
+        #expect(restored([archived]) == archived.id)
+        #expect(restored([archived, used], current: archived) == archived.id)
+    }
+
     @Test("Content scene coordinator centralizes workspace routing values")
     @MainActor
     func contentSceneCoordinatorCentralizesWorkspaceRoutingValues() {
@@ -297,6 +312,16 @@ struct NewWorkspaceDraftTests {
         #expect(draft.canCreate)
         #expect(draft.trimmedName == "GitHub PRs")
         #expect(draft.trimmedInstructions == "Use alvaro as my GitHub username.")
+    }
+
+    @Test("The next workspace starts without the letters and the color of the last one")
+    func clearForgetsTheTile() {
+        var draft = NewWorkspaceDraft(name: "Example reports")
+        draft.tile.type("zz", name: draft.name)
+        draft.tile.color = .gray
+        #expect(draft.tile != WorkspaceTileChoice())
+        draft.clear()
+        #expect(draft.tile == WorkspaceTileChoice())
     }
 
     @Test("Selected workspace capabilities contribute setup requirements")

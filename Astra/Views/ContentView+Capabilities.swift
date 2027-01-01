@@ -16,8 +16,8 @@ extension ContentView {
     /// No task and no workspace is open here, so the row has none of the
     /// buttons that need one.
     var allCapabilitiesColumn: some View {
-        let live = workspaces.filter(\.isLive)
-        let home = effectiveWorkspace.flatMap { $0.isLive ? $0 : nil } ?? live.first
+        let inUse = workspaces.filter(\.isInUse)
+        let home = effectiveWorkspace.flatMap { $0.isInUse ? $0 : nil } ?? inUse.first
         return WorkspaceShellDetail(
             header: AllCapabilitiesHeader(
                 state: capabilityPages, directory: capabilityDirectory, canAdd: home != nil,
@@ -32,8 +32,8 @@ extension ContentView {
                     actions: .live(
                         state: capabilityPages, directory: capabilityDirectory,
                         attention: runtime.capabilityAttention, modelContext: modelContext,
-                        workspaces: live.map { CapabilityWorkspaceRef(id: $0.id, name: $0.name) },
-                        currentWorkspace: home?.id, workspace: liveWorkspace, openWorkspace: openWorkspaceCapabilities
+                        workspaces: inUse.map(CapabilityWorkspaceRef.init), currentWorkspace: home?.id,
+                        workspace: workspaceInUse, openWorkspace: openWorkspaceCapabilities
                     )
                 )
                 .equatable()
@@ -41,17 +41,21 @@ extension ContentView {
         }
         .modifier(AllCapabilitiesAdding(
             state: capabilityPages,
-            workspace: capabilityPages.origin.flatMap { liveWorkspace($0.id) } ?? home,
+            workspace: capabilityPages.origin.flatMap { workspaceInUse($0.id) } ?? home,
             findWorkspace: liveWorkspace,
             installed: { capabilityDirectory.entries.filter(\.isInstalled).map(\.package) }
         ))
-        .onChange(of: live.map(\.name)) { capabilityPages.refreshOrigin { liveWorkspace($0)?.name } }
+        .onChange(of: workspaces.filter(\.isLive).map(\.name)) { capabilityPages.refreshOrigin { liveWorkspace($0)?.name } }
         // For the Window menu, where the bar gives the name of the workspace.
         .navigationTitle(AllCapabilitiesCrumb.rootTitle)
     }
 
     private func liveWorkspace(_ id: UUID) -> Workspace? {
         workspaces.first { $0.isLive && $0.id == id }
+    }
+
+    private func workspaceInUse(_ id: UUID) -> Workspace? {
+        liveWorkspace(id).flatMap { $0.isInUse ? $0 : nil }
     }
 
     // MARK: - Ways in and out
