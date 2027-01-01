@@ -81,7 +81,8 @@ struct CapabilityCatalogActionService {
         traceID: String,
         approvalStore: CapabilityApprovalStore = CapabilityApprovalStore(),
         pendingApproval: CapabilityApprovalRecord? = nil,
-        mutationPermit: PluginMutationScope.Permit? = nil
+        mutationPermit: PluginMutationScope.Permit? = nil,
+        connections: CapabilityInstaller.ConnectionChoice? = nil
     ) throws -> CapabilityInstaller.InstallationResult {
         do {
             // Every enable path (the legacy catalog's install sheets and
@@ -97,7 +98,8 @@ struct CapabilityCatalogActionService {
                 baseURLOverrides: baseURLOverrides,
                 allowCredentialUserInteraction: allowCredentialUserInteraction,
                 policyContext: policyContext,
-                traceID: traceID, approvalStore: approvalStore, pendingApproval: pendingApproval, mutationPermit: mutationPermit
+                traceID: traceID, approvalStore: approvalStore, pendingApproval: pendingApproval, mutationPermit: mutationPermit,
+                connections: connections
             )
             CapabilityCatalogPersistenceEvents.post(.workspace(workspace.id))
             return result
@@ -234,9 +236,11 @@ struct CapabilityCatalogActionService {
         }
     }
 
-    private func addInContext(_ package: PluginPackage, workspace: Workspace, modelContext: ModelContext,
+    /// `connections`: turning on one connection of a capability that is off is
+    /// an Add too, with its accounts chosen.
+    func addInContext(_ package: PluginPackage, workspace: Workspace, modelContext: ModelContext,
         policyContext: CapabilityCatalogPolicyContext, approvalStore: CapabilityApprovalStore,
-        traceID: String) throws -> CapabilityInstaller.InstallationResult {
+        traceID: String, connections: CapabilityInstaller.ConnectionChoice? = nil) throws -> CapabilityInstaller.InstallationResult {
         return try PluginMutationScope.perform(pluginID: package.id, library: library, store: sourceStore,
             modelContext: modelContext, approvals: approvalStore) { permit in
             try Self.validateAccountSupport(for: package)
@@ -248,7 +252,7 @@ struct CapabilityCatalogActionService {
             do {
                 let result = try enable(stored, workspace: workspace, modelContext: modelContext,
                     policyContext: context, source: "plugins_add", traceID: traceID,
-                    approvalStore: approvalStore, pendingApproval: pending, mutationPermit: permit)
+                    approvalStore: approvalStore, pendingApproval: pending, mutationPermit: permit, connections: connections)
                 if let pending { auditAddedApproval(pending, workspace: workspace, traceID: traceID) }
                 return result
             } catch {
@@ -554,9 +558,10 @@ struct CapabilityCatalogActionService {
             "workspace_id": workspace.id.uuidString,
             "source": "plugins_turn_on"
         ]
+        let before = WorkspaceCapabilityActivation.snapshot(workspace)
         CapabilitySharing.enableShared(connector, in: workspace)
         guard persist(workspace, modelContext) else {
-            CapabilitySharing.disableShared(connector, in: workspace)
+            WorkspaceCapabilityActivation.restore(before, to: workspace)
             fields["enabled_global"] = "false"
             fields["result"] = "failed"
             AppLogger.audit(.connectorUpdated, category: "Capabilities", fields: fields, level: .error)

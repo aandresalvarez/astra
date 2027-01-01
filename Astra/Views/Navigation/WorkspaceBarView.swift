@@ -8,12 +8,12 @@ import ASTRAModels
 struct WorkspaceBarView<Footer: View>: View {
     let list: WorkspaceBarList
     let activity: [UUID: WorkspaceBarActivity]
-    /// The selected workspace. While All tasks is open it keeps its place in
-    /// the list, and no row looks selected.
+    /// The selected workspace. While a page over all workspaces is open it keeps
+    /// its place in the list, and no row looks selected.
     let selectedID: UUID?
     /// The counts of all workspaces.
     var total = WorkspaceBarActivity()
-    var isAllTasksOpen = false
+    var globalPage: WorkspaceGlobalPage?
     var isNarrow = false
     let sortMode: WorkspaceSidebarSortMode
     let actions: WorkspaceBarActions
@@ -56,6 +56,8 @@ struct WorkspaceBarView<Footer: View>: View {
                 .padding(.top, 6)
             allTasksRow
                 .padding(.top, 2)
+            allCapabilitiesRow
+                .padding(.top, 2)
             HStack {
                 Text("Workspaces")
                     .font(Stanford.ui(14, weight: .semibold))
@@ -81,6 +83,7 @@ struct WorkspaceBarView<Footer: View>: View {
             WorkspaceBarIconButton(symbolName: "magnifyingglass", title: "Search (⌘F)", action: actions.search)
                 .frame(height: WorkspaceBarLayout.narrowIconRowHeight)
             allTasksRow
+            allCapabilitiesRow
             addMenu
                 .frame(height: WorkspaceBarLayout.narrowIconRowHeight)
             WorkspaceBarDivider()
@@ -93,7 +96,13 @@ struct WorkspaceBarView<Footer: View>: View {
 
     private var allTasksRow: some View {
         WorkspaceBarAllTasksRow(
-            activity: total, isSelected: isAllTasksOpen, isNarrow: isNarrow, action: actions.openAllTasks
+            activity: total, isSelected: globalPage == .allTasks, isNarrow: isNarrow, action: actions.openAllTasks
+        )
+    }
+
+    private var allCapabilitiesRow: some View {
+        WorkspaceBarAllCapabilitiesRow(
+            isSelected: globalPage == .allCapabilities, isNarrow: isNarrow, action: actions.openAllCapabilities
         )
     }
 
@@ -154,7 +163,7 @@ struct WorkspaceBarView<Footer: View>: View {
             WorkspaceBarRow(
                 workspace: workspace,
                 activity: activity[workspace.id] ?? WorkspaceBarActivity(),
-                isSelected: workspace.id == selectedID && !isAllTasksOpen,
+                isSelected: workspace.id == selectedID && globalPage == nil,
                 isNarrow: isNarrow,
                 isFocused: isFocused(entry.id),
                 reorder: sortMode == .manual ? reorder : nil,

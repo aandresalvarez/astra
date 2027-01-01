@@ -111,6 +111,7 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
         let isSelected = section == model.selectedSection
         let count = model.count(for: section)
         let isEdited = model.editedSections.contains(section)
+        let isBroken = model.brokenSections.contains(section)
         return Button { relay.actions.openSection(section) } label: {
             HStack(spacing: 5) {
                 Text(section.title)
@@ -122,6 +123,7 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
                         .foregroundStyle(isSelected ? Stanford.interactive : Stanford.textSecondary)
                 }
                 if isEdited { WorkspaceSectionEditedMark(showsWord: step.showsCounts) }
+                if isBroken { CapabilityRepairMarkView() }
             }
             .fixedSize()
             .foregroundStyle(isSelected ? Stanford.interactive : Stanford.textSecondary)
@@ -136,7 +138,8 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
                 .frame(height: 2)
         }
         .accessibilityLabel(section.title)
-        .accessibilityValue(isEdited ? WorkspaceSectionEditedMark.title : count.map { "\($0)" } ?? "")
+        .accessibilityValue(isBroken ? CapabilityRepairMarkView.help
+            : isEdited ? WorkspaceSectionEditedMark.title : count.map { "\($0)" } ?? "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -152,6 +155,7 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
                     .font(Stanford.ui(14, weight: .semibold))
                     .foregroundStyle(Stanford.black)
                 if !model.editedSections.isEmpty { WorkspaceSectionEditedMark(showsWord: false) }
+                if !model.brokenSections.isEmpty { CapabilityRepairMarkView() }
             }
         )
         .fixedSize()

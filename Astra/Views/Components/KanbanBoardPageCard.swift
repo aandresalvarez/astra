@@ -17,6 +17,7 @@ struct KanbanPageCardRow: View {
     let now: Date
     let waitingText: String?
     let activity: TaskActivityPresentation?
+    var stop: CapabilityStop?
     let actions: KanbanPageActions
     let drag: KanbanPageDrag
     let dropGeometry: KanbanDropGeometry
@@ -34,7 +35,7 @@ struct KanbanPageCardRow: View {
     private var row: some View {
         KanbanPageCardView(
             task: task, category: category, now: now,
-            waitingText: waitingText, activity: activity, isHovered: isHovered
+            waitingText: waitingText, activity: activity, stop: stop, isHovered: isHovered
         )
         .contentShape(Rectangle())
         .onTapGesture { actions.open(task) }
@@ -185,6 +186,7 @@ struct KanbanPageCardView: View {
     let now: Date
     var waitingText: String?
     var activity: TaskActivityPresentation?
+    var stop: CapabilityStop?
     var isHovered = false
     var isDragPreview = false
 
@@ -192,12 +194,12 @@ struct KanbanPageCardView: View {
 
     private var isClosed: Bool { category == .done }
     private var isNewResult: Bool {
-        !isClosed && activity?.waitsForDecision != true && KanbanPageContent.isNewResult(task)
+        !isClosed && stop == nil && activity?.waitsForDecision != true && KanbanPageContent.isNewResult(task)
     }
     private var title: String { KanbanTaskCardView.displayTitle(for: task.title) }
 
     var body: some View {
-        let line = KanbanPageCardLine(task: task, category: category, activity: activity, now: now)
+        let line = KanbanPageCardLine(task: task, category: category, activity: activity, stop: stop, now: now)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 if isNewResult {

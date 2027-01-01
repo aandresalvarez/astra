@@ -387,6 +387,8 @@ struct CapabilityRailWorkspaceResourceIndex {
     let workspaceConnectorIDs: Set<UUID>
     let workspaceToolIDs: Set<UUID>
     let activeConnectorIDs: Set<UUID>
+    /// Bound here and switched off: no task gets them, so no row counts them.
+    let switchedOffConnectorIDs: Set<UUID>
     let workspaceSkills: [Skill]
     let availableGlobalSkills: [Skill]
     let workspaceConnectors: [Connector]
@@ -412,6 +414,8 @@ struct CapabilityRailWorkspaceResourceIndex {
         workspaceConnectorIDs = Set(workspaceConnectors.map(\.id))
         workspaceToolIDs = Set(workspaceTools.map(\.id))
         activeConnectorIDs = Set(capabilities.activeConnectors.map(\.id))
+        let switchedOff = ConnectionSwitch.offAccountIDs(in: workspace)
+        switchedOffConnectorIDs = switchedOff
         let projection = capabilities.projection
         var activations: [String: CapabilityRailActivationResources] = [:]
         for activation in WorkspaceCapabilityActivation.activations(of: workspace) {
@@ -423,7 +427,7 @@ struct CapabilityRailWorkspaceResourceIndex {
                 isEnabled: activation.isEnabled,
                 skills: projection.skills.filter { $0.originPackageID == activation.pluginID || overrides.contains($0.id) },
                 tools: projection.tools.filter { $0.originPackageID == activation.pluginID || overrides.contains($0.id) },
-                accounts: activation.bindings.filter { !$0.isDeleted }.compactMap(\.account),
+                accounts: activation.bindings.filter { !$0.isDeleted }.compactMap(\.account).filter { !switchedOff.contains($0.id) },
                 accountIDsByComponent: CapabilityPackageState.boundAccountIDs(of: activation)
             )
         }
@@ -459,7 +463,7 @@ struct CapabilityRailPackageSnapshotState {
             directSkills + directConnectors.compactMap(\.skill) + directTools.compactMap(\.skill)
         )
         let resolvedLinkedConnectors = Self.uniqueConnectors(
-            directConnectors + resolvedLinkedSkills.flatMap(\.connectors)
+            directConnectors + resolvedLinkedSkills.flatMap(\.connectors).filter { !index.switchedOffConnectorIDs.contains($0.id) }
         )
         let resolvedLinkedTools = Self.uniqueTools(
             directTools + resolvedLinkedSkills.flatMap(\.localTools)
@@ -590,7 +594,8 @@ struct CapabilityRailPackageSnapshotState {
         let messages = missingPackageConnectorMessages(
             for: package,
             activeLinkedConnectors: activeLinkedConnectors,
-            boundAccountIDs: index.activations[package.id]?.accountIDsByComponent
+            boundAccountIDs: index.activations[package.id]?.accountIDsByComponent,
+            switchedOff: index.switchedOffConnectorIDs
         ) + activeLinkedConnectors.flatMap {
             readinessMessages(for: $0, package: package, boundAccountIDs: index.activations[package.id]?.accountIDsByComponent)
         }
@@ -652,9 +657,13 @@ struct CapabilityRailPackageSnapshotState {
     private static func missingPackageConnectorMessages(
         for package: PluginPackage,
         activeLinkedConnectors: [Connector],
-        boundAccountIDs: [String: Set<UUID>]?
+        boundAccountIDs: [String: Set<UUID>]?,
+        switchedOff: Set<UUID>
     ) -> [String] {
         package.connectors.compactMap { packageConnector in
+            // Every account of it was switched off: that is a choice, not a gap.
+            let bound = boundAccountIDs?[CapabilityResourceOrigin.componentID(for: packageConnector)] ?? []
+            guard bound.isEmpty || !bound.isSubset(of: switchedOff) else { return nil }
             let hasActiveConnector = activeLinkedConnectors.contains { connector in
                 CapabilityPackageState.connector(connector, serves: packageConnector, boundAccountIDs: boundAccountIDs)
             }

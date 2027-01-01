@@ -435,8 +435,17 @@ enum PluginUpdateService {
                 let skillIDs = schedule.skillIDs
                 restorers.append { if schedule.skillIDs != skillIDs { schedule.skillIDs = skillIDs } }
             }
+            let ownedIDs = Set(workspace.connectors.map(\.id))
             for account in WorkspaceCapabilityActivation.activations(of: workspace)
                 .flatMap(\.bindings).compactMap(\.account) where !account.isDeleted {
+                // An account set aside, or shared to turn it on elsewhere, is
+                // this workspace's own again.
+                if ownedIDs.contains(account.id) {
+                    restorers.append {
+                        if account.isGlobal { account.isGlobal = false }
+                        if !workspace.connectors.contains(where: { $0 === account }) { account.workspace = workspace }
+                    }
+                }
                 let saved = (
                     credentialKeys: account.credentialKeys,
                     credentialValues: account.credentialValues,
@@ -708,6 +717,7 @@ enum PluginUpdateService {
         // the workspace's own again (a shared one back on its lists) before
         // the component's state goes, as at Add.
         WorkspaceCapabilityActivation.releaseUndeclaredOverrides(on: activation, declaring: current, in: workspace)
+        ConnectionSwitch.setAsideOffAccounts(of: activation, componentIDs: Set(dropped), in: workspace)
         for component in dropped {
             if component.hasPrefix("skill:") {
                 let oldID = PluginRuntimeProjection.credentialID(of: activation, componentID: component)

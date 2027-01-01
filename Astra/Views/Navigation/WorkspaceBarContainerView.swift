@@ -26,15 +26,16 @@ struct WorkspaceBarContainerView: View, Equatable {
     /// The ones that are not deleted.
     let workspaces: [Workspace]
     let selectedWorkspace: Workspace?
-    /// The page of all workspaces is open. `selectedWorkspace` stays the one
-    /// the window goes back to.
-    var isAllTasksOpen = false
+    /// The page over all workspaces that is open. `selectedWorkspace` stays the
+    /// one the window goes back to.
+    var globalPage: WorkspaceGlobalPage?
     var isNarrow = false
     /// Makes a narrow bar wide again.
     var onShowNames: (() -> Void)?
     let onOpenWorkspace: (Workspace) -> Void
     let onSearch: () -> Void
     var onOpenAllTasks: () -> Void = {}
+    var onOpenAllCapabilities: () -> Void = {}
     let onNewWorkspace: () -> Void
     let onImportWorkspace: () -> Void
     let onNewTask: (Workspace?) -> Void
@@ -47,7 +48,7 @@ struct WorkspaceBarContainerView: View, Equatable {
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.selectedWorkspace === rhs.selectedWorkspace && lhs.isNarrow == rhs.isNarrow
-            && lhs.isAllTasksOpen == rhs.isAllTasksOpen
+            && lhs.globalPage == rhs.globalPage
             && lhs.workspaces.elementsEqual(rhs.workspaces, by: ===)
     }
 
@@ -66,7 +67,7 @@ struct WorkspaceBarContainerView: View, Equatable {
             activity: activity,
             selectedID: selectedID,
             total: activityModel.total,
-            isAllTasksOpen: isAllTasksOpen,
+            globalPage: globalPage,
             isNarrow: isNarrow,
             sortMode: preferences.sortMode,
             actions: actions
@@ -87,7 +88,7 @@ struct WorkspaceBarContainerView: View, Equatable {
             preferences.recordUse(of: selectedID, workspaces: workspaces)
         }
         // A new name changes no task, which is all the feed watches.
-        .onChange(of: isAllTasksOpen ? workspaces.filter(\.isLive).map(\.name) : []) {
+        .onChange(of: globalPage == .allTasks ? workspaces.filter(\.isLive).map(\.name) : []) {
             activityModel.refreshAllTasks()
         }
         .background { WorkspaceBarActivityFeed(model: activityModel) }
@@ -97,6 +98,7 @@ struct WorkspaceBarContainerView: View, Equatable {
         WorkspaceBarActions(
             search: onSearch,
             openAllTasks: onOpenAllTasks,
+            openAllCapabilities: onOpenAllCapabilities,
             newWorkspace: onNewWorkspace,
             importWorkspace: onImportWorkspace,
             showNames: onShowNames,

@@ -14,6 +14,7 @@ struct WorkspaceOverviewSummary: View {
     let onOpenSection: (WorkspaceSection) -> Void
     let onOpenTask: (AgentTask) -> Void
 
+    @Environment(\.capabilityAttention) private var attention
     @Query private var tasks: [AgentTask]
     @Query private var apps: [WorkspaceApp]
 
@@ -36,7 +37,7 @@ struct WorkspaceOverviewSummary: View {
         if workspace.isLive {
             WorkspaceOverviewBody(
                 cards: cards,
-                latest: WorkspaceOverviewLatestTasks(tasks: tasks),
+                latest: WorkspaceOverviewLatestTasks(tasks: tasks, stops: attention?.stops.byTask ?? [:]),
                 onOpenSection: onOpenSection,
                 onOpenTask: { id in
                     if let task = tasks.first(where: { $0.id == id }) { onOpenTask(task) }

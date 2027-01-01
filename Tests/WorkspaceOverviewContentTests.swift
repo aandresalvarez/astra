@@ -134,8 +134,8 @@ struct WorkspaceOverviewContentTests {
     // MARK: Columns
 
     @Test("Cards share a row while they fit, and leave no gap when they do not", arguments: [
-        (3, 880, 3), (3, 628, 3), (3, 627, 1), (3, 320, 1),
-        (4, 880, 4), (4, 700, 2), (4, 413, 1),
+        (3, 880, 3), (3, 688, 3), (3, 687, 1), (3, 320, 1),
+        (4, 922, 4), (4, 880, 2), (4, 454, 2), (4, 453, 1),
         (1, 880, 1), (0, 880, 1), (3, 0, 1)
     ])
     func columns(cards: Int, width: Int, expected: Int) {

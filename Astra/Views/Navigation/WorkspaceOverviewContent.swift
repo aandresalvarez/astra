@@ -194,7 +194,8 @@ enum WorkspaceContextPreview {
 /// How many cards share a row.
 enum WorkspaceOverviewCardColumns {
     static let spacing: CGFloat = 14
-    static let minimumCardWidth: CGFloat = 200
+    /// The longest title and its verb fit in one line.
+    static let minimumCardWidth: CGFloat = 220
 
     /// The most columns that fit and leave no gap in the last row, so three
     /// cards go from one row to a stack, and four pass through two rows of two.

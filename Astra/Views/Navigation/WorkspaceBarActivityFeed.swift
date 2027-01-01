@@ -13,6 +13,7 @@ struct WorkspaceBarActivityFeed: View {
 
     @Query private var turnRequests: [TaskTurnRequest]
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.capabilityAttention) private var attention
 
     init(model: WorkspaceBarActivityModel) {
         self.model = model
@@ -39,6 +40,7 @@ struct WorkspaceBarActivityFeed: View {
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
             .onAppear {
+                model.stops = attention?.stops
                 model.taskStore.loadIfNeeded(context: modelContext)
                 model.refresh(requests: turnRequests)
             }
@@ -47,6 +49,7 @@ struct WorkspaceBarActivityFeed: View {
             .onChange(of: model.version(requests: turnRequests)) {
                 model.scheduleRefresh(requests: turnRequests)
             }
+            .onChange(of: attention?.stops.byTask) { model.refresh(requests: turnRequests) }
             .background { SidebarTaskLegacyChangeSignal(store: model.taskStore) }
     }
 }

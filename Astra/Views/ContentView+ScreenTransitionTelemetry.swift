@@ -82,6 +82,6 @@ extension ContentView {
     func screenTransitionDestination(_ item: WorkspaceCanvasItem?, baseDestination: String? = nil) -> String {
         item.map { "shelf_\($0.rawValue)" }
             ?? baseDestination
-            ?? (selectedTask != nil ? "task_chat" : isAllTasksOpen ? "all_tasks" : "workspace_home")
+            ?? (selectedTask != nil ? "task_chat" : openGlobalPage?.screenName ?? "workspace_home")
     }
 }

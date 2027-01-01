@@ -6,6 +6,8 @@ struct WorkspaceSectionPickerItem: Equatable, Identifiable {
     let count: Int?
     /// It holds text that is not saved.
     var isEdited = false
+    /// Something on it needs the person.
+    var isBroken = false
     var id: WorkspaceSection { section }
 
     /// The page an arrow key moves to. It stops at both ends.
@@ -95,6 +97,7 @@ struct WorkspaceSectionPicker: View {
                         .monospacedDigit()
                         .foregroundStyle(Stanford.textSecondary)
                 }
+                if item.isBroken { CapabilityRepairMarkView() }
             }
             .padding(.horizontal, 10)
             .frame(height: 34)

@@ -20,6 +20,12 @@ struct WorkspaceSectionPage: View {
     /// Rows that the window already loads for the header's count. Without them
     /// the Capabilities page loads its own.
     var capabilityRows: WorkspaceShellCapabilityRows?
+    /// Where the Capabilities page leads. Without them everything opens the
+    /// window for capabilities.
+    var capabilityRoutes: WorkspaceCapabilityRoutes?
+    /// The row of the Capabilities page that is unfolded when it appears: a
+    /// connection's UUID, or the ID of a package.
+    var openedCapability: String?
 
     var body: some View {
         // A deleted workspace re-runs this body before the parent unmounts it.
@@ -38,10 +44,13 @@ struct WorkspaceSectionPage: View {
     private var page: some View {
         switch section {
         case .capabilities:
+            let routes = capabilityRoutes ?? .onlyManage(onManageCapabilities ?? onConfigure)
             if let capabilityRows {
-                WorkspaceCapabilitiesPage(workspace: workspace, rows: capabilityRows[workspace], onManage: manage)
+                WorkspaceCapabilityPage(
+                    workspace: workspace, rows: capabilityRows, routes: routes, opened: openedCapability
+                )
             } else {
-                WorkspaceCapabilitiesLoadingPage(workspace: workspace, onManage: manage)
+                WorkspaceCapabilityLoadingPage(workspace: workspace, routes: routes, opened: openedCapability)
             }
         case .apps:
             WorkspaceAppsQueryPage(workspace: workspace, onNewApp: onNewApp, onOpen: onOpenWorkspaceApp)
@@ -52,8 +61,6 @@ struct WorkspaceSectionPage: View {
             Color.clear
         }
     }
-
-    private var manage: () -> Void { onManageCapabilities ?? onConfigure }
 }
 
 /// The words at the top of a page.
@@ -88,9 +95,9 @@ struct WorkspaceSectionPageCopy: Equatable {
 
     static let capabilities = WorkspaceSectionPageCopy(
         title: "What ASTRA can use in this workspace",
-        detail: "A capability is a skill, an account or a tool that the tasks here can use.",
+        detail: "Turn on what the tasks here can use.",
         emptyDetail: "Add a skill, an account or a tool, and the tasks here can use it.",
-        addTitle: "Add or manage"
+        addTitle: "Add capability"
     )
     static let apps = WorkspaceSectionPageCopy(
         title: "Small tools built for this workspace",
@@ -104,15 +111,6 @@ struct WorkspaceSectionPageCopy: Equatable {
         emptyDetail: "Describe work that repeats, and ASTRA starts it on a schedule.",
         addTitle: "New routine"
     )
-
-    /// Plugins that are on but have no row: their package left the library, or
-    /// a policy hides it. They count, so the page says where they are.
-    static func unlistedCapabilities(_ count: Int, besideRows: Bool) -> String {
-        let subject = besideRows
-            ? "\(count) more \(count == 1 ? "is" : "are") on"
-            : "\(count) \(count == 1 ? "capability is" : "capabilities are") on"
-        return "\(subject) but not listed here. Choose \(capabilities.addTitle) to see \(count == 1 ? "it" : "them")."
-    }
 }
 
 /// The numbers beside the sections in the header, from values the window has
@@ -130,7 +128,7 @@ struct WorkspaceSectionCounts: Equatable {
         self.routines = routines
     }
 
-    /// `capabilityRows` is what `WorkspaceCapabilityRowsLoader` keeps.
+    /// `capabilityRows` is what `WorkspaceShellCapabilityRows` keeps.
     @MainActor
     init(workspace: Workspace, apps: Int, capabilityRows: [WorkspaceHomeCapabilityRow]?) {
         self.init(

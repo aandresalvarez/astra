@@ -16,6 +16,8 @@ struct WorkspaceHeaderModel: Equatable {
     var counts: [WorkspaceSection: Int] = [:]
     /// The pages with text the person has not saved.
     var editedSections: Set<WorkspaceSection> = []
+    /// The pages with something that needs the person.
+    var brokenSections: Set<WorkspaceSection> = []
     var openTask: WorkspaceHeaderTask?
     var isDetailsShown = false
 
@@ -41,7 +43,8 @@ struct WorkspaceHeaderModel: Equatable {
                 section: section,
                 title: section == .tasks && openTask != nil ? "Board" : section.title,
                 count: count(for: section),
-                isEdited: editedSections.contains(section)
+                isEdited: editedSections.contains(section),
+                isBroken: brokenSections.contains(section)
             )
         }
     }
@@ -61,10 +64,10 @@ struct WorkspaceHeaderTask: Equatable, Identifiable {
     let canClose: Bool
     let canReopen: Bool
 
-    init(task: AgentTask, activity: TaskActivityPresentation? = nil) {
+    init(task: AgentTask, activity: TaskActivityPresentation? = nil, stop: CapabilityStop? = nil) {
         id = task.persistentModelID
         title = task.title
-        state = .resolve(status: task.status, isDone: task.isDone, activity: activity)
+        state = .resolve(status: task.status, isDone: task.isDone, activity: activity, stop: stop)
         canClose = Self.canClose(status: task.status, isDone: task.isDone, activity: activity)
         canReopen = Self.canReopen(status: task.status, isDone: task.isDone)
     }
@@ -111,10 +114,12 @@ struct WorkspaceHeaderTaskState: Equatable {
         self.needsPerson = needsPerson
     }
 
+    /// - Parameter stop: why the task failed, when a capability is the reason.
     static func resolve(
         status: TaskStatus,
         isDone: Bool,
-        activity: TaskActivityPresentation? = nil
+        activity: TaskActivityPresentation? = nil,
+        stop: CapabilityStop? = nil
     ) -> WorkspaceHeaderTaskState {
         // Work that goes on, or waits to, says more than the last outcome.
         if let activity {
@@ -144,6 +149,7 @@ struct WorkspaceHeaderTaskState: Equatable {
                 TaskPresentationState.closedColumnTitle, "checkmark.circle.fill", Stanford.textTertiary
             )
         }
+        if status == .failed, let stop { return stopped(stop) }
         let outcome = KanbanTaskCardView.outcomeLabel(for: status)
         switch status {
         case .draft:
@@ -165,6 +171,15 @@ struct WorkspaceHeaderTaskState: Equatable {
         case .cancelled:
             return WorkspaceHeaderTaskState(outcome ?? "Cancelled", "minus.circle", Stanford.textSecondary)
         }
+    }
+
+    /// A task that waits for the repair of a capability, or after it for the
+    /// person who resumes it.
+    static func stopped(_ stop: CapabilityStop) -> WorkspaceHeaderTaskState {
+        WorkspaceHeaderTaskState(
+            stop.stateText, "person.crop.circle", Stanford.pendingUser,
+            detail: stop.sentence, needsPerson: true
+        )
     }
 
     /// A still mark. The conversation below shows the movement.

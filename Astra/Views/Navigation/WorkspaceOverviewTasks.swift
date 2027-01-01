@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import ASTRAModels
 
 /// One row of "Latest tasks".
@@ -35,7 +36,7 @@ struct WorkspaceOverviewLatestTasks: Equatable {
     /// last, those that wait for the person first. One pass that reads each
     /// task once: a workspace can have hundreds, and reading models inside a
     /// sort's comparison costs more than the sort.
-    init(tasks: [AgentTask]) {
+    init(tasks: [AgentTask], stops: [PersistentIdentifier: CapabilityStop] = [:]) {
         var latest: [Candidate] = []
         for task in tasks {
             if !TaskHygiene.isHiddenFromBoard(task) {
@@ -43,9 +44,11 @@ struct WorkspaceOverviewLatestTasks: Equatable {
             } else if !Self.isSavedConversation(task) {
                 continue
             }
+            let stop = task.status == .failed ? stops[task.persistentModelID] : nil
             let candidate = Candidate(
                 task: task,
-                needsPerson: task.status == .pendingUser && !task.isDone,
+                stop: stop,
+                needsPerson: (task.status == .pendingUser || stop != nil) && !task.isDone,
                 lastActivity: TaskLastActivity.date(of: task)
             )
             let place = latest.firstIndex { candidate.comes(before: $0) } ?? latest.endIndex
@@ -53,7 +56,7 @@ struct WorkspaceOverviewLatestTasks: Equatable {
             latest.insert(candidate, at: place)
             if latest.count > Self.limit { latest.removeLast() }
         }
-        rows = latest.map { WorkspaceOverviewTaskRow(task: $0.task) }
+        rows = latest.map { WorkspaceOverviewTaskRow(task: $0.task, stop: $0.stop) }
     }
 
     /// A conversation that is not a task yet. No page lists it, so without a
@@ -64,6 +67,7 @@ struct WorkspaceOverviewLatestTasks: Equatable {
 
     private struct Candidate {
         let task: AgentTask
+        let stop: CapabilityStop?
         let needsPerson: Bool
         let lastActivity: Date
 
@@ -77,12 +81,12 @@ struct WorkspaceOverviewLatestTasks: Equatable {
 }
 
 extension WorkspaceOverviewTaskRow {
-    init(task: AgentTask) {
+    init(task: AgentTask, stop: CapabilityStop? = nil) {
         self.init(
             id: task.id,
             title: KanbanTaskCardView.displayTitle(for: task.title),
-            state: .resolve(status: task.status, isDone: task.isDone),
-            isUnread: NewResultDot.isShown(for: task),
+            state: .resolve(status: task.status, isDone: task.isDone, stop: stop),
+            isUnread: stop == nil && NewResultDot.isShown(for: task),
             isOnBoard: !TaskHygiene.isHiddenFromBoard(task)
         )
     }

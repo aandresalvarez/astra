@@ -2,66 +2,6 @@ import SwiftData
 import SwiftUI
 import ASTRAModels
 
-// MARK: - Capabilities
-
-/// The Capabilities page when nobody else loads its rows.
-struct WorkspaceCapabilitiesLoadingPage: View {
-    let workspace: Workspace
-    let onManage: () -> Void
-
-    @State private var rows: [WorkspaceHomeCapabilityRow]?
-
-    var body: some View {
-        WorkspaceCapabilitiesPage(workspace: workspace, rows: rows, onManage: onManage)
-            .modifier(WorkspaceCapabilityRowsLoader(workspace: workspace, rows: $rows))
-    }
-}
-
-struct WorkspaceCapabilitiesPage: View {
-    let workspace: Workspace
-    /// Nil until they are known. The page then shows no list and does not say
-    /// that it is empty.
-    let rows: [WorkspaceHomeCapabilityRow]?
-    let onManage: () -> Void
-
-    var body: some View {
-        if workspace.isLive { liveBody } else { Color.clear }
-    }
-
-    private var liveBody: some View {
-        let listed = rows ?? []
-        let unlisted = rows == nil
-            ? 0 : WorkspaceHomeCapabilityRow.unlistedEnabledCount(in: workspace, rows: listed)
-        let hasAny = !listed.isEmpty || unlisted > 0
-        let copy = WorkspaceSectionPageCopy.capabilities
-
-        return WorkspacePage {
-            WorkspacePageHeader(title: copy.title, detail: copy.detail(isEmpty: rows != nil && !hasAny)) {
-                WorkspaceSectionAddButton(title: copy.addTitle, symbolName: nil, action: onManage)
-            }
-            if hasAny {
-                WorkspacePageCard {
-                    ForEach(listed) { row in
-                        WorkspaceSectionRow(
-                            isFirst: row.id == listed.first?.id,
-                            symbolName: row.icon.isEmpty ? WorkspaceSection.capabilities.symbolName : row.icon,
-                            title: row.name,
-                            detail: row.summary
-                        )
-                    }
-                    if unlisted > 0 {
-                        if !listed.isEmpty { Divider() }
-                        Text(WorkspaceSectionPageCopy.unlistedCapabilities(unlisted, besideRows: !listed.isEmpty))
-                            .font(Stanford.ui(13))
-                            .foregroundStyle(Stanford.textSecondary)
-                            .frame(minHeight: WorkspacePageLayout.rowHeight)
-                    }
-                }
-            }
-        }
-    }
-}
-
 // MARK: - Apps
 
 /// The Apps page with the apps of its workspace.

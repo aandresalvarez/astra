@@ -237,9 +237,13 @@ struct TaskCapabilityResolver {
             }
         }
 
+        // Whatever way an account got here, one that is switched off in this
+        // workspace goes no further: this list is what a run, its broker and
+        // its environment are built from.
+        let switchedOff = task.workspace.map(ConnectionSwitch.offAccountIDs(in:)) ?? []
         var seen = Set<UUID>()
         let unique = all
-            .filter { seen.insert($0.id).inserted }
+            .filter { !switchedOff.contains($0.id) && seen.insert($0.id).inserted }
             .filter(ConnectorSecurityPolicy.isRuntimeSafe)
         // Inventory ranking may use configuration/readiness, but never task
         // prose. Turn evidence is applied only after activation below.

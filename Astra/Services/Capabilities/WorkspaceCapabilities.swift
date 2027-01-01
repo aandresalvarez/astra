@@ -169,7 +169,9 @@ struct WorkspaceCapabilities {
         let bindingOnly = WorkspaceCapabilityActivation.bindingOnlyAccountIDs(of: workspace)
         let authored = (workspaceConnectors + attached).filter { !Self.isPluginAccount($0) }
             + enabledGlobalConnectors
-        return uniqueConnectors(authored.filter { !bindingOnly.contains($0.id) } + projection.connectors)
+        let switchedOff = ConnectionSwitch.offAccountIDs(in: workspace)
+        return uniqueConnectors((authored.filter { !bindingOnly.contains($0.id) } + projection.connectors)
+            .filter { !switchedOff.contains($0.id) })
     }
 
     /// A workspace row a plugin created for one of its connector components,

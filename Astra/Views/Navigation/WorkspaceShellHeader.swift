@@ -40,6 +40,7 @@ struct WorkspaceShellHeader: View, Equatable {
     @Query private var apps: [WorkspaceApp]
     @Query private var turnRequests: [TaskTurnRequest]
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.capabilityAttention) private var attention
     @State private var pendingRemoval: Workspace?
 
     init(
@@ -79,6 +80,7 @@ struct WorkspaceShellHeader: View, Equatable {
                         WorkspaceShellCapabilityLoader(workspace: workspace, rows: capabilityRows).equatable()
                     }
                 }
+                .background { CapabilityAttentionFeed(workspace: workspace) }
                 .modifier(WorkspaceRemovalConfirmation(pendingWorkspace: $pendingRemoval, onRemove: actions.removeWorkspace))
         } else {
             WorkspaceShellEmptyHeader(openTask: nil)
@@ -121,7 +123,8 @@ struct WorkspaceShellHeader: View, Equatable {
         ).bySection
         model.counts[.tasks] = activityModel.taskCount(in: workspace.id)
         if contextDrafts.hasUnsavedChanges(in: workspace.id) { model.editedSections = [.context] }
-        model.openTask = task.map { WorkspaceHeaderTask(task: $0, activity: activity) }
+        if attention?.problems(in: workspace).isEmpty == false { model.brokenSections = [.capabilities] }
+        model.openTask = task.map { WorkspaceHeaderTask(task: $0, activity: activity, stop: attention?.stops[$0]) }
         model.isDetailsShown = inputs.isDetailsShown
         return model
     }

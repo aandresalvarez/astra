@@ -89,6 +89,8 @@ struct CapabilityActivationDisabler {
         var result = Result(packageID: package.id)
         if let activation = WorkspaceCapabilityActivation.activation(for: package.id, in: workspace) {
             guard activation.isEnabled else { return result }
+            // The whole capability goes off, not one connection of it.
+            ConnectionSwitch.dropSpentMarks(in: workspace)
             WorkspaceCapabilityActivation.mutate(workspace) { $0.capabilityIDs.removeAll { $0 == package.id } }
         } else if let rowID = CapabilityInstaller.syntheticSkillRowID(of: package) {
             let id = rowID.uuidString

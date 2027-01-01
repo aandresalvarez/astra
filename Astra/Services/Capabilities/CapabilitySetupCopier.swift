@@ -190,9 +190,12 @@ struct CapabilitySetupCopier {
         in workspace: Workspace,
         globalConnectors: [Connector]
     ) -> [Connector] {
+        // One that is switched off here is not what this workspace uses, so
+        // its address and keys are not what another one is set up with.
+        let switchedOff = ConnectionSwitch.offAccountIDs(in: workspace)
         let ownAccounts = activation?
             .accounts(forComponent: CapabilityResourceOrigin.componentID(for: pluginConnector))
-            .filter { !$0.isDeleted } ?? []
+            .filter { !$0.isDeleted && !switchedOff.contains($0.id) } ?? []
         if activation != nil { return Array(ownAccounts.prefix(1)) }
         let enabledGlobalConnectorIDs = Set(workspace.enabledGlobalConnectorIDs.map(Self.normalizedID))
         let enabledGlobalConnectors = globalConnectors.filter { connector in

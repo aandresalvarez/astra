@@ -972,6 +972,17 @@ struct TaskDecisionDockPresentationTests {
         #expect(proof.summary.contains(reason) && !proof.summary.contains("No validation contract"))
     }
 
+    @Test("Only the message about a failed run makes room for the notice of a capability")
+    func aboutFailedRun() throws {
+        #expect(try #require(TaskDecisionDockPresentation.build(context(status: .failed))).isAboutFailedRun)
+        var repair = context(status: .failed)
+        repair.repair = CLISessionExpiryClassifier.googleCloud.repair
+        #expect(try #require(TaskDecisionDockPresentation.build(repair)).isAboutFailedRun)
+        for status in [TaskStatus.budgetExceeded, .pendingUser, .cancelled] {
+            #expect(TaskDecisionDockPresentation.build(context(status: status))?.isAboutFailedRun != true)
+        }
+    }
+
     private func context(
         status: TaskStatus,
         mission: MissionControlPresentation? = nil,

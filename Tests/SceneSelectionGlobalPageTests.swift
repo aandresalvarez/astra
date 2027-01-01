@@ -103,6 +103,38 @@ struct SceneSelectionGlobalPageTests {
         }
     }
 
+    @Test("All capabilities is such a page too, and one takes the place of the other")
+    func allCapabilities() {
+        let workspace = makeWorkspace()
+        let task = makeTask(in: workspace)
+        let model = makeSelection()
+        model.openTask(task)
+        model.openAllCapabilities()
+        #expect(model.activeSurface == .globalPage(.allCapabilities))
+        #expect(model.selectedTask == nil)
+        #expect(model.selectedWorkspace === workspace)
+        #expect(model.newTaskComposerWorkspaceID == nil)
+
+        model.openAllTasks()
+        #expect(model.globalPage == .allTasks)
+        model.openAllCapabilities()
+        model.openTask(nil)
+        model.clearWorkspaceAppSurface()
+        #expect(model.globalPage == .allCapabilities)
+
+        // Back to the page of the workspace that a capability was opened from.
+        let request = model.sectionRequest
+        model.openSection(.capabilities, in: workspace)
+        #expect(model.activeSurface == .workspace(workspace.id))
+        #expect(model.workspaceSection == .capabilities)
+        #expect(model.sectionRequest == request + 1)
+
+        let off = SceneSelectionModel()
+        off.openWorkspace(workspace)
+        off.openAllCapabilities()
+        #expect(off.globalPage == nil)
+    }
+
     @Test("To let go of a task or an app shows nothing by itself, so the page stays")
     func intentsThatKeepIt() {
         let model = makeSelection()

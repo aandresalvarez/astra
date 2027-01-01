@@ -78,13 +78,13 @@ private struct LoaderHost: View {
 
     var body: some View {
         let workspace = selection.workspace
-        Color.clear.modifier(WorkspaceCapabilityRowsLoader(
+        Color.clear.modifier(WorkspaceCapabilityFactsLoader(
             workspace: workspace,
+            rows: rows,
             // Not the library of this Mac.
             readCatalog: { _ in
                 ApprovedCapabilitiesSnapshot(packages: [], records: [], packPolicy: .empty)
-            },
-            rows: Bindable(rows)[dynamicMember: \.[workspace]]
+            }
         ))
     }
 }

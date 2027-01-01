@@ -53,14 +53,17 @@ enum WorkspaceBarTaskState: Hashable, Sendable {
     /// a new message has seen the last result. A task needs the person when its
     /// status says so, or when its saved message waits for their decision. One
     /// that asked and is running again no longer asks.
-    init?(task: AgentTask, activity: TaskActivityPresentation?) {
+    ///
+    /// - Parameter isBlocked: it failed because a capability needs the person,
+    ///   which its status does not say (`CapabilityStops`).
+    init?(task: AgentTask, activity: TaskActivityPresentation?, isBlocked: Bool = false) {
         if let activity, activity.isRunning {
             // A closed task counts only while a message sent to it runs.
             guard !task.isDone || activity.request != nil else { return nil }
             self = .running
         } else if let activity, activity.isWaiting {
             self = activity.waitsForDecision ? .needsYou : .waiting
-        } else if task.status == .pendingUser, !task.isDone {
+        } else if task.status == .pendingUser || (isBlocked && task.status == .failed), !task.isDone {
             self = .needsYou
         } else if task.status == .queued, !task.isDone {
             // The person put it back in the queue of the board. It has no
@@ -86,15 +89,18 @@ extension WorkspaceBarActivity {
     /// joins one of them.
     static func counts(
         tasks: [AgentTask],
-        activities: [PersistentIdentifier: TaskActivityPresentation]
+        activities: [PersistentIdentifier: TaskActivityPresentation],
+        stops: [PersistentIdentifier: CapabilityStop] = [:]
     ) -> Counts {
         var counts = Counts()
         for task in tasks {
-            let activity = activities[task.persistentModelID]
+            let id = task.persistentModelID
+            let activity = activities[id]
             // Most tasks are quiet. Leave them before the relationship is read.
             let status = task.status
-            guard activity != nil || status == .pendingUser || status == .queued || task.unreadAt != nil,
-                  let state = WorkspaceBarTaskState(task: task, activity: activity) else { continue }
+            let isBlocked = status == .failed && stops[id] != nil
+            guard activity != nil || isBlocked || status == .pendingUser || status == .queued || task.unreadAt != nil,
+                  let state = WorkspaceBarTaskState(task: task, activity: activity, isBlocked: isBlocked) else { continue }
             counts.total.add(state)
             if let workspaceID = task.workspace?.id { counts.byWorkspace[workspaceID, default: Self()].add(state) }
         }
@@ -145,6 +151,10 @@ final class WorkspaceBarActivityModel {
     /// these, not the ones of the change that scheduled it.
     @ObservationIgnored private var requests: [TaskTurnRequest] = []
     @ObservationIgnored private var allTasksViewers = 0
+    /// The tasks that stopped because of a capability. They are the same for
+    /// every window; this model says which tasks to look at. Nil without
+    /// capability notices.
+    @ObservationIgnored var stops: CapabilityStops?
 
     /// How many tasks the board of a workspace has.
     func taskCount(in workspaceID: UUID) -> Int? {
@@ -216,14 +226,35 @@ final class WorkspaceBarActivityModel {
             candidates: taskStore.rows(withTaskIDs:)
         )
         let activities = TaskActivityPresentation.resolveByOwner(tasks: tasks, owned: owned)
-        let live = WorkspaceBarActivity.counts(tasks: tasks, activities: activities)
+        lookForStops(tasks: tasks, activities: activities)
+        let stops = stops?.byTask ?? [:]
+        let live = WorkspaceBarActivity.counts(tasks: tasks, activities: activities, stops: stops)
         if live.byWorkspace != byWorkspace { byWorkspace = live.byWorkspace }
         if live.total != total { total = live.total }
         let counts = Self.taskCounts(of: tasks)
         if counts != taskCounts { taskCounts = counts }
         guard allTasksViewers > 0 else { return }
-        let page = AllTasksContent(tasks: tasks, activities: activities)
+        let page = AllTasksContent(tasks: tasks, activities: activities, stops: stops)
         if page != allTasks { allTasks = page }
+    }
+
+    /// Names the tasks that failed and are still open. Why each one failed is
+    /// read elsewhere, and a change of the answer comes back as a refresh.
+    private func lookForStops(tasks: [AgentTask], activities: [PersistentIdentifier: TaskActivityPresentation]) {
+        guard let stops, let container = tasks.first?.modelContext?.container else { return }
+        var failed: [AgentTask] = []
+        for task in tasks where task.status == .failed && !task.isDone {
+            guard (activities[task.persistentModelID]?.kind ?? .idle) == .idle else { continue }
+            failed.append(task)
+        }
+        let copies = Dictionary(
+            grouping: failed.isEmpty ? [] : taskStore.rows(withTaskIDs: Set(failed.map(\.id))), by: \.id
+        ).filter { $0.value.count > 1 }
+        stops.update(candidates: failed.map {
+            CapabilityStopReader.Candidate(
+                owner: $0.persistentModelID, taskID: $0.id, workspaceID: $0.workspace?.id,
+                updatedAt: $0.updatedAt, isShared: copies[$0.id] != nil)
+        }, container: container)
     }
 
     /// The tasks on each board: the rule of `WorkspaceOverviewLatestTasks.total`.
@@ -236,6 +267,17 @@ final class WorkspaceBarActivityModel {
             counts[ObjectIdentifier(workspace), default: (workspace, 0)].tasks += 1
         }
         return counts.values.reduce(into: [:]) { $0[$1.workspace.id, default: 0] += $1.tasks }
+    }
+}
+
+private extension WorkspaceTaskPickerEntry {
+    /// The entry of a task that waits for the repair of a capability.
+    func blocked(by stop: CapabilityStop?) -> Self {
+        guard let stop, group == .finished else { return self }
+        return Self(
+            id: id, title: title, group: .needsInput, state: .stopped(stop),
+            lastActivity: lastActivity, hasNewResult: false, isPinned: isPinned
+        )
     }
 }
 
@@ -268,7 +310,7 @@ extension WorkspaceBarActivityModel {
         )
         return WorkspaceTaskPickerEntry.entries(
             from: tasks, activities: TaskActivityPresentation.resolveByOwner(tasks: tasks, owned: owned)
-        )
+        ).map { $0.blocked(by: stops?.byTask[$0.id]) }
     }
 
     func task(_ id: PersistentIdentifier) -> AgentTask? {
