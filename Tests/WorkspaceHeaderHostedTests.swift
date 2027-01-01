@@ -95,6 +95,35 @@ struct WorkspaceHeaderHostedTests {
         #expect(closes == 1)
     }
 
+    private final class Held {}
+
+    @Test("A row that left the window lets go of its actions")
+    func rowIsReleased() {
+        let host = NSHostingView(rootView: AnyView(EmptyView()))
+        let window = HostedWindow(content: host, size: CGSize(width: 900, height: 52))
+        defer { window.close() }
+        func isShown() -> Bool { window.first(HeaderProbe.self) { $0.name == "trailing" } != nil }
+
+        weak var held: Held?
+        autoreleasepool {
+            let owner = Held()
+            held = owner
+            host.rootView = AnyView(WorkspaceHeaderRow(
+                model: WorkspaceHeaderModel(workspaceID: UUID(), workspaceName: "Sample data"),
+                actions: WorkspaceHeaderActions(openSection: { _ in }, newTask: { withExtendedLifetime(owner) {} }),
+                taskMenu: { _ in EmptyView() },
+                trailing: { HeaderProbeView(name: "trailing") }
+            ))
+            window.settle { isShown() }
+        }
+        #expect(isShown())
+        autoreleasepool {
+            host.rootView = AnyView(EmptyView())
+            window.settle { held == nil }
+        }
+        #expect(held == nil)
+    }
+
     private func makeRow(isTaskOpen: Bool, routine: WorkspaceHeaderRoutine? = nil) -> some View {
         var model = WorkspaceHeaderModel(workspaceID: UUID(), workspaceName: Self.longName)
         model.sections = WorkspaceSection.visible(hasApps: true)

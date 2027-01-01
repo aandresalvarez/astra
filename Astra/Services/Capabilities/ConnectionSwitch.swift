@@ -10,10 +10,12 @@ import ASTRAModels
 /// mirror, a launch record, a rename of the component. The key names the
 /// account; its words match none of the patterns that make a setting a secret.
 ///
-/// An off mark also keeps the date of the binding. A workspace read back from
-/// a chosen file has the same bindings with new account IDs, and a mark whose
-/// account is not bound finds its binding by that date. Two that match are
-/// both off: a switch that is off may never come back on by a guess.
+/// A workspace read back from a chosen file has the same bindings with new
+/// account IDs, and the import writes those into the keys
+/// (`WorkspaceConfigManager.importedSettings`). An off mark also keeps the date
+/// of the binding: one whose account is still not bound finds its binding by
+/// that date. Two that match are both off: a switch that is off may never come
+/// back on by a guess.
 ///
 /// A mark in any activation of a workspace turns the connection off in the
 /// whole workspace, because an account two plugins bind reaches a run once.

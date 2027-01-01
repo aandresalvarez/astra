@@ -38,6 +38,16 @@ struct TaskDetailsRoutineDraft: Identifiable, Equatable {
     let name: String
     let goal: String
     let conversationContext: String
+    let agent: RoutineAgent
+    let tokenBudget: Int
+    let skillIDs: [String]
+
+    var source: RoutineSource {
+        RoutineSource(
+            taskID: id, title: name, conversation: conversationContext,
+            agent: agent, tokenBudget: tokenBudget, skillIDs: skillIDs
+        )
+    }
 
     @MainActor
     init(task: AgentTask, transcript: String?) {
@@ -47,6 +57,10 @@ struct TaskDetailsRoutineDraft: Identifiable, Equatable {
         conversationContext = (["Current task goal:\n\(task.goal)"]
             + (transcript.map { ["Recent task conversation transcript:\n\($0)"] } ?? []))
             .joined(separator: "\n\n")
+        let model = task.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        agent = model.isEmpty ? .asInNewTasks : .fixed(task.resolvedRuntimeID, model: model)
+        tokenBudget = task.tokenBudget
+        skillIDs = task.skills.filter(\.isLive).map(\.id.uuidString)
     }
 
     /// Reads the answers of the task from its folder.

@@ -2,10 +2,10 @@ import Foundation
 
 struct ShelfAvailabilityPolicy: Equatable {
     struct Context: Equatable {
-        var hasOpenTaskThread: Bool
-        var hasWorkspaceContext: Bool
+        /// Every page of a workspace has a shelf, and so has an open task. A page
+        /// over all workspaces has none.
+        var hasShelf: Bool
         var hasPlanContent: Bool
-        var hasFilesShelfContent: Bool
         var hasQueryShelfContent: Bool
         var isComposingWorkspaceApp: Bool
         var activeShelfID: ShelfID?
@@ -28,44 +28,19 @@ struct ShelfAvailabilityPolicy: Equatable {
         ShelfAvailabilityPolicy(descriptors: descriptors)
     }
 
-    func isToolbarAvailable(_ shelfID: ShelfID, in context: Context) -> Bool {
-        guard isRegisteredAndEnabled(shelfID) else { return false }
-
-        switch shelfID {
-        case .plan:
-            return context.hasOpenTaskThread && context.hasPlanContent
-        case .files:
-            return context.hasWorkspaceContext || context.activeShelfID == .files
-        case .browser:
-            return context.hasOpenTaskThread
-        case .query:
-            return context.hasOpenTaskThread && hasQueryAffordance(in: context)
-        case .appPreview:
-            return context.isComposingWorkspaceApp
-        }
-    }
-
     func canPresent(_ shelfID: ShelfID, in context: Context) -> Bool {
         guard isRegisteredAndEnabled(shelfID) else { return false }
 
         switch shelfID {
         case .plan:
-            return context.hasOpenTaskThread && context.hasPlanContent
-        case .files:
-            return context.hasWorkspaceContext
-                || context.hasOpenTaskThread
-                || context.hasFilesShelfContent
-        case .browser:
-            return context.hasOpenTaskThread
+            return context.hasShelf && context.hasPlanContent
+        case .files, .browser:
+            return context.hasShelf
         case .query:
-            return context.hasOpenTaskThread && hasQueryAffordance(in: context)
+            return context.hasShelf && hasQueryAffordance(in: context)
         case .appPreview:
             return context.isComposingWorkspaceApp
         }
-    }
-
-    func canRestoreRemembered(_ shelfID: ShelfID, in context: Context) -> Bool {
-        canPresent(shelfID, in: context)
     }
 
     private func isRegisteredAndEnabled(_ shelfID: ShelfID) -> Bool {

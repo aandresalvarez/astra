@@ -73,8 +73,29 @@ struct TaskPageQuestionTests {
     func edges() {
         let long = TaskPageQuestion(.shell(command: "astra-browser text '\(String(repeating: "a", count: 200))'", toolName: Self.tool), control: nil)
         #expect((long?.title.count ?? 0) < 80)
-        #expect(TaskPageQuestion(.shell(command: "astra-browser click --label Save", toolName: "Bash"), control: nil) == nil)
+        #expect(TaskPageQuestion(.shell(command: "astra-browser click --label Save", toolName: "WebFetch"), control: nil) == nil)
         #expect(TaskPageQuestion(nil, control: nil) == nil)
+    }
+
+    /// Some agents have only a shell for the page. The words are for a shell
+    /// that does nothing else: every other text is shown as it is.
+    @Test("A change through a shell has the same question", arguments: [
+        ("astra-browser click --label Save", "Click “Save” on the page?"),
+        ("astra-browser fill --label Note --text 'a; $b' 2>&1", "Write “a; $b” in “Note” on the page?"),
+        ("astra-browser click --label Save && astra-browser read-page", "Click “Save” on the page?"),
+        ("astra-browser fill --text a && astra-browser click --label Save", "Make several changes on the page?"),
+        ("astra-browser click --label Save; rm -rf build", nil), ("astra-browser click --label \"$(rm -rf build)\"", nil),
+        ("astra-browser click --label $NAME", nil), ("astra-browser click --label Save > ~/.zshrc", nil),
+        ("./astra-browser click --label Save", nil), ("astra-browser read-page", nil), ("ls", nil),
+        ("astra-browser navigate https://example.org && astra-browser click --label Save", nil),
+        ("astra-browser click --label Cancel --selector '' '#pay'", "Click “Cancel” on the page?"),
+        ("astra-browser click --task Cancel --label Pay", "Click “Pay” on the page?"),
+        ("astra-browser click --label Save <((id))", nil), ("astra-browser click --label \"Say \\\"hi\\\"\"", "Click “Say \"hi\"” on the page?")
+    ] as [(String, String?)])
+    func shell(command: String, title: String?) {
+        for tool in ["Bash", "run_command"] {
+            #expect(TaskPageQuestion(.shell(command: command, toolName: tool), control: nil)?.title == title)
+        }
     }
 
     /// The page looks at the number first, then at the selector and the point,
@@ -112,6 +133,8 @@ struct TaskPageQuestionTests {
         let card = RuntimePermissionDecisionPresentation(payload: saved)
         #expect(card.title == "Click “Save” on the page?")
         #expect(card.compactAuditSummary == card.title && card.commandPreview?.contains(control.controlID) == true)
+        let inShell = "astra-browser click --analysis \(analysis.analysisID) --control \(control.controlID)"
+        #expect(BrowserControlNames.shared.name(for: .shell(command: inShell, toolName: "run_command"))?.name == "Save")
         #expect(BrowserControlNames.shared.name(for: .shell(command: "astra-browser click --analysis other --control 1", toolName: Self.tool)) == nil)
     }
 }

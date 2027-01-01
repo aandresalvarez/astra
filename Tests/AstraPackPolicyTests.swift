@@ -120,10 +120,8 @@ struct AstraPackPolicyTests {
         #expect(profile.policy.hiddenShelfIDs.contains(.browser))
         #expect(!profile.isShelfVisible(.browser))
         #expect(!policy.canPresent(.browser, in: ShelfAvailabilityPolicy.Context(
-            hasOpenTaskThread: true,
-            hasWorkspaceContext: false,
+            hasShelf: true,
             hasPlanContent: false,
-            hasFilesShelfContent: false,
             hasQueryShelfContent: false,
             isComposingWorkspaceApp: false
         )))

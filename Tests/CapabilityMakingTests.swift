@@ -76,6 +76,31 @@ struct CapabilityMakingTests {
         #expect(try env.context.fetchCount(FetchDescriptor<PluginActivation>()) == 0)
     }
 
+    @Test("Before the app quits it is added and changed at once, with the same checks")
+    func atOnce() async throws {
+        let env = try Fixture()
+        defer { env.disk.removeFiles() }
+        let new = form()
+        let id = try making(env).saveAtOnce(new, from: env.workspace)
+        let installed = try #require(env.library.installedPackage(id: id))
+        #expect(installed.name == new.name)
+        #expect(throws: CapabilityFormError.nameTaken(new.name)) {
+            _ = try making(env).saveAtOnce(new, from: env.workspace)
+        }
+
+        try env.service.setCapability(installed, on: true, in: env.workspace, modelContext: env.context)
+        var edit = CapabilityForm(editing: installed)
+        edit.instructions = "Count the files first."
+        #expect(try making(env).saveAtOnce(edit, from: env.workspace) == id)
+        let changed = try #require(env.library.installedPackage(id: id))
+        #expect(changed.skills.first?.behaviorInstructions == "Count the files first.")
+        #expect(isEverywhere(changed, [env.workspace], env))
+        // The form is from before that change.
+        #expect(throws: CapabilityMakingError.changedMeanwhile(new.name)) {
+            _ = try making(env).saveAtOnce(edit, from: env.workspace)
+        }
+    }
+
     @Test("One that another window added meanwhile is not replaced")
     func addedMeanwhile() async throws {
         let env = try Fixture()

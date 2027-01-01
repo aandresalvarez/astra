@@ -27,22 +27,16 @@ enum ShelfBrowserEngine: String, CaseIterable, Identifiable {
     }
 }
 
-enum ShelfBrowserPrivacyBoundary {
-    static let blocksEmbeddedPreviewFilePickers = true
-    static let blocksEmbeddedPreviewMediaCapture = true
-    static let usesEphemeralEmbeddedPreviewDataStore = true
-}
-
 enum ShelfBrowserWebViewConfigurationFactory {
     @MainActor
     static func makeEmbeddedConfiguration(
         pageReadMessageHandler: WKScriptMessageHandler,
-        websiteData: WKWebsiteDataStore? = nil,
-        opensWindowsWithoutClick: Bool = true
+        websiteData: WKWebsiteDataStore?
     ) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = websiteData ?? .nonPersistent()
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = opensWindowsWithoutClick
+        // A page opens another one only after a click.
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         addPageReader(to: configuration, handler: pageReadMessageHandler)
         return configuration
@@ -50,7 +44,7 @@ enum ShelfBrowserWebViewConfigurationFactory {
 
     @MainActor
     static func addPageReader(to configuration: WKWebViewConfiguration, handler: WKScriptMessageHandler) {
-        // Keep the lightweight reporter installed in the preview WebView even when
+        // Keep the lightweight reporter installed in the embedded WebView even when
         // Controlled mode is active, so switching back to Embedded does not require
         // rebuilding WebKit configuration or reloading the page.
         configuration.userContentController.addUserScript(WKUserScript(
@@ -65,6 +59,8 @@ enum ShelfBrowserWebViewConfigurationFactory {
     }
 }
 
+/// A page in the shelf of a workspace. It is private, and no agent has its
+/// address, until a task has it (`TaskPages`).
 @MainActor
 final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
     @Published var engine: ShelfBrowserEngine = .embedded {
@@ -103,23 +99,16 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     @Published private(set) var canGoBack = false
     @Published private(set) var canGoForward = false
     @Published private(set) var bridgeEndpoint: String?
-    @Published var ownershipNotice: String?
     @Published private(set) var boundTaskID: UUID?
     @Published private(set) var lastPageReadCoverage: String?
     @Published private(set) var lastPageReadURL: String?
     @Published private(set) var lastPageReadWarnings: [String] = []
-    @Published var isAgentBridgeEnabled = true {
-        didSet {
-            publishBridgeState()
-            refreshAgentControlPermissionIssue(source: "bridge_toggle_state_changed")
-        }
-    }
     @Published private(set) var agentControlPermissionIssue: MacOSPermissionIssue?
 
     private var _webView: WKWebView?
 
     /// The embedded WebKit view, created lazily on first real use — rendering
-    /// the browser panel or driving navigation. Deferring it keeps WebKit, and
+    /// the page or driving navigation. Deferring it keeps WebKit, and
     /// the Photos/Music media frameworks it transitively loads, off the launch
     /// path: simply holding a (usually off-screen) browser session no longer
     /// spins up WebKit and triggers media-library TCC prompts at app startup.
@@ -178,16 +167,9 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     private var uiOperations: [UUID: Task<Void, Never>] = [:]
     private var isRetiring = false
     private var isTornDown = false
-    private var isLaunchSelected = true
     /// Test seam inside the same admission/lease boundary used by real commands.
     var bridgeCommandHandlerForTesting: ((BrowserBridgeRequest) async -> BrowserBridgeResponse)?
     private var isPresented = false
-    /// Last time an agent hit this session's bridge. Used to keep an
-    /// off-screen session that a background agent is actively driving from
-    /// being evicted between commands.
-    private var lastBridgeActivity = Date()
-    /// Idle grace before a hidden session becomes eligible for eviction.
-    static let evictionIdleGrace: TimeInterval = 120
     private var browserActionLoopCounts: [String: (state: String, count: Int)] = [:]
     private let browserAnalysisCache = BrowserAnalysisCache()
     private var enabledBrowserAdapters: Set<String> = []
@@ -355,10 +337,6 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
         ].compactMap { $0 }
     }
 
-    var isAgentControlPermissionGuideVisible: Bool {
-        agentControlPermissionIssue != nil
-    }
-
     var hasDisplayablePage: Bool {
         Self.isDisplayablePageURL(currentURL)
     }
@@ -435,11 +413,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     }
 
     let bridgeRegistry: ShelfBrowserBridgeRegistry
-    let pageProfiles: BrowserPageProfiles?
-
-    /// A page in the shelf of a workspace. It is private, and no agent has its
-    /// address, until a task has it (`TaskPages`).
-    var isPage: Bool { pageProfiles != nil }
+    let pageProfiles: BrowserPageProfiles
 
     /// The page asks for a window of its own, after a click of the person.
     /// Returns the page that takes it, or nil to show it here.
@@ -450,14 +424,10 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     /// page loads again when the person comes back to it.
     @Published private(set) var isAsleep = false
 
-    override convenience init() { self.init(registry: .shared) }
-
-    /// - Parameter pageProfiles: only for a page in the shelf of a workspace.
-    init(registry: ShelfBrowserBridgeRegistry, pageProfiles: BrowserPageProfiles? = nil) {
+    init(registry: ShelfBrowserBridgeRegistry, pageProfiles: BrowserPageProfiles) {
         bridgeRegistry = registry
         self.pageProfiles = pageProfiles
         super.init()
-        controlledBrowser.keepsTab = isPage
         controlledBrowserCancellable = controlledBrowser.objectWillChange.sink { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.isUsingControlledBrowser else { return }
@@ -466,7 +436,6 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
                 self.objectWillChange.send()
             }
         }
-        if !isPage { startBridge() }
     }
 
     /// Builds the embedded WebKit view and wires its delegates and KVO
@@ -478,10 +447,9 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
         let pageReadHandler = WeakPageReadMessageHandler()
         pageReadHandler.session = self
         pageReadMessageHandler = pageReadHandler
-        let configuration = isPage
-            ? makePageConfiguration(pageReadMessageHandler: pageReadHandler)
-            : ShelfBrowserWebViewConfigurationFactory.makeEmbeddedConfiguration(pageReadMessageHandler: pageReadHandler)
-        let created = WKWebView(frame: .zero, configuration: configuration)
+        let created = WKWebView(
+            frame: .zero, configuration: makePageConfiguration(pageReadMessageHandler: pageReadHandler)
+        )
         created.allowsBackForwardNavigationGestures = true
         created.navigationDelegate = self
         created.uiDelegate = self
@@ -495,28 +463,14 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
         if let gate { Task { @MainActor in gate.pageClosed?() } }
     }
 
-    /// True only when this session is safe to tear down: off screen, not
-    /// loading, not bound to a live controlled browser, and idle past the
-    /// bridge grace window — so eviction never interrupts in-flight agent
-    /// browser automation running in a non-visible task.
-    var isEvictable: Bool {
-        !isPresented
-            && inFlightBridgeRequests == 0
-            && !isLoading
-            && !isUsingControlledBrowser
-            && !controlledBrowser.isRunning
-            && Date().timeIntervalSince(lastBridgeActivity) > Self.evictionIdleGrace
-    }
-
     /// Release this session's heavy resources (WebContent process, localhost
-    /// bridge listener, KVO observers) before the store drops it. Only call on
-    /// an `isEvictable` session.
+    /// bridge listener, KVO observers) when its page is closed.
     func teardown() {
         // Listener shutdown is not stop proof for already admitted commands.
         // Retire admission now and release resources only when their leases end.
         let wasOpen = !isRetiring
         retireBridge()
-        if isPage, wasOpen {
+        if wasOpen {
             // The person closed it: nothing goes on in it out of sight.
             cancelOperations()
             gate?.pageClosed?()
@@ -526,8 +480,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
         isTornDown = true
         // Release the WebContent process and message handler outright. Keeping a
         // strong `_webView` ref would hold WebKit (and its helper process) alive
-        // for a session that's being evicted but not yet deallocated. A later
-        // access — rare for an evicted session — lazily recreates a fresh view.
+        // for a page that is closed but not yet deallocated.
         releaseWebView()
         pageLife.profile = nil
         controlledBrowserCancellable?.cancel()
@@ -552,7 +505,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     /// Only a private page that is off screen and at rest. Returns whether it sleeps.
     @discardableResult
     func sleep() -> Bool {
-        guard isPage, !isClosed, !isAsleep, boundOwner == nil, inFlightBridgeRequests == 0,
+        guard !isClosed, !isAsleep, boundOwner == nil, inFlightBridgeRequests == 0,
               !isPresented, !isUsingControlledBrowser, !controlledBrowser.isRunning,
               let _webView, !isLoading, !_webView.isLoading, canLoadAgain else { return false }
         isAsleep = true
@@ -580,12 +533,12 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     var isClosed: Bool { isRetiring || isTornDown }
 
     @discardableResult
-    func bindToTask(_ taskID: UUID?, ownerID: PersistentIdentifier? = nil) -> Bool {
-        let owner = taskID.map { ShelfBrowserOwner(taskID: $0, modelID: ownerID) }
+    func bindToTask(_ taskID: UUID, ownerID: PersistentIdentifier? = nil) -> Bool {
+        let owner = ShelfBrowserOwner(taskID: taskID, modelID: ownerID)
         guard !isRetiring, !isTornDown else { return false }
         guard boundOwner != owner else { return true }
         guard inFlightBridgeRequests == 0 else { return false }
-        guard controlledBrowser.bindProfileOwner(owner?.leaseKey ?? "draft-" + bridgeSessionID.uuidString) else { return false }
+        guard controlledBrowser.bindProfileOwner(owner.leaseKey) else { return false }
         boundOwner = owner
         boundTaskID = taskID
         renewBridgeAuthority()
@@ -600,7 +553,6 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
         browserDiagnostics.reset()
         browserAnalysisCache.invalidate()
         lastBrowserTrace = nil
-        guard isPage else { return }
         // `health` and the hints would tell the next task what this one read.
         browserActionLoopCounts = [:]
         lastPageFingerprint = nil
@@ -612,7 +564,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
         bridgeAccess = BrowserBridgeAccess()
         bridgeServer?.stop()
         bridgeEndpoint = nil
-        if isPage, boundOwner == nil {
+        if boundOwner == nil {
             // Private: nobody listens, and no launch finds it.
             bridgeServer = nil
             bridgeRegistry.remove(sessionID: bridgeSessionID)
@@ -629,7 +581,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     /// Returns false when a cancelled request still has to end. `whenAtRest`
     /// says when, and no other task gets the page before.
     func makePrivate(whenAtRest: @escaping () -> Void) -> Bool {
-        guard isPage, !isClosed else { return true }
+        guard !isClosed else { return true }
         boundOwner = nil
         boundTaskID = nil
         renewBridgeAuthority()
@@ -663,17 +615,11 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     /// something. The person can take the page over or back, close it or stop
     /// the run between two steps of one request.
     func checkPageLease() throws {
-        guard isPage, let lease = ShelfBrowserPageLease.current else { return }
+        guard let lease = ShelfBrowserPageLease.current else { return }
         guard lease.generation == bridgeGeneration, !isClosed,
               !lease.tokens.contains(where: bridgeAccess.isStopped) else { throw ShelfBrowserPageLease.Gone() }
         guard lease.takeovers == (gate?.takeovers ?? 0) else { throw ShelfBrowserPageLease.TakenOver() }
         try Task.checkCancellation()
-    }
-
-    func setLaunchSelected(_ selected: Bool) {
-        guard isLaunchSelected != selected else { return }
-        isLaunchSelected = selected
-        publishBridgeState()
     }
 
     /// Revoke new admissions, keeping any admitted request on its original
@@ -708,10 +654,8 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
 
     func load(_ url: URL, source: String = "app") {
         guard hasPageLease else { return }
-        if isPage {
-            isAsleep = false
-            prepareToLoad(url)
-        }
+        isAsleep = false
+        prepareToLoad(url)
         browserAnalysisCache.invalidate()
         invalidateLastPageReadState()
         logNavigation(phase: "requested", source: source, url: url)
@@ -747,7 +691,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
             enqueueOwnedOperation { [self] in await reloadControlledBrowser() }
         } else if isAsleep {
             wake()
-        } else if isPage, canLoadAgain, webView.url == nil, let url = URL(string: currentURL) {
+        } else if canLoadAgain, webView.url == nil, let url = URL(string: currentURL) {
             // It could not come back the last time, so WebKit has nothing to reload.
             loadEmbedded(url)
         } else {
@@ -932,7 +876,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
         isLoading = true
         estimatedProgress = 0.1
         logNavigation(phase: "handoff", source: "embedded_browser", url: url)
-        if isPage { prepareToLoad(url) }
+        prepareToLoad(url)
         loadEmbedded(url)
         publishBridgeState()
     }
@@ -964,55 +908,6 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
 
         let initialAddress = Self.controlledBrowserHandoffAddress(currentURL: currentURL, webViewURL: webView.url)
         await openControlledBrowser(initialAddress: initialAddress)
-    }
-
-    func copyBridgeEndpointToPasteboard() {
-        guard let bridgeEndpoint else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(bridgeEndpoint, forType: .string)
-    }
-
-    func setAgentBridgeEnabled(_ isEnabled: Bool, source: String = "ui") {
-        // A page is given and taken as a whole.
-        guard !isPage else { return }
-        guard isAgentBridgeEnabled != isEnabled else {
-            if isEnabled {
-                presentAgentControlPermissionGuide(source: "\(source)_repeat")
-            }
-            return
-        }
-
-        isAgentBridgeEnabled = isEnabled
-        logAgentControlState(isEnabled: isEnabled, source: source)
-        if isEnabled {
-            refreshAgentControlPermissionIssue(source: source)
-        } else {
-            agentControlPermissionIssue = nil
-        }
-    }
-
-    func presentAgentControlPermissionGuide(source: String) {
-        refreshAgentControlPermissionIssue(source: source)
-    }
-
-    func dismissAgentControlPermissionGuide(source: String = "user") {
-        guard isAgentControlPermissionGuideVisible else { return }
-        let previousKind = agentControlPermissionIssue?.kind.rawValue ?? "unknown"
-        agentControlPermissionIssue = nil
-        AppLogger.audit(
-            .shelfBrowserAction,
-            category: "Browser",
-            taskID: boundTaskID,
-            fields: [
-                "action": "agent_control_permission_guide",
-                "phase": "dismissed",
-                "source": source,
-                "permission_kind": previousKind,
-                "engine": engine.rawValue,
-                "controlled_browser_state": controlledBrowser.runState.rawValue
-            ],
-            level: .info
-        )
     }
 
     func openAgentControlPrivacySettings() {
@@ -1051,7 +946,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     }
 
     private func updateAgentControlPermissionIssue(_ issue: MacOSPermissionIssue?, source: String) {
-        let activeIssue = isAgentBridgeEnabled && engine == .controlled ? issue : nil
+        let activeIssue = engine == .controlled ? issue : nil
         guard activeIssue != agentControlPermissionIssue else { return }
         agentControlPermissionIssue = activeIssue
 
@@ -1077,13 +972,8 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if isPage, navigationAction.targetFrame == nil {
-            return openWindow(navigationAction.request, with: configuration, from: webView)
-        }
-        if navigationAction.targetFrame == nil {
-            webView.load(navigationAction.request)
-        }
-        return nil
+        guard navigationAction.targetFrame == nil else { return nil }
+        return openWindow(navigationAction.request, with: configuration, from: webView)
     }
 
     func webView(
@@ -1215,7 +1105,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     private func finishOwnedOperation() {
         inFlightBridgeRequests -= 1
         if isRetiring && inFlightBridgeRequests == 0 { teardown() }
-        guard isPage, inFlightBridgeRequests == 0 else { return }
+        guard inFlightBridgeRequests == 0 else { return }
         if pageLife.whenAtRest != nil { comeToRest() }
         pageLife.whenFree?()
     }
@@ -1231,7 +1121,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
 
     private func startBridge() {
         let generation = bridgeGeneration
-        let server = BrowserBridgeServer(access: bridgeAccess, cancelsAbandonedRequests: isPage, route: makeBridgeRoute(), onEndpointChanged: { [weak self] endpoint in
+        let server = BrowserBridgeServer(access: bridgeAccess, route: makeBridgeRoute(), onEndpointChanged: { [weak self] endpoint in
             Task { @MainActor [weak self] in
                 guard let self, self.bridgeGeneration == generation,
                       !self.isRetiring, !self.isTornDown else { return }
@@ -1253,28 +1143,26 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
         let changes = pageChanges
         guard changes.allow(request) else { return TaskPageAnswers.needsApproval }
         let isConfirmed = changes.isConfirmed(request)
-        if isPage {
-            // The person can use, take or close the page while this waits, so
-            // everything is looked at again after it. Nothing may wait between
-            // the last look and the count below.
-            var deadline: TimeInterval?
-            repeat {
-                if let answer = await answerWithoutPage(to: request, deadline: &deadline) { return answer }
-                if let refusal = refusal(of: request, generation: generation) { return refusal }
-            } while hasToWait(request)
-            // Its caller hung up and may have asked again.
-            if Task.isCancelled { return TaskPageAnswers.gone }
-            // Whatever the page loads from here on can be the work of the task.
-            pageLife.personLoads = false
-            gate?.served(TaskPageActivity(
-                ShelfBrowserBridgeCommandRouter.route(method: request.method, path: request.path), body: request.body
-            ))
-        }
+        // The person can use, take or close the page while this waits, so
+        // everything is looked at again after it. Nothing may wait between
+        // the last look and the count below.
+        var deadline: TimeInterval?
+        repeat {
+            if let answer = await answerWithoutPage(to: request, deadline: &deadline) { return answer }
+            if let refusal = refusal(of: request, generation: generation) { return refusal }
+        } while hasToWait(request)
+        // Its caller hung up and may have asked again.
+        if Task.isCancelled { return TaskPageAnswers.gone }
+        // Whatever the page loads from here on can be the work of the task.
+        pageLife.personLoads = false
+        gate?.served(TaskPageActivity(
+            ShelfBrowserBridgeCommandRouter.route(method: request.method, path: request.path), body: request.body
+        ))
         inFlightBridgeRequests += 1
         let operationID = UUID()
-        let lease = isPage ? ShelfBrowserPageLease(
+        let lease = ShelfBrowserPageLease(
             generation: generation, tokens: request.accessTokens, takeovers: gate?.takeovers ?? 0
-        ) : nil
+        )
         let operation = Task { @MainActor in
             await BrowserDangerousActionApproval.$isFromPerson.withValue(isConfirmed) {
                 await ShelfBrowserPageLease.$current.withValue(lease) {
@@ -1286,10 +1174,9 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
         bridgeOperations[operationID] = operation
         defer {
             bridgeOperations[operationID] = nil
-            if isPage { agentLeft(after: request) }
+            agentLeft(after: request)
             finishOwnedOperation()
         }
-        guard let lease else { return await operation.value }
         // A caller that hangs up asks again, and must not have two commands in
         // the page.
         let response = await withTaskCancellationHandler { await operation.value } onCancel: { operation.cancel() }
@@ -1301,10 +1188,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     private func refusal(of request: BrowserBridgeRequest, generation: UUID) -> BrowserBridgeResponse? {
         // The server may have authenticated a request before a MainActor hop.
         // Validate again here; the lease then prevents rebinding across awaits.
-        guard generation == bridgeGeneration, !isRetiring, !isTornDown else {
-            return isPage ? TaskPageAnswers.gone : .json(["ok": false, "error": "browser_session_changed",
-                "message": "Browser ownership changed. Reopen Browser for this task before continuing."], statusCode: 409)
-        }
+        guard generation == bridgeGeneration, !isRetiring, !isTornDown else { return TaskPageAnswers.gone }
         guard !request.accessTokens.contains(where: bridgeAccess.isStopped) else {
             return .json(["ok": false, "error": "run_stopped",
                 "message": "This run was stopped, so ASTRA did nothing for this request."], statusCode: 409)
@@ -1313,21 +1197,18 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     }
 
     func publishBridgeState() {
-        guard !isRetiring, !isTornDown, !isPage || boundOwner != nil else { return }
+        guard !isRetiring, !isTornDown, let boundOwner else { return }
         bridgeRegistry.update(
             endpoint: bridgeEndpoint,
             currentURL: currentURL.isEmpty ? nil : currentURL,
             currentTitle: pageTitle.isEmpty ? nil : pageTitle,
             backend: engine.bridgeBackendLabel,
-            taskID: boundTaskID,
-            taskOwnerID: boundOwner?.modelID,
+            taskID: boundOwner.taskID,
+            taskOwnerID: boundOwner.modelID,
             sessionID: bridgeSessionID,
             access: bridgeAccess,
             isPresented: isPresented,
-            isEnabled: isPage || isAgentBridgeEnabled,
-            enabledBrowserAdapters: Array(enabledBrowserAdapters).sorted(),
-            isLaunchSelected: isPage || isLaunchSelected,
-            isGiven: isPage
+            enabledBrowserAdapters: Array(enabledBrowserAdapters).sorted()
         )
     }
 
@@ -1336,7 +1217,6 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
         fields["phase"] = phase
         fields["source"] = source
         fields["engine"] = engine.rawValue
-        fields["bridge_enabled"] = String(isAgentBridgeEnabled)
         fields["is_presented"] = String(isPresented)
         AppLogger.audit(
             .shelfBrowserNavigation,
@@ -1354,29 +1234,12 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
         fields["phase"] = "url_changed"
         fields["source"] = "webview"
         fields["engine"] = engine.rawValue
-        fields["bridge_enabled"] = String(isAgentBridgeEnabled)
         fields["is_presented"] = String(isPresented)
         AppLogger.audit(
             .shelfBrowserNavigation,
             category: "Browser",
             taskID: boundTaskID,
             fields: fields,
-            level: .info
-        )
-    }
-
-    private func logAgentControlState(isEnabled: Bool, source: String) {
-        AppLogger.audit(
-            .shelfBrowserAction,
-            category: "Browser",
-            taskID: boundTaskID,
-            fields: [
-                "action": "agent_control",
-                "enabled": String(isEnabled),
-                "source": source,
-                "engine": engine.rawValue,
-                "controlled_browser_state": controlledBrowser.runState.rawValue
-            ],
             level: .info
         )
     }
@@ -1420,9 +1283,6 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
     }
 
     private func handleBridgeRequest(_ request: BrowserBridgeRequest) async -> BrowserBridgeResponse {
-        // Mark the session as actively driven so the store won't evict it
-        // between an agent's bridge commands while it's off screen.
-        lastBridgeActivity = Date()
         guard isFlightRecordedBridgeRequest(request) else {
             return await handleBridgeRequestCore(request)
         }
@@ -1489,7 +1349,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
                     hasProcessID: controlledBrowser.processID != nil,
                     lastErrorMessage: controlledBrowser.lastErrorMessage
                 ),
-                "bridgeEnabled": isAgentBridgeEnabled,
+                "bridgeEnabled": true,
                 "lastPageRead": [
                     "coverage": lastPageReadCoverage ?? "",
                     "url": lastPageReadURL ?? "",
@@ -1507,7 +1367,6 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
             ]
             health["browserFlightRecorder"] = flightSnapshot
             health["statusSummary"] = BrowserBridgeStatusSummary.build(
-                bridgeEnabled: isAgentBridgeEnabled,
                 hasEndpoint: bridgeEndpoint != nil,
                 backend: engine.bridgeBackendLabel,
                 controlledState: controlledBrowser.runState.rawValue,
@@ -1539,12 +1398,6 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
                 canUseGoogleDriveOpen: canUseGoogleDriveOpen,
                 googleDriveOpenDefaultTimeoutSeconds: GoogleWorkspaceBrowserService.googleDriveOpenDefaultTimeoutSeconds
             ))
-        }
-
-        guard isPage || isAgentBridgeEnabled else {
-            var response: [String: Any] = ["ok": false, "error": "browser_bridge_disabled"]
-            BrowserBridgeRecoveryHints.attach(to: &response, error: "browser_bridge_disabled")
-            return .json(response, statusCode: 403)
         }
 
         guard let route else {
@@ -2284,7 +2137,7 @@ final class ShelfBrowserSession: NSObject, ObservableObject, WKNavigationDelegat
 
     private func navigateForBridge(to url: URL, source: String) async -> [String: Any] {
         guard hasPageLease else { return ["ok": false, "error": TaskPageAnswers.pageGone] }
-        if isPage { prepareToLoad(url) }
+        prepareToLoad(url)
         browserAnalysisCache.invalidate()
         logNavigation(phase: "requested", source: source, url: url)
         if isUsingControlledBrowser {

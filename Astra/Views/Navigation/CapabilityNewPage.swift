@@ -81,7 +81,7 @@ struct CapabilityNewPage: View {
         HStack(spacing: 8) {
             CapabilityPrimaryButton(CapabilityNewWords.saveTitle(model.form), isBusy: model.isSaving, action: save)
                 .disabled(!model.canSave)
-                .keyboardShortcut(.return, modifiers: .command)
+                .pageShortcut(.return)
                 .help("\(CapabilityNewWords.saveTitle(model.form)) (⌘S)")
             CapabilityQuietButton("Cancel") { state.cancelForm(at: route) }.disabled(model.isSaving)
             if !model.isEditing {
@@ -97,7 +97,7 @@ struct CapabilityNewPage: View {
     private var saveShortcut: some View {
         Button(action: save) { Color.clear.frame(width: 0, height: 0) }
             .buttonStyle(.plain)
-            .keyboardShortcut("s", modifiers: .command)
+            .pageShortcut("s")
             .disabled(!model.canSave)
             .focusable(false)
             .opacity(0)

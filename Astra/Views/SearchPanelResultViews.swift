@@ -19,9 +19,6 @@ struct SearchPanelResultsView: View {
 
     let list: SearchPanelList
     let selection: SearchPanelSelectionModel
-    let usesNavigationStyle: Bool
-    /// Spaces count: the field is not empty.
-    let hasText: Bool
     let actions: SearchPanelRowActions
 
     var body: some View {
@@ -29,15 +26,11 @@ struct SearchPanelResultsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Color.clear.frame(height: 0).id(Self.topID)
-                if usesNavigationStyle {
-                    navigationRows(selectedID)
-                } else {
-                    classicRows(selectedID)
-                }
+                rows(selectedID)
             }
         }
-        .scrollBounceBehavior(usesNavigationStyle ? .basedOnSize : .automatic)
-        .frame(maxHeight: usesNavigationStyle ? SearchPanelNavigationMetrics.listHeight(of: list) : 350)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: SearchPanelNavigationMetrics.listHeight(of: list))
     }
 
     private func bottomSpace(_ height: CGFloat) -> some View {
@@ -48,10 +41,8 @@ struct SearchPanelResultsView: View {
             .id(Self.bottomID)
     }
 
-    // MARK: Workspace navigation
-
     @ViewBuilder
-    private func navigationRows(_ selectedID: PersistentIdentifier?) -> some View {
+    private func rows(_ selectedID: PersistentIdentifier?) -> some View {
         ForEach(list.sections) { section in
             SearchPanelNavigationHeading(title: section.group.title)
                 .reportsPointer(to: selection, over: nil, in: list)
@@ -73,48 +64,6 @@ struct SearchPanelResultsView: View {
             bottomSpace(SearchPanelNavigationMetrics.bottomSpace)
         }
     }
-
-    // MARK: Without workspace navigation
-
-    @ViewBuilder
-    private func classicRows(_ selectedID: PersistentIdentifier?) -> some View {
-        let workspaces = list.sections.first { $0.group == .workspaces }?.rows ?? []
-        let tasks = list.sections.first { $0.group != .workspaces }?.rows ?? []
-        if !workspaces.isEmpty {
-            classicHeading("Workspaces", top: 10)
-            classicRows(workspaces, selectedID)
-        }
-        classicHeading(hasText ? "Tasks" : "Recent tasks", top: workspaces.isEmpty ? 10 : 14)
-        classicRows(tasks, selectedID)
-        if list.rows.isEmpty {
-            Text("No results found")
-                .font(Stanford.ui(13))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 20)
-        }
-        bottomSpace(8)
-    }
-
-    private func classicRows(_ rows: [SearchPanelRow], _ selectedID: PersistentIdentifier?) -> some View {
-        ForEach(rows) { row in
-            SearchPanelClassicRow(row: row, isSelected: row.id == selectedID, actions: actions)
-                .reportsPointer(to: selection, over: row.id, in: list)
-                .id(row.id)
-        }
-    }
-
-    private func classicHeading(_ title: String, top: CGFloat) -> some View {
-        Text(title)
-            .font(Stanford.caption(11).weight(.medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 16)
-            .padding(.top, top)
-            .padding(.bottom, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .reportsPointer(to: selection, over: nil, in: list)
-    }
 }
 
 private extension View {
@@ -127,8 +76,6 @@ private extension View {
         }
     }
 }
-
-// MARK: - Workspace navigation
 
 /// The rows have fixed heights, so the panel can be as high as its content
 /// without measuring it.
@@ -226,91 +173,5 @@ struct SearchPanelNavigationRow: View {
             }
         }
         .padding(.horizontal, SearchPanelNavigationMetrics.rowInset)
-    }
-}
-
-// MARK: - Without workspace navigation
-
-struct SearchPanelClassicRow: View {
-    let row: SearchPanelRow
-    let isSelected: Bool
-    let actions: SearchPanelRowActions
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Button { actions.open(row) } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: row.isTask ? "bubble.left" : "folder.fill")
-                        .font(Stanford.ui(13))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18)
-                    if row.isTask {
-                        taskLabel
-                    } else {
-                        Text(row.title)
-                            .font(Stanford.ui(14))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(row.title)
-                        Spacer()
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-
-            if row.isArchived {
-                WorkspaceArchivedMark(size: 11).frame(height: 24)
-            } else {
-                markButton
-            }
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 12)
-        .padding(.vertical, 7)
-        .background(isSelected ? Color.primary.opacity(0.06) : .clear)
-    }
-
-    private var markButton: some View {
-        Button { actions.toggleMark(row) } label: {
-            Image(systemName: markSymbolName)
-                .font(Stanford.ui(13, weight: .semibold))
-                .foregroundStyle(row.isMarked ? Stanford.lagunita : .secondary)
-                .frame(width: 26, height: 24)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(row.isTask ? "\(markVerb) task" : "\(markVerb) workspace")
-        .accessibilityLabel("\(markVerb) \(row.title)")
-    }
-
-    @ViewBuilder
-    private var taskLabel: some View {
-        SidebarTaskTitleText(
-            presentation: Formatters.sidebarTaskTitlePresentation(row.title),
-            font: Stanford.ui(14, weight: row.isUnread ? .semibold : .regular)
-        )
-        .layoutPriority(1)
-        Spacer()
-        if let name = row.workspaceName {
-            Text(Formatters.shortenIdentifierTokens(name, maxTokenLength: 24, keepEachSide: 8))
-                .font(Stanford.caption(11))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .help(name)
-        }
-    }
-
-    private var markSymbolName: String {
-        let name = row.isTask ? "pin" : "star"
-        return row.isMarked ? "\(name).fill" : name
-    }
-
-    private var markVerb: String {
-        if row.isTask { return row.isMarked ? "Unpin" : "Pin" }
-        return row.isMarked ? "Unstar" : "Star"
     }
 }

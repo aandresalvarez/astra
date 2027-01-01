@@ -46,6 +46,7 @@ final class RoutineRunsModel {
     @ObservationIgnored private var changes: SidebarTaskChangeObservation?
     @ObservationIgnored private let scheduler = SidebarTaskIndexRebuildScheduler()
     @ObservationIgnored private var listed: Set<PersistentIdentifier> = []
+    @ObservationIgnored private var listedTasks: [AgentTask] = []
     /// Names the last read. An older one must not report changes any more.
     @ObservationIgnored private var observed = UUID()
     @ObservationIgnored private var viewers = 0
@@ -77,6 +78,7 @@ final class RoutineRunsModel {
         observed = UUID()
         changes = nil
         listed = []
+        listedTasks = []
         workspace = nil
         context = nil
         store = nil
@@ -94,6 +96,12 @@ final class RoutineRunsModel {
         read()
     }
 
+    /// Where no save is announced (`SonomaSaveSignal`): a run whose task was
+    /// deleted has to go. It reads nothing from the store.
+    func tasksMayHaveChanged() {
+        if listedTasks.contains(where: { !$0.isLive }) { scheduleRead() }
+    }
+
     private func scheduleRead() {
         scheduler.schedule { [weak self] in self?.read() }
     }
@@ -108,15 +116,18 @@ final class RoutineRunsModel {
         for routine in routines { found[routine.persistentModelID] = reader.runs(of: routine, limit: Self.limit) }
         answers = reader.answers
         listed = Set(reader.tasks.map(\.persistentModelID))
-        observe(routines: routines, tasks: reader.tasks)
+        listedTasks = reader.tasks
+        observe(workspace, routines: routines, tasks: reader.tasks)
         if found != byRoutine { byRoutine = found }
     }
 
     /// Reports the next change of what decides which runs there are.
-    private func observe(routines: [TaskSchedule], tasks: [AgentTask]) {
+    private func observe(_ workspace: Workspace, routines: [TaskSchedule], tasks: [AgentTask]) {
         let read = UUID()
         observed = read
         withObservationTracking {
+            // A new routine, and one that is gone.
+            _ = workspace.schedules.count
             for routine in routines {
                 _ = (routine.fireCount, routine.runResultsJSON, routine.sourceTaskID, routine.resultMode)
             }
@@ -142,6 +153,7 @@ struct RoutineRunsFeed: View {
         Color.clear
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
+            .background { SonomaSaveSignal<AgentTask> { model.tasksMayHaveChanged() } }
             .onAppear { model.show(workspace, in: modelContext) }
             .onDisappear { model.hide() }
             .onChange(of: workspace.persistentModelID) { model.follow(workspace, in: modelContext) }

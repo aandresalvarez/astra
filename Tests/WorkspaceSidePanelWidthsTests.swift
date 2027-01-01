@@ -93,7 +93,7 @@ struct WorkspaceSidePanelWidthsTests {
         #expect(Widths.detailsWidth == TaskDetailsColumn.width)
     }
 
-    @Test("The first width comes from today's browser or files, and those keep theirs")
+    @Test("The first width comes from the one the browser or the files had, and those stay")
     @MainActor
     func store() {
         #expect(WorkspaceShelfWidthStore(defaults: InMemoryDefaults()).width == nil)
@@ -113,11 +113,11 @@ struct WorkspaceSidePanelWidthsTests {
     @Test("Only an open task keeps its full width beside a panel")
     func layoutMode() {
         let open = WorkspaceSidePanelWidths(details: 264, shelf: 400)
-        #expect(WorkspaceRightPanelLayoutMode.resolve(sidePanels: open, detailPresentation: .existingTask) == .compositedCanvas)
-        #expect(WorkspaceRightPanelLayoutMode.resolve(sidePanels: open, detailPresentation: .workspaceHome) == .dockedCanvas)
-        #expect(WorkspaceRightPanelLayoutMode.resolve(sidePanels: .init(), detailPresentation: .existingTask) == .detailOnly)
+        #expect(WorkspaceSidePanelLayoutMode.resolve(sidePanels: open, detailPresentation: .existingTask) == .compositedCanvas)
+        #expect(WorkspaceSidePanelLayoutMode.resolve(sidePanels: open, detailPresentation: .workspaceHome) == .dockedCanvas)
+        #expect(WorkspaceSidePanelLayoutMode.resolve(sidePanels: .init(), detailPresentation: .existingTask) == .detailOnly)
         // Both panels come off the width that the transcript can use.
-        let mode = WorkspaceRightPanelLayoutMode.compositedCanvas
+        let mode = WorkspaceSidePanelLayoutMode.compositedCanvas
         #expect(mode.detailProposalWidth(availableWidth: 1_200, panelWidth: open.total) == 1_200)
         #expect(mode.detailUnobscuredWidth(availableWidth: 1_200, panelWidth: open.total) == 536)
     }

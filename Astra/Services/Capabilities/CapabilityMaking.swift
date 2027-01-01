@@ -14,7 +14,10 @@ struct CapabilityMaking {
     /// It is in the list, and off in every workspace. `workspace` is only where
     /// the person was.
     func add(_ package: PluginPackage, from workspace: Workspace) async throws -> String {
-        let facts = await facts()
+        try add(package, from: workspace, knowing: await facts())
+    }
+
+    private func add(_ package: PluginPackage, from workspace: Workspace, knowing facts: Facts) throws -> String {
         guard workspace.isLive else { throw CapabilityMakingError.workspaceGone }
         // Another window can have added it since the form looked.
         guard !facts.installed.contains(where: { $0.id.lowercased() == package.id.lowercased() }) else {
@@ -41,7 +44,10 @@ struct CapabilityMaking {
     /// is the review: it is approved at once, which moves the library, the
     /// approval and every workspace in one step, or none of them.
     func change(_ package: PluginPackage, from workspace: Workspace) async throws {
-        let facts = await facts()
+        try change(package, from: workspace, knowing: await facts())
+    }
+
+    private func change(_ package: PluginPackage, from workspace: Workspace, knowing facts: Facts) throws {
         guard let installed = facts.installed.first(where: { $0.id == package.id }) else {
             throw CapabilityMakingError.capabilityGone(package.name)
         }
@@ -81,6 +87,21 @@ struct CapabilityMaking {
         } catch PluginUpdateService.UpdateError.refusedByWorkspace(let name, let reason) {
             throw CapabilityMakingError.refused(workspace: name, reason: reason)
         }
+    }
+
+    /// Adds or changes the capability of `form` before it returns, and gives its
+    /// ID. Only for the question before the app quits or a window closes, which
+    /// cannot wait for another thread: the files are read here.
+    func saveAtOnce(_ form: CapabilityForm, from workspace: Workspace) throws -> String {
+        let installed = CapabilityRuntimeResourceMatcher.packageDefinitions(library: service.library)
+        if form.isOutdated(by: installed), let name = form.editing?.name {
+            throw CapabilityMakingError.changedMeanwhile(name)
+        }
+        let package = try form.package(installed: installed)
+        let facts = Self.readFacts(library: service.library, sources: service.sourceStore)
+        guard form.editing != nil else { return try add(package, from: workspace, knowing: facts) }
+        try change(package, from: workspace, knowing: facts)
+        return package.id
     }
 
     private func approve(_ package: PluginPackage, over installed: PluginPackage, in modelContext: ModelContext) throws {
@@ -127,17 +148,21 @@ struct CapabilityMaking {
         let library = service.library
         let sources = service.sourceStore
         return await Task.detached(priority: .userInitiated) {
-            let installed = library.installedPackages()
-            let provenance = sources.provenance()
-            let known = (try? sources.sources()) ?? []
-            let fromSource = installed.filter { package in
-                provenance[package.id] != nil
-                    && known.contains { PluginSourceCatalog.isOwnCopy(package, of: $0, provenance: provenance) }
-            }
-            return Facts(
-                installed: installed, approvals: CapabilityApprovalStore().records(), fromSource: Set(fromSource.map(\.id))
-            )
+            Self.readFacts(library: library, sources: sources)
         }.value
+    }
+
+    private nonisolated static func readFacts(library: CapabilityLibrary, sources: PluginSourceStore) -> Facts {
+        let installed = library.installedPackages()
+        let provenance = sources.provenance()
+        let known = (try? sources.sources()) ?? []
+        let fromSource = installed.filter { package in
+            provenance[package.id] != nil
+                && known.contains { PluginSourceCatalog.isOwnCopy(package, of: $0, provenance: provenance) }
+        }
+        return Facts(
+            installed: installed, approvals: CapabilityApprovalStore().records(), fromSource: Set(fromSource.map(\.id))
+        )
     }
 
     /// A workspace can still have on what this Mac has no file of any more, and

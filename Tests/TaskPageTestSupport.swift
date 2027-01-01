@@ -52,6 +52,13 @@ final class TaskPageFixture {
     func close() { for session in sessions { session.teardown() } }
 }
 
+extension ShelfBrowserSession {
+    /// A page for a test that needs no task. It shares nothing with another test.
+    static func pageForTesting(registry: ShelfBrowserBridgeRegistry = ShelfBrowserBridgeRegistry()) -> ShelfBrowserSession {
+        ShelfBrowserSession(registry: registry, pageProfiles: BrowserPageProfiles())
+    }
+}
+
 /// Sends requests to a page past the network, as the listener does. It keeps
 /// the address of the page of that moment.
 @MainActor

@@ -158,7 +158,7 @@ run—on the same Mac and build.
   protocol markers; ordinary conversation messages and runs are not faulted
   through SwiftData relationships.
 - `TaskGeneratedFiles.filesAsync` does folder enumeration off the main actor and only refreshes when the task folder or latest-run file-change state changes.
-- `SidebarTaskIndex.init` replaces repeated per-workspace scans during sidebar rendering.
+- `WorkspaceBarActivity.counts` counts the tasks of every workspace in one pass, outside the view update.
 - `MarkdownLinkifier.markdownAttributed` should appear less often on repeated renders because rendered blocks share a bounded attributed-string cache.
 - Startup store-scale telemetry records counts only; it does not fetch all runs
   and events on the main actor just to produce detailed diagnostics.

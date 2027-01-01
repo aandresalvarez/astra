@@ -23,13 +23,23 @@ struct CapabilityPageScroll<Content: View>: View {
 
 /// The logo, the name, and what can be done with the whole of it.
 struct CapabilityPageTitle<Trailing: View>: View {
-    let mark: CapabilityMark
-    let size: CGFloat
-    let title: String
-    let detail: String
-    @ViewBuilder let trailing: () -> Trailing
+    private let mark: CapabilityMark
+    private let size: CGFloat
+    private let title: String
+    private let detail: String
+    private let trailing: Trailing
 
     @Environment(\.capabilityPageDone) private var done
+
+    init(
+        mark: CapabilityMark, size: CGFloat, title: String, detail: String, @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.mark = mark
+        self.size = size
+        self.title = title
+        self.detail = detail
+        self.trailing = trailing()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -50,7 +60,7 @@ struct CapabilityPageTitle<Trailing: View>: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            HStack(spacing: 12) { trailing() }
+            HStack(spacing: 12) { trailing }
         }
     }
 }

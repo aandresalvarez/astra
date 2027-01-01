@@ -3,13 +3,12 @@ import SwiftUI
 import Testing
 @testable import ASTRA
 
-/// The left column with workspace navigation: the same model decides between a
-/// wide and a narrow bar, and keeps today's sidebar as the person left it.
+/// The left column: one model decides between a wide and a narrow bar, and
+/// remembers what the person chose.
 @Suite("Workspace shell sidebar")
 @MainActor
 struct WorkspaceShellSidebarTests {
     private static let namesKey = "workspaceBarShowsNames"
-    private static let sidebarKey = "sidebarUserVisible"
 
     private final class Clock {
         var now = ContinuousClock().now
@@ -18,7 +17,7 @@ struct WorkspaceShellSidebarTests {
     }
 
     private func makeBar(_ defaults: UserDefaults, clock: Clock = Clock()) -> SidebarPresentationModel {
-        SidebarPresentationModel(defaults: defaults, usesWorkspaceBar: true, monotonicNow: { clock.now })
+        SidebarPresentationModel(defaults: defaults, monotonicNow: { clock.now })
     }
 
     @Test("The toggle makes the bar narrow and wide, and the next window remembers it")
@@ -41,41 +40,18 @@ struct WorkspaceShellSidebarTests {
 
     @Test("The bar never hides, in any width and with a right panel")
     func neverHides() {
-        let model = makeBar(InMemoryDefaults([Self.sidebarKey: false]))
+        let model = makeBar(InMemoryDefaults())
+        let visibility = model.columnVisibilityBinding()
         for width in [1_440, 1_000, 700] as [CGFloat] {
             for hasRightPanel in [false, true] {
                 model.setResponsiveWidth(width)
                 model.setHasRightSidePanel(hasRightPanel)
                 for _ in 0..<2 {
-                    #expect(model.columnVisibility == .all)
-                    #expect(!model.showsOverlayDrawer)
-                    #expect(!model.isSidebarHidden)
+                    #expect(visibility.wrappedValue == .all)
                     model.toggle()
                 }
             }
         }
-    }
-
-    @Test("Each mode keeps its own value: a hidden sidebar comes back hidden")
-    func remembersEachModeApart() {
-        let defaults = InMemoryDefaults([Self.sidebarKey: false])
-        let model = SidebarPresentationModel(defaults: defaults)
-        model.setResponsiveWidth(1_440)
-        #expect(model.mode == .collapsed)
-
-        model.setUsesWorkspaceBar(true)
-        #expect(model.mode == .docked)
-        #expect(!model.isBarNarrow)
-        model.toggle()
-        #expect(model.isBarNarrow)
-
-        model.setUsesWorkspaceBar(false)
-        #expect(model.mode == .collapsed)
-        #expect(model.columnWidths == .taskSidebar)
-        #expect(defaults.object(forKey: Self.sidebarKey) as? Bool == false)
-
-        model.setUsesWorkspaceBar(true)
-        #expect(model.isBarNarrow)
     }
 
     @Test("A window without room shows tiles, and gives the names back when it grows")

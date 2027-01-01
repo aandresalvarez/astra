@@ -149,6 +149,117 @@ struct CapabilityPageHostedTests {
         #expect(stage.state.failure == nil)
     }
 
+    @Test("A field with the cursor in it is saved before the app quits or the window closes")
+    func savedBeforeTheEnd() async throws {
+        var connection = Fixture.connection(1)
+        connection.canCheck = false
+        let directory = CapabilityDirectory(
+            entries: [Fixture.entry(kinds: [Fixture.jira], connections: [connection])], isLoaded: true
+        )
+        var actions = CapabilityPageActions(), names: [String] = []
+        actions.rename = { _, name in names.append(name); return nil }
+        let stage = try Stage(directory: directory, actions: actions)
+        defer { stage.close() }
+        stage.state.show(Self.connection)
+        try await stage.type("Support Jira", over: "Team Jira")
+        // The view learns a turn later that the field has the cursor. Without a
+        // pause: the window of another test would take the keyboard in it.
+        for _ in 0..<20 { Self.turnRunLoop() }
+        #expect(names.isEmpty)
+        let nothing = WorkspaceWindowText(documents: [], routines: [], capabilities: [])
+        // Nobody waits here: after a yes the app is gone.
+        #expect(WorkspaceUnsavedWork.allowsClosing(stage.window, with: nothing, modelContext: nil))
+        #expect(names == ["Support Jira"])
+    }
+
+    @Test("What is typed for a new connection is there after a look at another page")
+    func connectionComesBack() async throws {
+        let directory = CapabilityDirectory(entries: [Fixture.entry(kinds: [Fixture.jira])], isLoaded: true)
+        var actions = CapabilityPageActions()
+        actions.workspaces = [CapabilityWorkspaceRef(id: Fixture.id(1), name: "Example reports")]
+        let stage = try Stage(directory: directory, actions: actions)
+        defer { stage.close() }
+        let route = CapabilityRoute.newConnection(of: "example-notes")
+        var form = ConnectionForm(kind: Fixture.jira, workspace: Fixture.id(1))
+        form.name = "Team Jira"
+        stage.state.setConnectionForm(form, of: "example-notes")
+        stage.state.show(route)
+        try await stage.type("Support Jira", over: "Team Jira")
+        form.name = "Support Jira"
+        try await Self.settle { stage.state.connectionForm(of: "example-notes") == form }
+        #expect(stage.state.connectionForm(of: "example-notes") == form)
+        stage.state.show(.list)
+        try await Self.settle { stage.field(holding: "Support Jira") == nil }
+        stage.state.show(route)
+        try await Self.settle { stage.field(holding: "Support Jira") != nil }
+        #expect(stage.field(holding: "Support Jira") != nil)
+        #expect(stage.state.connectionForm(of: "example-notes") == form)
+    }
+
+    // MARK: What happens to a workspace
+
+    /// The part of the main window that tells the list.
+    private struct Feed: View {
+        let directory: CapabilityDirectory
+        @State private var list = WorkspaceListStore()
+        @Environment(\.modelContext) private var modelContext
+
+        var body: some View {
+            Color.clear.modifier(CapabilityDirectoryFeed(
+                isShown: true, workspaces: list.workspaces(in: modelContext), directory: directory, attention: nil
+            ))
+        }
+    }
+
+    @Test("A workspace that is renamed, archived or deleted is so in the list too, without a new start")
+    func workspaceChanges() async throws {
+        let container = try ModelContainer(
+            for: ASTRASchema.current, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        Self.retained.append(container)
+        let context = container.mainContext
+        let kept = Workspace(name: "Kept", primaryPath: ""), other = Workspace(name: "Other", primaryPath: "")
+        for workspace in [kept, other] {
+            context.insert(workspace)
+            WorkspaceCapabilityActivation.mutate(workspace) { $0.enableCapability(ExampleTracker.id) }
+        }
+        try context.save()
+        let directory = CapabilityDirectory(
+            checks: CapabilityConnectionCheckStore(defaults: InMemoryDefaults([:])),
+            readCatalog: { CapabilityDirectoryCatalog(packages: [ExampleTracker.package]) }
+        )
+        func names() -> [String] { directory.entry(ExampleTracker.id)?.onIn.map(\.name) ?? [] }
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 100, height: 100), styleMask: [.borderless],
+            backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Feed(directory: directory).modelContainer(container))
+        window.orderBack(nil)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        try await Self.settle { names() == ["Kept", "Other"] }
+        #expect(names() == ["Kept", "Other"])
+
+        kept.name = "Renamed"
+        try context.save()
+        try await Self.settle { names() == ["Other", "Renamed"] }
+        #expect(names() == ["Other", "Renamed"])
+
+        // An archived one stays, after those in use.
+        other.archivedAt = Date()
+        try context.save()
+        try await Self.settle { names() == ["Renamed", "Other"] }
+        #expect(directory.entry(ExampleTracker.id)?.onIn.map(\.isArchived) == [false, true])
+
+        context.delete(other)
+        try context.save()
+        try await Self.settle { names() == ["Renamed"] }
+        #expect(names() == ["Renamed"])
+    }
+
     // MARK: Something new
 
     /// What the disk has. The list reads it off the main actor.

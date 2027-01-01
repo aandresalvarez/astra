@@ -9,7 +9,7 @@ struct ContentWorkspaceSelectionPersistence: Equatable {
 }
 
 enum ContentSelectionResolver {
-    /// Every workspace-scoped surface (rail, home, Configure and Workspace
+    /// Every workspace-scoped surface (pages, Details, Configure and Workspace
     /// sheets) mounts behind this value, so a deleted or detached workspace
     /// resolves to `nil` here rather than being handed to a view that would
     /// trap reading it (see `isLive`).
@@ -59,18 +59,14 @@ enum ContentDetailPresentation: Equatable {
     case existingTask
     case workspaceApp
     case workspaceAppStudio
-    case newTaskComposer
     case workspaceHome
     case noWorkspace
 
     static func resolve(
         selectedTask: AgentTask?,
         effectiveWorkspace: Workspace?,
-        isComposingTask: Bool,
         selectedWorkspaceApp: WorkspaceApp? = nil,
         isComposingWorkspaceApp: Bool = false,
-        isShowingWorkspaceConfiguration: Bool = false,
-        usesWorkspaceSections: Bool = false,
         isArchived: Bool = false
     ) -> ContentDetailPresentation {
         if let selectedTask {
@@ -87,27 +83,12 @@ enum ContentDetailPresentation: Equatable {
             return .workspaceAppStudio
         }
 
-        // The Overview and Tasks sections hold the composer themselves, so a new
-        // task there is not a screen of its own.
-        if isComposingTask, !usesWorkspaceSections {
-            return .newTaskComposer
-        }
-
         if let selectedWorkspaceApp, !(isArchived && selectedWorkspaceApp.lifecycleStatus == .draft) {
             return selectedWorkspaceApp.lifecycleStatus == .draft ? .workspaceAppStudio : .workspaceApp
         }
 
-        if !usesWorkspaceSections, !isShowingWorkspaceConfiguration, effectiveWorkspace.tasks.isEmpty {
-            return .newTaskComposer
-        }
-
+        // The pages of a workspace hold the new-task composer themselves.
         return .workspaceHome
-    }
-}
-
-enum ScheduleCreationGate {
-    static func canPresent(effectiveWorkspace: Workspace?) -> Bool {
-        effectiveWorkspace != nil
     }
 }
 
@@ -121,8 +102,6 @@ struct ContentWorkspaceSelectionUpdate {
     let selectedWorkspace: Workspace?
     let isComposingTask: Bool
     let workspaceAppSurfacePolicy: WorkspaceAppSurfacePolicy
-    let shouldPresentRightRail: Bool
-    let shouldRememberShelfStateWhenPresentingRightRail: Bool
 }
 
 @MainActor
@@ -137,9 +116,7 @@ struct ContentWorkspaceSelectionCoordinator {
                 selectedTask: nil,
                 selectedWorkspace: nil,
                 isComposingTask: false,
-                workspaceAppSurfacePolicy: .preserveIfWorkspaceMatches,
-                shouldPresentRightRail: false,
-                shouldRememberShelfStateWhenPresentingRightRail: true
+                workspaceAppSurfacePolicy: .preserveIfWorkspaceMatches
             )
         }
 
@@ -147,9 +124,7 @@ struct ContentWorkspaceSelectionCoordinator {
             selectedTask: selectedTask,
             selectedWorkspace: restored,
             isComposingTask: isComposingTask,
-            workspaceAppSurfacePolicy: .preserveIfWorkspaceMatches,
-            shouldPresentRightRail: false,
-            shouldRememberShelfStateWhenPresentingRightRail: true
+            workspaceAppSurfacePolicy: .preserveIfWorkspaceMatches
         )
     }
 
@@ -158,9 +133,7 @@ struct ContentWorkspaceSelectionCoordinator {
             selectedTask: nil,
             selectedWorkspace: workspace,
             isComposingTask: false,
-            workspaceAppSurfacePolicy: .clear,
-            shouldPresentRightRail: true,
-            shouldRememberShelfStateWhenPresentingRightRail: false
+            workspaceAppSurfacePolicy: .clear
         )
     }
 
@@ -169,9 +142,7 @@ struct ContentWorkspaceSelectionCoordinator {
             selectedTask: task,
             selectedWorkspace: task.workspace ?? selectedWorkspace,
             isComposingTask: false,
-            workspaceAppSurfacePolicy: .clear,
-            shouldPresentRightRail: true,
-            shouldRememberShelfStateWhenPresentingRightRail: false
+            workspaceAppSurfacePolicy: .clear
         )
     }
 
@@ -180,9 +151,7 @@ struct ContentWorkspaceSelectionCoordinator {
             selectedTask: selectedTask,
             selectedWorkspace: workspace,
             isComposingTask: isComposingTask,
-            workspaceAppSurfacePolicy: .preserveIfWorkspaceMatches,
-            shouldPresentRightRail: false,
-            shouldRememberShelfStateWhenPresentingRightRail: true
+            workspaceAppSurfacePolicy: .preserveIfWorkspaceMatches
         )
     }
 
@@ -191,9 +160,7 @@ struct ContentWorkspaceSelectionCoordinator {
             selectedTask: selectedTask,
             selectedWorkspace: workspace ?? selectedWorkspace,
             isComposingTask: isComposingTask,
-            workspaceAppSurfacePolicy: .preserveIfWorkspaceMatches,
-            shouldPresentRightRail: false,
-            shouldRememberShelfStateWhenPresentingRightRail: true
+            workspaceAppSurfacePolicy: .preserveIfWorkspaceMatches
         )
     }
 
@@ -212,9 +179,7 @@ struct ContentWorkspaceSelectionCoordinator {
                 selectedTask: deletedSelectedTaskWorkspace ? nil : selectedTask,
                 selectedWorkspace: deletedCurrentWorkspace ? nextWorkspace : selectedWorkspace,
                 isComposingTask: deletedSelectedTaskWorkspace ? false : isComposingTask,
-                workspaceAppSurfacePolicy: .preserveIfWorkspaceMatches,
-                shouldPresentRightRail: false,
-                shouldRememberShelfStateWhenPresentingRightRail: true
+                workspaceAppSurfacePolicy: .preserveIfWorkspaceMatches
             )
         }
     }
@@ -267,14 +232,6 @@ struct ContentSceneCoordinator {
         return ContentWorkspaceSelectionPersistence(
             workspaceID: workspace.id.uuidString,
             workspacePath: workspace.primaryPath
-        )
-    }
-
-    func presentation(isComposingTask: Bool) -> ContentDetailPresentation {
-        ContentDetailPresentation.resolve(
-            selectedTask: selectedTask,
-            effectiveWorkspace: effectiveWorkspace,
-            isComposingTask: isComposingTask
         )
     }
 }

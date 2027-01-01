@@ -6,7 +6,7 @@ import ASTRAModels
 /// to `WorkspaceComposerPage`.
 struct WorkspaceTasksPageBoard: View {
     let onOpenTask: (AgentTask) -> Void
-    let onDeleteTask: (AgentTask) -> Void
+    let onDeleteTasks: ([AgentTask]) -> Void
     var onSetDoneState: ((AgentTask, Bool) -> Void)?
     /// Closes or reopens many tasks at once and returns the ones it changed.
     /// Without it the board does not offer "Close all".
@@ -18,12 +18,12 @@ struct WorkspaceTasksPageBoard: View {
     init(
         workspace: Workspace,
         onOpenTask: @escaping (AgentTask) -> Void,
-        onDeleteTask: @escaping (AgentTask) -> Void,
+        onDeleteTasks: @escaping ([AgentTask]) -> Void,
         onSetDoneState: ((AgentTask, Bool) -> Void)?,
         onSetManyDone: (([AgentTask], Bool) -> [AgentTask])? = nil
     ) {
         self.onOpenTask = onOpenTask
-        self.onDeleteTask = onDeleteTask
+        self.onDeleteTasks = onDeleteTasks
         self.onSetDoneState = onSetDoneState
         self.onSetManyDone = onSetManyDone
         _tasks = WorkspacePageQueries.tasks(of: workspace)
@@ -34,11 +34,10 @@ struct WorkspaceTasksPageBoard: View {
         KanbanBoardView(
             tasks: WorkspaceTasksPageContent.boardTasks(tasks),
             onOpenTask: onOpenTask,
-            onDeleteTask: onDeleteTask,
+            onDeleteTasks: onDeleteTasks,
             onSetDoneState: onSetDoneState,
             onSetManyDone: onSetManyDone,
-            activities: WorkspaceTasksPageContent.activities(of: tasks, requests: turnRequests),
-            fillsPage: true
+            activities: WorkspaceTasksPageContent.activities(of: tasks, requests: turnRequests)
         )
         // The board has its own scroll views, one per column and one across. It
         // gets a real height here, so that each column scrolls inside the page.

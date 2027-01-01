@@ -20,7 +20,6 @@ struct SearchPanelRow: Identifiable {
     let tile: WorkspaceTileLook?
     /// The workspace is archived: the row only opens, and asks for nothing.
     let isArchived: Bool
-    let isUnread: Bool
     let hasNewResult: Bool
     /// Pinned for a task, starred for a workspace.
     let isMarked: Bool
@@ -32,7 +31,6 @@ struct SearchPanelRow: Identifiable {
         workspaceName = title
         tile = WorkspaceTileLook(workspace)
         isArchived = workspace.isArchived
-        isUnread = false
         hasNewResult = false
         isMarked = workspace.isStarred
     }
@@ -45,7 +43,6 @@ struct SearchPanelRow: Identifiable {
         workspaceName = workspace?.name
         tile = workspace.map(WorkspaceTileLook.init)
         isArchived = workspace?.isArchived ?? false
-        isUnread = !isArchived && task.shouldShowUnread
         hasNewResult = !isArchived && NewResultDot.isShown(for: task)
         isMarked = task.isPinned
     }

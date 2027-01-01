@@ -251,6 +251,9 @@ struct WorkspaceImportOrchestrator {
             modelContext: modelContext,
             auditFields: ["operation": "save_imported_workspaces"]
         )
+        // One that replaced a workspace has its ID and its name, so a window
+        // does not see that its connections are other ones now.
+        if !imported.isEmpty { CapabilityCatalogPersistenceEvents.post(.global) }
 
         for workspace in imported {
             CodexSessionUsageCorrectionService.correct(workspace: workspace, modelContext: modelContext)

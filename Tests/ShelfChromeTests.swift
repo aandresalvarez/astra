@@ -8,9 +8,7 @@ import Testing
 @Suite("Shelf chrome")
 struct ShelfChromeTests {
     private let shelfFiles = [
-        "ShelfMarkdownPanelView.swift",
         "ShelfQueryPanelView.swift",
-        "ShelfBrowserPanelView.swift",
         "ShelfBrowserContentView.swift",
         "ShelfBrowserControlledView.swift",
         "ShelfBrowserToolbarControls.swift",
@@ -18,19 +16,14 @@ struct ShelfChromeTests {
         "Navigation/WorkspacePageView.swift",
         "Navigation/TaskPageStrip.swift",
         "ShelfWorkspaceAppPreviewView.swift",
-        "Components/ShelfFileNavigatorComponents.swift",
         "ShelfDocumentViewer.swift",
         "ShelfDocumentControls.swift",
         "ShelfDocumentTextViews.swift",
         "ShelfFileNavigatorResizeHandle.swift"
     ]
 
-    /// Specialized styles with no shared equivalent: the tinted Browse files
-    /// toggle, the query picker field, the browser engine menu, and quick links.
-    private let specializedButtonStyles: Set<String> = [
-        "BrowseFilesToolbarButtonStyle", "QueryWorkflowFieldButtonStyle",
-        "BrowserEngineMenuButtonStyle", "BrowserQuickLinkButtonStyle"
-    ]
+    /// A specialized style with no shared equivalent: the query picker field.
+    private let specializedButtonStyles: Set<String> = ["QueryWorkflowFieldButtonStyle"]
 
     /// Data marks, not chrome: result-table striping and chart bars.
     private let dataMarkFills = ["Stanford.fog.opacity(0.34)", "Stanford.lagunita.opacity(0.82)"]

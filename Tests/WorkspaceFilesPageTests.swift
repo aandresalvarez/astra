@@ -84,7 +84,7 @@ struct WorkspaceFilesPageTests {
         let loader = GatedShelfDocumentLoader()
         let session = ShelfMarkdownSession(documentLoader: loader)
         await session.load(session.prepareLoad(Self.shelf))
-        session.updateSelectedContent("one text")
+        session.updateContent("one text", ofDocument: Self.shelf.path)
         let state = WorkspaceFilesState()
         await state.open(Self.shelf, in: session)
         #expect(state.documentID == Self.shelf.path)

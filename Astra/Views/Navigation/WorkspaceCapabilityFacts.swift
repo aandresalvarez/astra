@@ -159,10 +159,10 @@ extension WorkspaceCapabilityFacts {
 
         let given = Given(capabilities)
 
-        var items = entries.map { entry in
-            Self.ownSkillID(entry.package).map {
-                Self.ownSkill(entry.package, id: $0, isOn: true)
-            } ?? Self.packageItem(entry.package, isOn: true, obstacle: nil, workspace: workspace, given: given)
+        var items = entries.map { package in
+            Self.ownSkillID(package).map {
+                Self.ownSkill(package, id: $0, isOn: true)
+            } ?? Self.packageItem(package, isOn: true, obstacle: nil, workspace: workspace, given: given)
         }
         items += Self.unlistedPackages(
             in: workspace, packages: packages, listed: Set(items.map(\.id)), policy: policy, given: given

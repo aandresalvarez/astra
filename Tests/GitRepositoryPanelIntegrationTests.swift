@@ -95,7 +95,6 @@ struct GitRepositoryPanelIntegrationTests {
         /// Signals each lookup as it reaches the service, and optionally holds
         /// one in flight. Tests block on this rather than on a clock.
         let lookupGate = GitPanelOperationGate()
-        var diffStatsGate: GitPanelOperationGate?
         var createGate: GitPanelOperationGate?
         var createFailure: GitHubCLIError?
         private(set) var createCallCount = 0
@@ -198,7 +197,6 @@ struct GitRepositoryPanelIntegrationTests {
         }
 
         func getDiffStats(at repoPath: String) async -> (additions: Int, deletions: Int) {
-            await diffStatsGate?.noteStarted()
             return diffStats
         }
 
@@ -282,25 +280,6 @@ struct GitRepositoryPanelIntegrationTests {
         }
     }
 
-    @Test("Repository context changes clear transient popovers and the changes drawer")
-    func repositoryContextChangesClearTransients() {
-        let initial = WorkspaceGitTransientPresentationState(
-            isChangesDrawerExpanded: true,
-            showRepositoryPopover: true,
-            showLocationPopover: true,
-            showPRCommentsPopover: true,
-            showBranchPickerPopover: true
-        )
-
-        let next = WorkspaceGitPanelPresentation.transientStateAfterRepositoryContextChange(initial)
-
-        #expect(next.isChangesDrawerExpanded == false)
-        #expect(next.showRepositoryPopover == false)
-        #expect(next.showLocationPopover == false)
-        #expect(next.showPRCommentsPopover == false)
-        #expect(next.showBranchPickerPopover == false)
-    }
-
     @Test("Workspace path presentation uses folder names instead of ordinal additional labels")
     func workspacePathPresentationNamesFolders() throws {
         let root = try makeTempDir("root")
@@ -319,27 +298,6 @@ struct GitRepositoryPanelIntegrationTests {
         #expect(descriptors.map(\.title).contains("Docs"))
         #expect(!descriptors.map(\.title).contains("Additional 1"))
         #expect(descriptors.filter { $0.role == .additional }.allSatisfy { $0.roleLabel == "Additional" })
-    }
-
-    @Test("Repository scan inputs reject stale workspace paths")
-    func repositoryScanInputsRejectStaleWorkspacePaths() {
-        let inputs = WorkspaceGitRepositoryScanInputs(
-            primaryPath: "/workspaces/one",
-            additionalPaths: ["/repos/a", "/repos/b"]
-        )
-
-        #expect(inputs.matches(
-            primaryPath: "/workspaces/one",
-            additionalPaths: ["/repos/a", "/repos/b"]
-        ))
-        #expect(!inputs.matches(
-            primaryPath: "/workspaces/two",
-            additionalPaths: ["/repos/a", "/repos/b"]
-        ))
-        #expect(!inputs.matches(
-            primaryPath: "/workspaces/one",
-            additionalPaths: ["/repos/b", "/repos/a"]
-        ))
     }
 
     @Test("Workspace path presentation disambiguates duplicate folder names with parent folders")
@@ -623,28 +581,6 @@ struct GitRepositoryPanelIntegrationTests {
         task.executionRootPath = "/definitely/missing-\(UUID().uuidString)"
         viewModel.setWorkspaceForTesting(workspace, selectedTask: task)
         #expect(viewModel.activeSelectionScopeLabel == "Workspace default")
-    }
-
-    @MainActor
-    @Test("Changed file paths resolve from the active working path")
-    func changedFilePathResolvesFromActiveWorkingPath() throws {
-        let primary = try makeTempDir("primary-file")
-        let worktree = try makeTempDir("worktree-file")
-        defer {
-            try? FileManager.default.removeItem(atPath: primary)
-            try? FileManager.default.removeItem(atPath: worktree)
-        }
-
-        let viewModel = WorkspaceGitViewModel()
-        viewModel.selectedRepository = GitRepositoryInfo(name: "Primary", path: primary)
-        viewModel.activeWorkingPath = worktree
-
-        let file = GitStatusFile(relativePath: "Astra/Views/Panel.swift", status: "M", isStaged: false)
-
-        #expect(viewModel.absolutePath(for: file) == URL(fileURLWithPath: worktree)
-            .appendingPathComponent("Astra/Views/Panel.swift")
-            .standardizedFileURL
-            .path)
     }
 
     // MARK: - Pull request lookup breaker
@@ -1052,7 +988,7 @@ private struct RailDraftAuthor: GitCommitMessageGenerating, GitPullRequestGenera
 
 extension GitRepositoryPanelIntegrationTests {
     @MainActor
-    @Test("A draft completed with Environment folded presents when the Git controls mount")
+    @Test("A draft completed while no details are on screen presents when they mount")
     func completedDraftPresentsOnMount() async throws {
         let (vm, fake, repo, workspace) = try makePullRequestLookupPanel("folded-draft", result: .none)
         defer { try? FileManager.default.removeItem(atPath: repo) }
@@ -1061,20 +997,23 @@ extension GitRepositoryPanelIntegrationTests {
         store.mainContext.autosaveEnabled = false
         store.mainContext.insert(workspace)
         try store.mainContext.save()
-        vm.hasUpstream = true; fake.branchLog = "Synthetic change"
+        // The details of a task show its changes only with a repository, and a
+        // repository is read before the draft is asked for.
+        fake.upstream = true; fake.branchLog = "Synthetic change"
+        vm.selectedRepository = GitRepositoryInfo(name: "App", path: repo)
+        await vm.waitForPendingRefresh()
         vm.authoringServiceFactory = { RailDraftAuthor() }
-        // No mounted observer when the helper completes: this is the folded
-        // Environment path that an onChange-only sheet loses.
+        // No mounted observer when the helper completes: an onChange-only
+        // sheet loses this draft.
         await vm.suggestPullRequest()
         let draft = try #require(vm.presentablePRDraft)
-        let intents = NewTaskWorktreeIntentStore()
         let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 600, height: 700),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: WorkspaceGitSectionView(viewModel: vm, workspace: workspace)
-            .environment(\.newTaskWorktreeIntents, intents).modelContainer(store))
+        let host = NSHostingView(rootView: TaskDetailsChangesGroup(git: vm, unavailable: nil, canChooseCheckout: false, relay: TaskDetailsRelay())
+            .modelContainer(store))
         window.contentView = host
-        RailHostedFixtureLifetime.keepAlive(store, store.mainContext, host, window, vm, intents)
+        RailHostedFixtureLifetime.keepAlive(store, store.mainContext, host, window, vm)
         defer { window.contentView = nil; window.close(); vm.pauseRefresh() }
         host.layoutSubtreeIfNeeded(); window.orderBack(nil)
         try await waitForRail { window.attachedSheet != nil }
@@ -1085,7 +1024,7 @@ extension GitRepositoryPanelIntegrationTests {
     }
 
     @MainActor
-    @Test("A folded draft cannot cross branch, checkout or imported task owner", arguments: ["branch", "checkout", "workspace", "task"])
+    @Test("A kept draft cannot cross branch, checkout or imported task owner", arguments: ["branch", "checkout", "workspace", "task"])
     func draftRejectsChangedContext(change: String) async throws {
         let (vm, fake, repo, workspace) = try makePullRequestLookupPanel("draft-context", result: .none)
         let other = try makeTempDir("other-context")
@@ -1172,122 +1111,12 @@ extension GitRepositoryPanelIntegrationTests {
 
 
 extension GitRepositoryPanelIntegrationTests {
-    @MainActor
-    @Test("A rail with no mounted Environment controls follows task and container changes")
-    func collapsedRailFollowsContext() async throws {
-        let firstRoot = try makeTempDir("rail-first")
-        let secondRoot = try makeTempDir("rail-second")
-        defer {
-            try? FileManager.default.removeItem(atPath: firstRoot)
-            try? FileManager.default.removeItem(atPath: secondRoot)
-        }
-        let workspace = Workspace(name: "Rail", primaryPath: firstRoot, additionalPaths: [secondRoot])
-        let first = AgentTask(title: "A", goal: "A", workspace: workspace)
-        let second = AgentTask(title: "B", goal: "B", workspace: workspace)
-        first.status = .completed; second.status = .completed
-        first.executionRootPath = firstRoot; second.executionRootPath = secondRoot
-        let container = WorkspaceExecutionEnvironment(id: "qa-container", kind: .dockerImage,
-            displayName: "Rail container", image: "qa:latest")
-        first.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(.host)
-        second.executionEnvironmentSnapshotJSON = ExecutionEnvironmentStore.encode(container)
-        let store = try ModelContainer(for: ASTRASchema.current, migrationPlan: ASTRAMigrationPlan.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        store.mainContext.autosaveEnabled = false
-        store.mainContext.insert(workspace); store.mainContext.insert(first); store.mainContext.insert(second)
-        try store.mainContext.save()
-        let intents = NewTaskWorktreeIntentStore()
-        let composerOwner = UUID()
-        intents.claim(owner: composerOwner, workspaceID: workspace.id, draftID: nil)
-        let fake = FakeGitRepositoryOperations()
-        fake.repositories = [GitRepositoryInfo(name: "A", path: firstRoot), GitRepositoryInfo(name: "B", path: secondRoot)]
-        fake.currentBranch = "first"
-        let git = WorkspaceGitViewModel(git: fake)
-        let docker = WorkspaceDockerViewModel(preparer: ContainerBoxHarness.preparer(StatefulFakeDocker()))
-        func content(_ task: AgentTask?) -> some View {
-            // The controls are absent, as when the section starts collapsed.
-            Color.clear.frame(width: 300, height: 100)
-                .modifier(WorkspaceRailEnvironmentLifecycle(git: git, docker: docker, workspace: workspace,
-                    selectedTask: task, hasGitRepositories: true,
-                    hasDockerEnvironments: WorkspaceRailEnvironmentLifecycle.needsContainerRows(workspaceHasContainers: false, task: task)))
-                .environment(\.scenePhase, .active)
-                .environment(\.newTaskWorktreeIntents, intents)
-                .modelContainer(store)
-        }
-        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 300, height: 100),
-            styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: content(first))
-        window.contentView = host
-        RailHostedFixtureLifetime.keepAlive(store, store.mainContext, host, window, git, docker, intents)
-        defer { window.contentView = nil; window.close(); git.pauseRefresh() }
-        host.layoutSubtreeIfNeeded(); window.orderBack(nil)
-        try await waitForRail { git.currentBranch == "first" }
-        #expect(git.activeWorkingPath == WorkspacePathPresentation.standardizedPath(firstRoot))
-        #expect(docker.selectedEnvironment == .host)
-        await git.waitForPendingRefresh()
-        fake.currentBranch = "second"
-        host.rootView = content(second)
-        host.layoutSubtreeIfNeeded()
-        // Branch status and container selection can publish before the async
-        // repository scan finishes. Observe the complete context transition.
-        try await waitForRail {
-            git.currentBranch == "second"
-                && git.selectedRepositoryFullPath == WorkspacePathPresentation.standardizedPath(secondRoot)
-                && docker.selectedEnvironment.id == container.id
-        }
-        #expect(git.activeWorkingPath == WorkspacePathPresentation.standardizedPath(secondRoot))
-        #expect(git.selectedRepositoryFullPath == WorkspacePathPresentation.standardizedPath(secondRoot))
-        #expect(docker.selectedEnvironment.displayName == "Rail container")
-        // No workspace Docker configuration or Dockerfile: the selected
-        // task's pinned snapshot alone must keep its container visible.
-        #expect(workspace.activeExecutionEnvironmentJSON == nil)
-
-        intents.update(owner: composerOwner) { $0.preparedDraft = first }
-        fake.currentBranch = "draft-first"
-        host.rootView = content(nil)
-        host.layoutSubtreeIfNeeded()
-        try await waitForRail { git.currentBranch == "draft-first" }
-        #expect(git.activeWorkingPath == WorkspacePathPresentation.standardizedPath(firstRoot))
-        await git.waitForPendingRefresh()
-        let finalRefreshGate = GitPanelOperationGate()
-        await finalRefreshGate.gate(call: 1)
-        fake.diffStatsGate = finalRefreshGate
-        func finishRefresh() async {
-            git.pauseRefresh()
-            await finalRefreshGate.openGate()
-            await git.waitForPendingRefresh()
-        }
-        do {
-            fake.currentBranch = "draft-second"
-            intents.update(owner: composerOwner) { $0.preparedDraft = second }
-            // No host replacement here: observation of the intent store must
-            // rebind the model while selectedTask remains nil. The fake's branch
-            // is shared by both roots, so a refresh still finishing for the first
-            // root can publish "draft-second" first; wait for the path as well.
-            try await waitForRail {
-                git.currentBranch == "draft-second"
-                    && git.activeWorkingPath == WorkspacePathPresentation.standardizedPath(secondRoot)
-            }
-            #expect(git.activeWorkingPath == WorkspacePathPresentation.standardizedPath(secondRoot))
-            #expect(docker.selectedEnvironment == .host)
-            // The branch is published before the refresh's remaining async work.
-            // Hold one of those operations to prove that visible state is not a
-            // completion signal, then join the real refresh before teardown.
-            await finalRefreshGate.waitForStart(1)
-            #expect(fake.acquiredIndexGuardCount > fake.releasedIndexGuardCount)
-        } catch {
-            await finishRefresh()
-            throw error
-        }
-        await finishRefresh()
-        #expect(fake.acquiredIndexGuardCount == fake.releasedIndexGuardCount)
-    }
 
     @MainActor
     private func waitForRail(_ ready: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         while !ready(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(ready(), "The collapsed rail did not bind its current context")
+        try #require(ready(), "The view did not reach the expected state")
     }
 }
 

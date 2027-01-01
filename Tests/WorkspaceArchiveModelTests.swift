@@ -353,7 +353,6 @@ struct WorkspaceArchiveModelTests {
         let archived = Workspace(name: "Alpha", primaryPath: "/tmp/example/alpha")
         let next = Workspace(name: "Beta", primaryPath: "/tmp/example/beta")
         let selection = SceneSelectionModel()
-        selection.usesWorkspaceSections = true
         selection.openSection(.routines, in: archived)
         // Without such a page there is nothing behind it to change.
         selection.replaceWorkspaceBehindGlobalPage(with: next)

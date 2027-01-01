@@ -157,7 +157,10 @@ struct HealthCheckPolicyTests {
         )]
         let prerequisite = package.prerequisites[0]
         let status = HealthStatus.notChecked(detail: HealthCheckPolicy.refusal(binary: "gcloud", arguments: prerequisite.livenessArgs))
-        #expect(CapabilityRailRepair.repair(for: package, statuses: [prerequisite.id: status]) == nil)
+        let component = try #require(PluginManifestConverter.setupComponents(of: package).first?.component)
+        #expect(CapabilityAttentionRules.finding(
+            for: prerequisite, component: component, status: status, package: package, folder: "", isOnline: true
+        ) == .works)
         // Still a pending step on the Plugins surface: it never passed.
         #expect(PluginsSurfacePresentation.pendingSetupChecks(for: package, statuses: [prerequisite.id: status]) == 1)
         #expect(PluginsSurfacePresentation.pendingSetupChecks(

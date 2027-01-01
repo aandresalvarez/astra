@@ -70,6 +70,12 @@ enum ShellCommandRiskClassifier {
     /// `content`: the segment as written, when `segment` was normalized
     /// for pattern matching; the content grant names what was written.
     static func approvalGrants(forShellSegment segment: String, content: String? = nil) -> [PermissionGrant]? {
+        // The plain form of a page's command is read exactly: what has signs of
+        // a shell only inside its text is not taken for more than it is.
+        if content?.contains("<<") != true,
+           let commands = BrowserShellText.pageCommands(in: BrowserShellText.restored(segment)), commands.count == 1 {
+            return browserApprovalGrants(words: commands[0])
+        }
         guard let assessment = assessment(forShellSegment: segment) else { return nil }
         if assessment.executable == BrowserBridgeMCPProjection.toolCommand {
             let grants = browserApprovalGrants(command: strippingBenignRedirections(segment))
@@ -89,14 +95,18 @@ enum ShellCommandRiskClassifier {
     /// The grants of one `astra-browser` command, from a shell or from the tool.
     /// The page compares the second one with what reaches it (`TaskPageChanges`).
     static func browserApprovalGrants(command: String) -> [PermissionGrant] {
+        browserApprovalGrants(words: RuntimeSandboxDenialDiagnostics.shellWords(in: BrowserShellText.restored(command)))
+    }
+
+    private static func browserApprovalGrants(words: [String]) -> [PermissionGrant] {
         let tool = BrowserBridgeMCPProjection.toolCommand
-        let words = BrowserShellText.restored(command).split(whereSeparator: \.isWhitespace).dropFirst()
+        let words = words.dropFirst()
         // The name goes into a pattern, so a `*` in it must not get there.
         let name = (words.first ?? "").lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
         guard !name.isEmpty else { return [] }
         return [
             .shellCommand(executable: tool, pattern: "\(name) *"),
-            .shellCommand(executable: tool, pattern: contentGrantPrefix + BrowserCommandKey.key(of: words.joined(separator: " ")))
+            .shellCommand(executable: tool, pattern: contentGrantPrefix + BrowserCommandKey.key(of: Array(words)))
         ]
     }
 

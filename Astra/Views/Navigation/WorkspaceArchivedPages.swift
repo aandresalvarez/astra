@@ -28,7 +28,7 @@ struct WorkspaceArchivedHome: View {
         if section == .tasks {
             // The board of an archived workspace offers neither of the rest.
             WorkspaceTasksPageBoard(
-                workspace: workspace, onOpenTask: onOpenTask, onDeleteTask: { _ in }, onSetDoneState: nil
+                workspace: workspace, onOpenTask: onOpenTask, onDeleteTasks: { _ in }, onSetDoneState: nil
             )
         } else {
             WorkspaceOverviewSummary(

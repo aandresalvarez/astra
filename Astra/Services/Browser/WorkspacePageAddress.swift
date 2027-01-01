@@ -47,3 +47,64 @@ enum WorkspacePageAddress {
         return parts
     }
 }
+
+/// Pure state machine for the address field's display/edit lifecycle. The
+/// field shows formatted display text at rest and the raw URL while editing,
+/// and an in-progress edit must survive focus changes (a Go click can blur
+/// the field before the button action runs). This is too subtle to live inline in
+/// the view: every transition is here, exercised directly by unit tests, and the
+/// view just forwards events.
+struct ShelfBrowserAddressEditModel {
+    private(set) var hasPendingEdit = false
+    private var focusBaseline: String?
+    private var focusBeganWithPendingEdit = false
+
+    mutating func focusGained(text: inout String, currentURL: String) {
+        focusBeganWithPendingEdit = hasPendingEdit
+        // Swap the at-rest display form for the raw URL — but never clobber
+        // a preserved pending edit.
+        if !hasPendingEdit,
+           text == WorkspacePageAddress.text(for: currentURL) {
+            text = currentURL
+        }
+        focusBaseline = text
+    }
+
+    mutating func focusLost(text: inout String, currentURL: String) {
+        // "Unchanged since focus began" only means untouched when the focus
+        // session STARTED clean; if it started on a pending edit, unchanged
+        // text is still that pending edit. Restoring the raw current URL by
+        // hand always counts as reverting.
+        if text == currentURL || (text == focusBaseline && !focusBeganWithPendingEdit) {
+            hasPendingEdit = false
+            text = WorkspacePageAddress.text(for: currentURL)
+        } else {
+            hasPendingEdit = true
+        }
+        focusBaseline = nil
+    }
+
+    mutating func navigationCommitted(text: inout String, currentURL: String) {
+        hasPendingEdit = false
+        text = WorkspacePageAddress.text(for: currentURL)
+    }
+
+    /// Esc: the address of the page is back, as it is while a person edits it.
+    /// Losing the focus after this counts as untouched.
+    mutating func reverted(text: inout String, currentURL: String) {
+        hasPendingEdit = false
+        text = currentURL
+    }
+
+    /// What Go/Return should load. At-rest display text (e.g. "report.html")
+    /// is not a real URL — submitting it would resolve as a web host — so
+    /// untouched at-rest state means "go to the current page". Anything the
+    /// user actually typed submits verbatim.
+    func submissionTarget(text: String, currentURL: String, isFocused: Bool, hasDisplayablePage: Bool) -> String {
+        let isAtRestDisplayText = !isFocused
+            && !hasPendingEdit
+            && hasDisplayablePage
+            && text == WorkspacePageAddress.text(for: currentURL)
+        return isAtRestDisplayText ? currentURL : text
+    }
+}

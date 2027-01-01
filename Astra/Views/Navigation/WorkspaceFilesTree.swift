@@ -39,8 +39,8 @@ struct WorkspaceFilesTreeRow: Identifiable, Equatable {
 }
 
 enum WorkspaceFilesTree {
-    /// As many rows of one folder as the Files shelf shows. Open directories
-    /// count, so one with thousands of files cannot fill the list.
+    /// The most rows of one folder. Open directories count, so one with
+    /// thousands of files cannot fill the list.
     static let rowLimit = 180
 
     static func directoryID(rootID: String, relativePath: String) -> String { "\(rootID):\(relativePath)" }

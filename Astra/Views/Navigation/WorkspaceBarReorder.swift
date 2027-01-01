@@ -3,7 +3,7 @@ import SwiftUI
 import ASTRAModels
 
 /// One drag of a workspace in the bar. SwiftUI does not report the end of a
-/// drag on macOS, so a watchdog on the mouse button ends it, as in the sidebar.
+/// drag on macOS, so a watchdog on the mouse button ends it.
 @MainActor
 @Observable
 final class WorkspaceBarReorder {
@@ -69,7 +69,7 @@ extension View {
             onDrop(
                 of: [WorkspaceSidebarDragPayload.type],
                 isTargeted: Binding(
-                    get: { reorder.isTarget(workspace) },
+                    of: workspace, get: { reorder.isTarget(workspace) },
                     set: { reorder.setTarget(workspace, isTargeted: $0) }
                 )
             ) { reorder.drop($0, onto: workspace, move: move) }

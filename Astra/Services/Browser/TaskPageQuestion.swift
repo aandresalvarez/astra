@@ -14,8 +14,8 @@ struct TaskPageQuestion: Hashable, Sendable {
     /// - Parameter control: the name of the control, for a command that has only
     ///   its number.
     init?(_ request: PermissionRequest?, control: PageControlName?) {
-        guard case .shell(let command, let tool?) = request, AgentRuntimePolicyGuard.isBrowserBridgeTool(tool) else { return nil }
-        let words = RuntimeSandboxDenialDiagnostics.shellWords(in: command).dropFirst()
+        guard let all = Self.command(of: request)?.dropFirst() else { return nil }
+        let words = ((try? BrowserToolCommandParser.sanitizedArguments(Array(all))) ?? Array(all))[...]
         var rest = BrowserToolArgumentCursor(Array(words.dropFirst()))
         func quoted(_ text: String?) -> String? {
             // The page chose some of these words. Nothing in them may look like
@@ -73,6 +73,19 @@ struct TaskPageQuestion: Hashable, Sendable {
         isForPerson = false
     }
 
+    /// The words of what a request does on the page, with the browser tool or in
+    /// a shell that does nothing else. Any other shell text is shown as it is,
+    /// and so is one that opens a page: the person does not see that page yet.
+    static func command(of request: PermissionRequest?) -> [String]? {
+        guard case .shell(let command, let tool?) = request else { return nil }
+        if AgentRuntimePolicyGuard.isBrowserBridgeTool(tool) { return RuntimeSandboxDenialDiagnostics.shellWords(in: command) }
+        guard ProviderToolSemantics.isShellTool(tool),
+              let commands = BrowserShellText.pageCommands(in: command)?.filter({ $0.count > 1 }),
+              !commands.contains(where: { ShelfBrowserBridgeCommandRouter.commandOpensPage($0[1]) }) else { return nil }
+        let changes = commands.filter { ShelfBrowserBridgeCommandRouter.commandChangesPage($0[1]) }
+        return changes.count > 1 ? [BrowserBridgeMCPProjection.toolCommand, "batch"] : changes.first
+    }
+
     private static func press(_ modifiers: [String], _ key: String?) -> String? {
         key.map { "Press " + (modifiers + [$0]).joined(separator: "-") }
     }
@@ -124,8 +137,8 @@ final class BrowserControlNames: @unchecked Sendable {
 
     /// The name of the control in a command of the browser tool.
     func name(for request: PermissionRequest) -> PageControlName? {
-        guard case .shell(let command, let tool?) = request, AgentRuntimePolicyGuard.isBrowserBridgeTool(tool) else { return nil }
-        var words = BrowserToolArgumentCursor(RuntimeSandboxDenialDiagnostics.shellWords(in: command))
+        guard let command = TaskPageQuestion.command(of: request) else { return nil }
+        var words = BrowserToolArgumentCursor(command)
         guard let analysis = words.value(after: "--analysis") ?? words.value(after: "--analysis-id"),
               let control = words.value(after: "--control") ?? words.value(after: "--control-id") else { return nil }
         return lock.withLock { known.last { $0.analysis == analysis }?.controls[control] }

@@ -385,6 +385,18 @@ struct AgentRuntimePolicyGuard: Sendable {
 
         if !matchesAllowedTool,
            requiresApproval(toolName: toolName, command: observed.command) {
+            // Some agents reach the page only through a shell. Reading it asks
+            // no more there than with the browser tool, unless a rule says so.
+            if isShellTool(toolName), let command = observed.command, let reads = BrowserShellText.pageReads(in: command) {
+                let plain = reads.map { $0.joined(separator: " ") }
+                if let denied = plain.lazy.compactMap({ deniedPageCommand($0, toolName: toolName) }).first
+                    ?? reads.lazy.compactMap({ validatePageAddress($0, toolName: toolName) }).first { return denied }
+                // A control of the page leads to an address that is not in the text.
+                let isHidden = hasAddressRules && reads.contains {
+                    $0.count > 1 && $0[1].lowercased() != "navigate" && ShelfBrowserBridgeCommandRouter.commandOpensPage($0[1])
+                }
+                if !isHidden, !([command] + plain).contains(where: { ruleAsksBefore($0, toolName: toolName) }) { return nil }
+            }
             return AgentRuntimePolicyViolation(
                 reason: "The tool or command is configured as ask-first by the effective ASTRA policy",
                 toolName: toolName,
@@ -444,24 +456,49 @@ struct AgentRuntimePolicyGuard: Sendable {
     /// commands that a shell may run say nothing about it; the ones that are
     /// denied hold for it too.
     private func validateBrowserTool(_ command: String, toolName: String) -> AgentRuntimePolicyViolation? {
+        if let denied = deniedPageCommand(command, toolName: toolName) { return denied }
         let names = [toolName, BrowserBridgeMCPProjection.providerToolPermission]
-        if names.contains(where: { toolMatches($0, command: command, candidates: manifest.providerRender.deniedTools) }) {
-            return AgentRuntimePolicyViolation(
-                reason: "The tool is explicitly denied by the effective ASTRA policy", toolName: toolName, detail: command
-            )
-        }
-        if let denied = validateDeniedShellCommand(command: command, toolName: toolName) { return denied }
         guard names.contains(where: { toolMatches($0, command: nil, candidates: effectiveAllowedToolCandidates) })
                 || effectiveAllowedToolCandidates.contains(where: Self.isBrowserBridgeTool) else {
             return AgentRuntimePolicyViolation(
                 reason: "The tool is not in the provider allow-list for this run", toolName: toolName, detail: command
             )
         }
-        if command.lowercased().hasPrefix(BrowserBridgeMCPProjection.toolCommand + " navigate "),
-           let denied = validateNetwork(urls: Self.allURLs(in: command), toolName: toolName) {
-            return denied
+        return validatePageAddress(RuntimeSandboxDenialDiagnostics.shellWords(in: command), toolName: toolName)
+            ?? externalBrowserActionApprovalViolation(command)
+    }
+
+    /// A rule that denies the browser tool, or the command, holds both ways.
+    private func deniedPageCommand(_ command: String, toolName: String) -> AgentRuntimePolicyViolation? {
+        let names = [toolName, BrowserBridgeMCPProjection.providerToolPermission]
+        if names.contains(where: { toolMatches($0, command: command, candidates: manifest.providerRender.deniedTools) }) {
+            return AgentRuntimePolicyViolation(
+                reason: "The tool is explicitly denied by the effective ASTRA policy", toolName: toolName, detail: command
+            )
         }
-        return externalBrowserActionApprovalViolation(command)
+        return validateDeniedShellCommand(command: command, toolName: toolName)
+    }
+
+    /// A rule about this command, and not only about every shell.
+    private func ruleAsksBefore(_ command: String, toolName: String) -> Bool {
+        let asked = manifest.providerRender.askFirstTools
+        return matchesAnyShellPattern(command, patterns: manifest.providerRender.askFirstShellPatterns)
+            || toolMatches(toolName, command: command, candidates: asked.filter { $0.contains("(") })
+            || toolMatches(BrowserBridgeMCPProjection.providerToolPermission, command: command, candidates: asked)
+    }
+
+    private var hasAddressRules: Bool {
+        !manifest.providerRender.allowedURLPatterns.isEmpty || !manifest.providerRender.deniedURLPatterns.isEmpty
+    }
+
+    /// The address that the page would open, under the rules for addresses. Read
+    /// from the words as `astra-browser` and the page read them.
+    private func validatePageAddress(_ words: [String], toolName: String) -> AgentRuntimePolicyViolation? {
+        guard hasAddressRules, words.count > 1, words[1].lowercased() == "navigate" else { return nil }
+        let arguments = (try? BrowserToolCommandParser.sanitizedArguments(Array(words.dropFirst()))) ?? []
+        var rest = BrowserToolArgumentCursor(Array(arguments.dropFirst()))
+        let address = BrowserToolCommandParser.navigateTarget(from: &rest).flatMap(BrowserBridgeNavigationPolicy.normalizedProviderURL)
+        return validateNetwork(urls: address.map { [$0.absoluteString] } ?? [], toolName: toolName)
     }
 
     /// Ask and Custom ask before acting outside ASTRA (`ExternalActionPolicy`).

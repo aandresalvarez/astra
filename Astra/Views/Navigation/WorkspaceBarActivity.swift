@@ -2,6 +2,13 @@ import Foundation
 import SwiftData
 import ASTRAModels
 
+struct SidebarWorkspaceActivityCounts: Equatable, Sendable {
+    var running: Int = 0
+    var waiting: Int = 0
+
+    var isEmpty: Bool { running == 0 && waiting == 0 }
+}
+
 /// What a workspace has going on, as its row in the bar shows it: tasks that
 /// need the person, tasks that run or wait for their turn, and unread results.
 struct WorkspaceBarActivity: Equatable, Sendable {
@@ -49,8 +56,8 @@ enum WorkspaceBarTaskState: Hashable, Sendable {
 
     /// The first that applies, or nil for a quiet task.
     ///
-    /// The states follow `SidebarTaskIndex`, but a task has only one: who sent
-    /// a new message has seen the last result. A task needs the person when its
+    /// A task has only one state: who sent a new message has seen the last
+    /// result. A task needs the person when its
     /// status says so, or when its saved message waits for their decision. One
     /// that asked and is running again no longer asks.
     ///
@@ -80,7 +87,7 @@ enum WorkspaceBarTaskState: Hashable, Sendable {
             // The person put it back in the queue of the board. It has no
             // message that waits, and the board shows it as queued.
             self = .waiting
-        } else if SidebarTaskIndex.isUnreadTask(task) {
+        } else if TaskReadStateService.isUnreadTask(task) {
             self = .newResult
         } else {
             return nil
@@ -162,12 +169,14 @@ final class WorkspaceBarActivityModel {
     private(set) var allTasks: AllTasksContent?
     /// Nil until the first count: a number must not start at 0 and jump.
     private var taskCounts: [UUID: Int]?
+    /// A workspace without apps has no entry.
+    private var appCounts: [UUID: Int] = [:]
+    /// The live requests. A refresh that waits out its window reads these, not
+    /// the ones of the change that scheduled it.
+    private(set) var requests: [TaskTurnRequest] = []
 
-    @ObservationIgnored private(set) var taskStore = SidebarTaskStore()
+    @ObservationIgnored let taskStore = SidebarTaskStore()
     @ObservationIgnored private let scheduler = SidebarTaskIndexRebuildScheduler()
-    /// The latest live requests. A refresh that waits out its window reads
-    /// these, not the ones of the change that scheduled it.
-    @ObservationIgnored private var requests: [TaskTurnRequest] = []
     @ObservationIgnored private var allTasksViewers = 0
     /// The tasks that stopped because of a capability. They are the same for
     /// every window; this model says which tasks to look at. Nil without
@@ -188,6 +197,18 @@ final class WorkspaceBarActivityModel {
         taskCounts.map { $0[workspaceID] ?? 0 }
     }
 
+    func appCount(in workspaceID: UUID) -> Int { appCounts[workspaceID] ?? 0 }
+
+    var workspacesWithApps: Set<UUID> { Set(appCounts.keys) }
+
+    static func appCounts(of apps: [WorkspaceApp]) -> [UUID: Int] {
+        apps.filter(\.isLive).reduce(into: [:]) { $0[$1.workspaceID, default: 0] += 1 }
+    }
+
+    func setApps(_ counts: [UUID: Int]) {
+        if counts != appCounts { appCounts = counts }
+    }
+
     /// Moves when a count can have moved. The requests are the few that have
     /// not ended, so a view can read this in its body.
     func version(requests: [TaskTurnRequest]) -> Int {
@@ -201,29 +222,22 @@ final class WorkspaceBarActivityModel {
     }
 
     func refresh(requests: [TaskTurnRequest]) {
-        self.requests = requests
+        keep(requests)
         rebuild()
     }
 
     func scheduleRefresh(requests: [TaskTurnRequest]) {
-        self.requests = requests
+        keep(requests)
         scheduler.schedule { [weak self] in self?.rebuild() }
+    }
+
+    /// The header follows the list, and each request by itself.
+    private func keep(_ requests: [TaskTurnRequest]) {
+        if !self.requests.elementsEqual(requests, by: ===) { self.requests = requests }
     }
 
     func cancelScheduledRefresh() {
         scheduler.cancel()
-    }
-
-    /// For a window that goes back to the task sidebar, which has a store of
-    /// its own. This one would go on reading every task after each change.
-    func stop() {
-        scheduler.cancel()
-        taskStore = SidebarTaskStore()
-        requests = []
-        if !byWorkspace.isEmpty { byWorkspace = [:] }
-        if !total.isEmpty { total = WorkspaceBarActivity() }
-        if taskCounts != nil { taskCounts = nil }
-        if allTasks != nil { allTasks = nil }
     }
 
     /// The page came on screen. Its groups are there before it is drawn, and
@@ -327,6 +341,12 @@ extension WorkspaceBarActivityModel {
             return rows.contains { $0 === task } ? rows : rows + [task]
         }
         return TaskActivityPresentation.resolveByOwner(tasks: [task], owned: owned)[task.persistentModelID]
+    }
+
+    /// With the requests of the last refresh: for a menu, which opens in a list
+    /// that has none of its own.
+    func activity(of task: AgentTask) -> TaskActivityPresentation? {
+        activity(of: task, requests: requests)
     }
 
     /// The rows of the task list. It reads every task of the workspace, so call

@@ -4,8 +4,9 @@ import Testing
 @testable import ASTRA
 
 /// Undo and redo in every plain-text editor that edits through a binding: the
-/// workspace instructions, the query in the Query shelf, the file in the Files
-/// shelf, and what tasks should know of a new capability.
+/// query in the Query shelf, the file in the Files shelf, and what tasks should
+/// know of a new capability. `WorkspaceContextEditorTests` has the instructions
+/// of a workspace.
 @Suite("Text editor undo", .serialized)
 @MainActor
 struct TextEditorUndoTests {
@@ -153,15 +154,11 @@ struct TextEditorUndoTests {
     }
 
     enum Editor: CaseIterable, Sendable {
-        case workspaceInstructions, shelfQuery, shelfFile, newCapability
+        case shelfQuery, shelfFile, newCapability
 
         @MainActor
         func makeFixture(text: String) throws -> TextEditorUndoFixture {
             switch self {
-            case .workspaceInstructions:
-                try TextEditorUndoFixture(text: text) { text, _ in
-                    WorkspaceInstructionEditorView(text: text, controller: nil)
-                }
             case .shelfQuery:
                 try TextEditorUndoFixture(text: text) { text, _ in
                     SQLQueryEditorView(text: text)

@@ -1,6 +1,5 @@
-// The rail's Remote jobs box: one row per SSH job the selected task started,
-// expanding in place to its last check, message, command and output. Kept out
-// of WorkspaceRightRailView so that owner file stays under its line budget.
+// One SSH job a task started, expanding in place to its last check, message,
+// command and output.
 
 import SwiftUI
 import SwiftData
@@ -15,10 +14,7 @@ struct RailRemoteJobRow: View {
     let task: AgentTask
     let job: RemoteWorkspaceJobRecord
     /// Another task's request waits on this task's jobs: they stay checked.
-    var awaited = false
-    /// The details column has a narrower grid than the rail.
-    var iconWidth = RailLayout.leadingIconFrame
-    var inset: CGFloat = 6
+    let awaited: Bool
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -34,7 +30,7 @@ struct RailRemoteJobRow: View {
                 HStack(spacing: 8) {
                     CapabilityLeadingIcon(systemImage: row.systemImage, brand: nil, pointSize: RailLayout.leadingIconFontSize)
                         .foregroundStyle(.secondary)
-                        .frame(width: iconWidth)
+                        .frame(width: TaskDetailsLayout.iconWidth)
                     // Labels share prefixes ("… attempt 2"): keep both ends.
                     Text(row.title)
                         .font(Stanford.ui(RailLayout.rowTitleFontSize))
@@ -59,13 +55,10 @@ struct RailRemoteJobRow: View {
             .buttonStyle(.plain)
             .help(row.title)
             .accessibilityValue(row.value ?? "")
-            .padding(.leading, inset)
-            .padding(.trailing, min(inset, 4))
 
             if isExpanded {
                 details
-                    .padding(.leading, iconWidth + 8 + inset)
-                    .padding(.trailing, min(inset, 4))
+                    .padding(.leading, TaskDetailsLayout.iconWidth + 8)
                     .padding(.bottom, 8)
             }
         }
@@ -128,19 +121,5 @@ struct RailRemoteJobRow: View {
             let text = await monitor.tail(task: task, jobID: job.jobID, context: modelContext)
             output.complete(requestID: requestID, text: text)
         }
-    }
-}
-
-/// The box's closing note while the last check failed.
-struct RailRemoteJobsFootnote: View {
-    let checkError: String
-
-    var body: some View {
-        Text(checkError)
-            .foregroundStyle(.secondary)
-            .font(Stanford.caption(RailLayout.rowValueFontSize))
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 6)
-        .padding(.top, 4)
     }
 }

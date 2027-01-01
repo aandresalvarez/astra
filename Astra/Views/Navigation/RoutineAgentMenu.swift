@@ -6,6 +6,9 @@ import ASTRACore
 struct RoutineAgentMenu: View {
     let agent: RoutineAgent
     let choose: (RoutineAgent) -> Void
+    let chooseTyped: (AgentRuntimeID, String) -> Void
+    @State private var typingFor: AgentRuntimeID?
+    @State private var typedModel = ""
     @EnvironmentObject private var settings: AppSettingsSnapshotStore
     @Environment(\.isWorkspaceArchived) private var isArchived
 
@@ -15,11 +18,30 @@ struct RoutineAgentMenu: View {
         if isArchived {
             RoutineValueText(title)
         } else {
-            Menu(title) { RoutineAgentChoices(agent: agent, cache: cache, choose: choose) }
+            Menu(title) { RoutineAgentChoices(agent: agent, cache: cache, choose: choose, type: type) }
                 .fixedSize()
                 .accessibilityLabel(RoutinePageText.agent)
                 .accessibilityValue(title)
+                .alert(
+                    RoutinePageText.otherModelTitle(typingFor?.displayName ?? ""),
+                    isPresented: Binding(get: { typingFor != nil }, set: { if !$0 { typingFor = nil } }),
+                    presenting: typingFor
+                ) { runtime in
+                    TextField(RoutinePageText.modelID, text: $typedModel)
+                    Button("Cancel", role: .cancel) {}
+                    Button(RoutinePageText.useModel) {
+                        let model = typedModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !model.isEmpty { chooseTyped(runtime, model) }
+                    }
+                } message: { _ in
+                    Text(RoutinePageText.otherModelDetail)
+                }
         }
+    }
+
+    private func type(for runtime: AgentRuntimeID) {
+        if case .fixed(runtime, let model) = agent { typedModel = model } else { typedModel = "" }
+        typingFor = runtime
     }
 
     static func title(_ agent: RoutineAgent, cache: RuntimeModelAvailabilityCache) -> String {
@@ -35,12 +57,17 @@ private struct RoutineAgentChoices: View {
     let agent: RoutineAgent
     let cache: RuntimeModelAvailabilityCache
     let choose: (RoutineAgent) -> Void
+    let type: (AgentRuntimeID) -> Void
 
     var body: some View {
         Toggle(RoutinePageText.asInNewTasks, isOn: isChosen(.asInNewTasks))
         Divider()
         ForEach(AgentRuntimeAdapterRegistry.runtimeIDs, id: \.self) { runtime in
-            Menu(runtime.displayName) { models(of: runtime) }
+            Menu(runtime.displayName) {
+                models(of: runtime)
+                Divider()
+                Button(RoutinePageText.otherModel) { type(runtime) }
+            }
         }
     }
 

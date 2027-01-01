@@ -21,8 +21,6 @@ struct WorkspaceBarActions {
 
     var open: (Workspace) -> Void = { _ in }
     var newTask: (Workspace) -> Void = { _ in }
-    /// Nil where the pages of the workspace are its configuration.
-    var openConfiguration: ((Workspace) -> Void)?
     /// Opens the Apps page. Only for a workspace without apps: one that has
     /// them shows the page in its header.
     var openApps: ((Workspace) -> Void)?
@@ -47,7 +45,8 @@ struct WorkspaceBarOptionsMenu: View {
     let actions: WorkspaceBarActions
 
     var body: some View {
-        if workspace.isArchived { archivedItems } else { items }
+        // "Delete forever" is one of its actions.
+        if !workspace.isLive { EmptyView() } else if workspace.isArchived { archivedItems } else { items }
     }
 
     @ViewBuilder
@@ -74,11 +73,6 @@ struct WorkspaceBarOptionsMenu: View {
         Button { actions.newTask(workspace) } label: { Label("New task", systemImage: "square.and.pencil") }
         finderItem
         Divider()
-        if let openConfiguration = actions.openConfiguration {
-            Button { openConfiguration(workspace) } label: {
-                Label("Workspace configuration", systemImage: "gearshape")
-            }
-        }
         if let openApps = actions.openApps, !actions.workspacesWithApps.contains(workspace.id) {
             Button { openApps(workspace) } label: {
                 Label(WorkspaceSection.apps.title, systemImage: WorkspaceSection.apps.symbolName)
@@ -112,6 +106,10 @@ struct WorkspaceBarOptionsButton: View {
     static let width: CGFloat = 24
 
     var body: some View {
+        if workspace.isLive { menu }
+    }
+
+    private var menu: some View {
         Menu {
             WorkspaceBarOptionsMenu(workspace: workspace, actions: actions)
         } label: {

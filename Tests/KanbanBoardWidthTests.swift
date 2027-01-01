@@ -11,24 +11,26 @@ import Testing
 struct KanbanBoardWidthTests {
     private static let lanes: [KanbanCategory] = [.queued, .running, .review, .done]
 
-    private func widths(
-        _ columns: [KanbanCategory], page: CGFloat, density: KanbanBoardDensity = .spacious
-    ) -> [CGFloat] {
-        columns.map { KanbanBoardWidth.width(of: $0, among: columns, density: density, pageWidth: page) }
+    /// A column with its usual width fits its cards in this height.
+    private static let usualHeight: CGFloat = 600
+
+    private func widths(_ columns: [KanbanCategory], page: CGFloat) -> [CGFloat] {
+        columns.map { KanbanBoardWidth.width(of: $0, among: columns, pageWidth: page) }
     }
 
     // MARK: The rule
 
-    @Test("The columns fill the page to the point, in whole points", arguments: KanbanBoardDensity.allCases)
-    func columnsFillThePage(density: KanbanBoardDensity) {
+    @Test("The columns fill the page to the point, in whole points")
+    func columnsFillThePage() {
         for columns in [Self.lanes, [.review, .done], [.running, .review, .done]] {
-            let usual = KanbanBoardLayout.contentWidth(for: columns, density: density)
+            let gaps = KanbanBoardLayout.columnSpacing * CGFloat(columns.count - 1)
+            let usual = columns.reduce(gaps) { $0 + KanbanBoardLayout.columnWidth(for: $1) }
             for page in stride(from: usual + 5, through: 2_400, by: 37.5) {
-                let widths = widths(columns, page: page, density: density)
-                let row = widths.reduce(0, +) + KanbanBoardLayout.columnSpacing * CGFloat(columns.count - 1)
+                let widths = widths(columns, page: page)
+                let row = widths.reduce(0, +) + gaps
                 #expect(row == page.rounded(.down) - KanbanBoardWidth.rowInset * 2)
                 #expect(widths.allSatisfy { $0 == $0.rounded() })
-                #expect(zip(columns, widths).allSatisfy { $1 >= density.columnWidth(for: $0) })
+                #expect(zip(columns, widths).allSatisfy { $1 >= KanbanBoardLayout.columnWidth(for: $0) })
             }
         }
     }
@@ -47,15 +49,15 @@ struct KanbanBoardWidthTests {
 
     @Test("A column that is not in the row keeps its usual width")
     func columnOutsideTheRow() {
-        #expect(KanbanBoardWidth.width(of: .queued, among: [.review], density: .compact, pageWidth: 2_000) == 154)
-        #expect(KanbanBoardWidth.width(of: .queued, among: [], density: .compact, pageWidth: 2_000) == 154)
+        #expect(KanbanBoardWidth.width(of: .queued, among: [.review], pageWidth: 2_000) == 220)
+        #expect(KanbanBoardWidth.width(of: .queued, among: [], pageWidth: 2_000) == 220)
     }
 
     // MARK: The board on the screen
 
     @Test("The board records the wide columns, over the whole height")
     func boardFillsThePage() async throws {
-        let board = try await PageBoard(size: CGSize(width: 1_200, height: 900), fillsPage: true)
+        let board = try await PageBoard(size: CGSize(width: 1_200, height: 900))
         defer { board.tearDown() }
         let review = try #require(board.geometry.columnFrames[.review])
         let done = try #require(board.geometry.columnFrames[.done])
@@ -64,32 +66,22 @@ struct KanbanBoardWidthTests {
         #expect([review.width, done.width] == widths([.review, .done], page: page.width))
         #expect(abs(review.minX - KanbanBoardWidth.rowInset) < 1)
         #expect(abs(done.maxX - (page.width - KanbanBoardWidth.rowInset)) < 1)
-        #expect(review.height > KanbanBoardDensity.spacious.columnMaxHeight + 100)
+        #expect(review.height > Self.usualHeight + 100)
         #expect(review.height == done.height)
         #expect(review.maxY <= page.height)
     }
 
-    @Test("A page too narrow for the columns keeps today's widths")
+    @Test("A page too narrow for the columns keeps the usual widths")
     func narrowBoard() async throws {
-        let board = try await PageBoard(size: CGSize(width: 480, height: 900), fillsPage: true)
+        let board = try await PageBoard(size: CGSize(width: 480, height: 900))
         defer { board.tearDown() }
         #expect(board.geometry.columnFrames[.review]?.width == 380)
         #expect(board.geometry.columnFrames[.done]?.width == 280)
     }
 
-    @Test("Without the option the board stays as it was")
-    func usualBoard() async throws {
-        let board = try await PageBoard(size: CGSize(width: 1_200, height: 900), fillsPage: false)
-        defer { board.tearDown() }
-        let review = try #require(board.geometry.columnFrames[.review])
-        #expect(review.width == 380)
-        #expect(board.geometry.columnFrames[.done]?.width == 280)
-        #expect(review.height < KanbanBoardDensity.spacious.columnMaxHeight + 100)
-    }
-
     @Test("A card finds the column under it, also where only the wide column reaches")
     func dropFollowsTheWideColumns() async throws {
-        let board = try await PageBoard(size: CGSize(width: 1_200, height: 900), fillsPage: true)
+        let board = try await PageBoard(size: CGSize(width: 1_200, height: 900))
         defer { board.tearDown() }
         let review = try #require(board.geometry.columnFrames[.review])
 
@@ -116,7 +108,7 @@ private final class PageBoard {
     private let host: PageHostingView
     private let card: AgentTask
 
-    init(size: CGSize, fillsPage: Bool) async throws {
+    init(size: CGSize) async throws {
         let store = try ModelContainer(
             for: ASTRASchema.current,
             migrationPlan: ASTRAMigrationPlan.self,
@@ -144,19 +136,16 @@ private final class PageBoard {
         host = PageHostingView(rootView: AnyView(EmptyView()))
         window.contentView = host
         PageBoardLifetime.retained += [store, host, window] as [AnyObject]
-        // The density is a saved preference; these tests are about the default one.
         host.rootView = AnyView(
             KanbanBoardView(
                 tasks: tasks,
                 onOpenTask: { _ in },
-                onDeleteTask: { _ in },
+                onDeleteTasks: { _ in },
                 onSetDoneState: { [weak self] in self?.doneChanges.append($1) },
-                fillsPage: fillsPage,
                 dropGeometry: geometry
             )
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .modelContainer(store)
-            .defaultAppStorage(InMemoryDefaults())
         )
         host.layoutSubtreeIfNeeded()
         window.orderBack(nil)

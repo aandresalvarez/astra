@@ -20,8 +20,12 @@ enum ShelfBrowserAddress {
             return URL(string: "https://\(trimmed)") ?? URL(string: "http://\(trimmed)")
         }
 
+        return searchURL(for: trimmed)
+    }
+
+    static func searchURL(for text: String) -> URL? {
         var components = URLComponents(string: "https://www.google.com/search")
-        components?.queryItems = [URLQueryItem(name: "q", value: trimmed)]
+        components?.queryItems = [URLQueryItem(name: "q", value: text)]
         return components?.url
     }
 }

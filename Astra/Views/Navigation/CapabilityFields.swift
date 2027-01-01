@@ -55,26 +55,36 @@ struct CapabilityTextField: View {
     private let label: String
     private let prompt: String
     @Binding private var text: String
+    /// Nil for one line. Option-Return starts a new one, because Return saves.
+    private let lines: ClosedRange<Int>?
     private let onSubmit: () -> Void
     @FocusState private var isFocused: Bool
 
-    init(_ label: String, prompt: String = "", text: Binding<String>, onSubmit: @escaping () -> Void = {}) {
+    init(
+        _ label: String, prompt: String = "", text: Binding<String>, lines: ClosedRange<Int>? = nil,
+        onSubmit: @escaping () -> Void = {}
+    ) {
         self.label = label
         self.prompt = prompt
         _text = text
+        self.lines = lines
         self.onSubmit = onSubmit
     }
 
     var body: some View {
         // With its own color: an example must not look like a value.
-        TextField("", text: $text, prompt: Text(prompt).foregroundStyle(Stanford.textTertiary))
+        TextField(
+            "", text: $text, prompt: Text(prompt).foregroundStyle(Stanford.textTertiary),
+            axis: lines == nil ? .horizontal : .vertical
+        )
+            .lineLimit(lines ?? 1...1)
             .textFieldStyle(.plain)
             .autocorrectionDisabled()
             .focused($isFocused)
             .onSubmit(onSubmit)
             .font(Stanford.ui(13))
             .foregroundStyle(Stanford.black)
-            .modifier(CapabilityFieldBox(isFocused: isFocused))
+            .modifier(CapabilityFieldBox(isFocused: isFocused, growsWithText: lines != nil))
             .onTapGesture { isFocused = true }
             .accessibilityLabel(label)
     }
@@ -83,11 +93,13 @@ struct CapabilityTextField: View {
 /// The box around the text of a field, for a plain text and for a key.
 private struct CapabilityFieldBox: ViewModifier {
     let isFocused: Bool
+    var growsWithText = false
 
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, 10)
-            .frame(height: 30)
+            .padding(.vertical, growsWithText ? 7 : 0)
+            .frame(minHeight: 30, maxHeight: growsWithText ? nil : 30)
             .background(
                 Stanford.composerSurfaceFocused,
                 in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
@@ -110,6 +122,7 @@ struct CapabilityCommitField: View {
     private let prompt: String
     private let value: String
     private let isRequired: Bool
+    private let lines: ClosedRange<Int>?
     private let save: (String) -> String?
     private let onLateFailure: (String) -> Void
 
@@ -122,13 +135,14 @@ struct CapabilityCommitField: View {
     ///   - onLateFailure: the page closed over a changed field and its save
     ///     failed, so the field cannot say it any more.
     init(
-        _ label: String, prompt: String = "", value: String, isRequired: Bool = true,
+        _ label: String, prompt: String = "", value: String, isRequired: Bool = true, lines: ClosedRange<Int>? = nil,
         save: @escaping (String) -> String?, onLateFailure: @escaping (String) -> Void = { _ in }
     ) {
         self.label = label
         self.prompt = prompt
         self.value = value
         self.isRequired = isRequired
+        self.lines = lines
         self.save = save
         self.onLateFailure = onLateFailure
         _draft = State(initialValue: CapabilityFieldDraft(value))
@@ -136,7 +150,7 @@ struct CapabilityCommitField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            CapabilityTextField(label, prompt: prompt, text: $draft.text, onSubmit: commit)
+            CapabilityTextField(label, prompt: prompt, text: $draft.text, lines: lines, onSubmit: commit)
                 .focused($isFocused)
                 .onKeyPress(.escape) {
                     guard draft.isChanged || draft.error != nil, !CapabilityInput.isComposing else { return .ignored }

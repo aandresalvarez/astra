@@ -5,14 +5,18 @@ import ASTRAModels
 struct RoutineListPage: View {
     let workspace: Workspace
     let state: RoutinePagesState
-    let dayChanges: Int
+    let changes: Int
     @Environment(\.isWorkspaceArchived) private var isArchived
     @Environment(\.capabilityAttention) private var attention
 
     var body: some View {
-        let routines = WorkspaceRoutineList.sorted(workspace).filter(\.isLive)
+        if workspace.isLive { page }
+    }
+
+    private var page: some View {
+        let routines = workspace.schedules.filter(\.isLive).sorted { $0.name < $1.name }
         let copy = WorkspaceSectionPageCopy.routines
-        WorkspacePage {
+        return WorkspacePage {
             RoutineFailureLine(state: state, workspaceID: workspace.id)
             WorkspacePageHeader(
                 title: copy.title, detail: copy.detail(isEmpty: routines.isEmpty, isArchived: isArchived)
@@ -22,11 +26,14 @@ struct RoutineListPage: View {
             if !routines.isEmpty {
                 WorkspacePageCard {
                     ForEach(routines) { routine in
-                        RoutineRow(
-                            routine: routine, workspaceID: workspace.id, state: state,
-                            stop: RoutineStop.current(of: routine, in: workspace, state: state, attention: attention),
-                            isFirst: routine.id == routines.first?.id, dayChanges: dayChanges
-                        )
+                        // The list asks for a row again by itself.
+                        if routine.isLive, workspace.isLive {
+                            RoutineRow(
+                                routine: routine, workspaceID: workspace.id, state: state,
+                                stop: RoutineStop.current(of: routine, in: workspace, state: state, attention: attention),
+                                isFirst: routine === routines.first, changes: changes
+                            )
+                        }
                     }
                 }
             } else if !isArchived {
@@ -67,7 +74,7 @@ struct RoutineRow: View {
     let state: RoutinePagesState
     let stop: RoutineStop?
     let isFirst: Bool
-    let dayChanges: Int
+    let changes: Int
     @Environment(\.isWorkspaceArchived) private var isArchived
 
     static let height: CGFloat = 60

@@ -6,6 +6,27 @@ import ASTRAModels
 import ASTRAPersistence
 @testable import ASTRA
 
+private final class AttachmentProbeFileManager: FileManager, @unchecked Sendable {
+    private let lock = NSLock()
+    private var mainThreadProbes = 0
+    var checkedMainThread: Bool { lock.withLock { mainThreadProbes > 0 } }
+    override func fileExists(atPath path: String, isDirectory: UnsafeMutablePointer<ObjCBool>?) -> Bool {
+        if Thread.isMainThread { lock.withLock { mainThreadProbes += 1 } }
+        return FileManager.default.fileExists(atPath: path, isDirectory: isDirectory)
+    }
+}
+
+/// What a view with `shelfAttachmentHistory` was last told.
+@MainActor
+private final class LoadedAttachments {
+    private(set) var paths: [String] = []
+    private(set) var loadCount = 0
+    func load(_ paths: [String]) {
+        self.paths = paths
+        loadCount += 1
+    }
+}
+
 @Suite("Shelf attachment history invalidation", .serialized)
 @MainActor
 struct ShelfAttachmentHistoryTests {
@@ -36,7 +57,47 @@ struct ShelfAttachmentHistoryTests {
             event(type: "agent.response", payload: "Attached files:\n- /tmp/quoted.txt"), taskID: taskID))
     }
 
-    @Test("Switching between imported copies with the same UUID refreshes the visible Files roots")
+    /// A window with a view that asks for the attachments of a task.
+    private func window(_ host: NSView) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        return window
+    }
+
+    private func view(
+        of task: AgentTask, _ loaded: LoadedAttachments, in container: ModelContainer
+    ) -> some View {
+        Color.clear
+            .shelfAttachmentHistory(task: task) { _, paths in loaded.load(paths) }
+            .modelContainer(container)
+    }
+
+    @Test("Attachments resolve away from the UI actor and join the inputs of the task")
+    func attachmentsResolveOffMainActor() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("astra-shelf-roots-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let folder = directory.appendingPathComponent("docs.html")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("reference.txt")
+        try "Synthetic reference".write(to: file, atomically: true, encoding: .utf8)
+        let manager = AttachmentProbeFileManager()
+        let paths = [folder.path, file.path, file.path, directory.appendingPathComponent("missing").path, ""]
+        let history = await ShelfAttachmentRootResolver.resolve(paths: paths, fileManager: manager)
+        #expect(!manager.checkedMainThread)
+        #expect(history.map(\.path) == [folder.path, file.path])
+        #expect(history.map(\.isDirectory) == [true, false])
+        let workspace = WorkspaceFileRoot(id: "workspace", kind: .primary,
+            title: "Workspace", path: directory.path, isDirectory: true)
+        let initialInput = WorkspaceFileRoot(id: "initial", kind: .input,
+            title: "Input 1", path: file.path, isDirectory: false)
+        let combined = ShelfAttachmentRootResolver.merging(history, into: [initialInput, workspace])
+        #expect(combined.map(\.path) == [file.path, folder.path, directory.path])
+        #expect(combined.map(\.title) == ["Input 1", "Input 2", "Workspace"])
+    }
+
+    @Test("Switching between imported copies with the same UUID reads the attachments of the visible one")
     func importedCopySelectionChangesOwner() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-shelf-copy-\(UUID())")
         let workspaceURL = root.appendingPathComponent("workspace")
@@ -59,33 +120,25 @@ struct ShelfAttachmentHistoryTests {
                 attachmentPaths: [path], into: context)
         }
         try context.save()
-        let index = ShelfFileIndexController()
-        let session = ShelfMarkdownSession()
-        func panel(_ task: AgentTask) -> some View {
-            ShelfMarkdownPanelView(session: session, fileIndex: index,
-                isPinnedToTask: .constant(false), workspace: workspace, task: task).modelContainer(container)
-        }
-        let host = NSHostingView(rootView: panel(original))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
-            styleMask: [.borderless], backing: .buffered, defer: false)
-        window.contentView = host; window.orderFront(nil)
-        Self.retained.append(contentsOf: [container, context, index, session, host, window])
+        let loaded = LoadedAttachments()
+        let host = NSHostingView(rootView: view(of: original, loaded, in: container))
+        let window = window(host)
+        Self.retained.append(contentsOf: [container, context, loaded, host, window])
         defer { window.orderOut(nil); window.contentView = nil; host.removeFromSuperview() }
-        await settle(until: { index.allRoots.contains { $0.path == originalURL.path } })
-        #expect(index.allRoots.contains { $0.path == originalURL.path })
-        #expect(!index.allRoots.contains { $0.path == copyURL.path })
-        host.rootView = panel(copy)
-        await settle(until: { index.allRoots.contains { $0.path == copyURL.path } })
-        #expect(index.allRoots.contains { $0.path == copyURL.path })
-        #expect(!index.allRoots.contains { $0.path == originalURL.path })
-        // A rapid return cannot let the superseded read republish copy paths.
-        host.rootView = panel(original)
-        host.rootView = panel(copy)
-        await settle(until: { index.allRoots.contains { $0.path == copyURL.path } })
-        #expect(!index.allRoots.contains { $0.path == originalURL.path })
+        await settle(until: { loaded.paths == [originalURL.path] })
+        #expect(loaded.paths == [originalURL.path])
+        host.rootView = view(of: copy, loaded, in: container)
+        await settle(until: { loaded.paths == [copyURL.path] })
+        #expect(loaded.paths == [copyURL.path])
+        // A rapid return cannot let the superseded read bring the original's paths back.
+        let loads = loaded.loadCount
+        host.rootView = view(of: original, loaded, in: container)
+        host.rootView = view(of: copy, loaded, in: container)
+        await settle(until: { loaded.loadCount > loads }, turns: 40)
+        #expect(loaded.paths == [copyURL.path])
     }
 
-    @Test("An open shelf receives a persisted attachment while the task status stays unchanged",
+    @Test("An open file tree receives a persisted attachment while the task status stays unchanged",
           arguments: [TaskPlanConversationEventTypes.userMessage, "user.message"])
     func attachmentAppearsWithoutLifecycleChange(messageType: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-shelf-history-\(UUID())")
@@ -103,26 +156,21 @@ struct ShelfAttachmentHistoryTests {
         context.insert(workspace)
         context.insert(task)
         try context.save()
-        let index = ShelfFileIndexController()
-        let session = ShelfMarkdownSession()
-        let host = NSHostingView(rootView: ShelfMarkdownPanelView(session: session, fileIndex: index,
-            isPinnedToTask: .constant(false), workspace: workspace, task: task).modelContainer(container))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
-            styleMask: [.borderless], backing: .buffered, defer: false)
-        window.contentView = host
-        window.orderFront(nil)
-        Self.retained.append(contentsOf: [container, context, index, session, host, window])
+        let loaded = LoadedAttachments()
+        let host = NSHostingView(rootView: view(of: task, loaded, in: container))
+        let window = window(host)
+        Self.retained.append(contentsOf: [container, context, loaded, host, window])
         defer { window.orderOut(nil); window.contentView = nil; host.removeFromSuperview() }
-        await settle(until: { index.revision > 0 })
-        #expect(!index.allRoots.contains { $0.path == attachment.path })
+        await settle(until: { loaded.loadCount > 0 })
+        #expect(loaded.loadCount > 0 && loaded.paths.isEmpty)
         let status = task.status
         let message = TaskEvent(task: task, type: messageType, payload: "What is this?")
         TaskEventInsertionService.insert(message, attachmentPaths: [attachment.path], into: context)
         try context.save()
 
-        await settle(until: { index.allRoots.contains { $0.path == attachment.path } })
+        await settle(until: { !loaded.paths.isEmpty })
         #expect(task.status == status)
-        #expect(index.allRoots.contains { $0.path == attachment.path })
+        #expect(loaded.paths == [attachment.path])
         #expect(task.inputs.isEmpty, "Follow-up attachment events remain the durable owner")
     }
 }

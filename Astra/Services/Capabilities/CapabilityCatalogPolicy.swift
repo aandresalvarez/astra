@@ -390,8 +390,8 @@ enum CapabilityCatalogPolicy {
     /// Which approval record governs `package`, the one rule for it: none
     /// when its version has no record (its own governance applies), a
     /// mismatch when its version has records but none for this copy's
-    /// digest, else the newest record for this copy. The rail keys its cache
-    /// on it (`CapabilityRailPackageSignature`), so a decision changes the key.
+    /// digest, else the newest record for this copy. The rows of a workspace
+    /// are keyed on it (`CapabilityRailPackageSignature`), so a decision changes the key.
     enum ApprovalMatch: Equatable {
         case none
         case mismatch

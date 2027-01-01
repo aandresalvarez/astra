@@ -8,6 +8,8 @@ struct WorkspaceOverviewCard: Identifiable, Equatable {
     let lines: [String]
     /// The text says what the page is for instead of what is in it.
     var isInvitation = false
+    /// Only for Files, and only when new tasks do not start in the main folder.
+    var newTaskFolder: WorkspaceNewTaskFolder?
 
     var id: WorkspaceSection { section }
     var title: String { section.title }
@@ -31,12 +33,13 @@ enum WorkspaceOverviewCards {
         memoryCount: Int,
         capabilities: WorkspaceOverviewCapabilities?,
         folders: [String],
+        newTaskFolder: WorkspaceNewTaskFolder? = nil,
         apps: [String]
     ) -> [WorkspaceOverviewCard] {
         var cards = [
             context(instructions: instructions, memoryCount: memoryCount),
             self.capabilities(capabilities),
-            files(folders)
+            files(folders, newTaskFolder: newTaskFolder)
         ]
         if !apps.isEmpty {
             cards.append(WorkspaceOverviewCard(section: .apps, verb: "See all", lines: capped(apps)))
@@ -103,7 +106,7 @@ enum WorkspaceOverviewCards {
         )
     }
 
-    private static func files(_ folders: [String]) -> WorkspaceOverviewCard {
+    private static func files(_ folders: [String], newTaskFolder: WorkspaceNewTaskFolder?) -> WorkspaceOverviewCard {
         guard !folders.isEmpty else {
             return WorkspaceOverviewCard(
                 section: .files,
@@ -112,7 +115,9 @@ enum WorkspaceOverviewCards {
                 isInvitation: true
             )
         }
-        return WorkspaceOverviewCard(section: .files, verb: "Open", lines: capped(folders))
+        return WorkspaceOverviewCard(
+            section: .files, verb: "Open", lines: capped(folders), newTaskFolder: newTaskFolder
+        )
     }
 
     /// The last line gives the rest a count, and never stands for a single name.

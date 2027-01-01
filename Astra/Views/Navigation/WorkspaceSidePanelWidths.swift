@@ -96,14 +96,29 @@ private extension WorkspaceSidePanelRequest {
     }
 }
 
-extension WorkspaceRightPanelLayoutMode {
-    /// Details take the same way as a shelf here: they come and go beside a
-    /// conversation, which must not be laid out again for them.
+/// Whether the panels take their width from what the page is offered. An
+/// existing conversation keeps the whole width and reads the free part itself,
+/// so its transcript is not laid out again when a panel comes or goes. Every
+/// other page (a draft, the Studio, the pages of a workspace) needs the room
+/// taken off for its controls, the composer among them.
+enum WorkspaceSidePanelLayoutMode: Equatable {
+    case detailOnly
+    case dockedCanvas
+    case compositedCanvas
+
     static func resolve(
         sidePanels: WorkspaceSidePanelWidths, detailPresentation: ContentDetailPresentation
     ) -> Self {
         guard sidePanels.total > 0 else { return .detailOnly }
         return detailPresentation == .existingTask ? .compositedCanvas : .dockedCanvas
+    }
+
+    func detailProposalWidth(availableWidth: CGFloat, panelWidth: CGFloat) -> CGFloat {
+        self == .dockedCanvas ? max(0, availableWidth - panelWidth) : availableWidth
+    }
+
+    func detailUnobscuredWidth(availableWidth: CGFloat, panelWidth: CGFloat) -> CGFloat {
+        self == .detailOnly ? availableWidth : max(0, availableWidth - panelWidth)
     }
 }
 
@@ -118,7 +133,7 @@ final class WorkspaceShelfWidthStore: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         // The first time it takes the width that the person gave the browser or
-        // the files of today's navigation. Those keep their own values.
+        // the files before there was one shelf.
         width = [Self.defaultsKey, AppStorageKeys.browserShelfWidth, AppStorageKeys.markdownShelfWidth]
             .lazy.map { defaults.double(forKey: $0) }.first { $0 > 0 }.map { CGFloat($0) }
     }
@@ -163,5 +178,23 @@ extension EnvironmentValues {
     var isCoveredByShelf: Bool {
         get { self[IsCoveredByShelfKey.self] }
         set { self[IsCoveredByShelfKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// A key of something on the page. Nobody sees the page under a shelf that
+    /// has the whole window, so Esc must not stop its task there, and ⌘Return
+    /// must not send its message.
+    func pageShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> some View {
+        modifier(PageShortcut(shortcut: KeyboardShortcut(key, modifiers: modifiers)))
+    }
+}
+
+private struct PageShortcut: ViewModifier {
+    let shortcut: KeyboardShortcut
+    @Environment(\.isCoveredByShelf) private var isCovered
+
+    func body(content: Content) -> some View {
+        content.keyboardShortcut(isCovered ? nil : shortcut)
     }
 }

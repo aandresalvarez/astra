@@ -237,12 +237,8 @@ extension CapabilityCatalogActionService {
         return await Task.detached(priority: .userInitiated) { CapabilityConnectionIdentifiers.read(facts) }.value
     }
 
-    /// Asks the service, and remembers the answer for the pages.
-    func checkConnection(_ connection: UUID, modelContext: ModelContext) async -> CapabilityConnectionCheck {
-        await askConnection(connection, modelContext: modelContext).check
-    }
-
-    /// The same, and says whether the answer still counts.
+    /// Asks the service, and remembers the answer for the pages. It also says
+    /// whether the answer still counts.
     func askConnection(_ connection: UUID, modelContext: ModelContext) async -> CapabilityConnectionAnswer {
         await askConnection(connection, modelContext: modelContext, checks: .shared) { record, optionalKeys in
             await CapabilityConnectionChecker.check(record, optionalKeys: optionalKeys)
@@ -271,7 +267,7 @@ extension CapabilityCatalogActionService {
         return CapabilityConnectionAnswer(check: answer, isCurrent: isCurrent)
     }
 
-    /// Today's editors save without these pages: after one was open, a check of
+    /// The editors save without these pages: after one was open, a check of
     /// what it changed goes, and the pages read everything again.
     func editorClosed(modelContext: ModelContext, checks: CapabilityConnectionCheckStore? = nil) {
         if let accounts = try? modelContext.fetch(FetchDescriptor<Connector>()) {

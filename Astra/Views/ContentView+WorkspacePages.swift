@@ -3,12 +3,10 @@ import SwiftUI
 import SwiftData
 import ASTRAModels
 
-/// The pages of the browser in a window with workspace navigation.
+/// The pages of the browser.
 ///
 /// `WorkspacePageStore` owns the pages, `RightPanelPresentationModel` their
-/// tabs, and `TaskPages` says which task has one. Today's
-/// `ShelfBrowserSessionStore` makes a browser for each task that opens, so
-/// nothing here asks it for one.
+/// tabs, and `TaskPages` says which task has one.
 extension ContentView {
     /// The task that is open, as the owner of a page.
     var openTaskOwner: ShelfBrowserOwner? {
@@ -76,12 +74,6 @@ extension ContentView {
         openShelfTab(.page(page.bridgeSessionID))
     }
 
-    /// The buttons of today's toolbar for one of the two engines.
-    func openShelfBrowser(engine: ShelfBrowserEngine) {
-        presentCanvas(.browser)
-        if let page = shownPage, page.engine != engine { page.engine = engine }
-    }
-
     /// From the chip in the composer.
     private func showPage(_ page: ShelfBrowserSession) {
         guard workspacePages.workspace(of: page.bridgeSessionID) == shelfOwner else {
@@ -102,20 +94,12 @@ extension ContentView {
     }
 
     /// What the workspace and the open task allow in the browser.
-    func applyToPages(_ policy: BrowserSessionPolicy) {
+    func applyBrowserPolicyToPages() {
         guard let shelfOwner else { return }
+        let policy = currentBrowserSessionPolicy
         workspacePages.apply(
             .init(adapters: policy.enabledBrowserAdapters, isGitHubReadOnly: policy.githubReadOnlyMode),
             in: shelfOwner, openTask: openTaskOwner
         )
-    }
-
-    // MARK: - The navigation of the window
-
-    /// Each navigation has browsers of its own, and a task must not see one of
-    /// the navigation that is not there.
-    func connectWorkspacePages() {
-        workspacePages.tabs = rightPanel
-        if usesWorkspaceShell { browserSessionStore.hideFromLaunches() } else { workspacePages.makeAllPrivate() }
     }
 }

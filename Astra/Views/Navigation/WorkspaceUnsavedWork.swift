@@ -3,13 +3,13 @@ import SwiftData
 import ASTRAModels
 
 /// Text that would be lost if the app quit, a window closed or a workspace went
-/// away now, and the question about it. Only with workspace navigation: today's
-/// sidebar never asked.
+/// away now, and the question about it.
 @MainActor
 struct WorkspaceUnsavedWork {
     struct Item {
         /// As it stands in a sentence: “notes.md”, or the context of “Example”.
         let name: String
+        var isDocument = false
         /// Stores the text, and says why when it could not.
         let save: @MainActor () -> String?
     }
@@ -34,7 +34,7 @@ struct WorkspaceUnsavedWork {
     static func documents(in sessions: [ShelfMarkdownSession]) -> WorkspaceUnsavedWork {
         WorkspaceUnsavedWork(items: sessions.flatMap { session in
             session.documents.filter(\.isDirty).map { document in
-                Item(name: "“\(document.title)”") { [weak session] in
+                Item(name: "“\(document.title)”", isDocument: true) { [weak session] in
                     guard let session else { return nil }
                     session.saveDocument(document.id)
                     guard let document = session.document(withID: document.id), document.isDirty else { return nil }
@@ -69,16 +69,21 @@ struct WorkspaceUnsavedWork {
             if draft.hasChangedInstructions { saver.saveInstructions(of: draft) }
             if draft.fact?.isChanged == true { saver.saveFact(of: draft) }
             guard draft.hasUnsavedChanges else { return nil }
-            return draft.conflictingText == nil
-                ? "A fact there has no text. Open Context to finish or cancel it."
-                : "The saved instructions changed somewhere else. Open Context to choose which text to keep."
+            if draft.conflictingText != nil {
+                return "The saved instructions changed somewhere else. Open Context to choose which text to keep."
+            }
+            return draft.hasChangedInstructions || draft.fact?.canSave == true
+                ? WorkspaceContextSaver.notSaved
+                : "A fact there has no text. Open Context to finish or cancel it."
         }
     }
 
     // MARK: - The question
 
     var question: String {
-        items.count == 1 ? "Save your changes to \(items[0].name)?" : "Save your changes to \(items.count) documents?"
+        if items.count == 1 { return "Save your changes to \(items[0].name)?" }
+        return items.allSatisfy(\.isDocument)
+            ? "Save your changes to \(items.count) documents?" : "Save your changes in \(items.count) places?"
     }
 
     var detail: String {
@@ -87,7 +92,7 @@ struct WorkspaceUnsavedWork {
             : "You changed \(names). If you don’t save the changes, they are lost."
     }
 
-    /// For the question that already asks whether to remove the workspace.
+    /// For the sheet that already asks whether to archive or delete the workspace.
     var removalNote: String {
         "\(names) \(items.count == 1 ? "has" : "have") changes that are not saved. They are lost unless you save them."
     }
@@ -128,21 +133,47 @@ struct WorkspaceUnsavedWork {
         }
     }
 
-    // MARK: - Quitting
+    // MARK: - Quitting, and closing a window
 
     /// Also for a restart of the Mac and for an update: AppKit takes a false
     /// answer to both of them.
     static func allowsQuitting(
-        modelContext: ModelContext?,
-        isEnabled: Bool = WorkspaceNavigationPreferences.isEnabled(),
+        modelContext: ModelContext?, windows: [NSWindow]? = nil,
         ask: @MainActor (WorkspaceUnsavedWork) -> Answer = WorkspaceUnsavedWork.ask
     ) -> Bool {
-        guard isEnabled else { return true }
-        var work = documents(in: ShelfMarkdownSession.inUse)
-        // The sessions come in no order.
-        work.items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        if let modelContext { work.items += contexts(in: .shared, modelContext: modelContext).items }
-        return work.mayGoOn(ask: ask)
+        mayLose(typedIn: windows ?? NSApp?.windows ?? [], ask: ask) {
+            var work = WorkspaceWindowText(
+                documents: ShelfMarkdownSession.inUse, routines: RoutinePagesState.inUse,
+                capabilities: CapabilityPagesState.inUse
+            ).unsavedWork(modelContext: modelContext)
+            if let modelContext { work.items += contexts(in: .shared, modelContext: modelContext).items }
+            return work
+        }
+    }
+
+    /// The text of a Context page is not in the question: it is still there when
+    /// a window opens again.
+    static func allowsClosing(
+        _ window: NSWindow?, with text: WorkspaceWindowText, modelContext: ModelContext?,
+        ask: @MainActor (WorkspaceUnsavedWork) -> Answer = WorkspaceUnsavedWork.ask
+    ) -> Bool {
+        // A window that is gone can keep its text for a while, and quitting
+        // would ask about it again.
+        mayLose(typedIn: window.map { [$0] } ?? [], ask: ask, onDiscard: text.discard) {
+            text.unsavedWork(modelContext: modelContext)
+        }
+    }
+
+    /// Both ways pass here. `work` is read after the fields have saved what was
+    /// typed in them.
+    private static func mayLose(
+        typedIn windows: [NSWindow], ask: @MainActor (WorkspaceUnsavedWork) -> Answer,
+        onDiscard: @MainActor () -> Void = {}, _ work: @MainActor () -> WorkspaceUnsavedWork
+    ) -> Bool {
+        let returnCursor = WorkspaceFieldEditing.end(in: windows)
+        let goesOn = work().mayGoOn(ask: ask, onDiscard: onDiscard)
+        if !goesOn { returnCursor() }
+        return goesOn
     }
 
     // MARK: - Alerts

@@ -3,8 +3,7 @@ import SwiftUI
 import SwiftData
 import ASTRAModels
 
-/// The shelf with tabs and the details of the open task, in a window with
-/// workspace navigation.
+/// The shelf with tabs and the details of the open task.
 ///
 /// `RightPanelPresentationModel` owns the tabs, and the session of the workspace
 /// owns the documents. What is here moves both together.
@@ -12,17 +11,15 @@ extension ContentView {
     /// Whose shelf the window shows. Nil on a page over all workspaces and in a
     /// window with nothing open: there is no shelf there, and no button for one.
     var shelfOwner: ShelfFilesOwner? {
-        guard usesWorkspaceShell, openGlobalPage == nil else { return nil }
+        guard openGlobalPage == nil else { return nil }
         guard let workspace = effectiveWorkspace else { return selectedTask == nil ? nil : .unscoped }
         return workspace.isLive ? ShelfFilesOwner(id: workspace.id, ownerID: workspace.persistentModelID) : nil
     }
 
-    /// The open documents of the workspace. No task is bound to them: that
-    /// would change the selected document with each task.
+    /// The open documents of the workspace. They do not change with the task.
     var workspaceDocuments: ShelfMarkdownSession {
         markdownSessionStore.session(
-            for: nil, workspaceID: effectiveWorkspaceID, pinnedToTask: false,
-            taskOwnerID: nil, workspaceOwnerID: effectiveWorkspace?.persistentModelID
+            forWorkspaceID: effectiveWorkspaceID, ownerID: effectiveWorkspace?.persistentModelID
         )
     }
 
@@ -31,7 +28,7 @@ extension ContentView {
     var sidePanelRequest: WorkspaceSidePanelRequest {
         let shelf = currentShelf
         return WorkspaceSidePanelRequest(
-            wantsDetails: effectiveWorkspace != nil && isWorkspaceRightRailVisible,
+            wantsDetails: effectiveWorkspace != nil && showsTaskDetails,
             wantsShelf: shelf.isOpen,
             lastOpened: rightPanel.lastOpenedPanel,
             hasBrowserTab: shelf.hasBrowser,
@@ -52,7 +49,7 @@ extension ContentView {
                 actions: TaskDetailsActions(
                     openOutput: openGeneratedFile,
                     openChangedFile: openWorkspaceFileInShelf,
-                    openRoutine: beginEditingSchedule,
+                    openRoutine: openRoutine,
                     showTaskCreated: showCreatedTask,
                     repeatTask: repeatOpenTask,
                     editServer: beginEditingSSHConnection
@@ -99,7 +96,7 @@ extension ContentView {
                 return workspaceDocuments.document(withID: id)?.isDirty != true
             },
             toggleWide: toggleShelfWide,
-            hide: { setShelfItem(nil, intent: .explicitUserChoice) }
+            hide: hideShelf
         )
     }
 
@@ -197,7 +194,7 @@ extension ContentView {
 
     func setTaskDetailsPresented(_ isPresented: Bool) {
         commitWorkspaceCanvasItemChange {
-            if isPresented { rightPanel.presentRail() } else { rightPanel.setRailPresented(false) }
+            rightPanel.setDetailsShown(isPresented)
         }
     }
 
@@ -205,6 +202,12 @@ extension ContentView {
         guard let shelfOwner else { return }
         commitWorkspaceCanvasItemChange { rightPanel.showShelf(of: shelfOwner) }
         followSelectedShelfTab()
+    }
+
+    /// Its tabs stay.
+    private func hideShelf() {
+        guard let shelfOwner else { return }
+        commitWorkspaceCanvasItemChange { rightPanel.hideShelf(of: shelfOwner) }
     }
 
     private func toggleShelfWide() {
@@ -315,7 +318,7 @@ extension ContentView {
     /// The Query tab follows the open task. This runs when the tab comes on
     /// screen, and when ASTRA knows the query of the task that was just opened.
     func showQueryOfSelectedTask() {
-        guard usesWorkspaceShell, activeWorkspaceCanvasItem == .query,
+        guard activeWorkspaceCanvasItem == .query,
               let task = selectedTask, selectedTaskHasQueryShelfContent else { return }
         var blankID: String?
         switch shelfQuery.step(
@@ -342,19 +345,10 @@ extension ContentView {
         rightPanel.reconcileShelfDocuments(documents.map(\.id), in: owner)
     }
 
-    /// What the writers of today's `activeCanvasItem` mean for a shelf with
-    /// tabs. Nil from the person hides the shelf, and its tabs stay. Any other
-    /// nil says that this item is over, so only its tab goes.
-    func setShelfItem(_ item: WorkspaceCanvasItem?, intent: WorkspaceCanvasPreferenceIntent) {
+    func openShelfItem(_ item: WorkspaceCanvasItem) {
         guard let shelfOwner else { return }
         commitWorkspaceCanvasItemChange {
-            if let item {
-                rightPanel.openShelfItem(item, in: shelfOwner, newPage: emptyShelfPage)
-            } else if intent == .explicitUserChoice {
-                rightPanel.hideShelf(of: shelfOwner)
-            } else if let current = activeWorkspaceCanvasItem {
-                rightPanel.dropShelfTabs(current, in: shelfOwner)
-            }
+            rightPanel.openShelfItem(item, in: shelfOwner, newPage: emptyShelfPage)
         }
         followSelectedShelfTab()
     }

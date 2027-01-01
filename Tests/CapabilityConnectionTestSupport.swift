@@ -120,7 +120,7 @@ struct CapabilityConnectionFixture {
         return launch
     }
 
-    /// Adds the capability the way today's window does, which knows no single
+    /// Adds the capability the way Manage Capabilities does, which knows no single
     /// connection: after a removal, or to turn it on again.
     func addBack(in target: Workspace? = nil) throws {
         try CapabilityInstaller(library: env.disk.library, appVersion: SemanticVersion(1, 0, 0), sourceStore: service.sourceStore)

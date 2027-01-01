@@ -6,13 +6,13 @@ import ASTRAModels
 struct WorkspaceAppsQueryPage: View {
     let workspace: Workspace
     let onNewApp: () -> Void
-    let onOpen: ((WorkspaceApp) -> Void)?
+    let onOpen: (WorkspaceApp) -> Void
 
     @Query private var apps: [WorkspaceApp]
     @State private var isImporting = false
     @State private var isBrowsingLibrary = false
 
-    init(workspace: Workspace, onNewApp: @escaping () -> Void, onOpen: ((WorkspaceApp) -> Void)?) {
+    init(workspace: Workspace, onNewApp: @escaping () -> Void, onOpen: @escaping (WorkspaceApp) -> Void) {
         self.workspace = workspace
         self.onNewApp = onNewApp
         self.onOpen = onOpen
@@ -31,7 +31,7 @@ struct WorkspaceAppsQueryPage: View {
             onNewApp: onNewApp,
             onImport: { isImporting = true },
             onBrowseLibrary: { isBrowsingLibrary = true },
-            onOpen: { onOpen?($0) }
+            onOpen: onOpen
         )
         .modifier(WorkspaceAppInstallSheets(
             workspace: workspace,
@@ -52,6 +52,7 @@ struct WorkspaceAppsPage: View {
 
     var body: some View {
         let copy = WorkspaceSectionPageCopy.apps
+        let apps = apps.filter(\.isLive)
 
         WorkspacePage {
             WorkspacePageHeader(
@@ -62,13 +63,16 @@ struct WorkspaceAppsPage: View {
             if !apps.isEmpty {
                 WorkspacePageCard {
                     ForEach(apps) { app in
-                        WorkspaceSectionRow(
-                            isFirst: app.id == apps.first?.id,
-                            symbolName: app.icon.isEmpty ? WorkspaceSection.apps.symbolName : app.icon,
-                            title: app.name,
-                            detail: app.appDescription.trimmingCharacters(in: .whitespacesAndNewlines),
-                            onOpen: Self.opens(app, isArchived: isArchived) ? { onOpen(app) } : nil
-                        )
+                        // The list asks for a row again by itself.
+                        if app.isLive {
+                            WorkspaceSectionRow(
+                                isFirst: app === apps.first,
+                                symbolName: app.icon.isEmpty ? WorkspaceSection.apps.symbolName : app.icon,
+                                title: app.name,
+                                detail: WorkspaceAppRowText.detail(of: app),
+                                onOpen: Self.opens(app, isArchived: isArchived) ? { onOpen(app) } : nil
+                            )
+                        }
                     }
                 }
             }
@@ -96,5 +100,64 @@ struct WorkspaceAppsPage: View {
         .controlSize(.large)
         .fixedSize()
         .help("Build an app, or open the menu to import one")
+    }
+}
+
+/// The line under the name of an app: what keeps it from being used, its
+/// version, and what it is for.
+enum WorkspaceAppRowText {
+    @MainActor
+    static func detail(of app: WorkspaceApp) -> String {
+        detail(status: app.lifecycleStatus, version: app.latestVersionNumber, description: app.appDescription)
+    }
+
+    static func detail(status: WorkspaceAppLifecycleStatus, version: Int, description: String) -> String {
+        [
+            state(status),
+            version > 0 ? "Version \(version)" : nil,
+            description.trimmingCharacters(in: .whitespacesAndNewlines)
+        ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// Nil for an app that is ready to use.
+    private static func state(_ status: WorkspaceAppLifecycleStatus) -> String? {
+        switch status {
+        case .published: nil
+        case .draft: "Draft"
+        case .disabled: "Disabled"
+        case .blocked: "Needs setup"
+        }
+    }
+}
+
+/// Import and library of the Apps page.
+struct WorkspaceAppInstallSheets: ViewModifier {
+    let workspace: Workspace
+    @Binding var isImporting: Bool
+    @Binding var isBrowsingLibrary: Bool
+    let onInstalled: (WorkspaceApp) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $isImporting) {
+                WorkspaceAppImportReviewView(
+                    workspace: workspace,
+                    onInstalled: { app in
+                        isImporting = false
+                        onInstalled(app)
+                    },
+                    onCancel: { isImporting = false }
+                )
+            }
+            .sheet(isPresented: $isBrowsingLibrary) {
+                WorkspaceAppPackageLibraryView(
+                    workspace: workspace,
+                    onInstalled: { app in
+                        isBrowsingLibrary = false
+                        onInstalled(app)
+                    },
+                    onCancel: { isBrowsingLibrary = false }
+                )
+            }
     }
 }

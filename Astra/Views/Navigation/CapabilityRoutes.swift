@@ -56,7 +56,7 @@ struct CapabilityFailure: Equatable, Sendable {
     var isLate = false
 }
 
-/// Today's editor, for what these pages do not cover. It opens for a workspace.
+/// The editor, for what these pages do not cover. It opens for a workspace.
 struct CapabilityEditorRequest: Identifiable, Equatable, Sendable {
     enum Subject: Equatable, Sendable {
         case capability(String)
@@ -127,6 +127,9 @@ final class CapabilityPagesState {
     /// is saved or canceled: a look at another page does not lose it. Not
     /// observed, because a page makes its own while it is drawn.
     @ObservationIgnored private var forms: [CapabilityRoute: CapabilityNewModel] = [:]
+    /// What is typed for a new connection, by the package it belongs to. Its page
+    /// reads it while the person types.
+    private var connectionForms: [String: ConnectionForm] = [:]
     var editor: CapabilityEditorRequest?
     private(set) var openedRow: OpenedRow?
     /// The capability whose page was open before the list: the list shows it.
@@ -140,6 +143,17 @@ final class CapabilityPagesState {
     private(set) var newCapability: String?
     /// Goes up when the keyboard leaves the field for the list.
     private(set) var listFocusRequest = 0
+
+    /// Every one that is in use, in all windows: quitting asks about the
+    /// unsaved text in them.
+    static var inUse: [CapabilityPagesState] { registry.allObjects }
+    private static let registry = NSHashTable<CapabilityPagesState>.weakObjects()
+
+    init() {
+        // The table reads its older members while it adds one. Without its own
+        // pool that keeps a closed one in memory until the turn ends.
+        autoreleasepool { Self.registry.add(self) }
+    }
 
     func open(_ route: CapabilityRoute = .list, from origin: Origin? = nil) {
         self.route = route
@@ -171,8 +185,9 @@ final class CapabilityPagesState {
         visit += 1
     }
 
-    /// Shows a connection that was just made.
+    /// Shows a connection that was just made. Its form is done.
     func showNew(_ connection: UUID, of packageID: String) {
+        connectionForms[packageID] = nil
         show(.connection(connection, of: packageID))
         newConnection = connection
     }
@@ -224,7 +239,7 @@ final class CapabilityPagesState {
     /// Whether the page of a change has something that only the person has. It
     /// stays so until they save or cancel, also when they take a word back.
     func holdsText(at route: CapabilityRoute) -> Bool {
-        forms[route].map { $0.isChanged || $0.conflict != nil } ?? false
+        forms[route]?.isUnsaved ?? false
     }
 
     /// The person gives up what they typed.
@@ -253,6 +268,32 @@ final class CapabilityPagesState {
     private func forgetForm(at route: CapabilityRoute) {
         forms[route]?.stop()
         forms[route] = nil
+    }
+
+    /// What the person typed for a new connection, without its keys. Nil until
+    /// they begin.
+    func connectionForm(of packageID: String) -> ConnectionForm? { connectionForms[packageID] }
+
+    func setConnectionForm(_ form: ConnectionForm, of packageID: String) {
+        if connectionForms[packageID] != form { connectionForms[packageID] = form }
+    }
+
+    func cancelConnection(of packageID: String) {
+        connectionForms[packageID] = nil
+        if route == .newConnection(of: packageID) { goUp() }
+    }
+
+    /// The forms with something in them that the person typed.
+    var unsavedForms: [(route: CapabilityRoute, model: CapabilityNewModel)] {
+        forms.filter { $0.value.isUnsaved }.map { (route: $0.key, model: $0.value) }
+    }
+
+    var unsavedConnections: [ConnectionForm] { connectionForms.values.filter(\.isUnsaved) }
+
+    /// After the person said that it can go.
+    func discardUnsavedText() {
+        for route in forms.keys { forgetForm(at: route) }
+        connectionForms = [:]
     }
 
     /// Opens what a file brings, for the person to read.
@@ -325,6 +366,7 @@ final class CapabilityPagesState {
 
     /// A page whose capability or connection is gone goes to the one before it.
     func leave(_ gone: CapabilityRoute) {
+        if case .capability(let id) = gone { connectionForms[id] = nil }
         if route == gone { goUp() }
     }
 

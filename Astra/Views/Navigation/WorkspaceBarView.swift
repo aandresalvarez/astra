@@ -159,16 +159,19 @@ struct WorkspaceBarView<Footer: View>: View {
     private func row(_ entry: WorkspaceBarList.Entry) -> some View {
         switch entry {
         case .workspace(let workspace):
-            let isInUse = !workspace.isArchived
-            WorkspaceBarRow(
-                workspace: workspace,
-                activity: (isInUse ? activity[workspace.id] : nil) ?? WorkspaceBarActivity(),
-                isSelected: workspace.id == selectedID && globalPage == nil,
-                isNarrow: isNarrow,
-                isFocused: isFocused(entry.id),
-                reorder: sortMode == .manual && isInUse ? reorder : nil,
-                actions: actions
-            )
+            // The list asks for a row again by itself.
+            if workspace.isLive {
+                let isInUse = !workspace.isArchived
+                WorkspaceBarRow(
+                    workspace: workspace,
+                    activity: (isInUse ? activity[workspace.id] : nil) ?? WorkspaceBarActivity(),
+                    isSelected: workspace.id == selectedID && globalPage == nil,
+                    isNarrow: isNarrow,
+                    isFocused: isFocused(entry.id),
+                    reorder: sortMode == .manual && isInUse ? reorder : nil,
+                    actions: actions
+                )
+            }
         case .others(let others):
             WorkspaceBarOthersRow(
                 others: others,

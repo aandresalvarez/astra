@@ -33,6 +33,9 @@ final class WorkspaceFilesStore {
 final class WorkspaceFilesState {
     var openDirectoryIDs: Set<String> = []
     var closedFolderIDs: Set<String> = []
+    /// The files of the open task by the request that changed them, and not by
+    /// their folder.
+    var listsTaskFilesByRequest = false
     var treeWidth: CGFloat = WorkspaceFilesLayout.treeWidth
     /// In a narrow page only one side fits, and this asks for the tree.
     var showsTreeWhenNarrow = false

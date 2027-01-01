@@ -82,6 +82,7 @@ private struct WorkspaceFilesTreeContent: View {
     @State private var attachments: [String] = []
     @State private var pendingRemoval: PendingWorkspaceSetupDeletion?
     @State private var refusal: String?
+    @State private var newTaskFolder: WorkspaceNewTaskFolder?
 
     private struct FilesKey: Hashable {
         let places: WorkspaceFilesPlaces
@@ -96,13 +97,20 @@ private struct WorkspaceFilesTreeContent: View {
         let files: FilesKey
     }
 
+    private struct NewTasksKey: Hashable {
+        let choice: WorkspaceNewTaskFolder.Choice?
+        let refresh: Int
+    }
+
     private struct ServersKey: Hashable {
         let path: String
         let reload: Int
     }
 
     var body: some View {
-        let filesKey = FilesKey(places: places, refresh: refreshCount, taskStatus: task?.status.rawValue)
+        let filesKey = FilesKey(
+            places: places, refresh: refreshCount, taskStatus: task.flatMap { $0.isLive ? $0.status.rawValue : nil }
+        )
         VStack(spacing: 0) {
             WorkspaceFilesSearchField(text: $searchText, place: place, onSubmit: openBestHit)
                 .padding(place.padding)
@@ -111,6 +119,7 @@ private struct WorkspaceFilesTreeContent: View {
                     if let result = model.searchResult {
                         hits(result)
                     } else {
+                        newTasksNotice
                         folders
                     }
                 }
@@ -126,6 +135,10 @@ private struct WorkspaceFilesTreeContent: View {
             await model.readTask(
                 task, in: workspace, attachments: attachments, includeHidden: places.includeHidden
             )
+        }
+        .task(id: newTasksKey) {
+            let folder = await WorkspaceNewTaskFolder.read(newTasksKey.choice)
+            if !Task.isCancelled { newTaskFolder = folder }
         }
         .task(id: ServersKey(path: places.primaryPath, reload: serversReloadTrigger)) {
             await model.readServers(workspacePath: places.primaryPath)
@@ -145,19 +158,31 @@ private struct WorkspaceFilesTreeContent: View {
         .workspaceFolderRefusalAlert($refusal)
     }
 
+    // MARK: Where new tasks start
+
+    /// Without a choice in the shelf, which is about the open task, and in an
+    /// archived workspace, which starts none.
+    private var newTasksKey: NewTasksKey {
+        NewTasksKey(
+            choice: place == .page && !isArchived ? WorkspaceNewTaskFolder.Choice(of: workspace) : nil,
+            refresh: refreshCount
+        )
+    }
+
+    @ViewBuilder
+    private var newTasksNotice: some View {
+        if let folder = newTaskFolder, folder.path == newTasksKey.choice?.path {
+            WorkspaceNewTaskFolderNotice(folder: folder) {
+                WorkspaceNewTaskFolder.useMainFolder(of: workspace, modelContext: modelContext)
+            }
+        }
+    }
+
     // MARK: Folders
 
     @ViewBuilder
     private var folders: some View {
-        let ofTask = WorkspaceFilesTree.taskRows(
-            of: model.task.roots, in: model.taskContents, openDirectoryIDs: state.openDirectoryIDs
-        )
-        if !ofTask.rows.isEmpty {
-            group(id: Self.taskGroupID, title: "This task", detail: "Its results and the files you gave it",
-                  symbolName: "tray.full", menu: nil) {
-                rows(ofTask.rows, hasMore: ofTask.hasMore, groupID: Self.taskGroupID)
-            }
-        }
+        if let task, task.isLive { taskGroup(task) }
         ForEach(places.listedFolders) { folder in
             folderGroup(folder)
         }
@@ -174,6 +199,50 @@ private struct WorkspaceFilesTreeContent: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func taskGroup(_ task: AgentTask) -> some View {
+        let listed = WorkspaceFilesTree.taskRows(
+            of: model.task.roots, in: model.taskContents, openDirectoryIDs: state.openDirectoryIDs
+        )
+        let hasRun = task.status != .draft
+        if let shown = WorkspaceFilesTaskList(
+            hasRun: hasRun, hasFiles: !listed.rows.isEmpty, byRequest: state.listsTaskFilesByRequest
+        ) {
+            group(id: Self.taskGroupID, title: "This task", detail: shown.detail,
+                  symbolName: "tray.full", menu: nil) {
+                if hasRun { taskOrder }
+                switch shown {
+                case .byRequest:
+                    ShelfFileTurnsView(
+                        task: task, searchText: "", selectedPath: selectedPath,
+                        onOpen: { onOpen(URL(fileURLWithPath: $0)) }, onOpenGeneratedFile: onOpenGeneratedFile,
+                        refreshToken: refreshCount, showsHiddenPaths: showsHiddenFiles
+                    )
+                    .id(task.id)
+                case .files:
+                    rows(listed.rows, hasMore: listed.hasMore, groupID: Self.taskGroupID)
+                case .noFiles:
+                    WorkspaceFilesNote(text: model.hasReadTask ? "It has no files of its own." : "Reading…")
+                }
+            }
+        }
+    }
+
+    private var taskOrder: some View {
+        Picker("Files of this task", selection: Binding(
+            get: { state.listsTaskFilesByRequest }, set: { state.listsTaskFilesByRequest = $0 }
+        )) {
+            Text("By folder").tag(false)
+            Text("By request").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .controlSize(.small)
+        .labelsHidden()
+        .fixedSize()
+        .padding(.leading, WorkspaceFilesTreeLayout.iconWidth + 12)
+        .padding(.vertical, 4)
     }
 
     private static let taskGroupID = "task"
@@ -289,7 +358,7 @@ private struct WorkspaceFilesTreeContent: View {
     private var footer: some View {
         HStack(spacing: 8) {
             if !isArchived {
-                WorkspacePageVerb(WorkspaceFolderPresentation.addFolderActionTitle) {
+                WorkspacePageVerb(WorkspaceFolderEditing.addTitle) {
                     refusal = WorkspaceFolderEditing.chooseFolder(for: workspace, modelContext: modelContext)
                 }
             }

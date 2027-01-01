@@ -187,7 +187,7 @@ struct RemoteWorkspaceSSHRoute: Codable, Equatable, Sendable {
         let example = target.contains(" ") ? "'" + target.replacingOccurrences(of: "'", with: "'\\''") + "'" : target
         return "For a remote command that may run longer than about two minutes (scans, loads, syncs, builds), start it with `\(RemoteWorkspaceJobShim.commandName) start --connection \(example) --label '<short label>' -- '<command>'` instead of `ssh`: it runs detached on the host exactly as `ssh \(example) '<command>'` would, keeps running after this turn ends, and is registered by ASTRA under this execution owner."
             + " Then end your turn and give the user its remote_job_id; do not wait, sleep, or poll for it."
-            + " ASTRA follows the existing job in the Remote jobs panel, where the user can check status, read output, and request cancellation. Remote results do not prove detached tools stopped, so the workspace reservation stays protected."
+            + " ASTRA follows the existing job under Remote jobs in the task's Details, where the user can check status, read output, and request cancellation. Remote results do not prove detached tools stopped, so the workspace reservation stays protected."
             + " ASTRA does not resume this task by itself when the job finishes."
     }
 

@@ -379,6 +379,29 @@ struct TaskDecisionDockPresentationTests {
         #expect(dock.secondaryDecisionActions.map(\.kind) == [.closeTask])
     }
 
+    @Test("with the button in the header the dock neither closes nor opens the task, and keeps the rest", arguments: [
+        TaskStatus.completed, .failed, .cancelled, .budgetExceeded
+    ], [false, true])
+    func headerOwnsClosing(status: TaskStatus, isClosed: Bool) throws {
+        let closing: Set<TaskDecisionDockActionKind> = [.closeTask, .closeAnyway, .closeWithoutRunningPlan, .reopenTask]
+        func kinds(_ dock: TaskDecisionDockPresentation) -> [TaskDecisionDockActionKind] {
+            ([dock.primaryAction].compactMap { $0 } + dock.secondaryDecisionActions + dock.utilityActions).map(\.kind)
+        }
+        for hasNoUsableResult in [false, true] {
+            var input = context(status: status, artifactPaths: ["/tmp/index.html"], visibleThreadAffordances: [])
+            input.isClosed = isClosed
+            input.latestRunHasNoUsableResult = hasNoUsableResult
+            let before = try #require(TaskDecisionDockPresentation.build(input))
+            input.canToggleDone = false
+            let after = try #require(TaskDecisionDockPresentation.build(input))
+            #expect(!closing.isDisjoint(with: kinds(before)))
+            #expect(kinds(after) == kinds(before).filter { !closing.contains($0) })
+            #expect(after.title == before.title && after.compactMeta == before.compactMeta)
+            // The status still opens the details of the run.
+            #expect(after.showsDetailsToggle)
+        }
+    }
+
     @Test("artifact open is suppressed when thread already shows artifact card")
     func artifactOpenIsSuppressedWhenThreadAlreadyShowsArtifactCard() throws {
         let presentation = TaskDecisionDockPresentation.build(context(
@@ -842,6 +865,58 @@ struct TaskDecisionDockPresentationTests {
                 #expect(!lowered.contains(claim), "\(claim) in: \(copy)")
             }
         }
+    }
+
+    @Test("A decision about one connector names it, and not the keys of its credentials")
+    func oneConnectorDecision() {
+        let connectorID = UUID()
+        let secretLabel = "connector:\(connectorID.uuidString):JIRA_API_TOKEN"
+        let decision = RuntimePermissionDecisionPresentation(payload: PermissionBroker.approvalPayloadString(
+            providerID: .claudeCode,
+            request: .connectorCredentials(
+                connectorID: connectorID,
+                displayName: "Jira-new connector credentials (2 configured credentials)",
+                labels: [secretLabel, "connector:\(connectorID.uuidString):JIRA_EMAIL"]
+            ),
+            reason: "Connector credential access requires approval.",
+            grants: [.credential(label: secretLabel)],
+            requestID: "jira-permission"
+        ))
+        #expect(decision.title == "Jira-new connector needs permission")
+        #expect(decision.summary == "ASTRA wants to use 2 saved credentials from the Jira-new connector for this task.")
+        #expect(!decision.summary.contains("JIRA_API_TOKEN"))
+    }
+
+    @Test("One approval that merges two connectors names both")
+    func twoConnectorsDecision() throws {
+        let jira = Connector(
+            name: "Jira-new", serviceType: "jira", baseURL: "https://jira.example.org", authMethod: "basic"
+        )
+        let redcap = Connector(
+            name: "REDCap", serviceType: "redcap", baseURL: "https://redcap.example.org/api/", authMethod: "bearer"
+        )
+        let merged = try #require(ConnectorRuntimeProjection.CredentialApprovalRequest.merged([
+            .init(connectorID: jira.id, connectorName: "Jira-new", serviceType: "jira", labels: [
+                ConnectorRuntimeProjection.credentialLabel(for: jira, key: "JIRA_API_TOKEN"),
+                ConnectorRuntimeProjection.credentialLabel(for: jira, key: "JIRA_EMAIL")
+            ]),
+            .init(connectorID: redcap.id, connectorName: "REDCap", serviceType: "redcap", labels: [
+                ConnectorRuntimeProjection.credentialLabel(for: redcap, key: "REDCAP_API_TOKEN")
+            ])
+        ]))
+        #expect(merged.displayName == "Jira-new and REDCap connector credentials (3 configured credentials)")
+        let request = PermissionRequest.connectorCredentials(
+            connectorID: merged.connectorID, displayName: merged.displayName, labels: merged.labels
+        )
+        let decision = RuntimePermissionDecisionPresentation(payload: PermissionBroker.approvalPayloadString(
+            providerID: .claudeCode,
+            request: request,
+            reason: "Connector credential access requires approval.",
+            grants: PermissionBroker.approvalGrants(for: request)
+        ))
+        #expect(decision.title == "Jira-new and REDCap connectors need permission")
+        #expect(decision.summary == "ASTRA wants to use 3 saved credentials from the Jira-new and REDCap connectors for this task.")
+        #expect(decision.allowSimilarLabel == "Allow these connectors for task")
     }
 
     private func connectorCredentialContext(isAuto: Bool) -> TaskDecisionDockPresentation.Context {

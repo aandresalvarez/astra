@@ -152,23 +152,11 @@ struct NewTaskWorkspaceSwitcher {
     }
 }
 
-/// The workspace the open new-task composer will start in, nil when no task is
-/// being composed. The sidebar reads it to mark that workspace's row, so the two
-/// surfaces describe the same choice.
-private struct NewTaskComposerWorkspaceIDKey: EnvironmentKey {
-    static let defaultValue: UUID? = nil
-}
-
 private struct NewTaskWorkspaceSwitcherKey: EnvironmentKey {
     static let defaultValue: NewTaskWorkspaceSwitcher? = nil
 }
 
 extension EnvironmentValues {
-    var newTaskComposerWorkspaceID: UUID? {
-        get { self[NewTaskComposerWorkspaceIDKey.self] }
-        set { self[NewTaskComposerWorkspaceIDKey.self] = newValue }
-    }
-
     var newTaskWorkspaceSwitcher: NewTaskWorkspaceSwitcher? {
         get { self[NewTaskWorkspaceSwitcherKey.self] }
         set { self[NewTaskWorkspaceSwitcherKey.self] = newValue }

@@ -106,7 +106,7 @@ struct KanbanPageContent {
 
     /// A result nobody has opened. A task that needs input says so itself.
     static func isNewResult(_ task: AgentTask) -> Bool {
-        task.status != .pendingUser && SidebarTaskIndex.isUnreadTask(task)
+        task.status != .pendingUser && TaskReadStateService.isUnreadTask(task)
     }
 
     private static func folds(_ task: AgentTask, context: Context, oldest: Date) -> Bool {
@@ -216,28 +216,14 @@ struct KanbanPageCardLine: Equatable {
 /// What the fold's place says after "Close all", and what "Undo" opens again.
 struct KanbanCloseNote: Equatable {
     let closed: [PersistentIdentifier]
-    /// Tasks that a routine continues. They stay in Review.
-    let stayed: Int
 
-    init(closed: [AgentTask], of asked: [AgentTask]) {
+    /// Nil when nothing was closed.
+    init?(closed: [AgentTask]) {
+        guard !closed.isEmpty else { return nil }
         self.closed = closed.map(\.persistentModelID)
-        // One that was deleted or closed elsewhere in the meantime did not stay.
-        stayed = asked.filter { $0.isLive && !$0.isDone }.count
     }
 
-    var text: String {
-        guard !closed.isEmpty else {
-            return stayed == 1
-                ? "This task stays, because a routine uses it."
-                : "These \(stayed) tasks stay, because a routine uses them."
-        }
-        let done = closed.count == 1 ? "1 task closed" : "\(closed.count) tasks closed"
-        switch stayed {
-        case 0: return done
-        case 1: return "\(done). 1 stays, because a routine uses it."
-        default: return "\(done). \(stayed) stay, because a routine uses them."
-        }
-    }
+    var text: String { closed.count == 1 ? "1 task closed" : "\(closed.count) tasks closed" }
 
     /// The tasks this closed that still exist and are still closed.
     func reopenable(in tasks: [AgentTask]) -> [AgentTask] {

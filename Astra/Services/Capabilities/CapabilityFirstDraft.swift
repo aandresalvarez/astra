@@ -1,4 +1,6 @@
 import Foundation
+import ASTRACore
+import ASTRAModels
 
 /// A first text for "What tasks should know". The person reads and corrects it.
 struct CapabilityFirstDraft: Sendable {
@@ -8,6 +10,13 @@ struct CapabilityFirstDraft: Sendable {
     let configuration: AgentUtilityRuntimeConfiguration
     /// A folder of the app, not of a workspace.
     var folder: String?
+    /// The models that the agent has, with the names it shows for them.
+    var listed: @Sendable (AgentRuntimeID) -> [String: String] = { runtime in
+        let saved = UserDefaults.standard.string(forKey: AppStorageKeys.runtimeAvailableModelsKey(for: runtime)) ?? ""
+        let cache = RuntimeModelAvailabilityCache(rawSnapshots: [runtime: saved])
+        let models = RuntimeModelAvailability.models(for: runtime, cache: cache)
+        return Dictionary(models.map { ($0, RuntimeModelAvailability.displayName(for: $0, runtime: runtime, cache: cache)) }) { first, _ in first }
+    }
     /// The agent gets no tools and no project: all it needs is in the prompt.
     var runner: Runner = { prompt, folder, configuration in
         await AgentUtilityRuntimeRunner.runPrompt(
@@ -19,9 +28,9 @@ struct CapabilityFirstDraft: Sendable {
         let prompt = CapabilityFirstDraftText.prompt(name: name, line: line, need: need, program: program)
         let result: AgentUtilityRunResult
         if let folder, !folder.isEmpty {
-            result = await runner(prompt, folder, configuration)
+            result = await answer(to: prompt, in: folder)
         } else {
-            result = await AgentUtilityLaunchFolder.withEmpty { await runner(prompt, $0, configuration) }
+            result = await AgentUtilityLaunchFolder.withEmpty { await answer(to: prompt, in: $0) }
         }
         try Task.checkCancellation()
         guard result.exitCode == 0 else {
@@ -34,6 +43,35 @@ struct CapabilityFirstDraft: Sendable {
         let text = CapabilityFirstDraftText.cleaned(result.output)
         guard !text.isEmpty else { throw CapabilityFirstDraftError.empty }
         return text
+    }
+
+    /// The person waits for it and sees that it is being written. A model that
+    /// thinks for long needs about a minute, which is all a title gets.
+    static let secondsToWrite: TimeInterval = 180
+
+    /// The small model of the settings can be one that only another agent has.
+    /// The agent's own model then writes the text, as it does for titles.
+    private func answer(to prompt: String, in folder: String) async -> AgentUtilityRunResult {
+        var configuration = configuration
+        configuration.timeoutSeconds = max(configuration.timeoutSeconds, Self.secondsToWrite)
+        let first = await runner(prompt, folder, configuration)
+        var own = configuration
+        own.model = Self.quick(AgentRuntimeAdapterRegistry.defaultModel(for: configuration.runtime), among: listed(configuration.runtime))
+        guard first.exitCode != 0, !Task.isCancelled, own.model != configuration.model,
+              AgentRuntimeFailureDiagnostic.classify(
+                runtime: configuration.runtime, model: configuration.model, exitCode: first.exitCode,
+                rawError: first.error, runOutput: first.output, providerVersion: nil, stream: nil
+              ).category == .modelUnavailable else { return first }
+        return await runner(prompt, folder, own)
+    }
+
+    /// The same model with the least thinking, where the agent lists its models
+    /// so: "Example (High)", "Example (Low)". Some plain sentences need no more.
+    static func quick(_ model: String, among listed: [String: String]) -> String {
+        let name = listed[model] ?? model
+        guard name.hasSuffix(")"), let end = name.range(of: " (", options: .backwards) else { return model }
+        let low = name[..<end.lowerBound] + " (Low)"
+        return listed.first { $0.value == low }?.key ?? model
     }
 }
 

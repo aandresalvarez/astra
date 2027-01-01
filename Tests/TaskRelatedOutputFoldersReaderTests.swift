@@ -20,7 +20,7 @@ private final class OutputFolderProbeFileManager: FileManager, @unchecked Sendab
     }
 }
 
-@Suite("The Files shelf reads a task's legacy output folders off the main actor")
+@Suite("The file tree reads a task's legacy output folders off the main actor")
 @MainActor
 struct TaskRelatedOutputFoldersReaderTests {
     private func makeContainer() throws -> ModelContainer {
@@ -40,6 +40,17 @@ struct TaskRelatedOutputFoldersReaderTests {
         let url = root.appendingPathComponent("tasks/\(name)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url.standardizedFileURL.path
+    }
+
+    /// The scan with a fresh context and away from the main actor, as the file tree runs it.
+    private func folders(
+        for request: TaskRelatedOutputFoldersReader.Request, in container: ModelContainer,
+        probe: OutputFolderProbeFileManager = OutputFolderProbeFileManager()
+    ) async throws -> [String] {
+        try await Task.detached {
+            try TaskRelatedOutputFoldersReader.folders(
+                for: request, modelContext: ModelContext(container), fileManager: probe)
+        }.value
     }
 
     @Test("Saved and unsaved rows give the same folders and roots as the main-actor scan")
@@ -100,8 +111,7 @@ struct TaskRelatedOutputFoldersReaderTests {
 
         let probe = OutputFolderProbeFileManager()
         let request = TaskRelatedOutputFoldersReader.request(for: task, workspace: workspace, in: context)
-        let offMain = try await TaskRelatedOutputFoldersReader.folders(
-            for: request, container: container, fileManager: probe)
+        let offMain = try await self.folders(for: request, in: container, probe: probe)
         #expect(offMain == onMain)
         #expect(probe.probeCount > 0)
         #expect(probe.mainThreadProbeCount == 0)
@@ -110,13 +120,14 @@ struct TaskRelatedOutputFoldersReaderTests {
         try context.save()
         let savedOnMain = TaskRelatedOutputFolders.legacyOutputFolders(for: task, workspace: workspace)
         #expect(savedOnMain == expected.filter { $0 != folders["RUNGONE1"]! && $0 != folders["ARTGONE1"]! })
-        #expect(try await TaskRelatedOutputFoldersReader.folders(
+        #expect(try await self.folders(
             for: TaskRelatedOutputFoldersReader.request(for: task, workspace: workspace, in: context),
-            container: container) == savedOnMain)
+            in: container) == savedOnMain)
 
         let roots = WorkspaceFileIndexService.roots(workspace: workspace, task: task)
         #expect(WorkspaceFileIndexService.roots(workspace: workspace, task: task, legacyOutputFolders: savedOnMain) == roots)
-        #expect(await TaskRelatedOutputFoldersReader.shelfRoots(workspace: workspace, task: task) == roots)
+        #expect(await WorkspaceFilesReader.taskPlaces(of: task, in: workspace)?.roots
+            == WorkspaceFileIndexService.roots(workspace: nil, task: task, legacyOutputFolders: savedOnMain))
         // The task's own legacy folder is its readable task folder, listed once as that.
         #expect(roots.filter { $0.title == "Task Folder" }.map(\.path) == [ownLegacy])
         #expect(roots.filter { $0.title.hasPrefix("Task Output ") }.map(\.path) == savedOnMain.filter { $0 != ownLegacy })
@@ -150,50 +161,8 @@ struct TaskRelatedOutputFoldersReaderTests {
         try context.save()
         let probe = OutputFolderProbeFileManager()
         let request = TaskRelatedOutputFoldersReader.request(for: task, workspace: nil, in: context)
-        #expect(try await TaskRelatedOutputFoldersReader.folders(
-            for: request, container: container, fileManager: probe).isEmpty)
+        #expect(try await folders(for: request, in: container, probe: probe).isEmpty)
         #expect(probe.probeCount == 0)
         #expect(TaskRelatedOutputFolders.legacyOutputFolders(for: task, workspace: nil).isEmpty)
-    }
-
-    @Test("A task outside any context still lists its folders")
-    func detachedTaskFallsBackToTheDirectScan() async throws {
-        let root = try temporaryWorkspace()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let mentioned = try folder("DETACHED", in: root)
-        let workspace = Workspace(name: "Legacy", primaryPath: root.path)
-        let task = AgentTask(title: "Task", goal: "Use \(mentioned)")
-        let roots = try #require(await TaskRelatedOutputFoldersReader.shelfRoots(workspace: workspace, task: task))
-        #expect(roots == WorkspaceFileIndexService.roots(workspace: workspace, task: task))
-        #expect(roots.contains { $0.path == mentioned && $0.title == "Task Output DETACHED" })
-    }
-
-    @Test("The shelf shows its first roots at once and scans the completed ones")
-    func controllerScansCompletedRoots() async throws {
-        let root = try temporaryWorkspace()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let legacy = try folder("LEGACY01", in: root)
-        try "out".write(toFile: "\(legacy)/out.txt", atomically: true, encoding: .utf8)
-        let first = WorkspaceFileRoot(id: "primary:\(root.path)", kind: .primary, title: "Workspace",
-            path: root.path, isDirectory: true)
-        let completed = WorkspaceFileRoot(id: "taskFolder:\(legacy)", kind: .taskFolder,
-            title: "Task Output LEGACY01", path: legacy, isDirectory: true)
-        let controller = ShelfFileIndexController(store: WorkspaceFileIndexStore())
-        controller.refresh(allRoots: [first], completingRoots: { [completed, first] }, scope: .task,
-            includeHidden: false, force: true, reason: "test", taskID: UUID(), responsivenessScope: nil)
-        #expect(controller.allRoots == [first])
-        for _ in 0..<200 where controller.isScanning { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(!controller.isScanning)
-        #expect(controller.allRoots == [completed, first])
-        #expect(controller.roots == [completed])
-        #expect(controller.nodes.contains { $0.name == "out.txt" && $0.rootID == completed.id })
-
-        // Nil keeps the first roots, and the scan still finishes.
-        controller.refresh(allRoots: [first], completingRoots: { nil }, scope: .workspace,
-            includeHidden: false, force: true, reason: "test", taskID: UUID(), responsivenessScope: nil)
-        for _ in 0..<200 where controller.isScanning { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(!controller.isScanning)
-        #expect(controller.allRoots == [first])
-        #expect(controller.roots == [first])
     }
 }

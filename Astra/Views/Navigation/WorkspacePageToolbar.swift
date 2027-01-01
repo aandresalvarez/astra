@@ -11,7 +11,7 @@ struct WorkspacePageToolbar: View {
     let focusPage: () -> Void
 
     @State private var text = ""
-    @State private var edit = ShelfBrowserAddressEditModel(display: WorkspacePageAddress.text(for:))
+    @State private var edit = ShelfBrowserAddressEditModel()
     @FocusState private var isAddressFocused: Bool
 
     /// With the line under it, 45 points.

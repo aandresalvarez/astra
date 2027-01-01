@@ -1,19 +1,17 @@
 import Foundation
 
-/// Trailing window on the sidebar's index rebuilds, for the changes that arrive
-/// at stream rate.
+/// Trailing window on a rebuild, such as the one of the counts of the workspace
+/// bar, for the changes that arrive at stream rate.
 ///
-/// `SidebarTaskStore` already coalesces the *fetch*, but the view's rebuild
-/// trigger is `tasksVersion ^ taskActivitySignature`, and the activity half
-/// moves on every turn-request write — a status landing, a blocker summary
-/// changing, a request completing. Each move ran a full `SidebarTaskIndex`
-/// build inside `withAnimation`, which re-lays out the whole rail. Production
-/// logged 5,611 builds, 47% of them landing under a second after the previous
-/// one.
+/// `SidebarTaskStore` already coalesces the *fetch*, but the counts also follow
+/// the turn requests, and those move on every write — a status landing, a
+/// blocker summary changing, a request completing. When each move ran a full
+/// rebuild, production logged 5,611 of them, 47% landing under a second after
+/// the previous one.
 ///
 /// Trailing only while changes keep arriving: the first one after a quiet
 /// stretch still runs on the next main-actor turn, so a run starting or a
-/// result landing animates in immediately rather than waiting out a window it
+/// result landing shows immediately rather than waiting out a window it
 /// did not need. That is the same shape as `SidebarTaskStore.noteChanged`, for
 /// the same reason — the deferral is what keeps the rebuild out of the view
 /// update that asked for it.
@@ -54,15 +52,14 @@ final class SidebarTaskIndexRebuildScheduler {
     }
 
     /// Stamps the window. Called by every rebuild, including the ones that
-    /// bypass this scheduler — first appear, a search keystroke, a selection
-    /// change — so a burst arriving straight after one of those is coalesced
+    /// bypass this scheduler, such as the first one, so a burst arriving
+    /// straight after one of those is coalesced
     /// rather than treated as the first change in a quiet stretch.
     func noteRebuilt() {
         lastRebuildAt = Date()
     }
 
-    /// Tears down with the view. A rebuild firing into a sidebar that has left
-    /// the hierarchy is wasted work at best.
+    /// A rebuild for something that is gone is wasted work at best.
     func cancel() {
         pending?.cancel()
         pending = nil

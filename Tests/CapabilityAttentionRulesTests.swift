@@ -21,6 +21,17 @@ struct CapabilityAttentionRulesTests {
             package: package, folder: "/example", isOnline: isOnline)
     }
 
+    /// What each check of a capability says, in the order of its checks.
+    private func findings(
+        of package: PluginPackage, statuses: [String: HealthStatus]
+    ) -> [(checkID: String, finding: CapabilityFinding)] {
+        PluginManifestConverter.setupComponents(of: package).map { prerequisite, component in
+            (prerequisite.id, CapabilityAttentionRules.finding(
+                for: prerequisite, component: component, status: statuses[prerequisite.id],
+                package: package, folder: "/example", isOnline: true))
+        }
+    }
+
     private func problem(_ finding: CapabilityFinding) throws -> CapabilityProblem {
         guard case .problem(let problem) = finding else {
             Issue.record("No problem: \(finding)")
@@ -89,6 +100,75 @@ struct CapabilityAttentionRulesTests {
         #expect(shown?.need == .program)
         #expect(shown?.repairID == "program:gcloud")
         #expect(shown?.stateText == "Needs setup")
+    }
+
+    @Test("A missing program offers Install, an expired sign-in offers Sign in, and a working one offers nothing")
+    func repairFitsWhatIsBroken() throws {
+        let package = try googleCloud()
+        let program = try #require(package.prerequisites.first { $0.displayName == "Google Cloud CLI" })
+        let login = try #require(package.prerequisites.first { $0.displayName == "Google Cloud login" })
+        let found = HealthStatus.healthy(path: "/opt/example/gcloud", version: "512.0")
+        func offered(_ statuses: [String: HealthStatus]) -> CapabilityProblem? {
+            CapabilityAttentionRules.problem(findings: findings(of: package, statuses: statuses), known: nil)
+        }
+
+        let install = try #require(offered([program.id: .missingBinary]))
+        #expect(install.need == .program)
+        #expect(install.repair?.verb == "Install")
+        #expect(install.repair?.strategy == .url)
+        #expect(install.repair?.url?.host == "cloud.google.com")
+
+        let signIn = try #require(offered([
+            program.id: found, login.id: .unauthenticated(detail: "Reauthentication required")
+        ]))
+        #expect(signIn.need == .signIn)
+        #expect(signIn.repair?.verb == "Sign in")
+        #expect(signIn.repair?.command == "gcloud auth login")
+        // The check that says when the sign-in worked is the one that failed.
+        #expect(signIn.repair?.checkArguments == ["config", "config-helper", "--format=value(credential.token_expiry)"])
+        #expect(signIn.repair?.checkExpect == "stdoutNonEmpty")
+        #expect(signIn.repair?.checkTimeout == 20)
+
+        #expect(offered([program.id: found, login.id: found]) == nil)
+    }
+
+    @Test("A check that failed gives its own repair when another has the same name")
+    func repairOfTheSameName() throws {
+        var package = try googleCloud()
+        let first = CLIPrerequisite(binary: "gcloud", displayName: "CLI", purpose: "", authHint: "Run `gcloud auth login`.")
+        let second = CLIPrerequisite(binary: "gh", displayName: "CLI", purpose: "", authHint: "Run `gh auth login`.")
+        package.prerequisites = [first, second]
+        let problem = CapabilityAttentionRules.problem(findings: findings(of: package, statuses: [
+            first.id: .healthy(path: "/opt/example/gcloud", version: "512.0"),
+            second.id: .unauthenticated(detail: "Not logged in")
+        ]), known: nil)
+        #expect(problem?.need == .signIn)
+        #expect(problem?.checkID == second.id)
+        #expect(problem?.repair?.command == "gh auth login")
+        #expect(problem?.repair?.checkBinary == "gh")
+    }
+
+    @Test("Two checks with one ID each say what their own setup offers")
+    func repairOfTheSameCheck() throws {
+        var package = try googleCloud()
+        let arguments = ["auth", "status", "--hostname", "github.com"]
+        package.prerequisites = [
+            CLIPrerequisite(binary: "gh", livenessArgs: arguments, displayName: "GitHub (read)", purpose: ""),
+            CLIPrerequisite(
+                binary: "gh", livenessArgs: arguments, displayName: "GitHub (write)", purpose: "",
+                authHint: "Run `gh auth login --hostname github.com --web`."
+            )
+        ]
+        let id = package.prerequisites[0].id
+        #expect(package.prerequisites[1].id == id)
+        let found = findings(of: package, statuses: [id: .unauthenticated(detail: "expired")])
+        try #require(found.count == 2)
+        let read = try problem(found[0].finding), write = try problem(found[1].finding)
+        #expect(read.subject == "GitHub (read)")
+        #expect(read.need == .setup && read.repair?.executionCommand == nil)
+        #expect(write.subject == "GitHub (write)")
+        #expect(write.need == .signIn)
+        #expect(write.repair?.command == "gh auth login --hostname github.com --web")
     }
 
     @Test("The check that finds the program says nothing about the account")

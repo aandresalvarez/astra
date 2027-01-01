@@ -1,62 +1,45 @@
 import CoreGraphics
-import Foundation
 import Testing
 @testable import ASTRA
 
 @Suite("Workspace right panel layout")
 struct WorkspaceRightPanelLayoutTests {
-    private static let shelves: [WorkspaceCanvasItem] = [.markdown, .browser, .plan, .query, .appPreview]
     private static let otherSurfaces: [ContentDetailPresentation] = [
-        .newTaskComposer, .draftTask, .workspaceHome, .workspaceAppStudio, .workspaceApp, .noWorkspace
+        .draftTask, .workspaceHome, .workspaceAppStudio, .workspaceApp, .noWorkspace
     ]
-    // The first pair reproduces the Dev window where Files hid New Task's Run
-    // button. Smaller windows and a shelf wider than the detail exercise bounds.
-    private let widths: [(available: CGFloat, shelf: CGFloat)] = [(1_152, 612), (900, 420), (480, 620)]
+    private static let panels: [WorkspaceSidePanelWidths] = [
+        .init(shelf: 612), .init(details: 264), .init(details: 264, shelf: 420)
+    ]
+    // In the first window Files once hid the Run button of a new task. In the
+    // last one the panels are wider than the page.
+    private let windows: [CGFloat] = [1_152, 900, 480]
 
-    @Test("Shelves leave the whole composer and other detail surfaces unobscured",
-          arguments: otherSurfaces, shelves)
-    func shelvesReserveSpace(surface: ContentDetailPresentation, shelf: WorkspaceCanvasItem) {
-        let mode = WorkspaceRightPanelLayoutMode.resolve(
-            panel: .canvas(shelf), usesInspectorOverlay: false, detailPresentation: surface
-        )
-        for (available, panel) in widths {
-            let remaining = max(0, available - panel)
-            #expect(mode.detailProposalWidth(availableWidth: available, panelWidth: panel) == remaining)
-            #expect(mode.detailUnobscuredWidth(availableWidth: available, panelWidth: panel) == remaining)
+    @Test("Panels leave the whole composer and every other page unobscured", arguments: otherSurfaces, panels)
+    func panelsReserveSpace(surface: ContentDetailPresentation, panels: WorkspaceSidePanelWidths) {
+        let mode = WorkspaceSidePanelLayoutMode.resolve(sidePanels: panels, detailPresentation: surface)
+        for available in windows {
+            let remaining = max(0, available - panels.total)
+            #expect(mode.detailProposalWidth(availableWidth: available, panelWidth: panels.total) == remaining)
+            #expect(mode.detailUnobscuredWidth(availableWidth: available, panelWidth: panels.total) == remaining)
         }
     }
 
-    @Test("Existing task transcripts retain their stable proposal beside every shelf", arguments: shelves)
-    func existingTaskPreservesProposal(shelf: WorkspaceCanvasItem) {
-        let mode = WorkspaceRightPanelLayoutMode.resolve(
-            panel: .canvas(shelf), usesInspectorOverlay: false, detailPresentation: .existingTask
-        )
-        for (available, panel) in widths {
-            #expect(mode.detailProposalWidth(availableWidth: available, panelWidth: panel) == available)
-            #expect(mode.detailUnobscuredWidth(availableWidth: available, panelWidth: panel) == max(0, available - panel))
+    @Test("The transcript of an existing task is not laid out again beside a panel", arguments: panels)
+    func existingTaskPreservesProposal(panels: WorkspaceSidePanelWidths) {
+        let mode = WorkspaceSidePanelLayoutMode.resolve(sidePanels: panels, detailPresentation: .existingTask)
+        for available in windows {
+            #expect(mode.detailProposalWidth(availableWidth: available, panelWidth: panels.total) == available)
+            #expect(mode.detailUnobscuredWidth(availableWidth: available, panelWidth: panels.total)
+                == max(0, available - panels.total))
         }
     }
 
-    @Test("Closing a shelf and opening Workspace Context preserve each surface's layout",
-          arguments: otherSurfaces + [.existingTask])
-    func detailAndContextPlacement(surface: ContentDetailPresentation) {
-        let closed = WorkspaceRightPanelLayoutMode.resolve(
-            panel: nil, usesInspectorOverlay: false, detailPresentation: surface
-        )
-        let context = WorkspaceRightPanel.context(UUID())
-        let docked = WorkspaceRightPanelLayoutMode.resolve(
-            panel: context, usesInspectorOverlay: false, detailPresentation: surface
-        )
-        let overlay = WorkspaceRightPanelLayoutMode.resolve(
-            panel: context, usesInspectorOverlay: true, detailPresentation: surface
-        )
-        for (available, panel) in widths {
-            #expect(closed.detailProposalWidth(availableWidth: available, panelWidth: 0) == available)
-            #expect(closed.detailUnobscuredWidth(availableWidth: available, panelWidth: 0) == available)
-            #expect(docked.detailProposalWidth(availableWidth: available, panelWidth: panel) == max(0, available - panel))
-            #expect(docked.detailUnobscuredWidth(availableWidth: available, panelWidth: panel) == max(0, available - panel))
-            #expect(overlay.detailProposalWidth(availableWidth: available, panelWidth: panel) == available)
-            #expect(overlay.detailUnobscuredWidth(availableWidth: available, panelWidth: panel) == available)
+    @Test("Without a panel every page has the whole width", arguments: otherSurfaces + [.existingTask])
+    func noPanel(surface: ContentDetailPresentation) {
+        let mode = WorkspaceSidePanelLayoutMode.resolve(sidePanels: .init(), detailPresentation: surface)
+        for available in windows {
+            #expect(mode.detailProposalWidth(availableWidth: available, panelWidth: 0) == available)
+            #expect(mode.detailUnobscuredWidth(availableWidth: available, panelWidth: 0) == available)
         }
     }
 }

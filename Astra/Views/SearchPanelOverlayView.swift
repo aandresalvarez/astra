@@ -6,15 +6,13 @@ import ASTRACore
 
 // MARK: - Search Panel Overlay
 //
-// Extracted from TaskSidebarView.swift: the overlay is a self-contained
-// surface (own query, own state, own dismissal) and the sidebar file sits
-// against its architecture line budget.
+// A self-contained surface: own query, own state, own dismissal.
 
 struct SearchPanelOverlayContainer: View {
     // Unsorted on purpose: `SearchPanelOverlayResults` orders by date itself
     // before it takes a prefix, so a SQL `ORDER BY` on the unindexed, all-zero
     // `queuePosition` bought nothing and cost a full external sort of the
-    // table. See `TaskSidebarContainerView` for the full story.
+    // table. See `SidebarTaskFetch` for the full story.
     @Query private var tasks: [AgentTask]
 
     let workspaces: [Workspace]
@@ -41,7 +39,6 @@ struct SearchPanelOverlay: View {
     @Binding var isActive: Bool
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.usesWorkspaceShell) private var usesWorkspaceShell
     @State private var searchText = ""
     @State private var keyboard = SearchPanelKeyboard()
     @State private var selection = SearchPanelSelectionModel()
@@ -71,9 +68,7 @@ struct SearchPanelOverlay: View {
 
     /// Reads every task, so `body` calls it once and hands the result around.
     private func makeList() -> SearchPanelList {
-        usesWorkspaceShell
-            ? SearchPanelOverlayResults.navigationList(searchText: searchText, tasks: tasks, workspaces: workspaces)
-            : SearchPanelOverlayResults.classicList(searchText: searchText, tasks: tasks, workspaces: workspaces)
+        SearchPanelOverlayResults.navigationList(searchText: searchText, tasks: tasks, workspaces: workspaces)
     }
 
     /// A key can arrive before the view has drawn the last letter.
@@ -166,13 +161,11 @@ struct SearchPanelOverlay: View {
                     SearchPanelResultsView(
                         list: list,
                         selection: selection,
-                        usesNavigationStyle: usesWorkspaceShell,
-                        hasText: !searchText.isEmpty,
                         actions: SearchPanelRowActions(open: open, toggleMark: toggleMark)
                     )
                 }
             }
-            .modifier(SearchPanelSurface(usesNavigationStyle: usesWorkspaceShell))
+            .modifier(SearchPanelSurface())
             .onExitCommand { dismissOnEscape() }
         }
         .transition(.opacity)
@@ -185,7 +178,7 @@ struct SearchPanelOverlay: View {
                 .foregroundStyle(.secondary)
 
             TextField(
-                usesWorkspaceShell ? "Search workspaces and tasks" : "Search tasks and workspaces",
+                "Search workspaces and tasks",
                 text: Binding(get: { searchText }, set: { setSearchText($0, scroll) })
             )
             .textFieldStyle(.plain)
@@ -204,27 +197,25 @@ struct SearchPanelOverlay: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .frame(height: usesWorkspaceShell ? 50 : nil)
+        .frame(height: 50)
     }
 }
 
 /// The card, and where it hangs in the window.
 private struct SearchPanelSurface: ViewModifier {
-    let usesNavigationStyle: Bool
-
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Stanford.radiusLarge)
         content
-            .frame(width: usesNavigationStyle ? 580 : 520)
+            .frame(width: 580)
             .background(Stanford.cardBackground)
             .clipShape(shape)
-            .overlay { if usesNavigationStyle { shape.strokeBorder(Stanford.borderRest) } }
-            .shadow(color: .black.opacity(usesNavigationStyle ? 0.25 : 0.2), radius: 20, y: 8)
-            .padding(.top, usesNavigationStyle ? 90 : 60)
-            .padding(.bottom, usesNavigationStyle ? 24 : 0)
+            .overlay { shape.strokeBorder(Stanford.borderRest) }
+            .shadow(color: .black.opacity(0.25), radius: 20, y: 8)
+            .padding(.top, 90)
+            .padding(.bottom, 24)
             .frame(maxHeight: .infinity, alignment: .top)
             // The header row of the window reaches under the title bar, and the
             // panel hangs from the same edge.
-            .ignoresSafeArea(.container, edges: usesNavigationStyle ? .top : [])
+            .ignoresSafeArea(.container, edges: .top)
     }
 }

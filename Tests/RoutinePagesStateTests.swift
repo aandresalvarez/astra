@@ -122,13 +122,65 @@ struct RoutinePagesStateTests {
     }
 
     @Test("Saved, the page of the routine takes the place of the draft")
-    func finish() {
-        let id = UUID()
-        state.showNew(in: here)
-        type("List the requests.", in: here)
-        state.finishDraft(as: id, in: here)
-        #expect(state.route(in: here) == .routine(id))
-        #expect(!state.hasUnsavedDraft(in: here))
+    func saved() throws {
+        let fixture = try RoutinePagesFixture()
+        let workspace = fixture.workspace, editor = RoutineEditor(modelContext: fixture.context)
+        state.showNew(in: workspace.id)
+        type("List the requests.", in: workspace.id)
+        state.saveDraft(from: nil, in: workspace, with: editor)
+        let routine = try #require(workspace.schedules.first)
+        #expect(routine.goal == "List the requests.")
+        #expect(state.route(in: workspace.id) == .routine(routine.id))
+        #expect(!state.hasUnsavedDraft(in: workspace.id))
+    }
+
+    @Test("A draft that is not on screen is saved without a change of the page")
+    func savedBehindAnotherPage() throws {
+        let fixture = try RoutinePagesFixture()
+        let workspace = fixture.workspace, editor = RoutineEditor(modelContext: fixture.context)
+        state.showNew(in: workspace.id)
+        type("List the requests.", in: workspace.id)
+        state.showList(in: workspace.id)
+        #expect(state.workspaceIDsWithUnsavedText == [workspace.id])
+        state.saveDraft(from: nil, in: workspace, with: editor)
+        #expect(workspace.schedules.count == 1)
+        #expect(state.route(in: workspace.id) == .list)
+        #expect(state.workspaceIDsWithUnsavedText.isEmpty)
+    }
+
+    @Test("A draft that is not saved stays, and the page says why")
+    func draftNotSaved() throws {
+        let fixture = try RoutinePagesFixture()
+        let id = fixture.workspace.id
+        state.showNew(in: id)
+        type("List the requests.", in: id)
+        fixture.workspace.archivedAt = Date()
+        state.saveDraft(from: nil, in: fixture.workspace, with: RoutineEditor(modelContext: fixture.context))
+        #expect(fixture.workspace.schedules.isEmpty)
+        #expect(state.draft(in: id)?.request == "List the requests.")
+        #expect(state.failure(in: id)?.contains("archived") == true)
+    }
+
+    @Test("Text that the person gave up is gone, and an open page starts again")
+    func discard() throws {
+        let fixture = try RoutinePagesFixture()
+        let routine = try fixture.routine("Morning check", request: "One"), id = fixture.workspace.id, task = UUID()
+        state.setRequest("Two", of: routine, in: id)
+        state.showNew(in: id)
+        type("List the requests.", in: id)
+        state.showNew(repeating: source(task), request: "Write the report", in: id)
+        type("Write a short report", in: id)
+        #expect(state.unsavedDrafts(in: id).map(\.request) == ["List the requests.", "Write a short report"])
+
+        state.discardUnsavedText()
+        #expect(state.workspaceIDsWithUnsavedText.isEmpty)
+        #expect(!state.hasUnsavedText(in: fixture.workspace))
+        #expect(state.request(of: routine, in: id) == "One")
+        #expect(state.route(in: id) == .new(from: task))
+        #expect(state.draft(in: id)?.request == "Write the report")
+        state.showList(in: id)
+        state.showNew(in: id)
+        #expect(state.draft(in: id)?.request.isEmpty == true)
     }
 
     @Test("The text that came from a task is no work of the person")

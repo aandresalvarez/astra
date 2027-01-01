@@ -17,7 +17,7 @@ struct RoutineAdvancedPart: View {
             Button { isOpen.toggle() } label: { title }
                 .buttonStyle(.plain)
                 .accessibilityValue(isOpen ? "Open" : "Closed")
-            if isOpen { card }
+            if isOpen, routine.isLive { card }
         }
     }
 
@@ -43,18 +43,46 @@ struct RoutineAdvancedPart: View {
             CapabilityFormRow(RoutinePageText.agent, isFirst: true) {
                 RoutineAgentMenu(agent: routine.agent) { agent in
                     save { try editor.setAgent(agent, of: routine) }
+                } chooseTyped: { runtime, model in
+                    save { try editor.setTypedModel(model, for: runtime, of: routine) }
                 }
             }
             CapabilityFormRow(RoutinePageText.tokens, detail: RoutinePageText.tokensDetail) { tokens }
             RoutineFolderRows(paths: routine.routinePaths) { paths in
                 save { try editor.setFolders(paths, of: routine) }
             }
-            let notes = routine.routineDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !routine.runsATemplate, !notes.isEmpty {
-                CapabilityFormRow(RoutinePageText.notes) { RoutineValueText(notes) }
-            }
+            // A run of a template does not read them.
+            if !routine.runsATemplate { notes }
         }
         .id(state.failureCount)
+    }
+
+    @ViewBuilder
+    private var notes: some View {
+        let notes = routine.routineDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !isArchived {
+            CapabilityFormRow(RoutinePageText.notes, detail: RoutinePageText.notesDetail) {
+                CapabilityCommitField(
+                    RoutinePageText.notes, prompt: RoutinePageText.notesHint, value: notes, isRequired: false,
+                    lines: 1...6, save: saveNotes,
+                    onLateFailure: { [state, workspaceID] reason in
+                        state.fail(RoutinePageText.notesNotSaved(reason), in: workspaceID)
+                    }
+                )
+            }
+        } else if !notes.isEmpty {
+            CapabilityFormRow(RoutinePageText.notes) { RoutineValueText(notes) }
+        }
+    }
+
+    private func saveNotes(_ notes: String) -> String? {
+        guard routine.isLive else { return nil }
+        do {
+            try editor.setNotes(notes, of: routine)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     @ViewBuilder

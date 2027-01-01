@@ -28,6 +28,16 @@ struct TaskDetailsFactsTests {
         )
     }
 
+    @Test("The main folder is named where there is something else to choose or to tell it from")
+    func checkout() throws {
+        let inMain = try #require(changes())
+        #expect(inMain.checkoutText(hasWorktrees: false, canChoose: false) == nil)
+        #expect(inMain.checkoutText(hasWorktrees: true, canChoose: false) == "Main folder")
+        #expect(inMain.checkoutText(hasWorktrees: false, canChoose: true) == "Main folder")
+        let inWorktree = try #require(changes(checkout: "fix-login"))
+        #expect(inWorktree.checkoutText(hasWorktrees: true, canChoose: false) == "fix-login")
+    }
+
     @Test("Without a repository, or before its branch is known, there is no Changes group")
     func changesNeedARepository() {
         #expect(changes(repositories: [], selected: nil) == nil)
@@ -51,7 +61,7 @@ struct TaskDetailsFactsTests {
         branch: String? = "topic", files: Int = 0, ahead: Int = 0, canStart: Bool = false, pullRequest: String? = nil
     ) -> TaskDetailsChanges.NextAction? {
         TaskDetailsChanges.NextAction(offered: Rail.footerActions(.init(
-            primaryPath: "", branch: branch, changedFileCount: files, aheadCount: ahead, behindCount: 0,
+            branch: branch, changedFileCount: files, aheadCount: ahead,
             canStartPullRequest: canStart, openPullRequestLabel: pullRequest
         )))
     }
@@ -94,6 +104,14 @@ struct TaskDetailsFactsTests {
         #expect(TaskDetailsChanges.pullRequestText(isDraft: true, checks: checks(pending: 2, failing: 1)) == "Draft · 1 failing")
         #expect(TaskDetailsChanges.commentsText(total: 3, new: 0) == "3")
         #expect(TaskDetailsChanges.commentsText(total: 3, new: 1) == "3 · 1 new")
+    }
+
+    @Test("Checks or comments that could not be loaded say so, with the reason")
+    func notLoaded() {
+        #expect(TaskDetailsChanges.notLoadedText("checks", issue: nil) == nil)
+        #expect(TaskDetailsChanges.notLoadedText("checks", issue: " ") == "The checks of the pull request could not be loaded.")
+        #expect(TaskDetailsChanges.notLoadedText("comments", issue: "No connection.\n")
+            == "The comments of the pull request could not be loaded: No connection.")
     }
 
     @Test("A changed file says what happened to it")
@@ -165,7 +183,7 @@ struct TaskDetailsFactsTests {
             .init(path: "/w/out/2.csv", destination: .query),
             .init(path: "/w/out/3.csv", destination: .query),
             .init(path: "/w/out/4.csv", destination: .query)
-        ]).preparedForRail()
+        ])
 
         let few = TaskDetailsOutputList.rows(facts, showsAll: false)
         #expect(few.map(\.name) == ["b/report.html", "a/report.html", "notes.md", "1.csv", "2.csv"])
@@ -309,5 +327,23 @@ struct TaskDetailsFactsTests {
         #expect(draft.conversationContext
             == "Current task goal:\nWeekly report\n\nRecent task conversation transcript:\n--- turn_001.md ---\nDone")
         #expect(TaskDetailsRoutineDraft(task: task, transcript: nil).conversationContext == "Current task goal:\nWeekly report")
+    }
+
+    @Test("A new routine runs with what the task ran with")
+    func routineDraftAgent() throws {
+        let fixture = try TaskDetailsFixture()
+        let task = try fixture.task("Weekly report")
+        let skill = Skill(name: "Style guide", skillDescription: "", allowedTools: [])
+        fixture.context.insert(skill)
+        task.runtimeID = AgentRuntimeID.copilotCLI.rawValue
+        task.model = "a-model"
+        task.tokenBudget = 9_000
+        task.skills = [skill]
+        #expect(TaskDetailsRoutineDraft(task: task, transcript: nil).source == RoutineSource(
+            taskID: task.id, title: "Weekly report", conversation: "Current task goal:\nWeekly report",
+            agent: .fixed(.copilotCLI, model: "a-model"), tokenBudget: 9_000, skillIDs: [skill.id.uuidString]
+        ))
+        task.model = " "
+        #expect(TaskDetailsRoutineDraft(task: task, transcript: nil).agent == .asInNewTasks)
     }
 }

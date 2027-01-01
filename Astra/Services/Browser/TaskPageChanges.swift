@@ -35,17 +35,30 @@ enum TaskPageChanges: Equatable, Sendable {
     /// It compares what the page is asked to do and not the name of the command.
     func isConfirmed(_ request: BrowserBridgeRequest) -> Bool {
         guard case .approved(let approved) = self else { return false }
-        let name: String
+        let names: [String]
         switch ShelfBrowserBridgeCommandRouter.route(method: request.method, path: request.path) {
-        case .click: name = "click"
-        case .doubleClick: name = "double-click"
-        case .clickControl: name = "click-control"
+        case .click: names = ["click"]
+        case .doubleClick: names = ["double-click", "doubleclick", "double_click"]
+        case .clickControl: names = ["click-control", "clickcontrol"]
         default: return false
         }
         guard let command = try? request.decodeJSON(ClickCommand.self),
               let analysis = command.analysisID, let control = command.controlID,
               BrowserControlNames.shared.canConfirm(control, of: analysis) else { return false }
-        return approved.contains(BrowserCommandKey.key(of: [name, "--analysis", analysis, "--control", control]))
+        return Self.spellings(of: names, analysis: analysis, control: control).contains { approved.contains(BrowserCommandKey.key(of: $0)) }
+    }
+
+    /// Each way `astra-browser` lets an agent write one click on a numbered
+    /// control. The person approved one of them, and the page hears only the
+    /// numbers.
+    private static func spellings(of names: [String], analysis: String, control: String) -> [[String]] {
+        names.flatMap { name in
+            ["--analysis", "--analysis-id"].flatMap { first in
+                ["--control", "--control-id"].flatMap { second in
+                    [[name, first, analysis, second, control], [name, second, control, first, analysis]]
+                }
+            }
+        }
     }
 
     mutating func approve(_ commands: Set<String>) {

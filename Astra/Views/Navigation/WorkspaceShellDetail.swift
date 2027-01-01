@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The detail column with workspace navigation: the row at the top of the
-/// window, and everything else under it.
+/// The detail column: the row at the top of the window, and everything else
+/// under it.
 struct WorkspaceShellDetail<Header: View & Equatable, Trailing: View, Content: View>: View {
     let header: Header
     /// The buttons at the end of the row.
@@ -36,21 +36,10 @@ private struct WorkspaceShellSlotsKey: EnvironmentKey {
     static var defaultValue: WorkspaceShellSlots { WorkspaceShellSlots() }
 }
 
-private struct UsesWorkspaceShellKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
 extension EnvironmentValues {
     var workspaceShellSlots: WorkspaceShellSlots {
         get { self[WorkspaceShellSlotsKey.self] }
         set { self[WorkspaceShellSlotsKey.self] = newValue }
-    }
-
-    /// True in a window with workspace navigation. The open task then sends its
-    /// controls to the row and makes no toolbar.
-    var usesWorkspaceShell: Bool {
-        get { self[UsesWorkspaceShellKey.self] }
-        set { self[UsesWorkspaceShellKey.self] = newValue }
     }
 }
 

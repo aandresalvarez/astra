@@ -80,7 +80,7 @@ enum CapabilityRuntimeResourceMatcher {
     }
 
     /// Resolves enabled packages from an already-loaded definition list, without
-    /// touching the filesystem. SwiftUI `body`-path callers (the right rail) pass
+    /// touching the filesystem. SwiftUI `body`-path callers pass
     /// the catalog they have already cached in view state so capability
     /// resolution stays off the synchronous I/O path — the `library`-backed
     /// overload above re-derives the fingerprint on every call, which is fine for

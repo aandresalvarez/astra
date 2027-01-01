@@ -9,6 +9,7 @@ struct AllTasksActions {
     var openTask: (AgentTask) -> Void
     /// Opens the Tasks page of a workspace.
     var openWorkspace: (Workspace) -> Void
+    var deleteTask: (AgentTask) -> Void = { _ in }
 }
 
 /// The page, with the reason of each task that waits for the person. It is a
@@ -55,6 +56,8 @@ struct AllTasksPage: View, Equatable {
     /// Where the arrow keys are. Nil until the keyboard comes here.
     @State private var cursor: PersistentIdentifier?
     @State private var cache = AllTasksItemCache()
+    @State private var renaming = TaskRenaming()
+    @State private var taskToDelete: AgentTask?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.model === rhs.model && lhs.state === rhs.state && lhs.waitingText == rhs.waitingText
@@ -86,6 +89,16 @@ struct AllTasksPage: View, Equatable {
             if content != nil, items.isEmpty { emptyNote }
         }
         .background(Stanford.canvasBackground)
+        .modifier(TaskRenameAlert(renaming: renaming, onRename: model.refreshAllTasks))
+        .confirmationDialog(
+            "Delete \"\(taskToDelete.flatMap { $0.isLive ? $0.title : nil } ?? "task")\"?",
+            isPresented: Binding(get: { taskToDelete != nil }, set: { if !$0 { taskToDelete = nil } }),
+            titleVisibility: .visible,
+            presenting: taskToDelete
+        ) { task in
+            Button("Delete", role: .destructive) { if task.isLive { actions.deleteTask(task) } }
+            Button("Cancel", role: .cancel) {}
+        }
         .onAppear { model.showAllTasks() }
         .onDisappear { model.hideAllTasks() }
         // It can come from any thread.
@@ -156,7 +169,10 @@ struct AllTasksPage: View, Equatable {
             togglePin: { togglePin(id) },
             openWorkspace: {
                 if let workspace = model.task(id)?.workspace, workspace.isLive { actions.openWorkspace(workspace) }
-            }
+            },
+            task: { model.task(id) },
+            rename: renaming.begin,
+            askToDelete: { taskToDelete = $0 }
         )
     }
 

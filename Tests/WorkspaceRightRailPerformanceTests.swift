@@ -526,8 +526,8 @@ struct WorkspaceRightRailPerformanceTests {
     }
 
     @MainActor
-    @Test("Capability rail snapshot cache reuses stable signature and invalidates on capability changes")
-    func capabilityRailSnapshotCacheReusesStableSignature() {
+    @Test("Capability rail signature ignores the workspace's date and changes with its capabilities")
+    func capabilityRailSignatureFollowsCapabilities() {
         let workspace = makeWorkspace(name: "Capabilities")
         let globalSkill = Skill(name: "Jira Agent", allowedTools: ["Read"])
         globalSkill.isGlobal = true
@@ -566,17 +566,8 @@ struct WorkspaceRightRailPerformanceTests {
             globalConnectors: [],
             globalTools: [],
             packages: [package],
-            approvalRecords: [],
-            prerequisiteStatuses: [:]
+            approvalRecords: []
         )
-
-        var cache = CapabilityRailSnapshotCache()
-        #expect(cache.snapshot(for: signature) == nil)
-
-        cache.store(.empty, for: signature)
-
-        #expect(cache.matches(signature))
-        #expect(cache.snapshot(for: signature) != nil)
 
         workspace.updatedAt = Date(timeIntervalSince1970: 10)
         let timestampOnlySignature = CapabilityRailSnapshotSignature(
@@ -585,12 +576,10 @@ struct WorkspaceRightRailPerformanceTests {
             globalConnectors: [],
             globalTools: [],
             packages: [package],
-            approvalRecords: [],
-            prerequisiteStatuses: [:]
+            approvalRecords: []
         )
 
-        #expect(cache.matches(timestampOnlySignature))
-        #expect(cache.snapshot(for: timestampOnlySignature) != nil)
+        #expect(timestampOnlySignature == signature)
 
         workspace.testEnabledCapabilityIDs = ["jira-workflow"]
         let changedSignature = CapabilityRailSnapshotSignature(
@@ -599,24 +588,10 @@ struct WorkspaceRightRailPerformanceTests {
             globalConnectors: [],
             globalTools: [],
             packages: [package],
-            approvalRecords: [],
-            prerequisiteStatuses: [:]
+            approvalRecords: []
         )
 
-        #expect(!cache.matches(changedSignature))
-        #expect(cache.snapshot(for: changedSignature) == nil)
-
-        cache.store(.empty, for: changedSignature)
-
-        #expect(cache.snapshot(for: signature) != nil)
-        #expect(cache.snapshot(for: changedSignature) != nil)
-
-        var oneEntryCache = CapabilityRailSnapshotCache(capacity: 1)
-        oneEntryCache.store(.empty, for: signature)
-        oneEntryCache.store(.empty, for: changedSignature)
-
-        #expect(oneEntryCache.snapshot(for: signature) == nil)
-        #expect(oneEntryCache.snapshot(for: changedSignature) != nil)
+        #expect(changedSignature != signature)
     }
 
     @MainActor
@@ -633,8 +608,7 @@ struct WorkspaceRightRailPerformanceTests {
             globalTools: [],
             packages: [],
             approvalRecords: [],
-            packPolicy: visiblePolicy,
-            prerequisiteStatuses: [:]
+            packPolicy: visiblePolicy
         )
         let unresolvedSignature = CapabilityRailSnapshotSignature(
             workspace: workspace,
@@ -643,32 +617,10 @@ struct WorkspaceRightRailPerformanceTests {
             globalTools: [],
             packages: [],
             approvalRecords: [],
-            packPolicy: unresolvedPolicy,
-            prerequisiteStatuses: [:]
+            packPolicy: unresolvedPolicy
         )
 
         #expect(visibleSignature != unresolvedSignature)
-    }
-
-    @Test("Approved capability refresh asks rail to rebuild and refresh prerequisites")
-    func approvedCapabilityRefreshRequestsDependentRefreshes() {
-        let unchanged = WorkspaceRightRailApprovedCapabilityRefreshPlan.make(
-            previousPackageIDs: ["builtin.github"],
-            nextPackageIDs: ["builtin.github"],
-            previousPolicy: .empty,
-            nextPolicy: .empty
-        )
-        let changed = WorkspaceRightRailApprovedCapabilityRefreshPlan.make(
-            previousPackageIDs: ["builtin.github"],
-            nextPackageIDs: ["builtin.github", "jira-workflow"],
-            previousPolicy: .empty,
-            nextPolicy: .unresolvedEnabledPacks(["astra.pack.missing"])
-        )
-
-        #expect(!unchanged.shouldRebuildSnapshot)
-        #expect(!unchanged.shouldRefreshPrerequisites)
-        #expect(changed.shouldRebuildSnapshot)
-        #expect(changed.shouldRefreshPrerequisites)
     }
 
     @MainActor
@@ -690,8 +642,7 @@ struct WorkspaceRightRailPerformanceTests {
             globalConnectors: [],
             globalTools: [],
             packages: [],
-            approvalRecords: [],
-            prerequisiteStatuses: [:]
+            approvalRecords: []
         )
         let secondSignature = CapabilityRailSnapshotSignature(
             workspace: secondWorkspace,
@@ -699,8 +650,7 @@ struct WorkspaceRightRailPerformanceTests {
             globalConnectors: [],
             globalTools: [],
             packages: [],
-            approvalRecords: [],
-            prerequisiteStatuses: [:]
+            approvalRecords: []
         )
 
         #expect(firstWorkspace.installedVersion(of: "plugin-a") == "1.0.0")

@@ -82,6 +82,34 @@ struct TaskPageChangesTests {
         }
     }
 
+    /// The card shows the start of a text. What follows in it must not become an
+    /// option, or another button, when the words come again without the quotes.
+    @Test("An approved text stays one text", arguments: [
+        ("click --label 'Cancel the order --selector #pay'", ["click", "--label", "Cancel", "the", "order", "--selector", "#pay"]),
+        ("click --label \"Delete draft\"", ["click", "--label", "Delete", "draft"]),
+        ("click --label Delete draft", ["click", "--label", "Delete draft"]),
+        ("click --label Cancel --selector '' '#pay'", ["click", "--label", "Cancel", "--selector", "#pay"])
+    ])
+    func words(approved: String, sent: [String]) {
+        for tool in ["Bash", Self.tool] {
+            let keys = TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: "astra-browser " + approved, toolName: tool)))
+            #expect(keys.count == 1 && !keys.contains(BrowserCommandKey.key(of: sent)))
+        }
+    }
+
+    @Test("An approved text reaches the page, whatever signs it has", arguments: [
+        ("fill --text \"Say \\\"hi\\\"\" 2>&1", ["fill", "--text", "Say \"hi\""]), ("fill --text 'use 2>&1 here'", ["fill", "--text", "use 2>&1 here"]),
+        ("fill --text 'it'\\''s late' 2>&1", ["fill", "--text", "it's late"]),
+        ("fill --label Note --text ''", ["fill", "--label", "Note", "--text", ""]), ("fill --text 'a; b'\"'\"'c'", ["fill", "--text", "a; b'c"]),
+        ("fill --text 'Año “2027”\nend' 2>/dev/null", ["fill", "--text", "Año “2027”\nend"]), ("fill --text 'a > b && c | d'", ["fill", "--text", "a > b && c | d"])
+    ])
+    func signs(approved: String, sent: [String]) {
+        for tool in ["Bash", "run_command"] {
+            let keys = TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: "astra-browser " + approved, toolName: tool)))
+            #expect(keys == [BrowserCommandKey.key(of: sent)], "\(approved)")
+        }
+    }
+
     @Test("A separator in the text of the browser is text, and everywhere else it still ends a command")
     func separators() {
         for (command, isText) in [
@@ -201,6 +229,24 @@ struct TaskPageChangesTests {
         #expect(!click(0, approved: ["click", "--label", "Save the note"]))
         #expect(!click(0, approved: ["click", "--analysis", analysis.analysisID, "--control", analysis.controls[3].controlID]), "Another button was approved")
         #expect(!click(0, path: "/act") && !click(0, path: "/open"))
+
+        // The agent chooses the order of the options and how it writes them.
+        let (number, send) = (analysis.analysisID, analysis.controls[0].controlID)
+        func asked(_ command: String, path: String = "/click") -> Bool {
+            let keys = TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: "astra-browser " + command, toolName: Self.tool)))
+            return TaskPageChanges.approved(keys).isConfirmed(Self.request("POST", path, #"{"analysisID":"\#(number)","controlID":"\#(send)"}"#))
+        }
+        for (names, path) in [(["click"], "/click"), (["double-click", "doubleclick", "double_click"], "/doubleClick"), (["click-control", "clickcontrol"], "/clickControl")] {
+            for name in names {
+                for (first, second) in [("--analysis", "--control"), ("--analysis-id", "--control-id"), ("--analysis", "--control-id"), ("--analysis-id", "--control")] {
+                    #expect(asked("\(name) \(first) \(number) \(second) \(send)", path: path), "\(name) \(first) \(second)")
+                    #expect(asked("\(name) \(second) \(send) \(first) \(number)", path: path), "\(name) \(second) \(first)")
+                }
+            }
+        }
+        #expect(!asked("click --control \(analysis.controls[3].controlID) --analysis \(number)"), "Another button was approved")
+        #expect(!asked("click --analysis \(send) --control \(number)"), "The numbers changed places")
+        #expect(!asked("double-click --control \(send) --analysis \(number)"), "One click is not two")
         #expect(!TaskPageChanges.free.isConfirmed(Self.request("POST", "/click", "{}")), "Auto asked nobody")
 
         // What reaches the page.
@@ -251,7 +297,7 @@ struct TaskPageChangesTests {
         let session = UUID()
         registry.update(
             endpoint: "http://127.0.0.1:49152", currentURL: "https://example.org", currentTitle: "Example",
-            taskID: with.id, taskOwnerID: ShelfBrowserOwner(with).modelID, sessionID: session, isPresented: true, isEnabled: true
+            taskID: with.id, taskOwnerID: ShelfBrowserOwner(with).modelID, sessionID: session, isPresented: true
         )
         defer { registry.remove(sessionID: session) }
 
@@ -321,7 +367,7 @@ struct TaskPageChangesTests {
         let session = UUID()
         registry.update(
             endpoint: "http://127.0.0.1:49152", currentURL: "https://example.org", currentTitle: "Example",
-            taskID: task.id, taskOwnerID: ShelfBrowserOwner(task).modelID, sessionID: session, isPresented: true, isEnabled: true
+            taskID: task.id, taskOwnerID: ShelfBrowserOwner(task).modelID, sessionID: session, isPresented: true
         )
         defer { registry.remove(sessionID: session) }
 

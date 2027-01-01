@@ -38,6 +38,8 @@ final class WorkspaceContextDraft {
     private(set) var conflictingText: String?
     private(set) var note: Note?
     private(set) var fact: WorkspaceContextFactEdit?
+    /// How many saves failed since one worked. The page says so while it is not 0.
+    private(set) var failedSaves = 0
 
     @ObservationIgnored fileprivate var onUnsavedChange: ((Bool) -> Void)?
     @ObservationIgnored private var reportedUnsaved = false
@@ -72,17 +74,20 @@ final class WorkspaceContextDraft {
         setText(newText, except: editor)
     }
 
-    /// Ends the draft and returns the text to store, or nil when there is
-    /// nothing to save or someone has to choose first. `stored` is what the
-    /// workspace holds now.
-    func save(over stored: String) -> String? {
+    /// The text to store, or nil when there is nothing to save or someone has to
+    /// choose first. `stored` is what the workspace holds now.
+    func textToSave(over stored: String) -> String? {
         savedTextChanged(to: stored)
         guard conflictingText == nil, hasChangedInstructions else { return nil }
-        let saved = Self.persisted(text)
+        return Self.persisted(text)
+    }
+
+    /// Ends the draft: `saved` is in the store.
+    func didSave(_ saved: String) {
         savedText = saved
         refresh()
+        hideFailedSave()
         note = .saved
-        return saved
     }
 
     /// Goes back to the saved text.
@@ -100,7 +105,7 @@ final class WorkspaceContextDraft {
     // MARK: - A change from somewhere else
 
     /// The workspace holds `stored` now: a save of this draft, or another
-    /// window, the right rail or an import.
+    /// window or an import.
     func savedTextChanged(to stored: String) {
         guard stored != (conflictingText ?? savedText) else { return }
         if stored == savedText || Self.persisted(stored) == Self.persisted(text) {
@@ -147,7 +152,16 @@ final class WorkspaceContextDraft {
 
     func closeFact() {
         fact = nil
+        hideFailedSave()
         reportUnsaved()
+    }
+
+    // MARK: - A save that failed
+
+    func saveFailed() { failedSaves += 1 }
+
+    func hideFailedSave() {
+        if failedSaves != 0 { failedSaves = 0 }
     }
 
     // MARK: - Editors
@@ -167,6 +181,7 @@ final class WorkspaceContextDraft {
         let discarded = text
         savedText = saved
         conflictingText = nil
+        hideFailedSave()
         setText(saved, except: nil)
         note = .discarded(discarded)
     }
@@ -196,9 +211,9 @@ final class WorkspaceContextDraft {
         onUnsavedChange?(reportedUnsaved)
     }
 
-    /// What a save stores, the same as in the other instruction editors.
+    /// What a save stores.
     private static func persisted(_ text: String) -> String {
-        WorkspaceInstructionEditorPresentation.persistedInstructions(fromDraft: text)
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

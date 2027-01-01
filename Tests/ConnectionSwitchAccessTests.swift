@@ -11,6 +11,7 @@ import ASTRAModels
 @Suite("A switched-off connection reaches no task", .serialized)
 struct ConnectionSwitchAccessTests {
     private typealias Fixture = CapabilityConnectionFixture
+    private static var retained: [ModelContainer] = []
 
     @Test("Off: not in the resolver, the environment, the workspace's list or a sent request. The other stays")
     func offIsOffEverywhere() throws {
@@ -217,6 +218,45 @@ struct ConnectionSwitchAccessTests {
         }
     }
 
+    @Test("The projects of a workspace come along in a file, also while its capability is not on this Mac")
+    func projectsHoldForANewID() throws {
+        try Fixture.run(shipped: true) { env in
+            let first = try env.add("First", projects: "ALL"), second = try env.add("Second")
+            try env.service.setWorkspaceSettings(.init(projects: "OPS"), of: first, package: env.package, in: env.workspace, modelContext: env.context)
+            try env.turn(second, on: false)
+            let digest = try #require(env.activation()).recordedDigest
+            try #require(!digest.isEmpty)
+            let file = try #require(WorkspaceConfigManager.export(workspace: env.workspace, modelContext: env.context))
+            @MainActor func imported(_ verifier: WorkspaceConfigManager.CapabilityImportVerifier) throws -> (Workspace, first: Connector, second: Connector) {
+                let target = try ModelContainer(
+                    for: ASTRASchema.current, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                Self.retained.append(target)
+                let workspace = WorkspaceConfigManager.importWorkspaceResult(
+                    from: file, modelContext: target.mainContext, capabilityTrust: .validate(verifier)).workspace
+                return (workspace, try #require(workspace.connectors.first { $0.name == "First" }),
+                        try #require(workspace.connectors.first { $0.name == "Second" }))
+            }
+
+            let here = try imported(.init(
+                approvedPackageIDs: [env.package.id], installedPackageIDs: [env.package.id], availablePackIDs: [],
+                declaredComponentIDs: [env.package.id: Set(PluginRuntimeProjection.componentIDs(of: env.package))],
+                installedContentDigests: [env.package.id: digest],
+                connectorComponents: WorkspaceConfigManager.CapabilityImportVerifier.connectorComponents(of: [env.package])))
+            let activation = try #require(WorkspaceCapabilityActivation.activation(for: env.package.id, in: here.0))
+            try #require(here.first.id != first && ConnectionSwitch.boundAccountIDs(on: activation) == [here.first.id, here.second.id])
+            #expect(ConnectionSwitch.projects(of: here.first.id, on: activation) == "OPS")
+            #expect(ConnectionSwitch.offAccountIDs(in: here.0) == [here.second.id])
+            // No key is about an account that is not there.
+            #expect(!activation.configKeys.contains { $0.hasSuffix(first.uuidString) || $0.hasSuffix(second.uuidString) })
+
+            let waiting = try imported(.init(approvedPackageIDs: [], installedPackageIDs: [], availablePackIDs: []))
+            let pending = try #require(WorkspaceCapabilityActivation.pendingImport(pluginID: env.package.id, in: waiting.0))
+            let key = PluginActivation.settingKey(
+                componentID: env.component, key: ConnectionSwitch.projectsPrefix + waiting.first.id.uuidString)
+            #expect(pending.settings?[key] == "OPS")
+        }
+    }
+
     @Test("Without a mark nothing is filtered and nothing is written")
     func noMarkNoChange() throws {
         try Fixture.run { env in
@@ -242,20 +282,16 @@ struct ConnectionSwitchAccessTests {
                 .init(name: "Pages", address: "https://pages.example.org", values: ["WIKI_TOKEN": "pages-token"]),
                 of: env.package, component: wikiComponent, in: env.workspace,
                 modelContext: env.context, approvalStore: env.approvals)
-            @MainActor func rail() -> CapabilityRailPackageSnapshotState {
-                let capabilities = WorkspaceCapabilities(workspace: env.workspace, packageDefinitions: [env.package])
-                return CapabilityRailPackageSnapshotState(package: env.package,
-                    index: CapabilityRailWorkspaceResourceIndex(workspace: env.workspace, capabilities: capabilities))
+            @MainActor func state() -> CapabilityPackageState {
+                CapabilityPackageState(package: env.package, workspace: env.workspace,
+                    capabilities: WorkspaceCapabilities(workspace: env.workspace, packageDefinitions: [env.package]))
             }
-            try #require(Set(rail().linkedConnectors.map(\.id)) == [first, second, pages])
+            try #require(Set(state().linkedConnectors.map(\.id)) == [first, second, pages])
             try env.turn(second, on: false)
             try env.turn(pages, on: false)
-            #expect(rail().isEnabled)
-            #expect(rail().linkedConnectors.map(\.id) == [first])
-            #expect(!rail().readiness.messages.contains { $0.contains("Wiki") })
-            let state = CapabilityPackageState(package: env.package, workspace: env.workspace,
-                capabilities: WorkspaceCapabilities(workspace: env.workspace, packageDefinitions: [env.package]))
-            #expect(state.linkedConnectors.map(\.id) == [first] && state.missingConnectors.isEmpty)
+            #expect(state().isEnabled)
+            #expect(state().linkedConnectors.map(\.id) == [first] && state().missingConnectors.isEmpty)
+            #expect(!state().readiness.messages.contains { $0.contains("Wiki") })
         }
     }
 

@@ -61,7 +61,7 @@ private struct UnsentTaskTextKey: EnvironmentKey {
 
 extension EnvironmentValues {
     /// Keeps what was typed under a task when the window shows something else,
-    /// which archiving its workspace does too. Nil in today's sidebar.
+    /// which archiving its workspace does too.
     var unsentTaskText: WorkspaceComposerDraftStore? {
         get { self[UnsentTaskTextKey.self] }
         set { self[UnsentTaskTextKey.self] = newValue }
@@ -79,7 +79,7 @@ struct TaskComposerDraftKeeper: View {
     var body: some View {
         Color.clear.keepsUnsentDraft(
             in: store.map { WorkspaceComposerDraftSlot(store: $0, ownerID: taskID) },
-            text: Bindable(draft).text, files: $files, messageCount: 0
+            text: Bindable(draft).text, files: $files, messages: []
         )
     }
 }
@@ -89,6 +89,8 @@ struct TaskComposerDraftKeeper: View {
 struct WorkspaceComposerContents: Equatable {
     var text: String
     var files: [String]
+    /// The messages of the person. An answer takes no file along: the next one
+    /// can already be attached when it comes.
     var messageCount: Int
 
     /// The part to keep, and the files that belong to the conversation now.
@@ -96,11 +98,17 @@ struct WorkspaceComposerContents: Equatable {
     /// Attachments stay in the composer after a message is sent, because each
     /// message can use them. They are saved with the conversation, so an empty
     /// composer must not offer them a second time.
-    func unsent(after previous: WorkspaceComposerContents, sentFiles: inout Set<String>) -> WorkspaceComposerDraft {
+    ///
+    /// `returning`: files that came back in this change. They are unsent, also
+    /// when a saved conversation loads in it and puts its own files there.
+    func unsent(
+        after previous: WorkspaceComposerContents, returning: [String] = [], sentFiles: inout Set<String>
+    ) -> WorkspaceComposerDraft {
         if messageCount != previous.messageCount {
-            sentFiles = messageCount == 0 ? [] : Set(files)
+            sentFiles = messageCount == 0 ? [] : Set(files).subtracting(returning)
         }
-        return WorkspaceComposerDraft(text: text, files: files.filter { !sentFiles.contains($0) })
+        let all = files + returning.filter { !files.contains($0) }
+        return WorkspaceComposerDraft(text: text, files: all.filter { !sentFiles.contains($0) })
     }
 }
 
@@ -112,10 +120,13 @@ extension View {
         in slot: WorkspaceComposerDraftSlot?,
         text: Binding<String>,
         files: Binding<[String]>,
-        messageCount: Int
+        messages: [ChatMessage]
     ) -> some View {
         if let slot {
-            modifier(WorkspaceComposerDraftKeeper(slot: slot, text: text, files: files, messageCount: messageCount))
+            modifier(WorkspaceComposerDraftKeeper(
+                slot: slot, text: text, files: files,
+                messageCount: messages.filter { $0.role == "user" }.count
+            ))
         } else {
             self
         }
@@ -129,14 +140,20 @@ private struct WorkspaceComposerDraftKeeper: ViewModifier {
     let messageCount: Int
 
     @State private var sentFiles: Set<String> = []
+    @State private var returning: [String] = []
 
     func body(content: Content) -> some View {
         content
             .onAppear(perform: restore)
             .onChange(of: WorkspaceComposerContents(text: text, files: files, messageCount: messageCount)) { old, new in
                 var sent = sentFiles
-                slot.store.keep(new.unsent(after: old, sentFiles: &sent), for: slot.ownerID)
+                slot.store.keep(new.unsent(after: old, returning: returning, sentFiles: &sent), for: slot.ownerID)
                 if sent != sentFiles { sentFiles = sent }
+                guard !returning.isEmpty else { return }
+                // A saved draft loads after `restore`, and its files replaced
+                // these.
+                files = new.files + returning.filter { !new.files.contains($0) }
+                returning = []
             }
     }
 
@@ -144,6 +161,7 @@ private struct WorkspaceComposerDraftKeeper: ViewModifier {
         guard text.isEmpty, let draft = slot.store.draft(for: slot.ownerID) else { return }
         text = draft.text
         // A draft comes with the files of its conversation.
-        files += draft.files.filter { !files.contains($0) }
+        returning = draft.files.filter { !files.contains($0) }
+        files += returning
     }
 }

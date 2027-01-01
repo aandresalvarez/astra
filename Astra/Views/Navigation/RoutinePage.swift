@@ -10,13 +10,14 @@ struct RoutinePage: View {
     /// What is on in the workspace, nil while it is read.
     let capabilities: [WorkspaceHomeCapabilityRow]?
     let actions: RoutinePageActions
-    let dayChanges: Int
+    let changes: Int
     @Environment(\.modelContext) private var modelContext
     @Environment(\.isWorkspaceArchived) private var isArchived
     @Environment(\.capabilityAttention) private var attention
 
     var body: some View {
-        // A removed routine runs this body once more before it leaves the screen.
+        // A removed routine runs this body once more before it leaves the screen,
+        // and each part of it that reads the routine.
         if routine.isLive, workspace.isLive { liveBody } else { Color.clear }
     }
 
@@ -57,9 +58,19 @@ struct RoutinePage: View {
     private func howItRuns(_ words: RoutineWords) -> some View {
         CapabilityPart(RoutinePageText.howItRuns) {
             RoutineTimingRow(routine: routine, state: state, workspaceID: workspace.id, editor: editor, words: words)
-            RoutineAnswersRow(answers: Binding(get: { routine.answers }, set: setAnswers))
+            RoutineAnswersRow(answers: Binding(of: routine, get: { routine.answers }, set: setAnswers))
                 .id(state.failureCount)
-            RoutineCanUseRow(capabilities: capabilities, openCapabilities: actions.openCapabilities)
+            if routine.namedSkillIDs.isEmpty {
+                RoutineCanUseRow(
+                    capabilities: capabilities, getsWrittenSkills: routine.agent == .asInNewTasks,
+                    openCapabilities: actions.openCapabilities
+                )
+            } else {
+                RoutineChosenSkillsRow(
+                    routine: routine, workspace: workspace, openCapabilities: actions.openCapabilities,
+                    useSkillsOfWorkspace: useSkillsOfWorkspace
+                )
+            }
             RoutineNameRow(routine: routine, state: state, workspaceID: workspace.id, editor: editor)
         }
     }
@@ -67,6 +78,11 @@ struct RoutinePage: View {
     private func setAnswers(_ answers: RoutineAnswers) {
         guard routine.isLive else { return }
         state.change(in: workspace.id) { try editor.setAnswers(answers, of: routine) }
+    }
+
+    private func useSkillsOfWorkspace() {
+        guard routine.isLive else { return }
+        state.change(in: workspace.id) { try editor.useSkillsOfWorkspace(routine) }
     }
 
     private func remove() {
@@ -78,9 +94,15 @@ struct RoutinePage: View {
 
 /// The name of a page and its state, with the switch of an open routine.
 struct RoutineTitle<Trailing: View>: View {
-    let name: String
-    let line: String
-    @ViewBuilder let trailing: () -> Trailing
+    private let name: String
+    private let line: String
+    private let trailing: Trailing
+
+    init(name: String, line: String, @ViewBuilder trailing: () -> Trailing) {
+        self.name = name
+        self.line = line
+        self.trailing = trailing()
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
@@ -95,7 +117,7 @@ struct RoutineTitle<Trailing: View>: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            trailing().padding(.top, 7)
+            trailing.padding(.top, 7)
         }
     }
 }
@@ -110,8 +132,12 @@ private struct RoutineRequestPart: View {
     @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
+        if routine.isLive, workspace.isLive { liveBody }
+    }
+
+    private var liveBody: some View {
         let isEdited = !isArchived && state.isEdited(routine, in: workspace.id)
-        CapabilityPart(RoutinePageText.request) {
+        return CapabilityPart(RoutinePageText.request) {
             VStack(alignment: .leading, spacing: 10) {
                 RoutineRequestEditor(
                     label: RoutinePageText.request, hint: RoutinePageText.requestHint, text: text, isEditable: !isArchived
@@ -132,9 +158,10 @@ private struct RoutineRequestPart: View {
 
     /// An archived workspace shows what is saved. The rest waits for the restore.
     private var text: Binding<String> {
-        Binding(
-            get: { isArchived ? routine.requestText : state.request(of: routine, in: workspace.id) },
-            set: { if routine.isLive, !isArchived { state.setRequest($0, of: routine, in: workspace.id) } }
+        let workspaceID = workspace.id
+        return Binding(
+            of: routine, get: { isArchived ? routine.requestText : state.request(of: routine, in: workspaceID) },
+            set: { if !isArchived { state.setRequest($0, of: routine, in: workspaceID) } }
         )
     }
 
@@ -148,7 +175,7 @@ private struct RoutineRequestPart: View {
                 state.setRequest(routine.requestText, of: routine, in: workspace.id)
             }
             CapabilityPrimaryButton("Save", action: save)
-                .keyboardShortcut("s", modifiers: .command)
+                .pageShortcut("s")
                 .disabled(!RoutinePagesState.canSave(state.request(of: routine, in: workspace.id)))
                 .help("Save (⌘S)")
         }
@@ -174,7 +201,7 @@ private struct RoutineTimingRow: View {
         if routine.isLive {
             let waiting = isArchived ? nil : edit.waiting
             RoutineWhenRow(
-                timing: Binding(get: { waiting ?? RoutineTiming(routine) }, set: change), words: words,
+                timing: Binding(of: routine, get: { waiting ?? RoutineTiming(routine) }, set: change), words: words,
                 error: waiting == nil ? nil : RoutinePageText.timeHasPassed
             )
             .id(state.failureCount)
@@ -197,6 +224,10 @@ private struct RoutineNameRow: View {
     @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
+        if routine.isLive { liveBody }
+    }
+
+    private var liveBody: some View {
         CapabilityFormRow("Name", detail: RoutinePageText.nameDetail) {
             if isArchived {
                 RoutineValueText(routine.name)

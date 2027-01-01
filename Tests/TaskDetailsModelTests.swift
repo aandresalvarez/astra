@@ -209,6 +209,29 @@ struct TaskDetailsModelTests {
         model.pause()
     }
 
+    @Test("Only a draft can still go to another checkout")
+    func checkoutChoice() async throws {
+        let checkouts = try Checkouts()
+        defer { checkouts.remove() }
+        let fixture = try TaskDetailsFixture(primaryPath: checkouts.main)
+        let draft = try fixture.task("Draft", checkout: checkouts.main)
+        let done = try fixture.task("Done", checkout: checkouts.main)
+        draft.status = .draft
+        done.status = .completed
+        try fixture.context.save()
+        let model = model(checkouts)
+
+        #expect(!model.canChooseCheckout(for: draft))
+        await model.loadChanges(of: draft, in: fixture.workspace, isActive: true)
+        #expect(model.canChooseCheckout(for: draft))
+        #expect(!model.canChooseCheckout(for: done))
+        draft.status = .running
+        #expect(!model.canChooseCheckout(for: draft))
+        await model.loadChanges(of: done, in: fixture.workspace, isActive: true)
+        #expect(!model.canChooseCheckout(for: done))
+        model.pause()
+    }
+
     @Test("What is wrong with the worktree of a task is not said of another task in the same checkout")
     func worktreeProblem() async throws {
         let checkouts = try Checkouts()

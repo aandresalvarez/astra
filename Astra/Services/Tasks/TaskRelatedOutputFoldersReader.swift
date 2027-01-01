@@ -4,13 +4,12 @@ import ASTRAModels
 import ASTRAPersistence
 
 /// A task's legacy output folders (`TaskRelatedOutputFolders`), read off the
-/// main actor for the Files shelf.
+/// main actor for the file tree.
 ///
 /// The scan reads every artifact path and every run's file changes. On a long
-/// task that is tens of thousands of rows and megabytes of JSON, and the shelf
-/// asked for it on the main actor on every open and scope change: about 1 s
-/// for the regex and folder checks alone on a task with 30,000 rows, before
-/// SwiftData loaded them. Saved rows are read here with a fresh context, and
+/// task that is tens of thousands of rows and megabytes of JSON: about 1 s for
+/// the regex and folder checks alone on a task with 30,000 rows, before
+/// SwiftData loads them. Saved rows are read here with a fresh context, and
 /// only the columns the scan reads. A fresh context cannot see what the main
 /// context has not saved, so `request(for:workspace:in:)` collects those rows
 /// first, as `TaskStoredArtifactPathsReader` does. Between them the texts are
@@ -70,24 +69,9 @@ enum TaskRelatedOutputFoldersReader {
         )
     }
 
-    /// Reads the saved rows from a fresh context of `container` in a detached
-    /// task, then scans. Throws `CancellationError` when cancelled.
-    static func folders(
-        for request: Request,
-        container: ModelContainer,
-        fileManager: FileManager = .default
-    ) async throws -> [String] {
-        guard request.workspacePath != nil else { return [] }
-        let read = Task.detached(priority: .userInitiated) {
-            let context = ModelContext(container)
-            context.autosaveEnabled = false
-            return try folders(for: request, modelContext: context, fileManager: fileManager)
-        }
-        return try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
-    }
-
     /// The scan over saved rows from `modelContext`, which should be a fresh
-    /// context off the main actor, and the request's unsaved rows.
+    /// context off the main actor, and the request's unsaved rows. Throws
+    /// `CancellationError` when cancelled.
     static func folders(
         for request: Request,
         modelContext: ModelContext,
@@ -134,32 +118,5 @@ enum TaskRelatedOutputFoldersReader {
         ((try? TaskRun.decodedFileChanges(from: json).get()) ?? [])
             .filter { !$0.kind.isObserved }
             .map(\.path)
-    }
-
-    /// The Files shelf's roots, with the history scan done off the main actor.
-    /// Nil when cancelled or when the task went away meanwhile. A task with no
-    /// context has nothing saved to read, and a read that fails for another
-    /// reason falls back to the scan on the main actor, so the shelf never
-    /// lists fewer roots than it did.
-    @MainActor
-    static func shelfRoots(workspace: Workspace?, task: AgentTask) async -> [WorkspaceFileRoot]? {
-        guard !task.isDeleted else { return nil }
-        guard let context = task.modelContext else {
-            return WorkspaceFileIndexService.roots(workspace: workspace, task: task)
-        }
-        let request = request(for: task, workspace: workspace, in: context)
-        let folders: [String]?
-        do {
-            folders = try await self.folders(for: request, container: context.container)
-        } catch is CancellationError {
-            return nil
-        } catch {
-            AppLogger.error("Task output folders could not be read off the main actor: \(error.localizedDescription)",
-                category: "UI")
-            folders = nil
-        }
-        guard !Task.isCancelled, !task.isDeleted, task.modelContext != nil else { return nil }
-        guard let folders else { return WorkspaceFileIndexService.roots(workspace: workspace, task: task) }
-        return WorkspaceFileIndexService.roots(workspace: workspace, task: task, legacyOutputFolders: folders)
     }
 }

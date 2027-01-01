@@ -97,7 +97,7 @@ struct ShelfWorkspaceAppPreviewView: View {
 
             VStack(spacing: 10) {
                 Spacer()
-                Image(systemName: "wand.and.sparkles")
+                Image(systemName: "wand.and.stars")
                     .font(Stanford.ui(30, weight: .regular))
                     .foregroundStyle(.tertiary)
                 Text("Your app will appear here")

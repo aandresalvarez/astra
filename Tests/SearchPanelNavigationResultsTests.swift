@@ -4,7 +4,7 @@ import Testing
 import ASTRAModels
 @testable import ASTRA
 
-@Suite("Search panel with workspace navigation")
+@Suite("Search panel results")
 @MainActor
 struct SearchPanelNavigationResultsTests {
     private func task(
@@ -198,7 +198,7 @@ struct SearchPanelNavigationResultsTests {
         #expect(found.rows.map(\.isArchived) == [false, false, true, true])
         let row = try #require(found.rows.first { $0.title == "alpha result" })
         #expect(row.workspaceName == "Old site")
-        #expect(!row.isUnread && !row.hasNewResult)
+        #expect(!row.hasNewResult)
 
         let many = (0..<SearchPanelOverlayResults.taskLimit).map { task("alpha \($0)", minute: $0, in: site) }
         #expect(list("alpha", [result] + many, [old, site]).rows.allSatisfy { !$0.isArchived })

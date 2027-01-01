@@ -1,7 +1,7 @@
 import Foundation
 import ASTRAModels
 
-/// What the search panel lists with workspace navigation. It runs on the main
+/// What the search panel lists. It runs on the main
 /// actor for each key press, over every task of the person: it reads each date
 /// once, and the long texts only while there is still room in the list.
 extension SearchPanelOverlayResults {

@@ -1,8 +1,8 @@
 import Foundation
 import WebKit
 
-/// A session that is a page in the shelf of a workspace: what waits for the
-/// person, whose cookies it has, the windows it opens and its sleep.
+/// What of a page waits for the person, whose cookies it has, the windows it
+/// opens and its sleep.
 extension ShelfBrowserSession {
     /// Whether what runs now may go on in the page. Always, unless it is a
     /// request of an agent that lost the page or that nobody waits for.
@@ -70,7 +70,7 @@ extension ShelfBrowserSession {
 
     private static func waitsForPerson(_ route: ShelfBrowserBridgeRoute?) -> Bool {
         guard let route else { return false }
-        return !route.isAvailableWhenBridgeDisabled
+        return !route.isAnsweredWithoutPage
     }
 
     /// For a request of several steps, before its next one.
@@ -94,7 +94,7 @@ extension ShelfBrowserSession {
 
     /// A loop that looks at the page has nothing to look for any more: its
     /// request was cancelled, or the person took the page.
-    var stopsWaitingForPage: Bool { isPage && (Task.isCancelled || !hasPageLease) }
+    var stopsWaitingForPage: Bool { Task.isCancelled || !hasPageLease }
 
     // MARK: Sign-in
 
@@ -170,7 +170,6 @@ extension ShelfBrowserSession {
 
     /// Before the page loads an address that somebody asked for.
     func prepareToLoad(_ url: URL) {
-        guard let pageProfiles else { return }
         let isTask = ShelfBrowserPageLease.current != nil
         pageLife.isWaking = false
         if pageLife.profile == nil || (!isTask && pageLife.hasToLeaveProfile(for: url)) {
@@ -195,8 +194,7 @@ extension ShelfBrowserSession {
         }
         return ShelfBrowserWebViewConfigurationFactory.makeEmbeddedConfiguration(
             pageReadMessageHandler: pageReadMessageHandler,
-            websiteData: pageLife.profile?.websiteData,
-            opensWindowsWithoutClick: false
+            websiteData: pageLife.profile?.websiteData
         )
     }
 
@@ -230,7 +228,7 @@ extension ShelfBrowserSession {
     /// The view has to come from the configuration that WebKit made for it, so
     /// the page must not have one yet.
     private func takeWindow(_ configuration: WKWebViewConfiguration, of opener: ShelfBrowserSession) -> WKWebView? {
-        guard isPage, self !== opener, !isClosed, boundOwner == nil, !isWebViewLoaded, pageLife.profile == nil else { return nil }
+        guard self !== opener, !isClosed, boundOwner == nil, !isWebViewLoaded, pageLife.profile == nil else { return nil }
         pageLife.profile = opener.pageLife.profile
         pageLife.isOpenedByPage = true
         pageLife.windowConfiguration = configuration
@@ -240,7 +238,7 @@ extension ShelfBrowserSession {
 
     @objc(webViewDidClose:)
     func webViewDidClose(_ webView: WKWebView) {
-        guard isPage, pageLife.isOpenedByPage, isCurrent(webView) else { return }
+        guard pageLife.isOpenedByPage, isCurrent(webView) else { return }
         closePage?()
     }
 
@@ -248,7 +246,7 @@ extension ShelfBrowserSession {
 
     @objc(webView:didStartProvisionalNavigation:)
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation?) {
-        guard isPage, isCurrent(webView), !pageLife.isWaking else { return }
+        guard isCurrent(webView), !pageLife.isWaking else { return }
         let isTaskAtWork = hasAgentRequest || (gate?.use.isAtWork == true && gate?.use.hold == nil)
         // A page that the task opened can go on to another address by itself.
         let goesOn = pageLife.taskLoads && pageLife.isLoadOpen
@@ -259,13 +257,13 @@ extension ShelfBrowserSession {
 
     @objc(webView:didCommitNavigation:)
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation?) {
-        guard isPage, isCurrent(webView), !pageLife.isWaking, !pageLife.taskLoads, let url = webView.url else { return }
+        guard isCurrent(webView), !pageLife.isWaking, !pageLife.taskLoads, let url = webView.url else { return }
         pageLife.visited(url, in: pageProfiles)
     }
 
     @objc(webView:didFinishNavigation:)
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
-        guard isPage, isCurrent(webView) else { return }
+        guard isCurrent(webView) else { return }
         pageLife.isWaking = false
         pageLife.isLoadOpen = false
         guard gate != nil else { return }
@@ -274,13 +272,13 @@ extension ShelfBrowserSession {
 
     @objc(webView:didFailNavigation:withError:)
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: Error) {
-        guard isPage, isCurrent(webView) else { return }
+        guard isCurrent(webView) else { return }
         pageLife.isLoadOpen = false
     }
 
     @objc(webView:didFailProvisionalNavigation:withError:)
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: Error) {
-        guard isPage, isCurrent(webView) else { return }
+        guard isCurrent(webView) else { return }
         pageLife.isLoadOpen = false
     }
 
@@ -292,8 +290,7 @@ extension ShelfBrowserSession {
     /// Whether what a web view says about the page is shown. A page that wakes
     /// has nothing to say until it is loaded.
     func shows(_ value: String, of webView: WKWebView) -> Bool {
-        guard isPage else { return true }
-        return isCurrent(webView) && !(pageLife.isWaking && value.isEmpty)
+        isCurrent(webView) && !(pageLife.isWaking && value.isEmpty)
     }
 
     /// An address that shows the same page again.

@@ -199,19 +199,6 @@ struct WorkspacePageStoreTests {
         WorkspacePageStore.showInItsWindow(UUID())
     }
 
-    @Test("With today's navigation no task keeps a page, and the pages stay")
-    func otherNavigation() {
-        let window = Window()
-        defer { window.close() }
-        let page = window.open(in: reports)
-        window.open(in: site)
-        window.owners[page.bridgeSessionID] = task
-        window.store.makeAllPrivate()
-        #expect(window.owners.isEmpty)
-        #expect(window.taken == [page.bridgeSessionID])
-        #expect(window.store.page(page.bridgeSessionID) === page)
-    }
-
     // MARK: The page of the next new task
 
     @Test("The draft page goes to the new task once")
@@ -357,38 +344,6 @@ struct WorkspacePageStoreTests {
         window.store.requestCaret(in: empty)
         #expect(!window.store.takeCaretRequest(of: empty))
     }
-
-    @Test("The parts of today's window get one browser with nothing in it")
-    func emptySession() {
-        let window = Window()
-        defer { window.close() }
-        let session = window.store.emptySession
-        #expect(window.store.emptySession === session)
-        #expect(session.isPage)
-        #expect(!session.isWebViewLoaded)
-        #expect(window.store.page(session.bridgeSessionID) == nil)
-        session.teardown()
-    }
-
-    @Test("With workspace navigation the window asks today's store for no browser", arguments: [
-        "ContentView.swift", "ContentView+WorkspaceShelf.swift", "ContentView+WorkspacePages.swift",
-        "ContentView+WorkspaceArchive.swift"
-    ])
-    func noOldSession(file: String) throws {
-        let views = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Astra/Views")
-        let source = try String(contentsOf: views.appendingPathComponent(file), encoding: .utf8)
-        // Each one makes a session when there is none.
-        let calls = ["session(", "setPresented(", "promoteSharedSession("].map { "browserSessionStore.\($0)" }
-        // Every member of the type ends with this line.
-        for member in source.components(separatedBy: "\n    }\n") {
-            for call in calls {
-                guard let place = member.range(of: call) else { continue }
-                let before = member[..<place.lowerBound]
-                #expect(before.contains("usesWorkspaceShell"), "\(call) in \(file) runs with workspace navigation")
-            }
-        }
-    }
 }
 
 /// A window with its tabs, and no web view, no network and no task.
@@ -411,7 +366,6 @@ private final class Window {
 
     init() {
         panel = RightPanelPresentationModel(defaults: InMemoryDefaults())
-        panel.setUsesShelfTabs(true)
         let registry = ShelfBrowserBridgeRegistry()
         store = WorkspacePageStore(tools: .init(
             make: { [unowned self] profiles in

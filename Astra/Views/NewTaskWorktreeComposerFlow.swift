@@ -135,9 +135,9 @@ enum NewTaskWorktreeComposerFlow {
         }
     }
 
-    /// The Repository card edits the workspace default while the composer
+    /// Another window can change the workspace default while the composer
     /// shows a draft the scene hasn't selected. The draft's recorded location
-    /// and pin follow that edit instead of diverging from the card, and its
+    /// and pin follow that edit instead of diverging from it, and its
     /// worktree choice then follows the workspace default. The strip's own
     /// repository pick also writes the default, matching what it recorded, so
     /// it changes nothing here. Returns true when the draft changed.

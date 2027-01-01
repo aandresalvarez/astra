@@ -53,7 +53,7 @@ import AppKit
 
 /// Tracks whether the Mac is asleep, its display is asleep, or the screen is
 /// locked, so background polling can stand down. The panel already pauses when
-/// the rail hides or the app leaves the foreground; an unattended machine with
+/// Details hides or the app leaves the foreground; an unattended machine with
 /// the app frontmost did neither, and polled all night.
 ///
 /// Reasons are tracked separately because they overlap: a locked screen is

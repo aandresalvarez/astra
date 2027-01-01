@@ -48,15 +48,16 @@ struct RoutineAnswersRow: View {
     }
 }
 
-/// What is on in the workspace. A routine has no list of its own.
+/// What is on in the workspace, for a routine without a list of its own.
 struct RoutineCanUseRow: View {
     /// Nil while they are read.
     let capabilities: [WorkspaceHomeCapabilityRow]?
+    let getsWrittenSkills: Bool
     let openCapabilities: () -> Void
     static let limit = 5
 
     var body: some View {
-        CapabilityFormRow("It can use", detail: RoutinePageText.canUseDetail) {
+        CapabilityFormRow("It can use", detail: RoutinePageText.canUseDetail(withWrittenSkills: getsWrittenSkills)) {
             if let capabilities {
                 if capabilities.isEmpty { RoutineValueText(RoutinePageText.nothingIsOn) } else { marks(capabilities) }
             }

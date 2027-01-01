@@ -3,27 +3,6 @@ import Testing
 
 @Suite("Workspace availability presentation")
 struct WorkspaceAvailabilityPresentationTests {
-    @Test("Zero workspaces hides list controls, Routines, and the titlebar command")
-    func zeroWorkspacesHidesWorkspaceDependentControls() {
-        let presentation = WorkspaceAvailabilityPresentation(workspaceCount: 0)
-
-        #expect(!presentation.hasWorkspaces)
-        #expect(!presentation.showsListControls)
-        #expect(!presentation.showsRoutinesSection)
-        #expect(!presentation.showsTitlebarCreationCommand)
-    }
-
-    @Test("One or more workspaces shows all workspace-dependent controls")
-    func nonZeroWorkspacesShowsWorkspaceDependentControls() {
-        for count in [1, 2, 10] {
-            let presentation = WorkspaceAvailabilityPresentation(workspaceCount: count)
-
-            #expect(presentation.hasWorkspaces)
-            #expect(presentation.showsListControls)
-            #expect(presentation.showsRoutinesSection)
-            #expect(presentation.showsTitlebarCreationCommand)
-        }
-    }
 
     @Test("Copy constants match the proposed first-run hierarchy")
     func copyConstantsAreStable() {

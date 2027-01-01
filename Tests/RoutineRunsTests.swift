@@ -206,4 +206,20 @@ struct RoutineRunsTests {
         try await Task.sleep(for: .milliseconds(400))
         #expect(model.readCountForTesting == reads)
     }
+
+    /// macOS 14 does not announce every save.
+    @Test("A routine that is made while the page is open counts before it is saved")
+    func newRoutine() async throws {
+        let fixture = try RoutineFixture()
+        fixture.routine(answers: .newTask)
+        try fixture.context.save()
+        let model = RoutineRunsModel()
+        model.show(fixture.workspace, in: fixture.context)
+        let added = fixture.routine("Added", answers: .newTask)
+        fixture.workspace.noteListChanged(\.schedules)
+        fixture.run(of: added, .running, .running, at: hour(1))
+        await wait { model.isRunning(added) }
+        #expect(model.isRunning(added))
+        model.hide()
+    }
 }

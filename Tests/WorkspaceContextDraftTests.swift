@@ -38,6 +38,8 @@ struct WorkspaceContextDraftTests {
         func draftTextWasReplaced() { replacements += 1 }
     }
 
+    private struct SaveFailed: Error {}
+
     private final class Counter: @unchecked Sendable {
         var value = 0
     }
@@ -117,6 +119,64 @@ struct WorkspaceContextDraftTests {
         #expect(draft.conflictingText == nil && draft.note == .saved)
         draft.edit("New *text*, again")
         #expect(draft.note == nil)
+    }
+
+    @Test("A save is in the store before the page says so")
+    func saveIsNotDelayed() throws {
+        let context = try Self.makeContext()
+        let workspace = Workspace(name: "Example", primaryPath: "")
+        context.insert(workspace)
+        try context.save()
+        let draft = WorkspaceContextDraftStore().draft(for: workspace)
+        draft.edit("New text")
+        #expect(WorkspaceContextSaver(workspace: workspace, modelContext: context).saveInstructions(of: draft))
+        #expect(draft.note == .saved)
+        #expect(!context.hasChanges)
+    }
+
+    @Test("A change that cannot be saved stays in the draft, and the workspace is as it was")
+    func failedSave() throws {
+        let workspace = try Self.makeWorkspace("Saved text", facts: ["One"])
+        workspace.updatedAt = .distantPast
+        let draft = WorkspaceContextDraftStore().draft(for: workspace)
+        var fails = true
+        let saver = WorkspaceContextSaver(workspace: workspace) { _ in
+            if fails { throw SaveFailed() }
+        }
+        draft.edit("New text")
+        draft.openFact(WorkspaceContextFactEdit(opening: "One", at: 0))
+        draft.editFact("One, changed")
+
+        #expect(!saver.saveInstructions(of: draft))
+        #expect(draft.text == "New text" && draft.hasChangedInstructions && draft.note == nil)
+        saver.saveFact(of: draft)
+        #expect(draft.fact?.text == "One, changed")
+        saver.removeFact("One", at: 0, closing: draft)
+        #expect(draft.fact != nil)
+        #expect(draft.failedSaves == 3)
+        #expect(workspace.instructions == "Saved text")
+        #expect(workspace.memories == ["One"])
+        #expect(workspace.updatedAt == .distantPast)
+
+        // The next try asks no question about a text from somewhere else.
+        fails = false
+        #expect(saver.saveInstructions(of: draft))
+        #expect(draft.failedSaves == 0 && draft.conflictingText == nil && draft.note == .saved)
+        saver.saveFact(of: draft)
+        #expect(workspace.instructions == "New text")
+        #expect(workspace.memories == ["One, changed"])
+        #expect(!draft.hasUnsavedChanges)
+    }
+
+    @Test("Cancel takes the notice of a failed save away")
+    func cancelAfterFailedSave() throws {
+        let workspace = try Self.makeWorkspace("Saved text")
+        let draft = WorkspaceContextDraftStore().draft(for: workspace)
+        draft.edit("New text")
+        WorkspaceContextSaver(workspace: workspace) { _ in throw SaveFailed() }.saveInstructions(of: draft)
+        #expect(draft.failedSaves == 1)
+        draft.cancel()
+        #expect(draft.failedSaves == 0 && draft.text == "Saved text")
     }
 
     @Test("A save that comes after the workspace was deleted does nothing")

@@ -15,11 +15,17 @@ struct AllCapabilitiesItem: Equatable, Identifiable, Sendable {
 
     let id: String
     let name: String
+    /// Empty when nobody wrote what it does.
     let summary: String
     /// Where it is used, or who made it.
     let line: String
     let logo: CapabilityMark
     let mark: Mark
+
+    /// What VoiceOver reads after the name.
+    var spokenLine: String {
+        [summary, line, mark.accessibilityText ?? ""].filter { !$0.isEmpty }.joined(separator: ". ")
+    }
 }
 
 struct AllCapabilitiesSection: Equatable, Identifiable, Sendable {
@@ -104,6 +110,12 @@ enum AllCapabilitiesContent {
             inUse > 0 ? "On in \(workspaces(inUse))" : entry.onIn.isEmpty ? "Off in every workspace" : onlyArchived
         ]
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// Under the title of its page. What it does is not asked for when a person
+    /// makes one, so it can be empty.
+    static func pageLine(for entry: CapabilityEntry) -> String {
+        ["By \(maker(of: entry))", summary(of: entry)].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     static let onlyArchived = "Only in archived workspaces"

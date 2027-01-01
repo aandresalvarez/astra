@@ -1747,43 +1747,6 @@ struct TaskThreadSnapshotTrigger: Equatable {
     }
 }
 
-/// Task-based liveness projection retained for non-transcript consumers. The
-/// production task thread now uses typed change notifications and bounded
-/// SwiftData pages instead of polling or rebuilding relationship-wide triggers.
-/// Deliberately narrower than `TaskThreadViewModel.refreshSnapshot`'s inline
-/// liveness check (`status == .running/.queued || latestRunStatus == .running`),
-/// which also treats `.queued` as live — that's the right call for deciding
-/// whether the *terminal snapshot cache* applies (a queued task's plan could
-/// still change before its turn), but wrong for deciding whether to *poll*: a
-/// task queued behind another run has no live output or events yet, so polling
-/// it every tick is pure waste until an actual run starts.
-///
-/// Requires *both* `task.status == .running` *and* the latest run's status ==
-/// `.running` — either alone is insufficient:
-/// - `task.status` alone: `TaskQueue.continueSession` owns the continuation
-///   admission transition to `.running`, but the worker creates the follow-up
-///   run immediately after that. During that narrow launch handoff,
-///   `task.status == .running` doesn't guarantee any run has started producing
-///   events yet.
-/// - run status alone: `AgentInteractivePermissionChannel` sets
-///   `task.status = .pendingUser` for a permission prompt while leaving
-///   `run.status == .running` until the user decides — the run is still
-///   "open" but nothing is streaming while it waits on the user, so treating
-///   that run status alone as live would poll a large history every tick for
-///   as long as the prompt goes unanswered.
-/// Both conditions together correctly exclude `.queued`, the launch handoff
-/// before a run exists, and a pending-user permission pause, leaving all of
-/// them on the cheap reactive path
-/// (`TaskThreadChangeObserver.reactiveTriggerWhenNotLive`,
-/// `UsageDashboardView`'s query-driven follow-up) until a run is actually
-/// running.
-enum TaskLiveness {
-    static func isLive(task: AgentTask) -> Bool {
-        task.status == .running
-            && task.runs.max(by: { $0.startedAt < $1.startedAt })?.status == .running
-    }
-}
-
 struct TaskThreadSnapshotCacheKey: Hashable, Sendable {
     let taskID: UUID
     let ownerID: PersistentIdentifier

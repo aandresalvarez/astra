@@ -1344,7 +1344,6 @@ struct ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
         }
         if let browserServer = BrowserBridgeMCPProjection.resolvedServer(
             for: context.task,
-            contextText: context.contextText,
             taskEnvironment: taskEnv
         ) {
             mcpServers.append(browserServer)

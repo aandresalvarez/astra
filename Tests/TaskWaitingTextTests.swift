@@ -41,7 +41,14 @@ struct TaskWaitingTextTests {
         ("credential_native_access_unavailable", "The provider cannot use the Git or SSH credentials this task needs."),
         ("provider_native_file_read_unavailable", "The provider cannot read a file this task needs."),
         ("repository_instruction_policy_unsupported",
-         "Copilot needs an update, or another instruction setting, to run this task.")
+         "Copilot needs an update, or another instruction setting, to run this task."),
+        (.dockerDaemonUnavailable, "Docker is not running or not installed, so the run did not start."),
+        (.dockerImageUnavailable, "The container image of this task is not available, so the run did not start."),
+        (.dockerContextUnapproved, "Docker is set to use another computer, so the run did not start."),
+        (.dockerMountFailed, "Docker could not open the folders of this task, so the run did not start."),
+        (.dockerLaunchFailed, "Docker could not start the container of this task."),
+        (.dockerProviderExecutableMissing, "The container image does not have what this task needs to run."),
+        (.workspaceNotFound, "The folder of this workspace was not found, so the run did not start.")
     ])
     func reasons(reason: TaskRunStopReason, text: String) {
         #expect(sentence(reason) == text)
@@ -89,7 +96,7 @@ struct TaskWaitingTextTests {
         func sentence(_ publication: TaskWaitingText.Publication) -> String? {
             TaskWaitingText.sentence(for: .init(stopReason: .externalOutcomePending, publication: publication))
         }
-        #expect(sentence(.pending) == "A draft pull request is ready for your review before ASTRA publishes it.")
+        #expect(sentence(.pending) == "The pull request of this task needs your review before ASTRA publishes it.")
         #expect(sentence(.published) == nil)
     }
 
@@ -161,7 +168,7 @@ struct TaskWaitingTextTests {
         #expect(texts == [
             permission.persistentModelID: RuntimePermissionDecisionPresentation(payload: Self.permissionPayload).summary,
             question.persistentModelID: ContainerCredentialQuestion.title,
-            publication.persistentModelID: "A draft pull request is ready for your review before ASTRA publishes it."
+            publication.persistentModelID: "The pull request of this task needs your review before ASTRA publishes it."
         ])
     }
 

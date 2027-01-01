@@ -9,21 +9,20 @@ import ASTRAModels
 @Suite("What a task is told about its page", .serialized)
 @MainActor
 struct TaskPagePromptTests {
-    private func withPage(of task: AgentTask, isGiven: Bool = true, _ body: () throws -> Void) rethrows {
+    private func withPage(of task: AgentTask, _ body: () throws -> Void) rethrows {
         let id = UUID(), registry = ShelfBrowserBridgeRegistry.shared
         registry.update(
             endpoint: "http://127.0.0.1:49152", currentURL: nil, currentTitle: nil, taskID: task.id,
-            taskOwnerID: ShelfBrowserOwner(task).modelID, sessionID: id, accessToken: "page", isPresented: false,
-            isEnabled: true, isGiven: isGiven
+            taskOwnerID: ShelfBrowserOwner(task).modelID, sessionID: id, accessToken: "page", isPresented: false
         )
         defer { registry.remove(sessionID: id) }
         try body()
     }
 
-    private func sections(_ task: AgentTask, _ text: String, usesWorkspacePages: Bool = true) -> [String] {
+    private func sections(_ task: AgentTask, _ text: String) -> [String] {
         ShelfBrowserPromptSection.sections(
             for: task, contextText: text, enabledBrowserAdapters: [], runtime: .claudeCode,
-            runtimeCapabilityProfile: nil, usesWorkspacePages: usesWorkspacePages
+            runtimeCapabilityProfile: nil
         ).map(\.text)
     }
 
@@ -32,14 +31,12 @@ struct TaskPagePromptTests {
         let f = try BrowserOwnerFixture(registry: ShelfBrowserBridgeRegistry())
         f.a.title = "Totals"
         f.a.goal = "Add the numbers"
-        withPage(of: f.a, isGiven: false) {
-            #expect(!TaskCapabilityResolver.shouldExposeBrowserBridge(for: f.a, contextText: "Add these too"))
-        }
+        #expect(!TaskCapabilityResolver.shouldExposeBrowserBridge(for: f.a))
         withPage(of: f.a) {
-            #expect(TaskCapabilityResolver.shouldExposeBrowserBridge(for: f.a, contextText: "Add these too"))
-            #expect(!TaskCapabilityResolver.shouldExposeBrowserBridge(for: f.b, contextText: "Add these too"))
+            #expect(TaskCapabilityResolver.shouldExposeBrowserBridge(for: f.a))
+            #expect(!TaskCapabilityResolver.shouldExposeBrowserBridge(for: f.b))
             #expect(!TaskCapabilityResolver.shouldExposeBrowserBridge(
-                for: f.a, contextText: "", shelfAvailabilityPolicy: ShelfAvailabilityPolicy(disabledShelfIDs: [.browser])))
+                for: f.a, shelfAvailabilityPolicy: ShelfAvailabilityPolicy(disabledShelfIDs: [.browser])))
         }
     }
 
@@ -52,10 +49,6 @@ struct TaskPagePromptTests {
             for code in ["sign_in_needed", "person_has_control", "person_had_control", "page_gone"] { #expect(text.contains(code)) }
             #expect(text.contains("astra-browser") && !text.contains("Browser Pages:"))
         }
-        try withPage(of: f.a, isGiven: false) {
-            let text = try #require(sections(f.a, "Read the browser").first)
-            #expect(!text.contains(ShelfBrowserPagePrompt.title) && !text.contains("person_has_control"))
-        }
     }
 
     @Test("A task without a page that is asked to use one hears how it gets one")
@@ -65,7 +58,6 @@ struct TaskPagePromptTests {
         // The first message is the task itself.
         #expect(sections(f.a, "") == [ShelfBrowserPagePrompt.noPage])
         #expect(sections(f.a, "Thanks, now add the numbers").isEmpty)
-        #expect(sections(f.a, "Open the website", usesWorkspacePages: false).isEmpty)
         withPage(of: f.a) { #expect(!sections(f.a, "Open the website").contains(ShelfBrowserPagePrompt.noPage)) }
         f.a.workspace?.enabledPackIDs = ["astra.pack.devops"]
         #expect(sections(f.a, "Open the website").isEmpty)
@@ -85,7 +77,7 @@ struct TaskPagePromptTests {
     func codexLimit() throws {
         let f = try BrowserOwnerFixture(registry: ShelfBrowserBridgeRegistry())
         let browser = try #require(BrowserBridgeMCPProjection.resolvedServer(
-            for: f.a, contextText: "", taskEnvironment: ["ASTRA_BROWSER_URL": "http://127.0.0.1:49152"]
+            for: f.a, taskEnvironment: ["ASTRA_BROWSER_URL": "http://127.0.0.1:49152"]
         ))
         let config = try #require(CodexMCPConfigRenderer.configArguments(servers: [browser]).last)
         // `astra-browser` gives up after 110 seconds, so that it is the one that says why.

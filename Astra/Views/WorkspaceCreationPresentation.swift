@@ -16,7 +16,7 @@ enum WorkspaceSetupFormMode: Equatable {
             guidancePlaceholder: "Example: Use alvaro on GitHub. Prefer concise summaries. Ask before release changes.",
             capabilitiesTitle: "Capabilities",
             capabilitiesSummary: "Choose which systems tasks in this workspace can use. You can change this later.",
-            capabilitiesExpandedDescription: "Choose only what this work needs now. Setup can be changed later in Workspace Context.",
+            capabilitiesExpandedDescription: "Choose only what this work needs now. Setup can be changed later on the Capabilities page.",
             showsWorkspacePrimer: self == .onboarding,
             expandsCapabilitiesInitially: false
         )

@@ -24,15 +24,13 @@ extension ContentView {
     }
 
     /// True for an archived workspace: no task, routine or app starts in it.
-    /// Today's sidebar has no page for one, so there its composer opens and says
-    /// why it starts nothing.
     func startsNothing(in workspace: Workspace?) -> Bool {
-        usesWorkspaceShell && WorkspaceArchiveScope.isArchived(workspace)
+        WorkspaceArchiveScope.isArchived(workspace)
     }
 
-    /// The order of the bar, starred first. Today's sidebar goes by name.
+    /// The order of the bar, starred first.
     var workspacesInBarOrder: [Workspace] {
-        usesWorkspaceShell ? WorkspaceBarPreferences().ordered(workspaces) : workspaces
+        WorkspaceBarPreferences().ordered(workspaces)
     }
 
     /// For the line in place of the composer of a task.
@@ -76,22 +74,17 @@ extension ContentView {
     }
 
     /// A page that is open in the background keeps running, so it closes with
-    /// its workspace, and the pages of its tasks too. The documents stay open:
-    /// nothing runs in them, and one can hold text that is not saved.
+    /// its workspace. The documents stay open: nothing runs in them, and one can
+    /// hold text that is not saved.
     private func closeBrowserPages(of workspace: Workspace) {
         let owner = ShelfFilesOwner(id: workspace.id, ownerID: workspace.persistentModelID)
         rightPanel.dropShelfTabs(.browser, in: owner)
         WorkspacePageStore.closeAll(of: owner)
-        browserSessionStore.releaseSession(of: owner)
-        for task in workspace.tasks where task.isLive {
-            browserSessionStore.releaseSession(for: task.id, ownerID: task.persistentModelID)
-        }
     }
 
     private func openRestoredWorkspace(_ workspace: Workspace, at place: WorkspaceArchivePlace) {
         // The task that is open stays as it is, with its scroll position.
         if case .task(let task) = place, selectedTask === task, task.isLive, task.workspace?.id == workspace.id { return }
-        guard usesWorkspaceShell else { return selectWorkspaceFromSidebar(workspace) }
         switch place {
         case .task(let task) where task.isLive && task.workspace?.id == workspace.id:
             openExistingTask(task)

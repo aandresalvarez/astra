@@ -56,21 +56,16 @@ struct KanbanBoardCloseAllTests {
         #expect(!store.mainContext.hasChanges)
     }
 
-    @Test("A task that an active routine continues stays open, and its routine stays active")
+    @Test("A task that an active routine continues closes too, and its routine stays active")
     func routineStays() throws {
         let continued = makeTask("continued")
-        let paused = makeTask("paused")
         let free = makeTask("free")
         let active = makeRoutine(continuing: continued)
-        makeRoutine(continuing: paused).isEnabled = false
         try store.mainContext.save()
 
-        let asked = [continued, paused, free]
-        let closed = coordinator.setDoneState(asked, to: true)
-        #expect(closed.map(\.title) == ["paused", "free"])
-        #expect(!continued.isDone)
+        #expect(coordinator.setDoneState([continued, free], to: true).map(\.title) == ["continued", "free"])
+        #expect(continued.isDone && free.isDone)
         #expect(active.isEnabled)
-        #expect(KanbanCloseNote(closed: closed, of: asked).stayed == 1)
     }
 
     @Test("Undo opens again exactly what this closed")
@@ -78,10 +73,8 @@ struct KanbanBoardCloseAllTests {
         let tasks = (0..<3).map { makeTask("\($0)") }
         let before = makeTask("closed before", isDone: true)
         try store.mainContext.save()
-        let asked = tasks + [before]
-        let note = KanbanCloseNote(closed: coordinator.setDoneState(asked, to: true), of: asked)
+        let note = try #require(KanbanCloseNote(closed: coordinator.setDoneState(tasks + [before], to: true)))
         #expect(note.closed.count == 3)
-        #expect(note.stayed == 0)
 
         store.mainContext.delete(tasks[1])
         try store.mainContext.save()

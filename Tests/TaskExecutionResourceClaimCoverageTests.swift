@@ -266,7 +266,7 @@ struct TaskExecutionResourceClaimCoverageTests {
             fixture.registry.update(
                 endpoint: "http://127.0.0.1:12345", currentURL: token, currentTitle: token,
                 taskID: task.id, taskOwnerID: task.persistentModelID, sessionID: session,
-                accessToken: token, isPresented: true, isEnabled: true
+                accessToken: token, isPresented: true
             )
         }
         func token(_ task: AgentTask) -> String? {

@@ -95,7 +95,7 @@ assert_targets "TaskDecisionOutcomeRefreshTests|TaskDecisionOutcomeColdRefreshTe
   "Astra/Services/Validation/TaskDeliverableHistoryReader.swift" \
   "Tests/TaskDecisionOutcomeColdRefreshTests.swift"
 
-assert_targets "WorkspaceRailOutputPresentationTests|WorkspaceRailOutputPerformanceTests|WorkspaceRailSectionPresentationTests|WorkspaceRightRailPerformanceTests" \
+assert_targets "WorkspaceRailOutputPresentationTests|WorkspaceRailOutputPerformanceTests|WorkspaceRailSectionPresentationTests|WorkspaceRightRailPerformanceTests|TaskDetails.*Tests" \
   "Astra/Views/WorkspaceRailOutputPresentation.swift" \
   "Tests/WorkspaceRailOutputPerformanceTests.swift"
 
@@ -330,10 +330,10 @@ assert_targets $'CodexMCPConfigRendererTests\nMCPRuntimeProjectionTests' \
   "Astra/Services/Runtime/CodexMCPLaunchProjection.swift" \
   "Tests/CodexMCPConfigRendererTests.swift"
 
-assert_targets $'ShelfMarkdownPanelLayoutTests\nShelfChromeTests\nTaskAttachmentFilesReaderTests\nShelfAttachmentHistoryTests' \
-  "Astra/Views/ShelfFileNavigatorPresentation.swift" \
-  "Astra/Views/ShelfMarkdownPanelView.swift" \
-  "Tests/ShelfMarkdownPanelLayoutTests.swift"
+assert_targets $'WorkspaceFile.*Tests\nShelfChromeTests\nTaskAttachmentFilesReaderTests\nShelfAttachmentHistoryTests' \
+  "Astra/Views/ShelfDocumentViewer.swift" \
+  "Astra/Views/ShelfDocumentControls.swift" \
+  "Astra/Views/Navigation/WorkspaceFilesTreeModel.swift"
 
 assert_targets $'ShelfAttachmentHistoryTests\nTaskAttachmentFilesReaderTests' \
   "Astra/Views/ShelfAttachmentHistoryModifier.swift" \
@@ -436,10 +436,8 @@ assert_targets $'DiagnosticCoverageRegressionTests\nPendingP2RegressionTests\nLo
 assert_targets $'CopilotCLICommandPlanningTests\nCopilotCLICapabilityProbeTests\nCopilotWorkerExecutionTests\nCopilotLaunchDiscoveryTests\nCopilotDiscoveryAdmissionTests\nCopilotCapabilityFlightDeadlineTests\nAgentUtilityRuntimeTests\nAgentRuntimeCapabilityProfileTests\nRuntimeReadinessServiceTests\nPendingP2RegressionTests' \
   "Astra/Services/Runtime/CopilotCLIRuntime.swift"
 
-assert_targets $'ShelfFileIndexControllerTests\nFilesShelfResponsivenessTelemetryTests\nUIResponsivenessDiagnosticsTests\nShelfAttachmentHistoryTests' \
-  "Astra/Views/ShelfFileIndexController.swift" \
+assert_targets $'FilesShelfResponsivenessTelemetryTests\nUIResponsivenessDiagnosticsTests\nShelfAttachmentHistoryTests' \
   "Astra/Views/ShelfAttachmentRootResolver.swift" \
-  "Tests/ShelfFileIndexControllerTests.swift" \
   "Astra/Services/Diagnostics/FilesShelfResponsivenessTelemetry.swift" \
   "Astra/Services/Diagnostics/UIResponsivenessDiagnostics.swift"
 
@@ -520,7 +518,7 @@ for path in Astra/Services/Persistence/TaskContextEventIndex.swift Astra/Service
   assert_targets $'TaskContextEventIndexTests|TaskContextState|TaskPlanServiceTests\nTaskHistoryReadTests|TaskMainActorScalingGateTests\nTaskAttachmentFilesReaderTests|ShelfAttachmentHistoryTests\nrequestBudget' "$path"
 done
 
-assert_targets $'ShelfBrowserOwnershipTests|ShelfBrowserLifetimeTests|ControlledBrowserProfileLeaseTests|BrowserBridgeSecurityTests|BrowserSessionPolicy|ShelfBrowserPanelLayoutTests|WorkspaceRightRailPerformanceTests\nShelfFilesOwnershipTests|ShelfMarkdownSessionTests|ShelfMarkdownAsyncLoadingTests' \
+assert_targets $'ShelfBrowserOwnershipTests|ShelfBrowserLifetimeTests|ControlledBrowserProfileLeaseTests|BrowserBridgeSecurityTests|BrowserSessionPolicy|WorkspacePage.*Tests|TaskPage.*Tests|WorkspaceRightRailPerformanceTests\nShelfFilesOwnershipTests|ShelfMarkdownSessionTests|ShelfMarkdownAsyncLoadingTests' \
   "Astra/Services/Browser/ShelfSessionStores.swift"
 assert_targets "ShelfFilesOwnershipTests|ShelfMarkdownSessionTests|ShelfMarkdownAsyncLoadingTests" \
   "Tests/ShelfFilesOwnershipTests.swift"
@@ -535,12 +533,10 @@ assert_targets $'AgentRuntimePipeCompletionTests\nStreamVolumeAccountingTests\nA
   "Tests/BinaryRunnerTests.swift" \
   "Tests/ProcessDescriptorIsolationTests.swift"
 
-assert_targets 'SidebarFolderResponsivenessTelemetryTests|StartupCleanupTelemetryTests|CredentialCleanupStartupTests|MainThreadPhaseTests' \
+assert_targets 'StartupCleanupTelemetryTests|CredentialCleanupStartupTests|MainThreadPhaseTests' \
   ASTRACore/LaunchDiagnosticClock.swift \
-  Astra/Services/Diagnostics/SidebarFolderResponsivenessTelemetry.swift \
   Astra/Services/Persistence/StartupCleanupTelemetry.swift \
   Astra/Services/Capabilities/CredentialCleanupStartupMirrors.swift \
-  Tests/SidebarFolderResponsivenessTelemetryTests.swift \
   Tests/StartupCleanupTelemetryTests.swift \
   Tests/CredentialCleanupStartupTests.swift
 

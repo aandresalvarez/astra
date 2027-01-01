@@ -1,4 +1,3 @@
-import CoreGraphics
 import Testing
 import ASTRAPersistence
 import ASTRACore
@@ -20,24 +19,20 @@ struct ShelfRegistryTests {
         }
     }
 
-    @Test("Core shelf descriptors preserve width constraints")
-    func coreShelfDescriptorsPreserveWidthConstraints() throws {
-        let expectations: [(ShelfID, String, String, CGFloat, CGFloat, CGFloat, Bool, Bool)] = [
-            (.plan, "Plan", "list.bullet.rectangle", 400, 520, 1040, false, true),
-            (.files, "Files", "doc.text", ShelfWidthMetrics.filesMinReadableWidth, 620, 980, true, true),
-            (.browser, "Browser", "globe", ShelfWidthMetrics.browserMinWidth, 440, 1120, false, true),
-            (.query, "Query", "cylinder.split.1x2", 460, 640, 1180, false, true),
-            (.appPreview, "Live preview", "apps.iphone", 440, 560, 1120, false, false)
+    @Test("Core shelf descriptors have their names, symbols and places in a pack")
+    func coreShelfDescriptorsDescribeTheirShelves() throws {
+        let expectations: [(ShelfID, String, String, Bool)] = [
+            (.plan, "Plan", "list.bullet.rectangle", true),
+            (.files, "Files", "doc.text", true),
+            (.browser, "Browser", "globe", true),
+            (.query, "Query", "cylinder.split.1x2", true),
+            (.appPreview, "Live preview", "apps.iphone", false)
         ]
 
-        for (id, title, systemImage, minWidth, idealWidth, maxWidth, closesWhenDraggedBelowMinimum, isPackAddressable) in expectations {
+        for (id, title, systemImage, isPackAddressable) in expectations {
             let descriptor = try #require(CoreShelfRegistry.descriptor(for: id))
             #expect(descriptor.title == title)
             #expect(descriptor.systemImage == systemImage)
-            #expect(descriptor.minWidth == minWidth)
-            #expect(descriptor.idealWidth == idealWidth)
-            #expect(descriptor.maxWidth == maxWidth)
-            #expect(descriptor.closesWhenDraggedBelowMinimum == closesWhenDraggedBelowMinimum)
             #expect(descriptor.isPackAddressable == isPackAddressable)
         }
     }

@@ -4,7 +4,7 @@ import ASTRAModels
 
 /// The single writer for "where the next task runs": a draft's pin when a
 /// draft is given, otherwise the workspace default new tasks start from. The
-/// Repository card and the new-task worktree strip both write through here,
+/// details of a task and the new-task worktree strip both write through here,
 /// so they always describe the same checkout.
 @MainActor
 enum TaskCodeLocationPin {

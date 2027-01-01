@@ -211,18 +211,19 @@ struct ThemeTests {
         return result
     }
 
-    @Test("Canvas, sidebar and card surfaces are fixed opaque colors, not system-painted")
-    func canvasAndSidebarAreFixedSurfaces() {
-        // `windowBackgroundColor` is wallpaper-tinted and the sidebar vibrancy samples
-        // what is behind the window, so the same build drew a #282828, #3A3A3A or
+    @Test("Canvas, workspace bar and card surfaces are fixed opaque colors, not system-painted")
+    func canvasAndBarAreFixedSurfaces() {
+        // `windowBackgroundColor` is wallpaper-tinted and the vibrancy of a system sidebar
+        // samples what is behind the window, so the same build drew a #282828, #3A3A3A or
         // #414141 dark canvas. These tokens must resolve to one value per appearance.
         let expected: [(String, Color, NSAppearance.Name, UInt)] = [
             ("canvas", Stanford.canvasBackground, .aqua, Stanford.canvasBackgroundLightHex),
             ("canvas", Stanford.canvasBackground, .darkAqua, Stanford.canvasBackgroundDarkHex),
             ("panel", Stanford.panelBackground, .aqua, Stanford.canvasBackgroundLightHex),
             ("panel", Stanford.panelBackground, .darkAqua, Stanford.canvasBackgroundDarkHex),
-            ("sidebar", Stanford.sidebarBackground, .aqua, Stanford.sidebarBackgroundLightHex),
-            ("sidebar", Stanford.sidebarBackground, .darkAqua, Stanford.sidebarBackgroundDarkHex),
+            // The bar is the same color in both appearances.
+            ("bar", Stanford.workspaceBarBackground, .aqua, 0x1B4650),
+            ("bar", Stanford.workspaceBarBackground, .darkAqua, 0x1B4650),
             ("card", Stanford.cardBackground, .aqua, Stanford.cardBackgroundLightHex),
             ("card", Stanford.cardBackground, .darkAqua, Stanford.cardBackgroundDarkHex),
             ("fog", Stanford.fog, .aqua, Stanford.cardBackgroundLightHex),
@@ -236,18 +237,14 @@ struct ThemeTests {
             #expect(resolved.hex == hex, "\(name) in \(appearance) is #\(String(resolved.hex, radix: 16, uppercase: true))")
             #expect(resolved.alpha == 1, "\(name) in \(appearance) must be opaque")
         }
-        #expect(Stanford.canvasBackgroundLightHex != Stanford.sidebarBackgroundLightHex)
-        #expect(Stanford.canvasBackgroundDarkHex != Stanford.sidebarBackgroundDarkHex)
     }
 
-    @Test("Secondary and tertiary text clear AA on the canvas, sidebar and card surfaces")
+    @Test("Secondary and tertiary text clear AA on the canvas and card surfaces")
     func textClearsAAOnChromeSurfaces() {
-        // The tokens were tuned on the card surface; the canvas and sidebar are now
-        // fixed too, so the same 4.5:1 floor is pinned against them. This is what
-        // keeps the sidebar from drifting toward mid-grey.
+        // The tokens were tuned on the card surface; the canvas is fixed too, so
+        // the same 4.5:1 floor is pinned against it.
         let surfaces: [(String, UInt, UInt)] = [
             ("canvas", Stanford.canvasBackgroundLightHex, Stanford.canvasBackgroundDarkHex),
-            ("sidebar", Stanford.sidebarBackgroundLightHex, Stanford.sidebarBackgroundDarkHex),
             ("card", Stanford.cardBackgroundLightHex, Stanford.cardBackgroundDarkHex)
         ]
         for (name, light, dark) in surfaces {
@@ -260,31 +257,13 @@ struct ThemeTests {
         }
     }
 
-    @MainActor
-    @Test("Docked and floating sidebar surfaces paint the sidebar token")
-    func sidebarSurfacePaintsTheToken() throws {
-        let styles: [SidebarSurface<Color>.Style] = [.docked, .floating]
-        let appearances: [(NSAppearance.Name, UInt)] = [
-            (.aqua, Stanford.sidebarBackgroundLightHex),
-            (.darkAqua, Stanford.sidebarBackgroundDarkHex)
-        ]
-        for style in styles {
-            for (appearance, hex) in appearances {
-                let size = NSSize(width: 240, height: 160)
-                let host = NSHostingView(rootView: SidebarSurface(style: style, width: size.width) { Color.clear }
-                    .frame(width: size.width, height: size.height))
-                host.appearance = NSAppearance(named: appearance)
-                host.frame = NSRect(origin: .zero, size: size)
-                host.layoutSubtreeIfNeeded()
-                let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: rep)
-                // Sample inside the surface, clear of the trailing hairline and the shadow.
-                let color = try #require(rep.colorAt(x: 80, y: 80)?.usingColorSpace(.sRGB))
-                func byte(_ v: CGFloat) -> UInt { UInt((v * 255).rounded()) }
-                let painted = (byte(color.redComponent) << 16) | (byte(color.greenComponent) << 8) | byte(color.blueComponent)
-                #expect(painted == hex, "\(style) in \(appearance) painted #\(String(painted, radix: 16, uppercase: true))")
-            }
-        }
+    @Test("The text of the workspace bar clears AA on it")
+    func barTextClearsAA() throws {
+        // The bar is dark in both appearances and shows the dark values of the
+        // two text tokens it uses.
+        let bar = try #require(resolvedHexAndAlpha(Stanford.workspaceBarBackground, .aqua)).hex
+        #expect(contrastRatio(Stanford.readingTextDarkHex, bar) >= 4.5)
+        #expect(contrastRatio(Stanford.textSecondaryDarkHex, bar) >= 4.5)
     }
 
     @Test("Views draw from Stanford tokens, not wallpaper-, OS- or accent-dependent sources")

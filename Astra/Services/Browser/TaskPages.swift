@@ -84,7 +84,7 @@ final class TaskPages {
     /// it. A command of the person, such as a start of the controlled browser,
     /// only delays it: use `giveWhenFree`.
     func canGive(_ page: ShelfBrowserSession, to owner: ShelfBrowserOwner) -> Bool {
-        guard page.isPage, !page.isClosed, !leaving.contains(page.bridgeSessionID) else { return false }
+        guard !page.isClosed, !leaving.contains(page.bridgeSessionID) else { return false }
         if gates[page.bridgeSessionID]?.owner == owner { return true }
         return !isInUse(page) && !page.hasAgentRequest
     }
@@ -114,7 +114,7 @@ final class TaskPages {
     /// that another task uses or waits at.
     func giveWhenFree(_ page: ShelfBrowserSession, to owner: ShelfBrowserOwner) {
         let id = page.bridgeSessionID
-        guard !give(page, to: owner), page.isPage, !page.isClosed, !isInUse(page) else { return }
+        guard !give(page, to: owner), !page.isClosed, !isInUse(page) else { return }
         // The task has one page, so the last one that was meant for it counts.
         dropPromises { $1 == owner }
         promises[id] = owner

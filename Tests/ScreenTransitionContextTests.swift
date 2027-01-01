@@ -8,55 +8,41 @@ import ASTRAPersistence
 @Suite("Screen transition context")
 @MainActor
 struct ScreenTransitionContextTests {
-    @Test("Restoring Files or Browser captures an opening before presentation mutates", arguments: [WorkspaceCanvasItem.markdown, .browser])
-    func restoreCapturesBeforeMutation(item: WorkspaceCanvasItem) throws {
-        let defaults = InMemoryDefaults()
-        let model = RightPanelPresentationModel(defaults: defaults)
-        model.dismissRail()
-        var captured: ScreenTransitionPanelChange?
-        let restored = model.restoreRememberedItemIfAvailable(rememberedItem: item, canPresent: { _ in true }, willRestore: { destination in
-            #expect(model.activeCanvasItem == nil)
-            captured = .init(previous: ScreenTransitionPanelChange.panelName(canvas: model.activeCanvasItem,
-                railShown: model.isRailShown, hasWorkspace: true), next: "shelf_\(destination.rawValue)")
-        })
-        #expect(restored == item)
-        #expect(model.activeCanvasItem == item)
-        #expect(captured?.fields == ["direction": "open", "panel_before": "none", "panel_after": "shelf_\(item.rawValue)"])
+    @Test("A shelf that opens says what was there before", arguments: [WorkspaceCanvasItem.markdown, .browser])
+    func shelfOpens(item: WorkspaceCanvasItem) {
+        let alone = ScreenTransitionPanelChange.beforeCanvasChange(
+            current: nil, detailsShown: false, next: item, hasWorkspace: true
+        )
+        #expect(alone.fields == ["direction": "open", "panel_before": "none", "panel_after": "shelf_\(item.rawValue)"])
+
+        let besideDetails = ScreenTransitionPanelChange.beforeCanvasChange(
+            current: nil, detailsShown: true, next: item, hasWorkspace: true
+        )
+        #expect(besideDetails.fields == [
+            "direction": "switch", "panel_before": "task_details", "panel_after": "shelf_\(item.rawValue)"
+        ])
     }
 
-    @Test("Opening Preview and policy-blocked Studio capture Context before dismissing it", arguments: [WorkspaceCanvasItem.appPreview, nil])
-    func previewCapturesContext(item: WorkspaceCanvasItem?) throws {
-        let defaults = InMemoryDefaults()
-        let model = RightPanelPresentationModel(defaults: defaults)
-        model.presentRail()
-        let transition = ScreenTransitionPanelChange.beforeCanvasChange(current: model.activeCanvasItem, railShown: model.isRailShown, next: item,
-            hidesRail: true, hasWorkspace: true)
-        #expect(model.isRailShown)
-        model.hideRailWithoutClearingCanvasItem()
-        model.setActiveCanvasItem(item)
-        #expect(transition.fields["panel_before"] == "context_rail")
-        #expect(transition.next == ScreenTransitionPanelChange.panelName(canvas: model.activeCanvasItem,
-            railShown: model.isRailShown, hasWorkspace: true))
-        #expect(transition.fields["direction"] == (item == nil ? "close" : "switch"))
+    @Test("A shelf that closes is a close, or goes back to the details under it")
+    func shelfCloses() {
+        func close(detailsShown: Bool) -> [String: String] {
+            ScreenTransitionPanelChange.beforeCanvasChange(
+                current: .appPreview, detailsShown: detailsShown, next: nil, hasWorkspace: true
+            ).fields
+        }
+        #expect(close(detailsShown: false)["direction"] == "close")
+        #expect(close(detailsShown: false)["panel_after"] == "none")
+        #expect(close(detailsShown: true)["direction"] == "switch")
+        #expect(close(detailsShown: true)["panel_after"] == "task_details")
     }
 
-    @Test("Unavailable restoration never begins a transition")
-    func unavailableRestore() throws {
-        let defaults = InMemoryDefaults()
-        let model = RightPanelPresentationModel(defaults: defaults)
-        model.dismissRail()
-        var began = false
-        #expect(model.restoreRememberedItemIfAvailable(rememberedItem: .browser,
-            canPresent: { _ in false }, willRestore: { _ in began = true }) == nil)
-        #expect(!began)
-    }
-
-    @Test("Clearing task selection while Context stays visible is not a panel close")
-    func unchangedContext() {
-        let panel = ScreenTransitionPanelChange.panelName(canvas: nil, railShown: true, hasWorkspace: true)
+    @Test("Another task while the details stay is not a panel close, and without a workspace there are none")
+    func unchangedDetails() {
+        let panel = ScreenTransitionPanelChange.panelName(canvas: nil, detailsShown: true, hasWorkspace: true)
         let transition = ScreenTransitionPanelChange(previous: panel, next: panel)
         #expect(transition.fields["direction"] == "none")
-        #expect(transition.fields["panel_after"] == "context_rail")
+        #expect(transition.fields["panel_after"] == "task_details")
+        #expect(ScreenTransitionPanelChange.panelName(canvas: nil, detailsShown: true, hasWorkspace: false) == nil)
     }
 
     @Test("Transition sizes count only the selected persistent owner")

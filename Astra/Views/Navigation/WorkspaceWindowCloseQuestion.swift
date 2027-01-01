@@ -1,25 +1,27 @@
 import AppKit
+import SwiftData
 import SwiftUI
 
-/// Asks before the window closes with pages that tasks use, and with unsaved
-/// documents. The text of a Context page is not in the question: it is still
-/// there when a window opens again.
+/// Asks before the window closes with pages that tasks use, and with text that
+/// is not saved.
 struct WorkspaceWindowCloseQuestion: NSViewRepresentable {
     let documents: ShelfMarkdownSessionStore
     let pages: WorkspacePageStore
+    let routines: RoutinePagesState
+    let capabilities: CapabilityPagesState
 
     func makeNSView(context: Context) -> WorkspaceWindowCloseView { WorkspaceWindowCloseView() }
 
     func updateNSView(_ nsView: WorkspaceWindowCloseView, context: Context) {
-        nsView.mayClose = { [weak documents, weak pages] in
+        let modelContext = context.environment.modelContext
+        nsView.mayClose = { [weak nsView, weak documents, weak pages, weak routines, weak capabilities] in
             guard Self.mayClosePages(pages?.pagesInUse ?? 0) else { return false }
-            if let documents {
-                let goesOn = WorkspaceUnsavedWork.documents(in: documents.openSessions).mayGoOn(onDiscard: {
-                    // A window that is gone can keep its documents for a while, and
-                    // quitting would ask about this text again.
-                    documents.openSessions.forEach { $0.discardUnsavedText() }
-                })
-                guard goesOn else { return false }
+            let text = WorkspaceWindowText(
+                documents: documents?.openSessions ?? [], routines: routines.map { [$0] } ?? [],
+                capabilities: capabilities.map { [$0] } ?? []
+            )
+            guard WorkspaceUnsavedWork.allowsClosing(nsView?.window, with: text, modelContext: modelContext) else {
+                return false
             }
             pages?.closeAll()
             return true

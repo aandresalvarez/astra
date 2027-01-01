@@ -48,6 +48,12 @@ enum TaskPresentationState {
     static let pausedForAnswerRunLabel = "Paused for your answer"
     static let notCheckedRunLabel = "Could not be checked"
 
+    /// Whether a run recorded as failed only waits for the person, or did: its
+    /// question is what there is to see, and not a failure.
+    static func stoppedToAsk(stopReason: String?) -> Bool {
+        stopReason == TaskRunStopReason.permissionApprovalRequired.rawValue || stopReason == ContainerCredentialTrustEvent.stopReason
+    }
+
     /// What to call a run recorded as failed. A run that stopped to ask for
     /// permission is recorded that way too (`permission_approval_required`), but
     /// nothing went wrong: it is waiting on the user, or was and has since been
@@ -76,7 +82,7 @@ enum TaskPresentationState {
                 composerHelp: "You closed this task. Reopen it to continue working.",
                 tone: .closed,
                 decisionTitle: "Task closed",
-                decisionDetail: "Reopen it here if you need to continue with this task."
+                decisionDetail: "Reopen it if you need to continue with this task."
             )
         }
 

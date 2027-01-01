@@ -27,9 +27,6 @@ final class WorkspaceGitViewModel: ObservableObject {
     @Published var branches: [String] = []
     @Published var statusFiles: [GitStatusFile] = []
 
-    // Commit composer
-    @Published var commitMessage: String = ""
-
     // Diff stats
     @Published var additions: Int = 0
     @Published var deletions: Int = 0
@@ -117,7 +114,6 @@ final class WorkspaceGitViewModel: ObservableObject {
 
     // UI state
     @Published var errorMessage: String? = nil
-    @Published var showNewBranchPopover = false
     @Published var showBranchPickerPopover = false
     @Published var newBranchName = ""
 
@@ -504,16 +500,6 @@ final class WorkspaceGitViewModel: ObservableObject {
         return active != selectedRepository?.path
     }
 
-    var selectedRepositoryName: String {
-        selectedRepository?.name ?? "No repository"
-    }
-
-    var selectedRepositorySubtitle: String {
-        guard let repo = selectedRepository else { return "No git repository found" }
-        if !repo.subtitle.isEmpty { return repo.subtitle }
-        return WorkspacePathPresentation.abbreviatePath(repo.path)
-    }
-
     /// Full, un-abbreviated path for the repository row tooltip so the
     /// truncated subtitle never hides where the repo actually lives.
     var selectedRepositoryFullPath: String? {
@@ -817,12 +803,6 @@ final class WorkspaceGitViewModel: ObservableObject {
         prLookupBreaker.reset()
         prLookupAt = nil
         refreshOpenPullRequest(force: true)
-    }
-
-    func refreshPullRequestCommentsNow() {
-        guard let pr = openPullRequest, let path = workingPath else { return }
-        refreshPullRequestComments(for: pr, repoPath: path, branch: currentBranch, force: true)
-        refreshPullRequestChecks(for: pr, repoPath: path, branch: currentBranch, force: true)
     }
 
     func markPullRequestCommentsSeen() {
@@ -1193,21 +1173,6 @@ final class WorkspaceGitViewModel: ObservableObject {
         return true
     }
 
-    /// Group-level status for the Changes row, kept in one place so the row can
-    /// carry shared status without each file repeating it (lean UI rule). Uses
-    /// the working-tree file set — not just line counts — so an untracked-only
-    /// repository is never mislabeled "Clean".
-    enum ChangesSummary: Equatable {
-        case clean
-        case modified(additions: Int, deletions: Int, fileCount: Int)
-    }
-
-    var changesSummary: ChangesSummary {
-        guard !statusFiles.isEmpty else { return .clean }
-        let fileCount = Set(statusFiles.map(\.relativePath)).count
-        return .modified(additions: additions, deletions: deletions, fileCount: fileCount)
-    }
-
     var hasConflicts: Bool {
         statusFiles.contains(where: \.isConflict)
     }
@@ -1248,7 +1213,6 @@ final class WorkspaceGitViewModel: ObservableObject {
             do {
                 try await git.createBranch(newBranchName, from: currentBranch, at: path)
                 self.newBranchName = ""
-                self.showNewBranchPopover = false
                 self.errorMessage = nil
                 await refreshRepoDetails(force: true)
             } catch {
@@ -1259,20 +1223,6 @@ final class WorkspaceGitViewModel: ObservableObject {
     }
 
     // MARK: - Staging
-
-    func absolutePath(for file: GitStatusFile) -> String? {
-        guard let path = workingPath else { return nil }
-        return URL(fileURLWithPath: path, isDirectory: true)
-            .appendingPathComponent(file.relativePath)
-            .standardizedFileURL
-            .path
-    }
-
-    func noteChangedFileOpenedInShelf(_ file: GitStatusFile, absolutePath: String, exists: Bool) {
-        if !exists {
-            errorMessage = "\(file.relativePath) is not present in the working tree."
-        }
-    }
 
     func loadDiff(for file: GitStatusFile) {
         guard let path = workingPath else { return }
@@ -1388,10 +1338,6 @@ final class WorkspaceGitViewModel: ObservableObject {
         !statusFiles.isEmpty
     }
 
-    var canOpenCommitSheet: Bool {
-        unavailableWorktreePath == nil && (hasChanges || canPush)
-    }
-
     /// Pushes the current branch, publishing it with `--set-upstream` when no
     /// upstream is configured yet. Centralizes push semantics so the commit
     /// sheet and the standalone push action behave identically.
@@ -1444,7 +1390,6 @@ final class WorkspaceGitViewModel: ObservableObject {
 
                 AppLogger.audit(.gitCommit, category: "Git")
                 try await git.commit(message: finalMessage, at: path)
-                self.commitMessage = ""
                 await refreshRepoDetails(force: true)
 
                 if andPush {

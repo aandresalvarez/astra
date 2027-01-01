@@ -35,6 +35,11 @@ private struct TaskDetailsPlaceRows: View {
     @State private var isExpanded = false
 
     var body: some View {
+        if task.isLive, workspace.isLive { rows }
+    }
+
+    @ViewBuilder
+    private var rows: some View {
         let isLoaded = model.containers(for: task) != nil
         let presentation = isLoaded ? docker.presentation : nil
         let place = isLoaded
@@ -144,7 +149,7 @@ private struct TaskDetailsNewWorkRows: View {
 }
 
 /// The place by name, with the menu that changes it, its details and a problem
-/// with its fix. The facts and words are those of the old details panel.
+/// with its fix.
 struct TaskDetailsContainerRows: View {
     typealias Presentation = WorkspaceContainerPresentation
 

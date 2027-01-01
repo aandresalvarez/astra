@@ -76,8 +76,8 @@ struct ConnectionLaunchAccessTests {
         }
     }
 
-    @Test("Its capability turned on by today's window brings the last connection back, and turned off there keeps the run")
-    func todaysWindowIgnoresTheLastMark() throws {
+    @Test("Its capability turned on in Manage Capabilities brings the last connection back, and turned off there keeps the run")
+    func wholeCapabilityIgnoresTheLastMark() throws {
         try Fixture.run { env in
             let only = try env.add("Only")
             let task = try env.addTask()

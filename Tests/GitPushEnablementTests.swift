@@ -115,9 +115,10 @@ struct GitPushEnablementTests {
     }
 
     @MainActor
-    @Test("Clean unpublished branch can still open the commit/push sheet")
-    func canOpenSheetForUnpublishedCleanBranch() {
+    @Test("Clean unpublished branch still offers Push")
+    func cleanUnpublishedBranchOffersPush() {
         let vm = WorkspaceGitViewModel()
+        vm.currentBranch = "feature/new"
         vm.statusFiles = []          // working tree clean
         vm.hasRemote = true
         vm.hasUpstream = false       // never published
@@ -125,47 +126,49 @@ struct GitPushEnablementTests {
 
         #expect(vm.hasChanges == false)
         #expect(vm.canPush == true)
-        #expect(vm.canOpenCommitSheet == true)
+        #expect(WorkspaceGitPanelPresentation.footerActions(for: vm).first == "Push")
     }
 
     @MainActor
-    @Test("Changes summary carries group status from the file set, not just line counts")
-    func changesSummaryReflectsFileSet() {
+    @Test("The count of changed files comes from the file set, not from the line counts")
+    func changedFileCountReflectsFileSet() {
         let vm = WorkspaceGitViewModel()
+        vm.selectedRepository = GitRepositoryInfo(name: "App", path: "/tmp/astra-changed-files")
+        vm.currentBranch = "main"
 
         // No files → clean, regardless of stale line counts.
         vm.statusFiles = []
         vm.additions = 5
         vm.deletions = 2
-        #expect(vm.changesSummary == .clean)
+        #expect(TaskDetailsChanges(vm)?.changedFileCount == 0)
 
-        // Tracked edits → modified with line counts.
+        // A file with a staged and an unstaged part is one file.
         vm.statusFiles = [
             GitStatusFile(relativePath: "a.swift", status: "M", isStaged: true),
             GitStatusFile(relativePath: "a.swift", status: "M", isStaged: false)
         ]
-        vm.additions = 5
-        vm.deletions = 2
-        #expect(vm.changesSummary == .modified(additions: 5, deletions: 2, fileCount: 1))
+        #expect(TaskDetailsChanges(vm)?.changedFileCount == 1)
 
         // Untracked-only (no diff line counts) must NOT read as clean.
         vm.statusFiles = [GitStatusFile(relativePath: "new.txt", status: "?", isStaged: false)]
         vm.additions = 0
         vm.deletions = 0
-        #expect(vm.changesSummary == .modified(additions: 0, deletions: 0, fileCount: 1))
+        #expect(TaskDetailsChanges(vm)?.changedFileCount == 1)
     }
 
     @MainActor
-    @Test("Clean branch in sync with remote cannot open the sheet")
-    func cannotOpenSheetWhenInSync() {
+    @Test("Clean branch in sync with remote offers neither a commit nor a push")
+    func inSyncOffersNoCommitOrPush() {
         let vm = WorkspaceGitViewModel()
+        vm.currentBranch = "main"
         vm.statusFiles = []
         vm.hasRemote = true
         vm.hasUpstream = true
         vm.ahead = 0
         vm.unpushedCount = 0
 
-        #expect(vm.canOpenCommitSheet == false)
+        #expect(!vm.hasChanges && !vm.canPush)
+        #expect(Set(WorkspaceGitPanelPresentation.footerActions(for: vm)).isDisjoint(with: ["Commit & push", "Push"]))
     }
 
     @MainActor

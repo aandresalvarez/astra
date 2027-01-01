@@ -2383,8 +2383,7 @@ struct RunPermissionManifestTests {
             currentTitle: "Example",
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID, sessionID: task.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
 

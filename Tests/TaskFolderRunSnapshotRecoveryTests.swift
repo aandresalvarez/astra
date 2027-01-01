@@ -82,7 +82,7 @@ struct TaskFolderRunSnapshotRecoveryTests {
         TaskRunLifecycleService.cancelTask(
             fixture.task,
             modelContext: fixture.container.mainContext,
-            source: .queueStopped
+            source: .userAction
         )
         try fixture.container.mainContext.save()
 

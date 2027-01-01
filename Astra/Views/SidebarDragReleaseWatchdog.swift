@@ -2,8 +2,8 @@ import AppKit
 import Foundation
 
 /// Supplies the missing end callback for SwiftUI drag sources on macOS.
-/// A stable reference held in `@State` owns the timer without making each
-/// sidebar drag feature duplicate cancellation and teardown behavior.
+/// A stable reference owns the timer without making each drag feature duplicate
+/// cancellation and teardown behavior.
 @MainActor
 final class SidebarDragReleaseWatchdog {
     private var timer: Timer?

@@ -158,39 +158,22 @@ struct WorkspaceBarActivityTests {
             == WorkspaceBarActivity(live: SidebarWorkspaceActivityCounts(waiting: 1)))
     }
 
-    @Test("Running, waiting and unread agree with the sidebar the bar replaces")
-    func agreesWithSidebarIndex() throws {
+    @Test("A closed task counts while a message sent to it waits or runs")
+    func followUpOfClosedTasks() throws {
         let container = try container()
         let context = container.mainContext
         let workspace = Workspace(name: "Example reports", primaryPath: "")
         context.insert(workspace)
-        var requests: [TaskTurnRequest] = []
-        // The sidebar says nothing about a task that is queued without a
-        // message. The board shows it, so the bar counts it.
-        for status in TaskStatus.allCases where status != .queued {
-            for isDone in [false, true] {
-                task(status, in: workspace, done: isDone, context: context)
-                task(status, in: workspace, done: isDone, unread: status != .pendingUser, context: context)
-                for state in [TaskTurnRequestState.running, .admitted, .waitingForWorker, .waitingForResource] {
-                    let owner = task(status, in: workspace, done: isDone, context: context)
-                    requests.append(request(for: owner, state, context: context))
-                }
-            }
-        }
-        let tasks = try context.fetch(FetchDescriptor<AgentTask>())
-        let index = SidebarTaskIndex(
-            tasks: tasks, searchText: "",
-            ownerActivities: TaskActivityPresentation.resolveByOwner(tasks: tasks, requests: requests))
-        let own = try #require(try counts(context, requests: requests)[workspace.id])
-        // One difference: the sidebar counts a run that stands still at a
-        // question as running, and the bar says that the task needs the person.
-        let runs = Set(requests.filter { $0.state == .running }.map(\.taskID))
-        let asking = tasks.filter { $0.status == .pendingUser && !$0.isDone && runs.contains($0.id) }
-        #expect(asking.count == 1)
-        #expect(own.live.running + asking.count == index.runningTaskCount(in: workspace))
-        #expect(own.live.waiting == index.waitingTaskCount(in: workspace))
-        #expect(own.unread == index.unreadTasks.count)
-        #expect(own.unread > 0 && own.live.running > 0 && own.live.waiting > 0)
+        let waits = task(.completed, in: workspace, done: true, context: context)
+        let runs = task(.running, in: workspace, done: true, context: context)
+        // No message of the person runs here: they closed it, and that is all.
+        task(.running, in: workspace, done: true, context: context)
+        let requests = [
+            request(for: waits, .waitingForWorker, context: context),
+            request(for: runs, .running, context: context)
+        ]
+        #expect(try counts(context, requests: requests)[workspace.id]
+            == WorkspaceBarActivity(live: SidebarWorkspaceActivityCounts(running: 1, waiting: 1)))
     }
 
     @Test("A task that the person put back in the queue waits, unless it is closed")
@@ -365,29 +348,5 @@ struct WorkspaceBarActivityTests {
         let live = request(for: new, .waitingForWorker, context: context)
         #expect(model.taskStore.tasks.isEmpty)
         #expect(model.activity(of: new, requests: [live])?.isWaiting == true)
-    }
-
-    @Test("A stopped model forgets its tasks, and counts again when the bar is back")
-    func stoppedModel() throws {
-        let container = try container()
-        let context = container.mainContext
-        let workspace = Workspace(name: "Example reports", primaryPath: "")
-        context.insert(workspace)
-        task(.running, in: workspace, context: context)
-        try context.save()
-        let model = WorkspaceBarActivityModel()
-        model.taskStore.loadIfNeeded(context: context)
-        model.refresh(requests: [])
-        weak let store = model.taskStore
-
-        model.stop()
-        #expect(store == nil)
-        #expect(model.byWorkspace.isEmpty)
-        #expect(model.taskCount(in: workspace.id) == nil)
-
-        model.taskStore.loadIfNeeded(context: context)
-        model.refresh(requests: [])
-        #expect(model.byWorkspace[workspace.id]?.live.running == 1)
-        #expect(model.taskCount(in: workspace.id) == 1)
     }
 }

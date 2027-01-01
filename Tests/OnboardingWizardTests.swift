@@ -196,7 +196,6 @@ struct OnboardingWizardTests {
         #expect(AppStorageKeys.onboardingEnabledCapabilityIDs == "astra.onboardingEnabledCapabilityIDs")
         #expect(AppStorageKeys.skipPermissions == "skipPermissions")
         #expect(AppStorageKeys.securityGateDefaultedToReview == "astra.securityGateDefaultedToReview.v1")
-        #expect(AppStorageKeys.hasSeenNewTaskNudge == "astra.hasSeenNewTaskNudge.v1")
     }
 
     @Test("Workspace capability setup exposes the requested choices")

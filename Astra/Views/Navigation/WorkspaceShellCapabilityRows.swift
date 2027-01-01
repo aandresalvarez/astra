@@ -144,6 +144,8 @@ struct WorkspaceCapabilityFactsLoader: ViewModifier {
     let rows: WorkspaceShellCapabilityRows
     /// Reads the catalog for the packs of a workspace, off the main actor.
     var readCatalog: @Sendable ([String]) -> ApprovedCapabilitiesSnapshot = Self.readInstalledCatalog
+    /// Where the library and the approvals say that they changed.
+    var notifications: NotificationCenter = .default
 
     @Query(filter: #Predicate<Skill> { $0.isGlobal == true })
     private var globalSkills: [Skill]
@@ -182,12 +184,12 @@ struct WorkspaceCapabilityFactsLoader: ViewModifier {
                 await load(key)
             }
             .task(id: signature) { rebuild() }
-            .onReceive(NotificationCenter.default.publisher(for: .capabilityApprovalsChanged)) { _ in
+            .onReceive(notifications.publisher(for: .capabilityApprovalsChanged)) { _ in
                 DispatchQueue.main.async { catalogReloads += 1 }
             }
             // A package added, removed or updated in the library without an
             // approval write.
-            .onReceive(NotificationCenter.default.publisher(for: .capabilityPackagesChanged)) { _ in
+            .onReceive(notifications.publisher(for: .capabilityPackagesChanged)) { _ in
                 DispatchQueue.main.async { catalogReloads += 1 }
             }
     }
@@ -209,7 +211,7 @@ struct WorkspaceCapabilityFactsLoader: ViewModifier {
             workspace: workspace,
             globalSkills: globalSkills, globalConnectors: globalConnectors, globalTools: globalTools,
             packages: catalog.snapshot.packages, approvalRecords: catalog.snapshot.records,
-            packPolicy: catalog.snapshot.packPolicy, prerequisiteStatuses: [:]
+            packPolicy: catalog.snapshot.packPolicy
         )
     }
 
@@ -240,4 +242,11 @@ struct WorkspaceCapabilityFactsLoader: ViewModifier {
         // empty for good.
         rebuild()
     }
+}
+
+/// What the library and the approvals said when they were last read.
+struct ApprovedCapabilitiesSnapshot: Sendable {
+    var packages: [PluginPackage]
+    var records: [CapabilityApprovalRecord]
+    var packPolicy: PackResolvedPolicy
 }

@@ -134,4 +134,18 @@ struct RoutineRunAgentTests {
         routine.skillIDs = [chosen.id.uuidString]
         #expect(try await task(of: routine, in: fixture).skills.map(\.id) == [chosen.id])
     }
+
+    @Test("Without its own skills a run gets the ones of the workspace again")
+    func skillsOfTheWorkspaceAgain() async throws {
+        let fixture = try RoutineFixture()
+        let chosen = skill("Style guide", in: fixture)
+        let notes = skill("Release notes", in: fixture)
+        let routine = fixture.routine(goal: "Use Release notes for this run")
+        routine.model = ""
+        routine.skillIDs = [chosen.id.uuidString]
+        #expect(routine.canUseSkillsOfWorkspace)
+        try RoutineEditor(modelContext: fixture.context, persist: { _, _, _ in }, defaults: fixture.defaults)
+            .useSkillsOfWorkspace(routine)
+        #expect(try await task(of: routine, in: fixture).skills.map(\.id) == [notes.id])
+    }
 }

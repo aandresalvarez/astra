@@ -11,7 +11,7 @@ protocol WorkspaceFilesSource: Sendable {
     func files(in places: WorkspaceFilesPlaces) async -> WorkspaceFileIndexSnapshot
 }
 
-/// The index that the Files shelf uses, with its limits and its cache.
+/// The index of the files of a workspace, with its limits and its cache.
 struct WorkspaceFilesIndexSource: WorkspaceFilesSource {
     var store: WorkspaceFileIndexStore = .shared
 

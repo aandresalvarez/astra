@@ -53,7 +53,8 @@ struct StoppedRunRequestsTests {
         let browsers = ShelfBrowserBridgeRegistry()
         stopped.runner.browserBridgeRegistry = browsers
         other.runner.browserBridgeRegistry = browsers
-        let browser = ShelfBrowserSession(registry: browsers), otherBrowser = ShelfBrowserSession(registry: browsers)
+        let browser = ShelfBrowserSession.pageForTesting(registry: browsers)
+        let otherBrowser = ShelfBrowserSession.pageForTesting(registry: browsers)
         defer { browser.teardown(); otherBrowser.teardown() }
         var served = 0
         browser.bridgeCommandHandlerForTesting = { _ in served += 1; return .json(["ok": true]) }

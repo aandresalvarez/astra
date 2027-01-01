@@ -25,7 +25,7 @@ struct WorkspaceComposerPage: View {
 
     // The board and the latest tasks.
     let onOpenTask: (AgentTask) -> Void
-    let onDeleteTask: (AgentTask) -> Void
+    let onDeleteTasks: ([AgentTask]) -> Void
     var onSetDoneState: ((AgentTask, Bool) -> Void)?
     var onSetManyDone: (([AgentTask], Bool) -> [AgentTask])?
 
@@ -35,7 +35,6 @@ struct WorkspaceComposerPage: View {
     var isPlanCanvasVisible = false
     let onQuickRun: (AgentTask) -> Void
     let onTaskCreated: (AgentTask) -> Void
-    let onAddSSHConnection: () -> Void
     let onManageSkills: () -> Void
     let onOpenPlan: (AgentTask) -> Void
     let onStartWorkspaceAppStudio: (String?) -> Void
@@ -65,7 +64,6 @@ struct WorkspaceComposerPage: View {
                 drafts.conversationBecameTask(in: workspaceID)
                 onTaskCreated(task)
             },
-            onAddSSHConnection: onAddSSHConnection,
             onManageSkills: onManageSkills,
             isPlanCanvasVisible: isPlanCanvasVisible,
             onOpenPlan: onOpenPlan,
@@ -90,7 +88,7 @@ struct WorkspaceComposerPage: View {
             return .page(above: AnyView(withNotice(WorkspaceTasksPageBoard(
                 workspace: workspace,
                 onOpenTask: onOpenTask,
-                onDeleteTask: onDeleteTask,
+                onDeleteTasks: onDeleteTasks,
                 onSetDoneState: onSetDoneState,
                 onSetManyDone: onSetManyDone
             ))))
@@ -120,8 +118,8 @@ struct WorkspaceComposerPage: View {
 ///
 /// A conversation takes the page's place. It closes when the person asks for a
 /// page, the other one or the one they are on, because Tasks must then show the
-/// board. It is saved as a draft, as when a person leaves today's new-task
-/// screen. With no conversation there is nothing to close.
+/// board. It is saved as a draft. With no conversation there is nothing to
+/// close.
 struct WorkspaceComposerSession: Equatable {
     struct Identity: Hashable {
         let workspaceID: UUID

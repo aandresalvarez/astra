@@ -101,6 +101,15 @@ struct WorkspaceHeaderTask: Equatable, Identifiable {
         isDone && status != .running
     }
 
+    /// Whether the strip over the composer closes or opens the task. Only where
+    /// the row has no button for it, so both never show at once: a task that
+    /// asks for input, or one without a workspace, whose row has only its name.
+    static func stripTogglesDone(status: TaskStatus, isDone: Bool, isInWorkspace: Bool) -> Bool {
+        guard status != .running, status != .draft else { return false }
+        guard isInWorkspace else { return true }
+        return !canClose(status: status, isDone: isDone) && !canReopen(status: status, isDone: isDone)
+    }
+
     /// The title to save after a rename, or nil when there is nothing to save.
     static func renamed(from title: String, to text: String) -> String? {
         let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -279,6 +288,8 @@ struct WorkspaceHeaderStep: Equatable, Identifiable {
     var showsButtonWords = true
     /// The words of the state, and of Close task or Reopen task.
     var showsStateWords = true
+    /// The icon of the state.
+    var showsState = true
     /// Tabs, or one menu that names the current page.
     var showsTabs = true
 
@@ -292,8 +303,9 @@ struct WorkspaceHeaderStep: Equatable, Identifiable {
         WorkspaceHeaderStep(id: 4, workspaceNameWidth: 72, showsButtonWords: false, showsTabs: false)
     ]
 
-    /// With an open task: long names, the words of the buttons, and last the
-    /// name of the workspace.
+    /// With an open task: long names, the words of the buttons, the name of the
+    /// workspace, and last the icon of the state. The last one is for a window
+    /// at its smallest with the names of the bar and the shelf both open.
     static let task: [WorkspaceHeaderStep] = [
         WorkspaceHeaderStep(id: 0, workspaceNameWidth: 200, taskTitleWidth: 320),
         WorkspaceHeaderStep(id: 1, workspaceNameWidth: 96, taskTitleWidth: 180),
@@ -303,6 +315,10 @@ struct WorkspaceHeaderStep: Equatable, Identifiable {
         ),
         WorkspaceHeaderStep(
             id: 4, workspaceNameWidth: nil, taskTitleWidth: 56, showsButtonWords: false, showsStateWords: false
+        ),
+        WorkspaceHeaderStep(
+            id: 5, workspaceNameWidth: nil, taskTitleWidth: 40, showsButtonWords: false, showsStateWords: false,
+            showsState: false
         )
     ]
 

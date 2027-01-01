@@ -1,16 +1,14 @@
 import SwiftUI
 import ASTRAModels
 
-/// "All capabilities" and the pages behind it, in a window with workspace
-/// navigation.
+/// "All capabilities" and the pages behind it.
 extension ContentView {
     var isAllCapabilitiesOpen: Bool { openGlobalPage == .allCapabilities }
     var capabilityDirectory: CapabilityDirectory { runtime.capabilityDirectory }
-    var shellCapabilityAttention: CapabilityAttentionModel? { usesWorkspaceShell ? runtime.capabilityAttention : nil }
 
-    /// Today's window can change what these pages show.
+    /// The Configure window can change what these pages show.
     func capabilityEditorClosed() {
-        if usesWorkspaceShell { CapabilityPageActions.editorClosed(modelContext: modelContext) }
+        CapabilityPageActions.editorClosed(modelContext: modelContext)
     }
 
     /// No task and no workspace is open here, so the row has none of the
@@ -79,9 +77,8 @@ extension ContentView {
     }
 
     /// For the notice of a task that waits for a capability.
-    var openCapabilitiesPage: (() -> Void)? {
-        guard usesWorkspaceShell else { return nil }
-        return { effectiveWorkspace.map { openWorkspaceSection(.capabilities, in: $0) } }
+    func openCapabilitiesPage() {
+        if let workspace = effectiveWorkspace { openWorkspaceSection(.capabilities, in: workspace) }
     }
 
     var openedCapability: String? { capabilityPages.openedRow(at: sceneSelection.sectionRequest) }
@@ -101,6 +98,6 @@ extension ContentView {
 
     /// The list is read from the disk, so not before somebody can see it.
     var showsCapabilities: Bool {
-        usesWorkspaceShell && (isAllCapabilitiesOpen || sceneSelection.workspaceSection == .capabilities)
+        isAllCapabilitiesOpen || sceneSelection.workspaceSection == .capabilities
     }
 }

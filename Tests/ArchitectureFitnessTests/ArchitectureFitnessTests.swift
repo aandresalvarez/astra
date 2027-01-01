@@ -148,8 +148,7 @@ struct ArchitectureFitnessTests {
         let root = try repositoryRoot()
         let shelvesRoot = root.appendingPathComponent("Astra/Services/Shelves")
         let forbiddenSymbols = [
-            "WorkspaceCanvasItem",
-            "PanelLayoutGeometry"
+            "WorkspaceCanvasItem"
         ]
 
         let matches = try swiftFiles(under: shelvesRoot)
@@ -1142,24 +1141,8 @@ struct ArchitectureFitnessTests {
         }
     }
 
-    @Test("Workspace rail view keeps pure presentation contracts extracted")
-    func workspaceRailViewKeepsPurePresentationContractsExtracted() throws {
-        let root = try repositoryRoot()
-        let railView = try String(
-            contentsOf: root.appendingPathComponent("Astra/Views/WorkspaceRightRailView.swift"),
-            encoding: .utf8
-        )
-        let presentationFile = root.appendingPathComponent("Astra/Views/WorkspaceRightRailPresentation.swift")
-
-        #expect(FileManager.default.fileExists(atPath: presentationFile.path))
-        #expect(!railView.contains("enum WorkspaceRightRailPresentation"))
-        #expect(!railView.contains("enum CapabilityRailLayout"))
-        #expect(!railView.contains("enum CapabilityRailSectionPresentation"))
-        #expect(!railView.contains("struct CapabilityRailPackagePresentation"))
-    }
-
-    @Test("Docked sidebar keeps its column width spec outermost")
-    func dockedSidebarKeepsColumnWidthSpecOutermost() throws {
+    @Test("The column of the workspace bar keeps its width spec outermost")
+    func barColumnKeepsWidthSpecOutermost() throws {
         let root = try repositoryRoot()
         let contentView = try String(
             contentsOf: root.appendingPathComponent("Astra/Views/ContentView.swift"),
@@ -1173,7 +1156,7 @@ struct ArchitectureFitnessTests {
 
         let widthSpec = try #require(
             sidebarArea.range(of: ".navigationSplitViewColumnWidth("),
-            "The docked sidebar column must declare min/ideal/max widths."
+            "The column of the workspace bar must declare min/ideal/max widths."
         )
 
         // Regression guard for the unconstrained-resize bug: wrappers interposed
@@ -1181,7 +1164,7 @@ struct ArchitectureFitnessTests {
         // `.toolbar(removing:)`) make NavigationSplitView drop min/ideal/max
         // entirely — the divider then drags to any width. The spec must be the
         // outermost modifier in the chain.
-        for wrapper in [".clipped()", ".toolbar(removing: .sidebarToggle)", ".transition(", ".animation("] {
+        for wrapper in [".clipped()", ".ignoresSafeArea(", ".toolbar(removing: .sidebarToggle)"] {
             let range = try #require(
                 sidebarArea.range(of: wrapper),
                 "Expected \(wrapper) in sidebarArea; update this test if the chain changed."
@@ -1200,7 +1183,7 @@ struct ArchitectureFitnessTests {
             contentsOf: root.appendingPathComponent("Astra/Views/ContentView.swift"),
             encoding: .utf8
         )
-        let policyStart = try #require(contentView.range(of: "private var currentBrowserSessionPolicy:"))
+        let policyStart = try #require(contentView.range(of: "var currentBrowserSessionPolicy:"))
         let policyTail = contentView[policyStart.lowerBound...]
         let policyEnd = try #require(policyTail.range(of: "private func normalizedEnabledCapabilityIDs"))
         let renderPolicy = policyTail[..<policyEnd.lowerBound]
@@ -1224,7 +1207,7 @@ struct ArchitectureFitnessTests {
         let start = try #require(source.range(of: "private func handleSelectedTaskIdentityChanged"))
         let body = source[start.lowerBound...]
         let begin = try #require(body.range(of: "browserSessionPolicyRefreshGate.begin()"))
-        let bind = try #require(body.range(of: "bindTaskScopedSessions"))
+        let bind = try #require(body.range(of: "querySession.bindToTask(task?.id)"))
         #expect(begin.lowerBound < bind.lowerBound)
     }
 
@@ -1249,7 +1232,7 @@ struct ArchitectureFitnessTests {
         #expect(!beforeDetached.contains("PackWorkspacePolicyProvider.resolvedPolicy"))
         #expect(!beforeDetached.contains("$0.runs"))
         let begin = try #require(beforeDetached.range(of: "browserSessionPolicyRefreshGate.begin()"))
-        let failClosedSync = try #require(beforeDetached.range(of: "syncBrowserPresentation()"))
+        let failClosedSync = try #require(beforeDetached.range(of: "applyBrowserPolicyToPages()"))
         #expect(begin.upperBound <= failClosedSync.lowerBound)
         let detachedTail = refresh[detached.lowerBound...]
         #expect(detachedTail.contains("catalogPolicyInput?.resolve()"))
@@ -1583,24 +1566,11 @@ struct ArchitectureFitnessTests {
     @Test("Files shelf does not decode image previews from SwiftUI body")
     func filesShelfDoesNotDecodeImagePreviewsFromSwiftUIBody() throws {
         let root = try repositoryRoot()
-        let shelfView = try fileText("Astra/Views/ShelfMarkdownPanelView.swift", root: root)
+        let viewer = try fileText("Astra/Views/ShelfDocumentViewer.swift", root: root)
         let shelfSession = try fileText("Astra/Services/Browser/ShelfMarkdownSession.swift", root: root)
 
-        #expect(!shelfView.contains("NSImage(contentsOf:"))
+        #expect(!viewer.contains("NSImage(contentsOf:"))
         #expect(shelfSession.contains("NSImage(contentsOf:"))
-    }
-
-    @Test("Files shelf image reload fast-paths unchanged previews before decoding")
-    func filesShelfImageReloadFastPathsUnchangedPreviewsBeforeDecoding() throws {
-        let root = try repositoryRoot()
-        let shelfSession = try fileText("Astra/Services/Browser/ShelfMarkdownSession.swift", root: root)
-        let loadStart = try #require(shelfSession.range(of: "func load(_ url: URL)"))
-        let selectStart = try #require(shelfSession[loadStart.upperBound...].range(of: "func selectDocument"))
-        let loadBody = String(shelfSession[loadStart.lowerBound..<selectStart.lowerBound])
-        let reuseFastPath = try #require(loadBody.range(of: "reuseUnchangedImageDocument"))
-        let fullDocumentLoad = try #require(loadBody.range(of: "Self.makeDocument(for: url)"))
-
-        #expect(reuseFastPath.lowerBound < fullDocumentLoad.lowerBound)
     }
 
     @Test("Task answer text selection uses explicit safe policy")
@@ -1873,9 +1843,7 @@ struct ArchitectureFitnessTests {
             "Astra/Services/WorkspaceApps/WorkspaceAppAutomationScheduler.swift": ["automation"],
             "Astra/Services/WorkspaceApps/WorkspaceAppRunResumptionService.swift": ["run"],
             "Astra/Services/WorkspaceApps/WorkspaceAppService.swift": ["automation", "binding", "surviving"],
-            "Astra/Views/Components/KanbanBoardView.swift": ["self"],
-            "Astra/Views/RunActivityPresentation.swift": ["response"],
-            "Astra/Views/WorkspaceRightRailCapabilitySnapshotCache.swift": ["self"]
+            "Astra/Views/RunActivityPresentation.swift": ["response"]
         ]
     }
 
@@ -1901,8 +1869,8 @@ struct ArchitectureFitnessTests {
             // 6_130 -> 6_150: PR #347 runtime-permission dock, connector-mutation review wiring,
             // reasoning-effort selection and routines, and TaskMainViewDecisionOutcomes extraction.
             // 6_150 -> 6_170: runtimeHealthNow quantised to whole seconds for live pacer metrics.
-            "Astra/Views/TaskMainView.swift": .init(5_200, .owner("Task detail and run surface")),
-            "Astra/Services/Browser/ShelfBrowserSession.swift": .init(6_000, .owner("Shelf browser session")),
+            "Astra/Views/TaskMainView.swift": .init(5_170, .owner("Task detail and run surface")),
+            "Astra/Services/Browser/ShelfBrowserSession.swift": .init(4_700, .owner("Shelf browser session")),
             // Budget raised for issues #322/#323: the zero-workspace titlebar
             // command flag plus the portable-package import surface (one
             // @State, one sheet, URL partition in importWorkspace) — the
@@ -1921,7 +1889,7 @@ struct ArchitectureFitnessTests {
             // keep the draft, including through the asynchronous .astra-share
             // review (a flow marker that outlives importWorkspace() and ends when
             // the last review sheet closes).
-            "Astra/Views/ContentView.swift": .init(4_920, .owner("Workspace shell composition")),
+            "Astra/Views/ContentView.swift": .init(2_950, .owner("Workspace shell composition")),
             // Freezing a schema version means copying every one of its ~16
             // referenced model types into a self-contained nested body
             // (957a90a8's V10 freeze is the precedent), which once grew this
@@ -2028,22 +1996,7 @@ struct ArchitectureFitnessTests {
             // 2_387 -> 2_397: the AgentRuntimeAdapter raise above, for the
             // Antigravity model-list fix.
             // 2_399 -> 2_404: the two companion raises above.
-            "Tests/ArchitectureFitnessTests/ArchitectureFitnessTests.swift": .init(2_421, .owner("Architecture fitness test suite")),
-            // Budget raised for issue #322: the Routines section, sort/star-filter
-            // controls, and empty-state copy each need their own gate — three
-            // call sites, not one boundary to extract.
-            // 2_510 -> 2_525: the container's switch from an unfiltered @Query to
-            // SidebarTaskStore — the signal-query rationale, the model context,
-            // and the reconcile-after wrapper for the two membership-changing
-            // handlers.
-            // 2_525 -> 2_530: coalescing the index rebuild off
-            // `sidebarTasksVersion`. The window itself is a separate file
-            // (SidebarTaskIndexRebuildScheduler); what is left here is three
-            // wiring lines and the note on why search stays uncoalesced.
-            // 2_530 -> 2_535: the workspace row marks the workspace the open
-            // new-task composer targets (one environment read, one argument); the
-            // mark itself lives in SidebarWorkspaceActivityViews.swift.
-            "Astra/Views/TaskSidebarView.swift": .init(2_535, .owner("Task sidebar")),
+            "Tests/ArchitectureFitnessTests/ArchitectureFitnessTests.swift": .init(2_350, .owner("Architecture fitness test suite")),
             "Astra/Services/WorkspaceApps/WorkspaceAppActionExecutor.swift": .init(2_450, .owner("Workspace App action execution")),
             // Budget raised for Track A4 (ASTRAPersistence extraction) - see
             // WorkspaceConfigManager.swift's entry above for why.
@@ -2231,34 +2184,37 @@ struct ArchitectureFitnessTests {
         )
     }
 
-    /// The sidebar's task list comes from `SidebarTaskStore`, not from a
-    /// `@Query`. An unfiltered `@Query private var tasks: [AgentTask]` in the
-    /// container re-read all 726 rows — ~64 ms on the main thread, inside the
-    /// view transaction — on every mutation to any task, which meant on every
-    /// streamed token of any running task. The store observes saves and its held models for
-    /// change signals and pays for the full read only when membership
-    /// actually changed.
+    /// The tasks of the workspace bar come from `SidebarTaskStore`, not from a
+    /// `@Query`. An unfiltered query of every task re-read all 726 rows, ~64 ms
+    /// on the main thread, inside the view transaction, on every mutation to any
+    /// task, which meant on every streamed token of any running task. The store
+    /// observes saves and its held models for change signals and pays for the
+    /// full read only when membership actually changed.
     ///
-    /// Reintroducing the query would restore the stall silently: the sidebar
+    /// Reintroducing the query would restore the stall silently: the counts
     /// would still be correct, just slow again, and nothing else would fail.
-    @Test("The sidebar container does not hold an unfiltered AgentTask query")
-    func sidebarContainerDoesNotQueryEveryTask() throws {
-        let root = try repositoryRoot()
-        let source = root.appendingPathComponent("Astra/Views/TaskSidebarView.swift")
-        let text = try String(contentsOf: source, encoding: .utf8)
-        #expect(!text.isEmpty, "TaskSidebarView.swift is empty; the guard would pass vacuously")
-
-        #expect(
-            text.contains("taskStore.loadIfNeeded(context: modelContext)"),
-            "The sidebar must start the observed store without an AgentTask query"
+    @Test("The workspace bar does not hold an unfiltered AgentTask query")
+    func workspaceBarDoesNotQueryEveryTask() throws {
+        let navigation = try repositoryRoot().appendingPathComponent("Astra/Views/Navigation")
+        let feed = try String(
+            contentsOf: navigation.appendingPathComponent("WorkspaceBarActivityFeed.swift"), encoding: .utf8
         )
         #expect(
-            !text.contains("@Query private var tasks: [AgentTask]"),
-            """
-            TaskSidebarContainerView is back to querying every AgentTask. That re-reads the \
-            whole table on the main thread for every streamed token; use SidebarTaskStore.
-            """
+            feed.contains("taskStore.loadIfNeeded(context: modelContext)"),
+            "The bar must start the observed store without an AgentTask query"
         )
+        let bar = try swiftFiles(under: navigation).filter { $0.lastPathComponent.hasPrefix("WorkspaceBar") }
+        #expect(!bar.isEmpty, "No file of the bar was read; the guard would pass vacuously")
+        for file in bar {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            #expect(
+                text.range(of: #"@Query\s+(private\s+)?var\s+\w+:\s*\[AgentTask\]"#, options: .regularExpression) == nil,
+                """
+                \(file.lastPathComponent) queries every AgentTask. That re-reads the whole \
+                table on the main thread for every streamed token; use SidebarTaskStore.
+                """
+            )
+        }
     }
 
     private func repositoryRoot() throws -> URL {

@@ -52,6 +52,14 @@ enum WorkspaceFilesFixture {
     }
 }
 
+extension ShelfMarkdownSession {
+    var selectedDocument: ShelfMarkdownDocument? { selectedDocumentID.flatMap(document(withID:)) }
+
+    /// Reads a file and selects it.
+    @discardableResult
+    func open(_ url: URL) async -> Bool { await load(prepareLoad(url)) }
+}
+
 /// A loader that answers a file when the test says so.
 actor GatedShelfDocumentLoader: ShelfDocumentLoading {
     private var held: Set<String>

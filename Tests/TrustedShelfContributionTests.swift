@@ -196,7 +196,7 @@ struct TrustedShelfContributionTests {
         #expect(descriptor.isPackAddressable)
         #expect(profile.isShelfVisible(.browser))
         #expect(!policy.canPresent(.browser, in: Self.context()))
-        #expect(policy.canPresent(.browser, in: Self.context(hasOpenTaskThread: true)))
+        #expect(policy.canPresent(.browser, in: Self.context(hasShelf: true)))
     }
 
     private static func pack(
@@ -222,13 +222,11 @@ struct TrustedShelfContributionTests {
     ]
 
     private static func context(
-        hasOpenTaskThread: Bool = false
+        hasShelf: Bool = false
     ) -> ShelfAvailabilityPolicy.Context {
         ShelfAvailabilityPolicy.Context(
-            hasOpenTaskThread: hasOpenTaskThread,
-            hasWorkspaceContext: false,
+            hasShelf: hasShelf,
             hasPlanContent: false,
-            hasFilesShelfContent: false,
             hasQueryShelfContent: false,
             isComposingWorkspaceApp: false,
             activeShelfID: nil

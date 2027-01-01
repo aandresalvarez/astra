@@ -213,7 +213,7 @@ final class TaskScheduler {
             let globalDescriptor = FetchDescriptor<Skill>(predicate: #Predicate { $0.isGlobal == true })
             let globals = (try? modelContext.fetch(globalDescriptor)) ?? []
             // An older routine without a choice never had skills, and keeps it so.
-            let skills = schedule.agent == .asInNewTasks && !Self.namesSkills(schedule)
+            let skills = schedule.agent == .asInNewTasks && schedule.namedSkillIDs.isEmpty
                 ? Self.skillsOfNewTask(text: task.goal, inputs: task.inputs, in: workspace, globalSkills: globals)
                 : Self.resolvedSkills(for: schedule, globalSkills: globals)
             for skill in AgentTask.storableSkills(skills, in: task.workspace) {
@@ -224,13 +224,6 @@ final class TaskScheduler {
     }
 
     // MARK: - What a run can use
-
-    /// Whether the routine, or its template, says which skills it uses.
-    private static func namesSkills(_ schedule: TaskSchedule) -> Bool {
-        if !schedule.skillIDs.isEmpty { return true }
-        guard let templateID = schedule.templateID else { return false }
-        return schedule.workspace?.templates.first { $0.id == templateID }?.defaultSkillIDs.isEmpty == false
-    }
 
     /// What the composer attaches to a new task with this text: the skills of
     /// the workspace that the text asks for. The ones of a plugin reach a run
@@ -247,20 +240,8 @@ final class TaskScheduler {
     static func resolvedSkills(for schedule: TaskSchedule, globalSkills: [Skill]) -> [Skill] {
         guard let workspace = schedule.workspace else { return [] }
 
-        let effectiveSkillIDs: [String]
-        if !schedule.skillIDs.isEmpty {
-            effectiveSkillIDs = schedule.skillIDs
-        } else if let templateID = schedule.templateID,
-                  let template = workspace.templates.first(where: { $0.id == templateID }),
-                  !template.defaultSkillIDs.isEmpty {
-            effectiveSkillIDs = template.defaultSkillIDs
-        } else {
-            effectiveSkillIDs = []
-        }
-
-        guard !effectiveSkillIDs.isEmpty else { return [] }
-
-        let idSet = Set(effectiveSkillIDs)
+        let idSet = Set(schedule.namedSkillIDs)
+        guard !idSet.isEmpty else { return [] }
         return WorkspaceCapabilities.routineSkills(in: workspace, globalSkills: globalSkills)
             .filter { idSet.contains($0.id.uuidString) }
     }

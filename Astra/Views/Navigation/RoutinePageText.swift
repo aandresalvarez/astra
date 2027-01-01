@@ -18,7 +18,7 @@ enum RoutinePageText {
     static let newDetail = "Write it once, as you write a task. ASTRA starts it for you."
     static let repeatTitle = "Repeat this task"
     static func repeatDetail(_ task: String) -> String {
-        "It starts from “\(task)”, and it knows what you talked about there."
+        "It starts from “\(task)”, with its agent and model, and it knows what you talked about there."
     }
     static func title(repeats: Bool) -> String { repeats ? repeatTitle : newTitle }
     static let newHint = "For example: List the pull requests that wait for my review."
@@ -64,8 +64,25 @@ enum RoutinePageText {
         case .newTaskEachTime: "A new task each time"
         }
     }
-    static let canUseDetail = "What is on in this workspace, as any other task"
+    /// A routine with an agent of its own never got the skills that a person
+    /// wrote for the workspace (`TaskScheduler`), and this says so.
+    static func canUseDetail(withWrittenSkills: Bool) -> String {
+        withWrittenSkills
+            ? "What is on in this workspace, as any other task"
+            : "What is on in this workspace, without the skills written for it"
+    }
     static let nothingIsOn = "Nothing is on"
+    static let chosenSkillsDetail = "The skills that were chosen for it"
+    static let useSkillsOfWorkspace = "Use what is on in the workspace"
+    /// `missing` counts the ones that its runs do not get: they were removed, or
+    /// turned off.
+    static func chosenSkills(_ names: [String], missing: Int) -> String {
+        let listed = names.joined(separator: ", ")
+        guard missing > 0 else { return listed }
+        let verb = missing == 1 ? "is" : "are"
+        if names.isEmpty { return "\(missing == 1 ? "1 skill" : "\(missing) skills") that \(verb) not here any more" }
+        return "\(listed) and \(missing) that \(verb) not here any more"
+    }
     static let nameDetail = "How you find it in the list"
 
     // Advanced.
@@ -73,12 +90,19 @@ enum RoutinePageText {
     static let advancedDetail = "Most people leave this as it is"
     static let agent = "Agent and model"
     static let asInNewTasks = "As in new tasks"
+    static let otherModel = "Other model…"
+    static func otherModelTitle(_ agent: String) -> String { "Another model for \(agent)" }
+    static let otherModelDetail = "Type the ID of the model, as its provider writes it."
+    static let modelID = "Model ID"
+    static let useModel = "Use this model"
     static let tokens = "Most tokens in one run"
     static let tokensDetail = "The run stops when it uses them"
     static let noLimit = "No limit"
     static let folders = "Folders"
     static let foldersDetail = "The folders of this workspace. Add one only for this routine."
     static let notes = "Notes"
+    static let notesDetail = "Each run reads them with the request"
+    static let notesHint = "For example: The team reads this on Mondays."
 
     static func tokenLimit(_ tokens: Int, locale: Locale = .current) -> String {
         tokens <= 0 ? noLimit : tokens.formatted(.number.locale(locale))
@@ -91,6 +115,7 @@ enum RoutinePageText {
 
     static func notSaved(_ error: Error) -> String { "The change was not saved. \(error.localizedDescription)" }
     static func nameNotSaved(_ name: String, _ reason: String) -> String { "The name of \(name) was not saved. \(reason)" }
+    static func notesNotSaved(_ reason: String) -> String { "The notes were not saved. \(reason)" }
     static func notStarted(_ reason: String) -> String {
         reason.isEmpty ? "The routine did not start." : "The routine did not start. \(reason)"
     }

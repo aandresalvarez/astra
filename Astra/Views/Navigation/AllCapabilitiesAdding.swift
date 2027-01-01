@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 import ASTRACore
 import ASTRAModels
 
-/// The panels that "Add" still opens, and today's editor. They are the ones of
-/// today's window; only the way in is new. Each of them works for a workspace.
+/// The panels that "Add" opens, and the editor of what a person made. Each of
+/// them works for a workspace.
 struct AllCapabilitiesAdding: ViewModifier {
     @Bindable var state: CapabilityPagesState
     /// The one the person was in.
@@ -85,7 +85,7 @@ struct AllCapabilitiesAdding: ViewModifier {
     }
 }
 
-/// Today's window, open at one capability or one connection.
+/// The window for capabilities, open at one capability or one connection.
 private struct CapabilityEditorSheet: View {
     let workspace: Workspace
     @State private var tab: ConfigureTab

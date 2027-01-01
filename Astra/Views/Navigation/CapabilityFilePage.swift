@@ -30,7 +30,7 @@ struct CapabilityFilePage: View {
             CapabilityQuietButton("Cancel") { state.cancelFile() }
             CapabilityPrimaryButton(CapabilityFileWords.add, isBusy: isAdding) { actions.addFile(file) }
                 .disabled(!file.canAdd || isAdding)
-                .keyboardShortcut(.return, modifiers: .command)
+                .pageShortcut(.return)
         }
     }
 

@@ -15,8 +15,8 @@ final class PluginStateRecoveryList {
 
     var isEmpty: Bool { items.isEmpty && !filesWait }
 
-    /// The pages of workspace navigation have no other place for a change to
-    /// files, and say what is in the way.
+    /// The pages have no other place for a change to files, and say what is in
+    /// the way.
     let isForPages: Bool
 
     @ObservationIgnored private lazy var service = CapabilityCatalogActionService()

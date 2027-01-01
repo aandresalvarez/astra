@@ -104,7 +104,7 @@ struct WorkspaceContainerPreparerTests {
         #expect(shown.contains("Install Docker Compose"))
         slow.release()
         await older.value
-        #expect(String(describing: box.row) == shown && !box.model.isRefreshing)
+        #expect(String(describing: box.row) == shown)
     }
 
     /// Holds the first question until it is released.

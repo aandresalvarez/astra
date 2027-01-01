@@ -100,7 +100,7 @@ enum WorkspaceFilesFolderRole: Equatable {
     }
 }
 
-/// The settings of the file tree. It shares the one the old Files shelf has.
+/// The settings of the file tree.
 struct WorkspaceFilesPreferences {
     private let defaults: UserDefaults
 

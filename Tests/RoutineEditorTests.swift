@@ -65,6 +65,24 @@ struct RoutineEditorTests {
         #expect(routine.agent == .asInNewTasks)
     }
 
+    @Test("A routine made from a task runs with the agent, the budget and the skills of the task")
+    func createWithAgentOfTask() throws {
+        let fixture = try RoutineFixture()
+        let task = fixture.task("Tickets")
+        let model = RuntimeModelAvailability.defaultModel(for: .copilotCLI)
+        let draft = RoutineDraft(
+            request: "Check them again",
+            source: RoutineSource(
+                taskID: task.id, title: task.title, conversation: "", agent: .fixed(.copilotCLI, model: model),
+                tokenBudget: 9_000, skillIDs: ["a-skill"]
+            )
+        )
+        let routine = try editor(fixture).create(draft, in: fixture.workspace, now: now)
+        #expect(routine.agent == .fixed(.copilotCLI, model: model))
+        #expect(routine.tokenBudget == 9_000)
+        #expect(routine.skillIDs == ["a-skill"])
+    }
+
     @Test("A routine that cannot start or be saved is not there")
     func createRefused() throws {
         let fixture = try RoutineFixture()
@@ -115,6 +133,14 @@ struct RoutineEditorTests {
         try editor.setFolders(["/tmp/a", "/tmp/b", "/tmp/a"], of: routine)
         #expect(routine.routinePaths == ["/tmp/a", "/tmp/b"])
         #expect(routine.routineDescription == "For the team")
+        try editor.setNotes(" For the team\nEvery Monday ", of: routine)
+        #expect(routine.routineDescription == "For the team\nEvery Monday")
+        #expect(routine.routinePaths == ["/tmp/a", "/tmp/b"])
+        try editor.setNotes("", of: routine)
+        #expect(routine.routineDescription.isEmpty)
+        routine.skillIDs = ["a-skill"]
+        try editor.useSkillsOfWorkspace(routine)
+        #expect(routine.skillIDs.isEmpty)
         try editor.setAgent(.asInNewTasks, of: routine)
         #expect(routine.agent == .asInNewTasks)
         #expect(routine.reasoningEffort == nil)
@@ -181,13 +207,15 @@ struct RoutineEditorTests {
         routine.model = "a-model"
         routine.reasoningEffort = "high"
         routine.routinePaths = ["/tmp/a"]
+        routine.skillIDs = ["a-skill"]
         try fixture.context.save()
         func state() -> [String] {
             [
                 routine.name, routine.goal, routine.model, routine.runtimeID ?? "", routine.reasoningEffort ?? "",
                 routine.templateVariablesJSON, "\(routine.resultMode)", "\(routine.scheduleType)", "\(routine.isEnabled)",
                 "\(routine.tokenBudget)", "\(routine.nextFireDate.timeIntervalSinceReferenceDate)",
-                "\(routine.updatedAt.timeIntervalSinceReferenceDate)", "\(routine.weeklyDayOfWeek)", "\(routine.dailyHour)"
+                "\(routine.updatedAt.timeIntervalSinceReferenceDate)", "\(routine.weeklyDayOfWeek)", "\(routine.dailyHour)",
+                "\(routine.skillIDs)"
             ]
         }
         let before = state()
@@ -202,6 +230,9 @@ struct RoutineEditorTests {
             ("timing", { try editor.setTiming(timing, of: routine, now: now) }),
             ("answers", { try editor.setAnswers(.newTaskEachTime, of: routine) }),
             ("agent", { try editor.setAgent(.asInNewTasks, of: routine) }),
+            ("model", { try editor.setTypedModel("other-model", for: .copilotCLI, of: routine) }),
+            ("notes", { try editor.setNotes("Other", of: routine) }),
+            ("skills", { try editor.useSkillsOfWorkspace(routine) }),
             ("budget", { try editor.setTokenBudget(7, of: routine) }),
             ("folders", { try editor.setFolders(["/tmp/b"], of: routine) }),
             ("off", { try editor.setOn(false, routine, now: now) })
@@ -334,6 +365,50 @@ struct RoutineEditorTests {
         // Imports write a runtime where there was none. It says nothing.
         routine.runtimeID = AgentRuntimeID.claudeCode.rawValue
         #expect(routine.agent == .asInNewTasks)
+    }
+
+    @Test("A model that a person types is kept as it is, or refused with a reason")
+    func typedModel() throws {
+        let fixture = try RoutineFixture()
+        let routine = fixture.routine()
+        try editor(fixture).setTypedModel(" a-model-of-tomorrow ", for: .copilotCLI, of: routine)
+        #expect(routine.agent == .fixed(.copilotCLI, model: "a-model-of-tomorrow"))
+
+        // One of another agent would be replaced without a word.
+        let other = RuntimeModelAvailability.defaultModel(for: .antigravityCLI)
+        let refusal = RoutineEditError.unknownModel(other, runtime: AgentRuntimeID.claudeCode.displayName)
+        #expect(throws: refusal) { try editor(fixture).setTypedModel(other, for: .claudeCode, of: routine) }
+        #expect(routine.agent == .fixed(.copilotCLI, model: "a-model-of-tomorrow"))
+        #expect(refusal.localizedDescription.contains(other))
+    }
+
+    // MARK: - Skills
+
+    @Test("The skills of the workspace are offered where the runs would get them")
+    func skillsOfWorkspace() throws {
+        let fixture = try RoutineFixture()
+        let routine = fixture.routine()
+        try editor(fixture).setAgent(.asInNewTasks, of: routine)
+        #expect(routine.namedSkillIDs.isEmpty)
+        #expect(!routine.canUseSkillsOfWorkspace)
+        routine.skillIDs = ["its-own"]
+        #expect(routine.namedSkillIDs == ["its-own"])
+        #expect(routine.canUseSkillsOfWorkspace)
+
+        // Without the list, one with an agent of its own gets no skills at all.
+        try editor(fixture).setAgent(
+            .fixed(.copilotCLI, model: RuntimeModelAvailability.defaultModel(for: .copilotCLI)), of: routine)
+        #expect(!routine.canUseSkillsOfWorkspace)
+
+        // And one with a template gets those of the template.
+        try editor(fixture).setAgent(.asInNewTasks, of: routine)
+        let template = TaskTemplate(name: "Report", mainGoal: "Report", workspace: fixture.workspace)
+        template.defaultSkillIDs = ["of-the-template"]
+        fixture.context.insert(template)
+        routine.templateID = template.id
+        #expect(!routine.canUseSkillsOfWorkspace)
+        routine.skillIDs = []
+        #expect(routine.namedSkillIDs == ["of-the-template"])
     }
 
     // MARK: - Remove

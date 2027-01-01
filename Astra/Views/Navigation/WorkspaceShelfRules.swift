@@ -61,9 +61,35 @@ extension ShelfAvailabilityPolicy {
     /// waits for a task, or for the plan of one, is not off.
     func isOff(_ item: WorkspaceCanvasItem) -> Bool {
         !canPresent(item.shelfID, in: Context(
-            hasOpenTaskThread: true, hasWorkspaceContext: true, hasPlanContent: true, hasFilesShelfContent: true,
-            hasQueryShelfContent: true, isComposingWorkspaceApp: true, activeShelfID: nil
+            hasShelf: true, hasPlanContent: true, hasQueryShelfContent: true,
+            isComposingWorkspaceApp: true, activeShelfID: nil
         ))
+    }
+}
+
+/// What Return does in the field of "New tab". Files come before a guess, and
+/// the web comes last.
+enum WorkspaceShelfStartPick: Equatable {
+    case openAddress(String)
+    case openFile(URL)
+    case searchWeb(String)
+
+    /// Nil while a file can still turn up, and when there is nothing to open.
+    init?(_ text: String, firstFile: URL?, isSearching: Bool, canUseBrowser: Bool) {
+        let address = canUseBrowser ? WorkspaceShelfAddress(text) : .none
+        if case .certain(let address) = address {
+            self = .openAddress(address)
+        } else if let firstFile {
+            self = .openFile(firstFile)
+        } else if isSearching {
+            return nil
+        } else if let address = address.address {
+            self = .openAddress(address)
+        } else if canUseBrowser, let words = WorkspaceShelfAddress.webSearch(for: text) {
+            self = .searchWeb(words)
+        } else {
+            return nil
+        }
     }
 }
 
@@ -86,6 +112,15 @@ enum WorkspaceShelfAddress: Equatable {
     init(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         self = Self.read(text)
+    }
+
+    /// What to look for on the web. Nil for an address, a path and the name of
+    /// a file.
+    static func webSearch(for text: String) -> String? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, read(text) == .none, !text.hasPrefix("/"), !text.hasPrefix("~/") else { return nil }
+        if text.contains(where: \.isWhitespace) { return text }
+        return text.hasPrefix(".") || text.contains("://") || isFileName(text) ? nil : text
     }
 
     private static func read(_ text: String) -> WorkspaceShelfAddress {

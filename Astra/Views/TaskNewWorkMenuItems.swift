@@ -6,20 +6,15 @@ struct TaskNewWorkMenuItems: View {
     let hasRuns: Bool
     @Binding var showsContextPreview: Bool
     @Binding var showsCheckpoints: Bool
-    @Binding var showsRoutineEditor: Bool
+    @Binding var wantsRoutine: Bool
     @Environment(\.isWorkspaceArchived) private var isArchived
-    @Environment(\.usesWorkspaceShell) private var usesWorkspaceShell
 
     var body: some View {
         if !isArchived {
             Button("Context Preview", systemImage: "doc.text.magnifyingglass") { showsContextPreview = true }
             Button("Checkpoints", systemImage: "clock.arrow.circlepath") { showsCheckpoints = true }
                 .disabled(!hasRuns)
-            if usesWorkspaceShell {
-                Button("Repeat this task…", systemImage: "repeat") { showsRoutineEditor = true }
-            } else {
-                Button("Convert to Routine", systemImage: "arrow.triangle.2.circlepath") { showsRoutineEditor = true }
-            }
+            Button("Repeat this task…", systemImage: "repeat") { wantsRoutine = true }
         }
     }
 }

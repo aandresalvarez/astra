@@ -13,9 +13,15 @@ enum TaskDetailsLayout {
 
 /// A quiet title and its rows, without a box.
 struct TaskDetailsGroup<Accessory: View, Content: View>: View {
-    let title: String
-    @ViewBuilder let accessory: () -> Accessory
-    @ViewBuilder let content: () -> Content
+    private let title: String
+    private let accessory: Accessory
+    private let content: Content
+
+    init(title: String, @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.accessory = accessory()
+        self.content = content()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -25,16 +31,16 @@ struct TaskDetailsGroup<Accessory: View, Content: View>: View {
                     .foregroundStyle(Stanford.textSecondary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                accessory()
+                accessory
             }
             .frame(minHeight: TaskDetailsLayout.titleHeight)
-            content()
+            content
         }
     }
 }
 
 extension TaskDetailsGroup where Accessory == EmptyView {
-    init(title: String, @ViewBuilder content: @escaping () -> Content) {
+    init(title: String, @ViewBuilder content: () -> Content) {
         self.init(title: title, accessory: { EmptyView() }, content: content)
     }
 }
@@ -181,6 +187,31 @@ struct TaskDetailsVerb: View {
             .buttonStyle(.plain)
             .font(Stanford.ui(12, weight: .semibold))
             .foregroundStyle(Stanford.interactive)
+    }
+}
+
+/// Reads the facts of a group again, beside its title.
+struct TaskDetailsRefreshButton: View {
+    let isWorking: Bool
+    let help: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        if isWorking {
+            ProgressView().controlSize(.mini)
+        } else {
+            Button(action: action) {
+                Image(systemName: "arrow.clockwise")
+                    .font(Stanford.ui(11, weight: .semibold))
+                    .foregroundStyle(Stanford.textTertiary)
+                    .frame(width: 22, height: 22, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(help)
+            .accessibilityLabel(label)
+        }
     }
 }
 

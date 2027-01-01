@@ -96,18 +96,24 @@ struct WorkspaceHeaderRow<TaskMenu: View, Trailing: View>: View {
 
     // MARK: Lists
 
-    private func toggle(_ panel: WorkspaceHeaderPanel) {
-        guard !relay.clicks.hasClosed(panel) else { return }
-        guard openPanel != panel else {
-            openPanel = nil
-            return
+    /// A closure of what it needs and not a method: see `WorkspaceHeaderRelay`.
+    private var toggle: (WorkspaceHeaderPanel) -> Void {
+        return { [
+            weak relay = relay, actions = actions, openTaskID = model.openTask?.id,
+            openPanel = $openPanel, taskList = $taskList
+        ] panel in
+            guard let relay, !relay.clicks.hasClosed(panel) else { return }
+            guard openPanel.wrappedValue != panel else {
+                openPanel.wrappedValue = nil
+                return
+            }
+            if panel == .tasks {
+                taskList.wrappedValue = WorkspaceTaskPickerState(
+                    entries: actions.taskPickerEntries(), openTaskID: openTaskID
+                )
+            }
+            openPanel.wrappedValue = panel
         }
-        if panel == .tasks {
-            taskList = WorkspaceTaskPickerState(
-                entries: actions.taskPickerEntries(), openTaskID: model.openTask?.id
-            )
-        }
-        openPanel = panel
     }
 
     /// One popover for each name, hung from its frame. It is not part of a
@@ -176,10 +182,13 @@ struct WorkspaceHeaderRow<TaskMenu: View, Trailing: View>: View {
 
     // MARK: Rename
 
-    private func beginRenamingTask() {
-        guard let task = model.openTask else { return }
-        taskNameDraft = task.title
-        isRenamingTask = true
+    /// A closure too, for the same reason as `toggle`.
+    private var beginRenamingTask: () -> Void {
+        return { [title = model.openTask?.title, draft = $taskNameDraft, isRenaming = $isRenamingTask] in
+            guard let title else { return }
+            draft.wrappedValue = title
+            isRenaming.wrappedValue = true
+        }
     }
 
     private func saveTaskName() {

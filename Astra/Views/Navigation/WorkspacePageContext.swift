@@ -18,7 +18,7 @@ private struct WorkspacePageContextKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// Nil without workspace navigation, and where the browser is off.
+    /// Nil where the browser is off, and where a task cannot get a page.
     var workspacePages: WorkspacePageContext? {
         get { self[WorkspacePageContextKey.self] }
         set { self[WorkspacePageContextKey.self] = newValue }

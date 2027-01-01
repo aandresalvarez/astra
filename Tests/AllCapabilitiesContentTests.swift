@@ -62,6 +62,21 @@ struct AllCapabilitiesContentTests {
         #expect(CapabilityPage.instructionsDetail(of: Fixture.entry()) != "Written by you")
     }
 
+    @Test("A capability without a word on what it does leaves no separator behind")
+    func noSummary() {
+        let silent = PluginPackage(
+            id: "example-silent", name: "Counting rules", icon: "text.bubble", description: "", author: NSUserName(),
+            category: "Example", tags: [], version: "1.0", skills: [], connectors: [], localTools: [], templates: []
+        )
+        let entry = Fixture.entry(silent, source: NSUserName())
+        #expect(AllCapabilitiesContent.pageLine(for: entry) == "By you")
+        #expect(AllCapabilitiesContent.item(for: entry, needsYou: []).spokenLine == "By you")
+        #expect(
+            AllCapabilitiesContent.pageLine(for: Fixture.entry())
+                == "By example-capabilities · Search the notes of your meetings"
+        )
+    }
+
     @Test("The line under a capability says where it is used, or who made it")
     func lines() {
         func line(_ entry: CapabilityEntry) -> String { AllCapabilitiesContent.line(for: entry) }

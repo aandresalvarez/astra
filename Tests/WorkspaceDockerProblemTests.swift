@@ -6,7 +6,7 @@ import ASTRAPersistence
 @testable import ASTRA
 
 /// One problem is one more row with one fix, and never two.
-@Suite("Container problems in the Environment box")
+@Suite("Container problems in Details")
 @MainActor
 struct WorkspaceDockerProblemTests {
     private final class Switch: @unchecked Sendable {

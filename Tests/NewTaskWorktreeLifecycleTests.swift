@@ -1770,7 +1770,7 @@ struct NewTaskWorktreeLifecycleTests {
         #expect(store.pending().isEmpty)
     }
 
-    @Test("Branch deletion and the Repository card's branch operations exclude each other")
+    @Test("Branch deletion and the branch operations of a task's details exclude each other")
     func branchDeletionGateExcludesCardOperations() throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }

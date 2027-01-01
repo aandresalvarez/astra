@@ -17,8 +17,10 @@ struct WorkspaceOverviewSummary: View {
 
     @Environment(\.capabilityAttention) private var attention
     @Environment(\.isWorkspaceArchived) private var isArchived
+    @Environment(\.modelContext) private var modelContext
     @Query private var tasks: [AgentTask]
     @Query private var apps: [WorkspaceApp]
+    @State private var newTaskFolder: WorkspaceNewTaskFolder?
 
     init(
         workspace: Workspace,
@@ -37,6 +39,7 @@ struct WorkspaceOverviewSummary: View {
     var body: some View {
         // A deleted workspace runs this body once more before it leaves the screen.
         if workspace.isLive {
+            let choice = WorkspaceNewTaskFolder.Choice(of: workspace)
             WorkspaceOverviewBody(
                 cards: isArchived ? WorkspaceOverviewCards.forReading(cards) : cards,
                 latest: WorkspaceOverviewLatestTasks(
@@ -46,8 +49,15 @@ struct WorkspaceOverviewSummary: View {
                 onOpenSection: onOpenSection,
                 onOpenTask: { id in
                     if let task = tasks.first(where: { $0.id == id }) { onOpenTask(task) }
+                },
+                onUseMainFolder: {
+                    WorkspaceNewTaskFolder.useMainFolder(of: workspace, modelContext: modelContext)
                 }
             )
+            .task(id: choice) {
+                let folder = await WorkspaceNewTaskFolder.read(choice)
+                if !Task.isCancelled { newTaskFolder = folder }
+            }
         } else {
             Color.clear
         }
@@ -67,6 +77,7 @@ struct WorkspaceOverviewSummary: View {
                 primaryPath: workspace.primaryPath,
                 additionalPaths: workspace.additionalPaths
             ).map(\.title),
+            newTaskFolder: newTaskFolder?.path == workspace.activeWorkingPath ? newTaskFolder : nil,
             apps: apps.map(\.name)
         )
     }
