@@ -53,7 +53,7 @@ extension ContentView {
                     openOutput: openGeneratedFile,
                     openChangedFile: openWorkspaceFileInShelf,
                     openRoutine: beginEditingSchedule,
-                    showTaskCreated: handleTaskCreated,
+                    showTaskCreated: showCreatedTask,
                     repeatTask: repeatOpenTask,
                     editServer: beginEditingSSHConnection
                 )
@@ -70,7 +70,8 @@ extension ContentView {
                 isWide: rightPanel.isShelfWide,
                 isTaskOpen: selectedTask != nil,
                 documents: workspaceDocuments,
-                browser: currentBrowserSession,
+                pages: workspacePages,
+                openTask: openTaskOwner,
                 actions: shelfActions,
                 page: shelfPage
             )
@@ -90,8 +91,7 @@ extension ContentView {
     private var shelfActions: WorkspaceShelfActions {
         WorkspaceShelfActions(
             select: selectShelfTab,
-            close: { tab in closeShelfTabs { $0 == tab } },
-            closeOthers: { tab in closeShelfTabs { $0 != tab } },
+            close: { tabs in closeShelfTabs(where: tabs.contains) },
             newTab: { openShelfTab(.start) },
             showInBrowser: { tab in if let id = tab.documentID { openGeneratedFile(id) } },
             save: { id in
@@ -114,7 +114,7 @@ extension ContentView {
                 offers: shelfOffers,
                 takesFocus: { shelfFocus.take() },
                 actions: WorkspaceShelfStartActions(
-                    open: openShelfTab,
+                    open: openShelfOffer,
                     openFile: openFileOfWorkspace,
                     openOutput: openGeneratedFile,
                     openAddress: openShelfAddress
@@ -135,12 +135,12 @@ extension ContentView {
             }
         case .document(let id):
             WorkspaceDocumentTab(session: workspaceDocuments, documentID: id, workspace: effectiveWorkspace)
-        case .browser:
-            ShelfBrowserPanelView(
-                session: currentBrowserSession,
-                isPresented: shelfTabBinding(.browser),
-                isPinnedToTask: browserPinnedToTaskBinding
-            )
+        case .page(let id):
+            if let page = workspacePages.page(id) {
+                WorkspacePageView(
+                    page: page, store: workspacePages, openTask: openTaskOwner, showTask: openExistingTask
+                )
+            }
         case .plan:
             if let notice = WorkspaceShelfNotice.text(for: tab, hasTask: hasTask, hasContent: hasWorkspaceCanvasContent) {
                 WorkspaceShelfNotice(text: notice)
@@ -181,16 +181,16 @@ extension ContentView {
 
     /// Plan and Query only while the open task has one.
     private var shelfOffers: WorkspaceShelfStartOffers {
-        var tabs: [WorkspaceShelfTab] = []
-        if effectiveWorkspace != nil, canPresentWorkspaceCanvasItem(.markdown) { tabs.append(.files) }
-        if canPresentWorkspaceCanvasItem(.browser) { tabs.append(.browser) }
+        var items: [WorkspaceCanvasItem] = []
+        if effectiveWorkspace != nil, canPresentWorkspaceCanvasItem(.markdown) { items.append(.markdown) }
+        if canPresentWorkspaceCanvasItem(.browser) { items.append(.browser) }
         if selectedTask != nil {
-            if canPresentWorkspaceCanvasItem(.plan) { tabs.append(.plan) }
-            if canPresentWorkspaceCanvasItem(.query) { tabs.append(.query) }
+            if canPresentWorkspaceCanvasItem(.plan) { items.append(.plan) }
+            if canPresentWorkspaceCanvasItem(.query) { items.append(.query) }
         }
         // A closed preview has no other way back while App Studio is open.
-        if canPresentWorkspaceCanvasItem(.appPreview) { tabs.append(.appPreview) }
-        return WorkspaceShelfStartOffers(tabs: tabs)
+        if canPresentWorkspaceCanvasItem(.appPreview) { items.append(.appPreview) }
+        return WorkspaceShelfStartOffers(items: items)
     }
 
     // MARK: - What the person does
@@ -217,12 +217,8 @@ extension ContentView {
     /// The person goes to another page or task, so that has to be visible.
     func showPageBesideShelf() { rightPanel.setShelfWide(false) }
 
-    private func openShelfTab(_ tab: WorkspaceShelfTab) {
+    func openShelfTab(_ tab: WorkspaceShelfTab) {
         guard let shelfOwner else { return }
-        if tab == .browser {
-            currentBrowserSession.bindToTask(selectedTask?.id, ownerID: selectedTask?.persistentModelID)
-            loadPreferredGeneratedHTMLForBrowserShelfIfNeeded(source: "browser_shelf_open")
-        }
         commitWorkspaceCanvasItemChange { rightPanel.openShelfTab(tab, in: shelfOwner) }
         followSelectedShelfTab()
     }
@@ -233,7 +229,8 @@ extension ContentView {
         followSelectedShelfTab()
     }
 
-    /// The question about text that is not saved comes before this.
+    /// The questions about text that is not saved and about a page in use come
+    /// before this.
     private func closeShelfTabs(where isClosing: (WorkspaceShelfTab) -> Bool) {
         guard let shelfOwner else { return }
         let shelf = rightPanel.shelf(of: shelfOwner)
@@ -247,6 +244,7 @@ extension ContentView {
         commitWorkspaceCanvasItemChange {
             closing.compactMap(\.documentID).forEach(session.closeDocument)
             rightPanel.closeShelfTabs(closing, in: shelfOwner)
+            workspacePages.close(closing.compactMap(\.pageID))
         }
         followSelectedShelfTab()
     }
@@ -256,9 +254,7 @@ extension ContentView {
     /// A click in the tree, or a hit of the field in "New tab".
     private func openFileOfWorkspace(_ url: URL) {
         let target = WorkspaceShelfFileRule.target(
-            for: url.path,
-            browserAddress: currentBrowserSession.currentURL,
-            canUseBrowser: canPresentWorkspaceCanvasItem(.browser)
+            for: url.path, canUseBrowser: canPresentWorkspaceCanvasItem(.browser)
         )
         if target == .browser { openGeneratedFile(url.path) } else { openDocumentTab(url) }
     }
@@ -294,21 +290,18 @@ extension ContentView {
         Task { await session.load(request) }
     }
 
-    private func openShelfAddress(_ address: String) {
-        guard let shelfOwner, canPresentWorkspaceCanvasItem(.browser) else { return }
-        let session = currentBrowserSession
-        session.bindToTask(selectedTask?.id, ownerID: selectedTask?.persistentModelID)
-        session.load(address, source: "new_tab")
-        commitWorkspaceCanvasItemChange { rightPanel.openShelfTab(.browser, in: shelfOwner) }
-    }
-
     // MARK: - What follows
 
     /// Brings the owner of the content to the tab that is on screen now.
-    private func followSelectedShelfTab() {
+    /// `takesFocus` is false when the tab before it closed by itself: the person
+    /// can be writing somewhere else.
+    func followSelectedShelfTab(takesFocus: Bool = true) {
         let shelf = currentShelf
         guard shelf.isOpen, let tab = shelf.selected else { return }
-        if tab == .start { shelfFocus.request() }
+        if takesFocus {
+            if tab == .start { shelfFocus.request() }
+            if let page = tab.pageID.flatMap(workspacePages.page) { workspacePages.requestCaret(in: page) }
+        }
         if tab == .query { showQueryOfSelectedTask() }
         guard let id = tab.documentID else { return }
         if shelf.selectedPendingDocument == nil {
@@ -356,7 +349,7 @@ extension ContentView {
         guard let shelfOwner else { return }
         commitWorkspaceCanvasItemChange {
             if let item {
-                rightPanel.openShelfTab(WorkspaceShelfTab(canvasItem: item), in: shelfOwner)
+                rightPanel.openShelfItem(item, in: shelfOwner, newPage: emptyShelfPage)
             } else if intent == .explicitUserChoice {
                 rightPanel.hideShelf(of: shelfOwner)
             } else if let current = activeWorkspaceCanvasItem {

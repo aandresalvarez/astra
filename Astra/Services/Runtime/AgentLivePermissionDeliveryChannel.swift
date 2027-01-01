@@ -85,7 +85,8 @@ extension AgentRuntimeProcessRunner {
             toolName: control.toolName ?? "Tool",
             inputSummary: control.inputSummary,
             commandText: control.commandText,
-            pathText: control.pathText
+            pathText: control.pathText,
+            browserCommand: control.browserCommand
         )
         let heartbeat = Task.detached {
             while !Task.isCancelled {

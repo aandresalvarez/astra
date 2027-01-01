@@ -58,6 +58,7 @@ extension ShelfBrowserSession {
     func textEntryPreflightReplacementTargets(selector: String, find: String, all: Bool) async throws -> [String: Any] {
         let json: String
         if isUsingControlledBrowser {
+            try checkPageLease()
             json = try await controlledBrowser.replaceTextTargetsInfo(selector: selector, find: find, all: all)
             syncDisplayedStateForEngine()
             publishBridgeState()
@@ -70,6 +71,7 @@ extension ShelfBrowserSession {
     func textEntryPreflightFocusedTargetInfo() async throws -> [String: Any] {
         let json: String
         if isUsingControlledBrowser {
+            try checkPageLease()
             json = try await controlledBrowser.focusedTargetInfo()
             syncDisplayedStateForEngine()
             publishBridgeState()

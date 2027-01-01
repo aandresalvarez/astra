@@ -177,6 +177,15 @@ final class ShelfBrowserSessionStore: ObservableObject {
         }
     }
 
+    /// With workspace navigation a task sees only the page that the person gave
+    /// it. The sessions of a window that changed its navigation stay for the way
+    /// back: `session(for:)` offers them to launches again.
+    func hideFromLaunches() {
+        _sharedSession?.setLaunchSelected(false)
+        waitingSessions.values.forEach { $0.setLaunchSelected(false) }
+        taskSessions.values.forEach { $0.setLaunchSelected(false) }
+    }
+
     /// Drop the page of a workspace that was deleted.
     func releaseSession(of workspace: ShelfFilesOwner) {
         waitingSessions.removeValue(forKey: workspace)?.teardown()

@@ -1,4 +1,5 @@
 import AppKit
+import Foundation
 import SwiftUI
 import Testing
 @testable import ASTRA
@@ -26,6 +27,27 @@ struct WorkspaceShellPanelsHostedTests {
         scene.request.wantsShelf = false
         #expect(await window.turn { scene.widths.last?.total == 264 })
         #expect(scene.pageAppearances == 1)
+    }
+
+    @Test("A page behind the details is not on screen for the composer")
+    func shownPage() async throws {
+        let page = ShelfBrowserSession(registry: ShelfBrowserBridgeRegistry(), pageProfiles: BrowserPageProfiles())
+        defer { page.teardown() }
+        let scene = PanelScene()
+        scene.pages = WorkspacePageContext(
+            store: WorkspacePageStore(), owner: .ephemeral(UUID()), shownPage: page, show: { _ in }
+        )
+        scene.request.wantsShelf = true
+        let window = try PanelWindow(scene, width: 800)
+        defer { window.close() }
+
+        #expect(await window.turn { scene.shownPage == page.bridgeSessionID })
+        // There is room for one panel, and the details came last.
+        scene.request.lastOpened = .details
+        scene.request.wantsDetails = true
+        #expect(await window.turn { scene.widths.last?.showsShelf == false && scene.shownPage == nil })
+        scene.request.wantsDetails = false
+        #expect(await window.turn { scene.shownPage == page.bridgeSessionID })
     }
 
     @Test("The shortcut of the shelf shows it and hides it")
@@ -57,6 +79,9 @@ private final class PanelScene: ObservableObject {
     var widths: [WorkspaceSidePanelWidths] = []
     var pageAppearances = 0
     var shelfWidth: CGFloat = 0
+    var pages: WorkspacePageContext?
+    /// What the page learned from `workspacePages` last.
+    var shownPage: UUID?
 }
 
 private struct PanelSceneView: View {
@@ -78,7 +103,7 @@ private struct PanelSceneView: View {
                     selected: .files, isWide: scene.isWide, isTaskOpen: true,
                     actions: WorkspaceShelfStripActions(
                         select: { _ in }, close: { _ in }, closeOthers: { _ in }, newTab: {}, showInBrowser: { _ in },
-                        toggleWide: { scene.isWide.toggle() }, hide: { scene.request.wantsShelf = false }
+                        reload: { _ in }, toggleWide: { scene.isWide.toggle() }, hide: { scene.request.wantsShelf = false }
                     )
                 )
                 Color.clear
@@ -89,6 +114,7 @@ private struct PanelSceneView: View {
                 }
             }
         }
+        .environment(\.workspacePages, scene.pages)
     }
 }
 
@@ -99,9 +125,11 @@ private struct PanelHeader: View, Equatable {
 private struct PanelPage: View {
     let scene: PanelScene
     @Environment(\.workspaceSidePanelWidths) private var widths
+    @Environment(\.workspacePages) private var pages
 
     var body: some View {
         Color.clear
+            .onChange(of: pages?.shownPage?.bridgeSessionID, initial: true) { scene.shownPage = $1 }
             .onAppear { scene.pageAppearances += 1 }
             .onChange(of: widths, initial: true) { scene.widths.append($1) }
     }

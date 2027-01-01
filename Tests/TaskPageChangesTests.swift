@@ -1,0 +1,412 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import ASTRA
+import ASTRACore
+import ASTRAModels
+
+/// What an agent may do with the page of its task before the person says yes.
+@Suite("Changes of a task's page")
+@MainActor
+struct TaskPageChangesTests {
+    private static let tool = BrowserBridgeMCPProjection.providerToolPermission
+
+    // MARK: The page refuses what nobody approved
+
+    @Test("At Ask and Custom an unapproved change does not reach the page, and reading does", arguments: [AgentPolicyLevel.review, .custom, .locked])
+    func unapproved(level: AgentPolicyLevel) {
+        let changes = TaskPageChanges(manifest: Self.manifest(level: level))
+        #expect(changes == .approved([]))
+        for (method, path, body) in [
+            ("GET", "/snapshot", ""), ("GET", "/readPage", ""), ("GET", "/health", ""),
+            ("POST", "/navigate", #"{"url":"https://example.org/"}"#), ("POST", "/waitForText", #"{"text":"a"}"#),
+            ("POST", "/batch", #"{"actions":[{"action":"waitText","text":"a"}]}"#)
+        ] { #expect(changes.allow(Self.request(method, path, body)), "\(path)") }
+        for (path, body) in [
+            ("/click", "{}"), ("/fill", "{}"), ("/act", "{}"), ("/keypress", "{}"), ("/text", "{}"),
+            ("/batch", #"{"actions":[{"action":"waitText","text":"a"},{"action":"click","selector":"b"}]}"#)
+        ] {
+            #expect(!changes.allow(Self.request("POST", path, body)), "\(path)")
+            #expect(!changes.allow(Self.request("POST", path, body, words: ["click"])), "\(path)")
+        }
+    }
+
+    @Test("Auto, and a run without rules, change the page")
+    func free() {
+        let click = Self.request("POST", "/click", "{}")
+        #expect(TaskPageChanges(manifest: Self.manifest(level: .autonomous)).allow(click))
+        #expect(TaskPageChanges(manifest: nil).allow(click))
+    }
+
+    enum Way: String, CaseIterable { case claude, codex, copilot, shell }
+
+    /// The approval is made from what the agent says, and the page gets what
+    /// `astra-browser` sends. If the two do not meet, an approved change is
+    /// refused for ever.
+    @Test("A change that the person approved reaches the page, and no other does", arguments: Way.allCases)
+    func approved(way: Way) throws {
+        let texts = ["Save", "It's late", "Two  words, \"quoted\"", "C:\\files"] + ["Hello; world\nand more | than one"] + (way == .shell ? [] : ["$(date) `date`"])
+        for words in [["click", "--label"], ["insert-text", "--text"], ["double-click", "--label"], ["batch", "--json"]] {
+            for text in texts {
+                let words = words + [text], other = words.dropLast() + ["Delete"]
+                let used = try Self.call(words, way: way)
+                let runtime: AgentRuntimeID = switch way { case .codex: .codexCLI; case .copilot: .copilotCLI; default: .claudeCode }
+                let ask = AgentRuntimePolicyGuard(manifest: Self.manifest(level: .review, runtime: runtime, shell: way == .shell))
+                let violation = try #require(ask.violation(for: used), "\(words)")
+                #expect(violation.requiresApproval && !violation.approvalGrants.isEmpty, "\(words)")
+                let next = Self.manifest(level: .review, runtime: runtime, shell: way == .shell, grants: violation.approvalGrants)
+                #expect(AgentRuntimePolicyGuard(manifest: next).violation(for: used) == nil, "\(words)")
+                let unlike = try Self.call(Array(other), way: way)
+                #expect(AgentRuntimePolicyGuard(manifest: next).violation(for: unlike)?.requiresApproval == true)
+
+                let changes = TaskPageChanges(manifest: next)
+                #expect(changes.allow(Self.request("POST", "/click", "{}", words: words)), "\(words)")
+                #expect(!changes.allow(Self.request("POST", "/click", "{}", words: Array(other))))
+                #expect(!changes.allow(Self.request("POST", "/click", "{}")), "A script that names no command")
+            }
+        }
+    }
+
+    /// Codex runs each command inside another shell.
+    @Test("An approved command in a shell reaches the page, also inside another shell")
+    func wrapped() {
+        let save = BrowserCommandKey.key(of: ["click", "--label", "Save it"]), note = BrowserCommandKey.key(of: ["fill", "--text", "a"])
+        for (command, keys) in [
+            ("/bin/zsh -lc \"astra-browser click --label 'Save it'\"", [save]),
+            ("astra-browser click --label 'Save it' 2>/dev/null", [save]),
+            ("/opt/tools/astra-browser click --label 'Save it' && astra-browser fill --text a", [save, note]),
+            ("bash change-the-page.sh", []), ("astra-browser '*'", []),
+            ("cat > page.sh <<EOF\nastra-browser click --label 'Save it'\nEOF", [])
+        ] as [(String, Set<String>)] {
+            #expect(TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: command, toolName: "Bash"))) == keys, "\(command)")
+        }
+    }
+
+    @Test("A separator in the text of the browser is text, and everywhere else it still ends a command")
+    func separators() {
+        for (command, isText) in [
+            ("astra-browser fill --text 'a; b'", true), ("A=1 /opt/astra-browser fill --text \"a; b\"", true),
+            ("cd x && astra-browser fill --text 'a; b'", true), ("astra-browser fill --text \"a; $(rm b)\"", false),
+            ("bash -c 'astra-browser; rm b'", false), ("astra-browser fill --text a; rm b", false),
+            ("echo astra-browser 'a; b'", false), ("astra-browser fill --text 'a; b", false)
+        ] {
+            let hidden = BrowserShellText.hidingSeparators(in: command)
+            #expect(hidden.contains(";") == !isText, "\(command)")
+            #expect(BrowserShellText.restored(hidden) == command, "\(command)")
+        }
+    }
+
+    @Test("Reading does not ask, whatever the shell of the run may do", arguments: Way.allCases.filter { $0 != .shell })
+    func reads(way: Way) throws {
+        let runtime: AgentRuntimeID = switch way { case .codex: .codexCLI; case .copilot: .copilotCLI; default: .claudeCode }
+        for patterns in [[], ["git:*"]] {
+            for level in [AgentPolicyLevel.review, .custom] {
+                let rules = AgentRuntimePolicyGuard(manifest: Self.manifest(level: level, runtime: runtime, patterns: patterns))
+                for words in [["read-page"], ["navigate", "https://example.org/"], ["analyze", "--query", "a"]] {
+                    let used = try Self.call(words, way: way)
+                    #expect(rules.violation(for: used) == nil, "\(words) \(patterns)")
+                }
+                let click = try Self.call(["click", "--label", "Save"], way: way)
+                #expect(rules.violation(for: click)?.requiresApproval == true)
+            }
+        }
+        // A tool of that name in a run without a page is somebody else's.
+        let without = AgentRuntimePolicyGuard(manifest: Self.manifest(level: .review, runtime: runtime, hasTool: false))
+        let read = try Self.call(["read-page"], way: way)
+        #expect(without.violation(for: read)?.requiresApproval == false)
+    }
+
+    @Test("A rule that denies the browser holds for the tool")
+    func denied() throws {
+        let read = try Self.call(["read-page"], way: .claude)
+        for denied in [["*"], ["astra-browser:*"]] {
+            let rules = AgentRuntimePolicyGuard(manifest: Self.manifest(level: .custom, denied: denied))
+            #expect(rules.violation(for: read)?.requiresApproval == false)
+        }
+    }
+
+    @Test("The page of a task answers that a change needs the person, and does nothing")
+    func page() async throws {
+        let f = try TaskPageFixture()
+        defer { f.close() }
+        let page = f.page()
+        var done: [String] = []
+        page.bridgeCommandHandlerForTesting = { done.append($0.path); return .json(["ok": true]) }
+        #expect(f.pages.give(page, to: f.a))
+        let run = try await f.begin(pageChanges: .approved([]))
+        let ask = PageCaller(page: page, token: run.token, words: ["click", "--label", "Save"])
+        #expect(await ask("GET", "/snapshot").statusCode == 200)
+        let answer = await ask("POST", "/click", #"{"label":"Save"}"#)
+        #expect(answer.statusCode == 403 && answer.error == "page_change_needs_approval")
+        #expect(done == ["/snapshot"])
+
+        // The person says yes to another one, and then to this one.
+        for (label, isAllowed) in [("Delete", true), ("Save", false), ("Save", true)] {
+            let input: [String: Any] = ["command": "click", "arguments": ["--label", label]]
+            let asking = f.registry.tellingPage(of: run) { _ in isAllowed ? .allow : .deny(message: "no") }
+            _ = await asking(AgentInteractiveAskRequest(
+                requestID: "r", toolName: Self.tool, inputSummary: nil, browserCommand: AgentRuntimePolicyGuard.browserCommand(fromInput: input)
+            ))
+            #expect(await ask("POST", "/click", #"{"label":"Save"}"#).statusCode == (label == "Save" && isAllowed ? 200 : 403))
+        }
+        f.registry.runEnded(run)
+        let next = try await f.begin(pageChanges: .approved([]))
+        let again = PageCaller(page: page, token: next.token, words: ["click", "--label", "Save"])
+        #expect(await again("POST", "/click", "{}").statusCode == 403, "The next run asks again")
+    }
+
+    @Test("What a run leaves behind may do no more than the run")
+    func leftovers() {
+        let owner = ShelfBrowserOwner(taskID: UUID())
+        func run(_ changes: TaskPageChanges) -> ShelfBrowserRun {
+            ShelfBrowserRun(id: UUID(), owner: owner, runID: nil, sessionID: nil, token: nil, pageChanges: changes)
+        }
+        var runs = ShelfBrowserRuns()
+        #expect(runs.pageChanges(of: owner) == .free, "The person's own browser")
+        let asked = run(.approved(["a"])), free = run(.free)
+        runs.began(asked)
+        #expect(runs.pageChanges(of: owner) == .approved(["a"]))
+        _ = runs.ended(asked)
+        #expect(runs.pageChanges(of: owner) == .approved([]))
+        #expect(runs.pageChanges(of: ShelfBrowserOwner(taskID: UUID())) == .free)
+        runs.began(free)
+        #expect(runs.pageChanges(of: owner) == .free)
+        _ = runs.ended(free)
+        #expect(runs.pageChanges(of: owner) == .free)
+    }
+
+    /// The page does not press a button that sends or deletes for an agent. The
+    /// word of the person is enough when they read its real name.
+    @Test("An approved click on a named button may send, and nothing else may")
+    func confirmed() async throws {
+        func control(_ id: String, _ label: String, type: String = "") -> [String: Any] {
+            ["selector": "#\(id)", "label": label, "role": "button", "tag": "button", "type": type, "visible": true, "disabled": false, "actionable": true]
+        }
+        let analysis = BrowserAnalysisBuilder.build(
+            snapshot: ["url": "https://example.org/", "title": "Note", "text": "", "controls": [
+                control("send", "Save the note", type: "submit"), control("pay", "Pay now"), control("none", "", type: "submit"), control("next", "Next")
+            ]], backend: "test", engine: "test"
+        )
+        BrowserControlNames.shared.remember(analysis)
+        func click(_ index: Int, approved: [String]? = nil, path: String = "/click", also: String = "") -> Bool {
+            let id = analysis.controls[index].controlID
+            let words = approved ?? ["click", "--analysis", analysis.analysisID, "--control", id]
+            let body = #"{"analysisID":"\#(analysis.analysisID)","controlID":"\#(id)"\#(also)}"#
+            return TaskPageChanges.approved([BrowserCommandKey.key(of: words)]).isConfirmed(Self.request("POST", path, body, words: words))
+        }
+        #expect(analysis.controls.count == 4)
+        #expect(click(0))
+        #expect(!click(1), "Money is for the person")
+        #expect(!click(2), "The person read no name")
+        #expect(!click(0, approved: ["click", "--label", "Save the note"]))
+        #expect(!click(0, approved: ["click", "--analysis", analysis.analysisID, "--control", analysis.controls[3].controlID]), "Another button was approved")
+        #expect(!click(0, path: "/act") && !click(0, path: "/open"))
+        #expect(!TaskPageChanges.free.isConfirmed(Self.request("POST", "/click", "{}")), "Auto asked nobody")
+
+        // What reaches the page.
+        let f = try TaskPageFixture()
+        defer { f.close() }
+        let page = f.page()
+        var confirmed: [Bool] = []
+        page.bridgeCommandHandlerForTesting = { _ in
+            confirmed.append(BrowserDangerousActionApproval.trustedProviderApproval(nil))
+            return .json(["ok": true])
+        }
+        #expect(f.pages.give(page, to: f.a))
+        let id = analysis.controls[0].controlID, words = ["click", "--analysis", analysis.analysisID, "--control", id]
+        let run = try await f.begin(pageChanges: .approved([BrowserCommandKey.key(of: words)]))
+        let ask = PageCaller(page: page, token: run.token, words: words)
+        _ = await ask("POST", "/click", #"{"analysisID":"\#(analysis.analysisID)","controlID":"\#(id)"}"#)
+        _ = await ask("POST", "/click", #"{"label":"Delete","allowDangerous":true}"#)
+        #expect(confirmed == [true, false])
+        #expect(!BrowserDangerousActionApproval.trustedProviderApproval(true))
+    }
+
+    @Test("A control in another row, or with another link, is not in the same place")
+    func place() throws {
+        func control(row: String, href: String = "") throws -> BrowserControl {
+            try #require(BrowserAnalysisBuilder.build(snapshot: ["url": "https://example.org/", "title": "", "text": "", "controls": [
+                ["selector": "tr button", "label": "Open", "tag": "button", "visible": true, "row": row, "href": href] as [String: Any]
+            ]], backend: "test", engine: "test").controls.first)
+        }
+        let first = try control(row: "a1", href: "https://example.org/1")
+        #expect(first.isInSamePlace(as: try control(row: "a1", href: "https://example.org/1")))
+        #expect(!first.isInSamePlace(as: try control(row: "b2", href: "https://example.org/1")))
+        #expect(!first.isInSamePlace(as: try control(row: "a1", href: "https://example.org/2")))
+    }
+
+    // MARK: The rules of a run that has a page
+
+    @Test("A run with a page may use the browser tool, except at Locked")
+    func manifestHasTheTool() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let workspace = Workspace(name: "Pages", primaryPath: "/tmp/task-page-changes")
+        let with = AgentTask(title: "With a page", goal: "Summarize", workspace: workspace)
+        let without = AgentTask(title: "Without", goal: "Summarize", workspace: workspace)
+        for model in [with, without] { context.insert(model) }
+        context.insert(workspace)
+        try context.save()
+        let registry = ShelfBrowserBridgeRegistry.shared
+        let session = UUID()
+        registry.update(
+            endpoint: "http://127.0.0.1:49152", currentURL: "https://example.org", currentTitle: "Example",
+            taskID: with.id, taskOwnerID: ShelfBrowserOwner(with).modelID, sessionID: session, isPresented: true, isEnabled: true
+        )
+        defer { registry.remove(sessionID: session) }
+
+        for level in [AgentPolicyLevel.review, .custom, .build, .locked] {
+            let rules = compile(with, level: level, context: context)
+            #expect(rules.providerRender.allowedTools.contains(Self.tool) == (level != .locked), "\(level)")
+            #expect(!compile(without, level: level, context: context).providerRender.allowedTools.contains(Self.tool), "\(level)")
+        }
+        let rules = AgentRuntimePolicyGuard(manifest: compile(with, level: .review, context: context))
+        #expect(rules.violation(for: .toolUse(name: Self.tool, id: "1", input: ["command": "read-page"])) == nil)
+        let click = rules.violation(for: .toolUse(name: Self.tool, id: "2", input: ["command": "click", "arguments": ["--label", "Save"]]))
+        #expect(click?.requiresApproval == true)
+    }
+
+    // MARK: Claude asks before
+
+    @Test("A read passes without a question, and a change asks with what it does")
+    func liveQuestion() throws {
+        func decide(_ command: String, _ arguments: [String], _ policy: PermissionPolicy = .restricted) throws -> (LiveAskDecision, String?) {
+            let input: [String: Any] = ["command": command, "arguments": arguments]
+            let line = try JSONSerialization.data(withJSONObject: [
+                "type": "control_request", "request_id": "r", "request": ["subtype": "can_use_tool", "tool_name": Self.tool, "input": input]
+            ])
+            let control = try #require(ClaudeControlProtocol.controlRequest(from: String(decoding: line, as: UTF8.self)))
+            let decision = AutoApprovalClassifier.decide(
+                toolName: Self.tool, command: control.commandText, browserCommand: control.browserCommand,
+                permissionPolicy: policy, manifest: Self.manifest(level: policy == .autonomous ? .autonomous : .review)
+            )
+            return (decision, control.browserCommand)
+        }
+        #expect(try decide("read-page", []).0 == .autoApprove)
+        #expect(try decide("navigate", ["https://example.org"]).0 == .autoApprove)
+        let click = try decide("click", ["--role", "button", "--name", "Save"])
+        #expect(click.0 == .forwardToUser)
+        #expect(click.1 == "astra-browser click '--role' 'button' '--name' 'Save'")
+        #expect(try decide("click", [], .autonomous).0 == .autoApprove)
+        #expect(ClaudeControlProtocol.controlRequest(from: #"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}"#)?.browserCommand == nil)
+    }
+
+    @Test("A look at the page leaves no line in the history of the task")
+    func readsAreNotRecorded() async throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let task = AgentTask(title: "Page", goal: "Summarize", workspace: nil), run = TaskRun(task: task)
+        context.insert(task)
+        context.insert(run)
+        try context.save()
+        let pending = OrderedMainActorTaskQueue()
+        let handler = AgentRuntimeWorker.interactiveAskHandler(
+            runtime: .claudeCode, task: task, run: run, permissionPolicy: .restricted, manifest: Self.manifest(level: .review),
+            modelContext: context, pendingEvents: pending
+        )
+        let before = task.events.count
+        let answer = await handler(.init(requestID: "r", toolName: Self.tool, inputSummary: nil, browserCommand: "astra-browser read-page"))
+        await pending.drainAll()
+        #expect(answer == .allow && task.events.count == before)
+    }
+
+    @Test("Claude asks for the browser tool while the person can answer, and keeps it in sight", arguments: [true, false])
+    func claudeLaunch(isLive: Bool) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("astra-task-page-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let workspace = Workspace(name: "Pages", primaryPath: folder.path)
+        let task = AgentTask(title: "Page", goal: "Summarize", workspace: workspace, model: "claude-sonnet-4-6", runtime: .claudeCode)
+        let registry = ShelfBrowserBridgeRegistry.shared
+        let session = UUID()
+        registry.update(
+            endpoint: "http://127.0.0.1:49152", currentURL: "https://example.org", currentTitle: "Example",
+            taskID: task.id, taskOwnerID: ShelfBrowserOwner(task).modelID, sessionID: session, isPresented: true, isEnabled: true
+        )
+        defer { registry.remove(sessionID: session) }
+
+        let manifest = Self.manifest(level: .review)
+        let plan = AgentRuntimeAdapterRegistry.adapter(for: .claudeCode).makeProcessLaunchPlan(context: AgentRuntimeProcessLaunchContext(
+            prompt: "hello", task: task, workspacePath: folder.path, executablePath: "/bin/claude", providerHomeDirectory: "",
+            permissionPolicy: .restricted, executionPolicy: .default.applyingProviderRender(manifest.providerRender),
+            permissionManifest: manifest, timeoutSeconds: 30, liveApprovalsEnabled: isLive
+        ))
+        let tools = try #require(plan.arguments.firstIndex(of: "--tools"))
+        #expect(plan.arguments[tools + 1].split(separator: ",").contains(Self.tool[...]))
+        let allowed = try #require(plan.arguments.firstIndex(of: "--allowedTools"))
+        let names = plan.arguments[(allowed + 1)...].prefix { !$0.hasPrefix("--") }
+        #expect(names.contains("Read") && names.contains(Self.tool) == !isLive)
+        // Claude reads this file too.
+        let settings = try String(contentsOf: folder.appendingPathComponent(".claude/settings.local.json"), encoding: .utf8)
+        #expect(settings.contains("Read(*)") && settings.contains(Self.tool) == !isLive)
+    }
+
+    // MARK: -
+
+    /// What each agent says when it uses the browser, from a line of its stream.
+    private static func call(_ words: [String], way: Way) throws -> ParsedEvent {
+        let input: [String: Any] = ["command": words[0], "arguments": Array(words.dropFirst())]
+        func line(_ object: [String: Any]) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        }
+        let events: [ParsedEvent] = switch way {
+        case .claude: [.toolUse(name: tool, id: "1", input: input)]
+        case .codex: CodexStreamEventParser.parseAll(line: try line(["type": "item.started", "item": [
+            "id": "1", "type": "mcp_tool_call", "server": "astra_browser", "tool": "browser", "arguments": input, "status": "in_progress"
+        ]]))
+        case .copilot: CopilotStreamEventParser.parseAll(line: try line(["type": "tool.execution_start", "data": [
+            "toolCallId": "1", "toolName": "astra_browser-browser", "arguments": input
+        ]]))
+        case .shell: [.toolUse(name: "Bash", id: "1", input: ["command": (["astra-browser"] + words.map {
+            $0.contains("'") ? "\"\($0)\"" : "'\($0)'"
+        }).joined(separator: " ")])]
+        }
+        return try #require(events.first { if case .toolUse = $0 { true } else { false } })
+    }
+
+    private static func request(_ method: String, _ path: String, _ body: String, words: [String]? = nil) -> BrowserBridgeRequest {
+        BrowserBridgeRequest(
+            method: method, path: path, headers: words.map { [BrowserCommandKey.header.lowercased(): BrowserCommandKey.key(of: $0)] } ?? [:],
+            queryItems: [:], body: Data(body.utf8)
+        )
+    }
+
+    static func manifest(
+        level: AgentPolicyLevel, runtime: AgentRuntimeID = .claudeCode, hasTool: Bool = true, shell: Bool = false,
+        patterns: [String] = [], denied: [String] = [], grants: [PermissionGrant] = []
+    ) -> RunPermissionManifest {
+        let isAuto = level == .autonomous
+        let render = ProviderPolicyRender(
+            providerID: runtime, adapterVersion: 1, policyLevel: level, configOwnership: .generated,
+            permissionMode: isAuto ? .autonomous : .restricted,
+            // Copilot has names of its own for the tools of a server.
+            allowedTools: ["Read"] + (hasTool ? [runtime == .copilotCLI ? "astra_browser(browser)" : tool] : []) + (shell ? ["Bash"] : []),
+            runtimeSupportTools: [], askFirstTools: shell ? [] : ["Bash"], deniedTools: [],
+            allowedShellPatterns: patterns, askFirstShellPatterns: [], deniedShellPatterns: denied,
+            allowedURLPatterns: [], deniedURLPatterns: [], cliArgumentsSummary: [], settingsSummary: "test", generatedConfigPreview: "",
+            enforcementTiers: [.astraBrokered], diagnostics: [], usesBroadProviderPermissions: isAuto
+        )
+        return RunPermissionManifest(
+            taskID: UUID(), runID: UUID(), phase: "run", providerID: runtime, providerVersion: nil,
+            model: "claude-sonnet-4-6", policyLevel: level, policyScope: .builtInDefault, providerRender: render,
+            workspacePath: "/tmp/task-page-changes", additionalPaths: [], environmentKeyNames: [], credentialLabels: [],
+            approvalsGranted: [], approvalGrants: grants
+        )
+    }
+
+    private func compile(_ task: AgentTask, level: AgentPolicyLevel, context: ModelContext) -> RunPermissionManifest {
+        TaskPolicyStore.recordSelection(level: level, task: task, modelContext: context, source: "test")
+        return AgentPolicyManifestService.compilePreflightManifest(
+            task: task, runID: UUID(), runtime: .claudeCode, model: "claude-sonnet-4-6",
+            workspacePath: "/tmp/task-page-changes", phase: "test", permissionPolicy: .restricted,
+            executionPolicy: .default, defaultPolicyLevelRaw: AgentPolicyLevel.review.rawValue
+        )
+    }
+
+    private func makeContainer() throws -> ModelContainer {
+        try ModelContainer(
+            for: ASTRASchema.current, migrationPlan: ASTRAMigrationPlan.self,
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+    }
+}

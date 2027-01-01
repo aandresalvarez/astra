@@ -9,20 +9,33 @@ struct WorkspaceShelfTabItem: Equatable, Identifiable {
     var help: String
     /// A document with text that is not saved.
     var isEdited = false
+    /// A page without an address, so there is nothing to load again.
+    var isEmptyPage = false
+    /// The task that has this page.
+    var use: WorkspacePageUse?
 
     var id: WorkspaceShelfTab { tab }
 
     static func items(
-        of shelf: WorkspaceShelfTabs, documents: [ShelfMarkdownDocument], pageTitle: String = "", pageAddress: String = ""
+        of shelf: WorkspaceShelfTabs, documents: [ShelfMarkdownDocument],
+        pageName: (UUID) -> WorkspacePageNames.Name = { _ in .init() },
+        pageUse: (UUID) -> WorkspacePageUse? = { _ in nil }
     ) -> [WorkspaceShelfTabItem] {
         let names = Dictionary(grouping: shelf.documentIDs, by: fileName).mapValues(\.count)
         let loaded = Dictionary(documents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return shelf.tabs.map { tab in
+            if let id = tab.pageID {
+                let page = pageName(id)
+                let title = BrowserPageName.text(title: page.title, address: page.address)
+                let isEmpty = WorkspacePageAddress.isBlank(page.address)
+                return WorkspaceShelfTabItem(
+                    tab: tab, title: title, symbolName: tab.symbolName,
+                    help: isEmpty ? title : WorkspacePageAddress.help(for: page.address),
+                    isEmptyPage: isEmpty, use: pageUse(id)
+                )
+            }
             guard let id = tab.documentID else {
-                let page = tab == .browser ? pageTitle.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-                let title = page.isEmpty ? tab.title : page
-                let help = tab == .browser && !pageAddress.isEmpty ? pageAddress : title
-                return WorkspaceShelfTabItem(tab: tab, title: title, symbolName: tab.symbolName, help: help)
+                return WorkspaceShelfTabItem(tab: tab, title: tab.title, symbolName: tab.symbolName, help: tab.title)
             }
             let name = fileName(id)
             let folder = fileName((id as NSString).deletingLastPathComponent)
@@ -38,15 +51,23 @@ struct WorkspaceShelfTabItem: Equatable, Identifiable {
     }
 
     private static func fileName(_ path: String) -> String { (path as NSString).lastPathComponent }
+
+    /// What VoiceOver says after the name.
+    var accessibilityValue: String { isEdited ? "Not saved" : use?.tabValue ?? "" }
+
+    /// "Close other tabs" closes this one too.
+    var closesWithOthers: Bool { use?.isInUse != true }
 }
 
 extension WorkspaceShelfTab {
+    static let pageSymbolName = "globe"
+
     var title: String {
         switch self {
         case .start: "New tab"
         case .files: "Files"
         case .document(let id): (id as NSString).lastPathComponent
-        case .browser: "Browser"
+        case .page: BrowserPageName.text(title: "", address: "")
         case .plan: "Plan"
         case .query: "Query"
         case .appPreview: "Preview"
@@ -58,7 +79,7 @@ extension WorkspaceShelfTab {
         case .start: "plus"
         case .files: "folder"
         case .document: "doc.text"
-        case .browser: "globe"
+        case .page: Self.pageSymbolName
         case .plan: "list.bullet.clipboard"
         case .query: "cylinder.split.1x2"
         case .appPreview: "play.rectangle"
@@ -86,6 +107,8 @@ struct WorkspaceShelfStripActions {
     var newTab: () -> Void
     /// Only for a document that the browser can show.
     var showInBrowser: (WorkspaceShelfTab) -> Void
+    /// Only for a page.
+    var reload: (WorkspaceShelfTab) -> Void
     var toggleWide: () -> Void
     var hide: () -> Void
 }
@@ -97,6 +120,8 @@ struct WorkspaceShelfStrip: View {
     let isWide: Bool
     /// What is under a wide shelf: the task, or a page of the workspace.
     let isTaskOpen: Bool
+    /// The tab that a question stands under.
+    var asked: WorkspaceShelfTab?
     let actions: WorkspaceShelfStripActions
 
     @State private var hovered: WorkspaceShelfTab?
@@ -144,9 +169,12 @@ struct WorkspaceShelfStrip: View {
                             item: item,
                             isSelected: item.tab == selected,
                             isHovered: item.tab == hovered,
-                            isAlone: items.count == 1,
+                            canCloseOthers: items.contains { $0.tab != item.tab && $0.closesWithOthers },
                             actions: actions
                         )
+                        .anchorPreference(key: WorkspaceShelfClosingSpot.self, value: .bounds) {
+                            item.tab == asked ? $0 : nil
+                        }
                         .frame(width: width)
                         .onHover { isInside in
                             if isInside { hovered = item.tab } else if hovered == item.tab { hovered = nil }
@@ -182,7 +210,7 @@ private struct WorkspaceShelfTabView: View {
     let item: WorkspaceShelfTabItem
     let isSelected: Bool
     let isHovered: Bool
-    let isAlone: Bool
+    let canCloseOthers: Bool
     let actions: WorkspaceShelfStripActions
 
     /// The mark of an edited document must not wait for the pointer.
@@ -192,9 +220,7 @@ private struct WorkspaceShelfTabView: View {
         HStack(spacing: 2) {
             Button { actions.select(item.tab) } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: item.symbolName)
-                        .font(Stanford.ui(11, weight: .semibold))
-                        .accessibilityHidden(true)
+                    sign
                     Text(item.title)
                         .font(Stanford.ui(13, weight: isSelected ? .semibold : .medium))
                         .lineLimit(1)
@@ -207,7 +233,7 @@ private struct WorkspaceShelfTabView: View {
             .buttonStyle(.plain)
             .help(item.help)
             .accessibilityLabel(item.title)
-            .accessibilityValue(item.isEdited ? "Not saved" : "")
+            .accessibilityValue(item.accessibilityValue)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityAction(named: "Close tab") { actions.close(item.tab) }
             if showsClose { closeButton }
@@ -225,9 +251,25 @@ private struct WorkspaceShelfTabView: View {
                 Button("Show in Browser", systemImage: "globe") { actions.showInBrowser(item.tab) }
                 Divider()
             }
+            if item.tab.pageID != nil {
+                Button("Reload") { actions.reload(item.tab) }.disabled(item.isEmptyPage)
+                Divider()
+            }
             Button("Close tab") { actions.close(item.tab) }
             Button("Close other tabs") { actions.closeOthers(item.tab) }
-                .disabled(isAlone)
+                .disabled(!canCloseOthers)
+        }
+    }
+
+    /// The page of a task has the sign of the agent in place of its own.
+    @ViewBuilder
+    private var sign: some View {
+        if let use = item.use {
+            TaskPageMark(state: use.state, isOwn: use.isOwn, size: 11)
+        } else {
+            Image(systemName: item.symbolName)
+                .font(Stanford.ui(11, weight: .semibold))
+                .accessibilityHidden(true)
         }
     }
 

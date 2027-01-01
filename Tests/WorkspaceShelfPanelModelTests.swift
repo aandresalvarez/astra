@@ -7,6 +7,7 @@ import Testing
 struct WorkspaceShelfPanelModelTests {
     private let one = ShelfFilesOwner.ephemeral(UUID())
     private let two = ShelfFilesOwner.ephemeral(UUID())
+    private let page = UUID()
 
     private func makeModel(_ defaults: InMemoryDefaults = InMemoryDefaults()) -> RightPanelPresentationModel {
         let model = RightPanelPresentationModel(defaults: defaults)
@@ -17,7 +18,7 @@ struct WorkspaceShelfPanelModelTests {
     @Test("The active item follows from the selected tab, in each workspace apart")
     func activeItem() {
         let model = makeModel()
-        model.presentCanvas(.browser, in: one)
+        model.presentCanvas(.browser, in: one, newPage: { page })
         #expect(model.activeCanvasItem(in: one) == .browser)
         #expect(model.activeCanvasItem(in: two) == nil)
         #expect(model.activeCanvasItem(in: nil) == nil)
@@ -29,10 +30,47 @@ struct WorkspaceShelfPanelModelTests {
         #expect(!model.shelf(of: two).isOpen)
     }
 
+    @Test("The browser is the page that was seen last, and a new one only without any")
+    func browserItem() {
+        let model = makeModel()
+        let first = UUID(), second = UUID()
+        var made = [first]
+        let newPage = { made.popLast() }
+        model.presentCanvas(.browser, in: one, newPage: newPage)
+        #expect(model.shelf(of: one).selected == .page(first))
+        model.openShelfTab(.page(second), in: one)
+        model.selectShelfTab(.page(first), in: one)
+        model.openShelfTab(.files, in: one)
+
+        model.presentCanvas(.browser, in: one, newPage: newPage)
+        #expect(model.shelf(of: one).selected == .page(first))
+        #expect(model.shelf(of: one).tabs == [.page(first), .page(second), .files])
+
+        // Nobody makes a page here, so nothing opens.
+        model.presentCanvas(.browser, in: two, newPage: newPage)
+        #expect(!model.shelf(of: two).isOpen)
+    }
+
+    @Test("A page that opens or closes by itself leaves a hidden shelf hidden")
+    func pagesByThemselves() {
+        let model = makeModel()
+        let opener = UUID(), opened = UUID()
+        model.openShelfTab(.page(opener), in: one)
+        model.hideShelf(of: one)
+        model.presentRail()
+        model.openShelfPage(opened, from: opener, in: one)
+        #expect(model.shelf(of: one).tabs == [.page(opener), .page(opened)])
+        #expect(!model.shelf(of: one).isOpen)
+        #expect(model.lastOpenedPanel == .details)
+        model.closeShelfPage(opened, in: one)
+        #expect(model.shelf(of: one).tabs == [.page(opener)])
+        #expect(model.shelf(of: one).selected == .page(opener))
+    }
+
     @Test("Nothing opens without a workspace to open it in")
     func noOwner() {
         let model = makeModel()
-        model.presentCanvas(.browser, in: nil)
+        model.presentCanvas(.browser, in: nil, newPage: { page })
         #expect(model.shelves.isEmpty)
         #expect(model.activeCanvasItem == nil)
     }
@@ -41,7 +79,7 @@ struct WorkspaceShelfPanelModelTests {
     func together() {
         let model = makeModel()
         model.presentRail()
-        model.presentCanvas(.browser, in: one)
+        model.presentCanvas(.browser, in: one, newPage: { page })
         #expect(model.isRailPresented(hasOpenTask: true))
         model.presentRail()
         #expect(model.activeCanvasItem(in: one) == .browser)
@@ -87,7 +125,7 @@ struct WorkspaceShelfPanelModelTests {
     @Test("The whole window ends with the shelf")
     func wide() {
         let model = makeModel()
-        model.presentCanvas(.browser, in: one)
+        model.presentCanvas(.browser, in: one, newPage: { page })
         model.setShelfWide(true)
         model.openShelfTab(.files, in: one)
         #expect(model.isShelfWide)
@@ -96,7 +134,7 @@ struct WorkspaceShelfPanelModelTests {
 
         model.showShelf(of: one)
         model.setShelfWide(true)
-        model.closeShelfTabs([.browser], in: one)
+        model.closeShelfTabs([.page(page)], in: one)
         #expect(model.isShelfWide)
         model.closeShelfTabs([.files], in: one)
         #expect(!model.isShelfWide)
@@ -105,7 +143,7 @@ struct WorkspaceShelfPanelModelTests {
     @Test("A shelf that gets the whole window is the panel that stays in a narrow one")
     func wideShelfWasOpenedLast() {
         let model = makeModel()
-        model.presentCanvas(.browser, in: one)
+        model.presentCanvas(.browser, in: one, newPage: { page })
         model.presentRail()
         model.setShelfWide(false)
         #expect(model.lastOpenedPanel == .details)
@@ -116,11 +154,11 @@ struct WorkspaceShelfPanelModelTests {
     @Test("The preview leaves every workspace, and nothing else does")
     func previewEverywhere() {
         let model = makeModel()
-        model.presentCanvas(.browser, in: one)
+        model.presentCanvas(.browser, in: one, newPage: { page })
         model.presentCanvas(.appPreview, in: one)
         model.presentCanvas(.appPreview, in: two)
         model.dropAppPreviewTabs()
-        #expect(model.shelf(of: one).tabs == [.browser])
+        #expect(model.shelf(of: one).tabs == [.page(page)])
         #expect(model.activeCanvasItem(in: one) == .browser)
         #expect(!model.shelf(of: two).isOpen)
     }
@@ -128,7 +166,7 @@ struct WorkspaceShelfPanelModelTests {
     @Test("A removed workspace leaves nothing behind")
     func forget() {
         let model = makeModel()
-        model.presentCanvas(.browser, in: one)
+        model.presentCanvas(.browser, in: one, newPage: { page })
         model.setShelfWide(true)
         model.forgetShelf(of: one)
         #expect(model.shelves.isEmpty)
@@ -139,7 +177,7 @@ struct WorkspaceShelfPanelModelTests {
     func todaysNavigation() {
         let defaults = InMemoryDefaults()
         let model = RightPanelPresentationModel(defaults: defaults)
-        model.presentCanvas(.browser, in: one)
+        model.presentCanvas(.browser, in: one, newPage: { page })
         #expect(model.activeCanvasItem == .browser)
         #expect(model.activeCanvasItem(in: one) == .browser)
         #expect(model.activeCanvasItem(in: nil) == .browser)
@@ -155,7 +193,7 @@ struct WorkspaceShelfPanelModelTests {
     @Test("The tabs wait for the time that workspace navigation is back")
     func switchBackAndForth() {
         let model = makeModel()
-        model.presentCanvas(.browser, in: one)
+        model.presentCanvas(.browser, in: one, newPage: { page })
         model.setShelfWide(true)
         model.setUsesShelfTabs(false)
         #expect(model.activeCanvasItem(in: one) == nil)

@@ -227,7 +227,7 @@ struct AllTasksRowView: View, Equatable {
 
     private var tooltip: String {
         var lines = [row.title, "\(state.detail) · \(Formatters.fullDate(row.date))"]
-        if let reason { lines.insert(reason, at: 1) }
+        if let reason, reason != state.detail { lines.insert(reason, at: 1) }
         return lines.joined(separator: "\n")
     }
 
@@ -235,7 +235,7 @@ struct AllTasksRowView: View, Equatable {
         [
             isNewResult ? "New result" : nil,
             state.detail,
-            reason,
+            reason == state.detail ? nil : reason,
             row.workspace?.name,
             row.isPinned ? "Pinned" : nil,
             time

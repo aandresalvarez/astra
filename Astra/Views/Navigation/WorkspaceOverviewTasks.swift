@@ -38,7 +38,10 @@ struct WorkspaceOverviewLatestTasks: Equatable {
     /// sort's comparison costs more than the sort.
     ///
     /// In an archived workspace nothing waits, so the order is only by date.
-    init(tasks: [AgentTask], stops: [PersistentIdentifier: CapabilityStop] = [:], isArchived: Bool = false) {
+    init(
+        tasks: [AgentTask], stops: [PersistentIdentifier: CapabilityStop] = [:],
+        waits: TaskPageWaits = TaskPageWaits(), isArchived: Bool = false
+    ) {
         var latest: [Candidate] = []
         let merged = RoutineMergedRuns(in: tasks)
         for task in tasks where !merged.contains(task) {
@@ -48,10 +51,12 @@ struct WorkspaceOverviewLatestTasks: Equatable {
                 continue
             }
             let stop = task.status == .failed ? stops[task.persistentModelID] : nil
+            let wait = waits.wait(of: task)
             let candidate = Candidate(
                 task: task,
                 stop: stop,
-                needsPerson: !isArchived && (task.status == .pendingUser || stop != nil) && !task.isDone,
+                wait: wait,
+                needsPerson: !isArchived && (task.status == .pendingUser || stop != nil || wait != nil) && !task.isDone,
                 lastActivity: TaskLastActivity.date(of: task)
             )
             let place = latest.firstIndex { candidate.comes(before: $0) } ?? latest.endIndex
@@ -59,7 +64,9 @@ struct WorkspaceOverviewLatestTasks: Equatable {
             latest.insert(candidate, at: place)
             if latest.count > Self.limit { latest.removeLast() }
         }
-        rows = latest.map { WorkspaceOverviewTaskRow(task: $0.task, stop: $0.stop, isArchived: isArchived) }
+        rows = latest.map {
+            WorkspaceOverviewTaskRow(task: $0.task, stop: $0.stop, wait: $0.wait, isArchived: isArchived)
+        }
     }
 
     /// A conversation that is not a task yet. No page lists it, so without a
@@ -71,6 +78,7 @@ struct WorkspaceOverviewLatestTasks: Equatable {
     private struct Candidate {
         let task: AgentTask
         let stop: CapabilityStop?
+        let wait: TaskPageWait?
         let needsPerson: Bool
         let lastActivity: Date
 
@@ -84,13 +92,13 @@ struct WorkspaceOverviewLatestTasks: Equatable {
 }
 
 extension WorkspaceOverviewTaskRow {
-    init(task: AgentTask, stop: CapabilityStop? = nil, isArchived: Bool = false) {
-        let state = WorkspaceHeaderTaskState.resolve(status: task.status, isDone: task.isDone, stop: stop)
+    init(task: AgentTask, stop: CapabilityStop? = nil, wait: TaskPageWait? = nil, isArchived: Bool = false) {
+        let state = WorkspaceHeaderTaskState.resolve(status: task.status, isDone: task.isDone, stop: stop, wait: wait)
         self.init(
             id: task.id,
             title: KanbanTaskCardView.displayTitle(for: task.title),
             state: isArchived ? state.asRecord : state,
-            isUnread: !isArchived && stop == nil && NewResultDot.isShown(for: task),
+            isUnread: !isArchived && stop == nil && wait == nil && NewResultDot.isShown(for: task),
             isOnBoard: !TaskHygiene.isHiddenFromBoard(task)
         )
     }

@@ -36,9 +36,14 @@ enum ShelfBrowserPromptSection {
         contextText: String,
         enabledBrowserAdapters: [String],
         runtime: AgentRuntimeID,
-        runtimeCapabilityProfile: AgentRuntimeCapabilityProfile?
+        runtimeCapabilityProfile: AgentRuntimeCapabilityProfile?,
+        usesWorkspacePages: Bool = WorkspaceNavigationPreferences.isEnabled()
     ) -> [PromptContextSection] {
-        guard TaskCapabilityResolver.shouldExposeBrowserBridge(for: task, contextText: contextText) else { return [] }
+        guard TaskCapabilityResolver.shouldExposeBrowserBridge(for: task, contextText: contextText) else {
+            let canCarryBridge = BrowserBridgeRuntimeLaunchGuard.canCarryBridge(
+                runtime: runtime, runtimeCapabilityProfile: runtimeCapabilityProfile)
+            return usesWorkspacePages && canCarryBridge ? noPageSections(for: task, contextText: contextText) : []
+        }
         guard BrowserBridgeRuntimeLaunchGuard.canCarryBridge(
             runtime: runtime,
             runtimeCapabilityProfile: runtimeCapabilityProfile
@@ -80,6 +85,23 @@ enum ShelfBrowserPromptSection {
             ))
         }
         return sections
+    }
+
+    /// A page is private until the person gives it, so a task that is asked to
+    /// use one has to know how it gets one. Without this it looks for another
+    /// browser on the Mac.
+    private static func noPageSections(for task: AgentTask, contextText: String) -> [PromptContextSection] {
+        // The text is empty for the first message: the task is that message.
+        let message = contextText.isEmpty ? [task.title, task.goal].joined(separator: " ") : contextText
+        guard ShelfBrowserPagePrompt.asksForPage(message),
+              WorkspaceShelfRuntimePolicy.canPresentBrowserShelf(for: task.workspace),
+              !ShelfBrowserBridgeRegistry.shared.promptState(
+                  for: task.id, ownerID: ShelfBrowserOwner(task).modelID).isTaskBound else { return [] }
+        return [PromptContextSection(
+            kind: .browser,
+            text: ShelfBrowserPagePrompt.noPage,
+            sourcePointers: [PromptContextSourcePointer(label: "browser pages", target: "no page for this task")]
+        )]
     }
 
     private static let mailReadSafety = """

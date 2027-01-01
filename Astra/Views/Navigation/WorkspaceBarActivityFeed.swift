@@ -50,6 +50,7 @@ struct WorkspaceBarActivityFeed: View {
                 model.scheduleRefresh(requests: turnRequests)
             }
             .onChange(of: attention?.stops.byTask) { model.refresh(requests: turnRequests) }
+            .onChange(of: model.waits) { model.refresh(requests: turnRequests) }
             .background { SidebarTaskLegacyChangeSignal(store: model.taskStore) }
     }
 }

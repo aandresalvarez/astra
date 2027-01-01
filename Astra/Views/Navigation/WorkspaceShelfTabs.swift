@@ -1,7 +1,7 @@
 import Foundation
 
 /// What a tab of the shelf shows. The shelf has each of these once, so it is
-/// also the identity of the tab.
+/// also the identity of the tab. Only pages and documents can be several.
 enum WorkspaceShelfTab: Hashable, Identifiable, Sendable {
     /// "New tab": the page to open something from.
     case start
@@ -9,7 +9,8 @@ enum WorkspaceShelfTab: Hashable, Identifiable, Sendable {
     case files
     /// One open document. The value is `ShelfMarkdownDocument.id`, its path.
     case document(String)
-    case browser
+    /// One page of the browser. `WorkspacePageStore` has the page itself.
+    case page(UUID)
     /// Plan and Query follow the open task.
     case plan
     case query
@@ -24,17 +25,19 @@ enum WorkspaceShelfTab: Hashable, Identifiable, Sendable {
         switch self {
         case .start: nil
         case .files, .document: .markdown
-        case .browser: .browser
+        case .page: .browser
         case .plan: .plan
         case .query: .query
         case .appPreview: .appPreview
         }
     }
 
-    init(canvasItem: WorkspaceCanvasItem) {
+    /// Nil for the browser: which of the pages it means is for the shelf to say,
+    /// and there can be none yet (`WorkspaceShelfTabs.lastPage`).
+    init?(canvasItem: WorkspaceCanvasItem) {
         switch canvasItem {
         case .markdown: self = .files
-        case .browser: self = .browser
+        case .browser: return nil
         case .plan: self = .plan
         case .query: self = .query
         case .appPreview: self = .appPreview
@@ -44,6 +47,10 @@ enum WorkspaceShelfTab: Hashable, Identifiable, Sendable {
     var documentID: String? {
         if case .document(let id) = self { id } else { nil }
     }
+
+    var pageID: UUID? {
+        if case .page(let id) = self { id } else { nil }
+    }
 }
 
 /// The shelf of one workspace: its tabs, the selected one, and whether the
@@ -51,12 +58,17 @@ enum WorkspaceShelfTab: Hashable, Identifiable, Sendable {
 struct WorkspaceShelfTabs: Equatable {
     private(set) var tabs: [WorkspaceShelfTab] = []
     /// Set whenever there are tabs, also while the shelf is hidden.
-    private(set) var selected: WorkspaceShelfTab?
+    private(set) var selected: WorkspaceShelfTab? {
+        didSet { if let id = selected?.pageID { latestPage = id } }
+    }
     private(set) var isOpen = false
     /// Documents that have a tab and no text yet: the file is still being read,
     /// or another one took its place in the reader. `reconcile` keeps them.
     private(set) var pendingDocuments: Set<String> = []
     private var beforePreview: BeforePreview?
+    private var latestPage: UUID?
+    /// The page that opened each page that did not come from the person.
+    private var openers: [UUID: UUID] = [:]
 
     private struct BeforePreview: Equatable {
         let selected: WorkspaceShelfTab?
@@ -65,8 +77,15 @@ struct WorkspaceShelfTabs: Equatable {
 
     /// The item that is on screen, or nil with a hidden shelf and on "New tab".
     var canvasItem: WorkspaceCanvasItem? { isOpen ? selected?.canvasItem : nil }
-    var hasBrowser: Bool { tabs.contains(.browser) }
+    var hasBrowser: Bool { tabs.contains { $0.pageID != nil } }
     var documentIDs: [String] { tabs.compactMap(\.documentID) }
+    var pageIDs: [UUID] { tabs.compactMap(\.pageID) }
+    /// The page that the person saw last, for the callers that ask for "the
+    /// browser".
+    var lastPage: UUID? {
+        let pages = pageIDs
+        return latestPage.flatMap { pages.contains($0) ? $0 : nil } ?? pages.last
+    }
 
     // MARK: The shelf
 
@@ -104,12 +123,25 @@ struct WorkspaceShelfTabs: Equatable {
         open(.document(id))
     }
 
+    /// A link of `opener` asked for a window. Its tab stands beside the page it
+    /// came from. A page in the background does not take the selection from the
+    /// person, and does not open the shelf.
+    mutating func openPage(_ id: UUID, from opener: UUID) {
+        let tab = WorkspaceShelfTab.page(id)
+        guard !tabs.contains(tab) else { return }
+        guard let index = tabs.firstIndex(of: .page(opener)) else { return insert(tab) }
+        tabs.insert(tab, at: index + 1)
+        openers[id] = opener
+        if selected == .page(opener) { selected = tab }
+    }
+
     mutating func select(_ tab: WorkspaceShelfTab) {
         if tabs.contains(tab) { selected = tab }
     }
 
-    /// The next tab takes the place of a selected one. Without tabs there is
-    /// nothing to show, so the shelf closes with the last one.
+    /// The next tab takes the place of a selected one, except after a page that
+    /// another one opened: the person comes back to that one. Without tabs there
+    /// is nothing to show, so the shelf closes with the last one.
     mutating func close(_ closing: [WorkspaceShelfTab]) {
         remove(where: closing.contains)
     }
@@ -152,11 +184,17 @@ struct WorkspaceShelfTabs: Equatable {
         guard !gone.isEmpty else { return }
         // The place that the selected tab has among the ones that stay.
         let place = index.map { tabs[..<$0].filter { !isGone($0) }.count } ?? 0
+        let opener = selected?.pageID.flatMap { openers[$0] }.map(WorkspaceShelfTab.page)
         tabs.removeAll(where: isGone)
         pendingDocuments.subtract(gone.compactMap(\.documentID))
+        gone.compactMap(\.pageID).forEach { openers[$0] = nil }
         if gone.contains(.appPreview) { beforePreview = nil }
         if let selected, !tabs.contains(selected) {
-            self.selected = tabs.isEmpty ? nil : tabs[min(place, tabs.count - 1)]
+            if let opener, tabs.contains(opener) {
+                self.selected = opener
+            } else {
+                self.selected = tabs.isEmpty ? nil : tabs[min(place, tabs.count - 1)]
+            }
         }
         if tabs.isEmpty { isOpen = false }
     }

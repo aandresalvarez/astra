@@ -27,6 +27,21 @@ struct WorkspaceArchiveTests {
         #expect(h.coordinator().archiveWork(in: h.other).isEmpty)
     }
 
+    @Test("A task that waits for the person at its page counts as waiting, once")
+    func workAtPages() throws {
+        let h = try Harness()
+        let waits = h.task("Waits at its page", .completed)
+        let queued = h.task("In line, and at its page", .queued)
+        let closed = h.task("Closed", .completed)
+        closed.isDone = true
+        try h.context.save()
+        let atPages: [PersistentIdentifier: TaskPageWait] = [
+            waits.persistentModelID: .control, queued.persistentModelID: .signIn, closed.persistentModelID: .control
+        ]
+        #expect(h.coordinator().archiveWork(in: h.workspace, waitsAtPages: atPages) == WorkspaceArchiveWork(waitingTasks: 2))
+        #expect(h.coordinator().archiveWork(in: h.other, waitsAtPages: atPages).isEmpty)
+    }
+
     @Test("Archiving stops running and waiting work, and keeps every task")
     func archivingStopsWork() throws {
         let h = try Harness()

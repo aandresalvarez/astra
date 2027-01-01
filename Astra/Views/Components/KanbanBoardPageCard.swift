@@ -20,6 +20,7 @@ struct KanbanPageCardRow: View {
     let waitingText: String?
     let activity: TaskActivityPresentation?
     var stop: CapabilityStop?
+    var wait: TaskPageWait?
     let actions: KanbanPageActions
     let drag: KanbanPageDrag
     let dropGeometry: KanbanDropGeometry
@@ -37,7 +38,7 @@ struct KanbanPageCardRow: View {
     private var row: some View {
         KanbanPageCardView(
             task: task, category: category, now: now,
-            waitingText: waitingText, activity: activity, stop: stop, isHovered: isHovered
+            waitingText: waitingText, activity: activity, stop: stop, wait: wait, isHovered: isHovered
         )
         .contentShape(Rectangle())
         .onTapGesture { actions.open(task) }
@@ -105,7 +106,8 @@ struct KanbanPageCardRow: View {
             destinations: actions.moveTargets(task),
             canDelete: true,
             waitingText: waitingText,
-            activity: activity
+            activity: activity,
+            wait: wait
         ))
     }
 
@@ -196,6 +198,7 @@ struct KanbanPageCardView: View {
     var waitingText: String?
     var activity: TaskActivityPresentation?
     var stop: CapabilityStop?
+    var wait: TaskPageWait?
     var isHovered = false
     var isDragPreview = false
 
@@ -204,12 +207,14 @@ struct KanbanPageCardView: View {
 
     private var isClosed: Bool { category == .done }
     private var isNewResult: Bool {
-        !isClosed && !isArchived && stop == nil && activity?.waitsForDecision != true && KanbanPageContent.isNewResult(task)
+        !isClosed && !isArchived && stop == nil && wait == nil && activity?.waitsForDecision != true
+            && KanbanPageContent.isNewResult(task)
     }
     private var title: String { KanbanTaskCardView.displayTitle(for: task.title) }
 
     var body: some View {
-        let line = KanbanPageCardLine(task: task, category: category, activity: activity, stop: stop, now: now)
+        let line = KanbanPageCardLine(
+            task: task, category: category, activity: activity, stop: stop, wait: wait, now: now)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 if isNewResult {

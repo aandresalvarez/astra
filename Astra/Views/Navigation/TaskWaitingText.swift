@@ -26,7 +26,9 @@ enum TaskWaitingText {
 
     static func sentence(for evidence: Evidence) -> String? {
         if let request = evidence.permissionRequest {
-            return cleaned(RuntimePermissionDecisionPresentation(payload: request).summary)
+            // For a change of a page the question itself says more.
+            let approval = RuntimePermissionApprovalText(payload: request)
+            return cleaned(approval.pageChange?.title ?? approval.decisionBody)
         }
         guard !evidence.isDismissed, let reason = evidence.stopReason else { return nil }
 

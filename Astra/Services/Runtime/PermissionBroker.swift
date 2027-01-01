@@ -98,7 +98,8 @@ enum PermissionBroker {
             grants: sanitizedGrants,
             displayMessage: message,
             requestID: requestID,
-            behavior: behavior
+            behavior: behavior,
+            pageControl: BrowserControlNames.shared.name(for: request)
         )
     }
 
@@ -224,7 +225,12 @@ enum PermissionBroker {
         switch request {
         case .tool(let name, _):
             return safeProviderToolGrant(name).map { [$0] } ?? []
-        case .shell(let command, _):
+        case .shell(let command, let toolName):
+            // The browser tool gives its words as they are, so they are not read
+            // as a shell reads them: a text can have a `;` or several lines.
+            if let toolName, AgentRuntimePolicyGuard.isBrowserBridgeTool(toolName) {
+                return ShellCommandRiskClassifier.browserApprovalGrants(command: command)
+            }
             return shellApprovalGrants(command: command)
         case .fileWrite(let path, let toolName):
             var grants: [PermissionGrant] = [
@@ -835,7 +841,7 @@ enum PermissionBroker {
 
     private static func actionableShellSegments(_ command: String) -> [String] {
         let semanticCommand = ProviderToolSemantics.semanticShellCommand(command)
-        let rawSegments = shellSegmentSeparatorsNormalized(semanticCommand)
+        let rawSegments = shellSegmentSeparatorsNormalized(BrowserShellText.hidingSeparators(in: semanticCommand))
             .split(whereSeparator: { $0.isNewline || $0 == ";" })
             .map(String.init)
         var segments: [String] = []

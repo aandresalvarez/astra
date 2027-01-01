@@ -118,6 +118,13 @@ struct WorkspaceHeaderModelTests {
         #expect(title(.waitingForResource) == "Waiting for resource")
     }
 
+    @Test("A question in the middle of a run needs the person")
+    func asksWhileRunning() {
+        let state = WorkspaceHeaderTaskState.resolve(status: .pendingUser, isDone: false, activity: activity(.running))
+        #expect(state.title == "Needs input" && state.needsPerson)
+        #expect(WorkspaceHeaderTaskState.resolve(status: .pendingUser, isDone: true, activity: activity(.running)).title == "Running")
+    }
+
     @Test("Close task is offered only for a finished task in review")
     func closing() {
         for status in [TaskStatus.completed, .failed, .cancelled, .budgetExceeded] {

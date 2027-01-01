@@ -18,7 +18,7 @@ struct WorkspaceShelfOutputsTests {
         let outputs = WorkspaceShelfOutputs()
         await outputs.load(.init(task: first, workspace: fixture.workspace), container: fixture.container)
         #expect(outputs.rows.map(\.name) == ["page.html", "notes.md"])
-        #expect(outputs.rows.first?.symbolName == WorkspaceShelfTab.browser.symbolName)
+        #expect(outputs.rows.first?.symbolName == WorkspaceShelfTab.pageSymbolName)
 
         await outputs.load(.init(task: nil, workspace: fixture.workspace), container: fixture.container)
         #expect(outputs.rows.map(\.name) == ["summary.md", "page.html", "notes.md"])

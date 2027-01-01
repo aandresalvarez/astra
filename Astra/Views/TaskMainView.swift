@@ -4214,6 +4214,7 @@ struct TaskMainView: View {
 
                     SubtleDivider()
                 }
+                TaskPageComposerLine(task: task, sharedWorktreeRoot: cachedForkSharedWorktreeRoot)
                 if !attachedFiles.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {

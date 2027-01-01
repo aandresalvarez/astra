@@ -143,6 +143,7 @@ enum TaskDecisionDockContextBuilder {
             isAutoPermissionMode: input.skipPermissions,
             runtimePermissionIsConnectorCredential: input.runtimePermission.decision?.isConnectorCredentialRequest ?? false,
             runtimePermissionIsOffer: input.runtimePermission.decision?.isConnectorCredentialOffer ?? false,
+            runtimePermissionIsForPerson: input.runtimePermission.decision?.isForPerson ?? false,
             hasGitPublishRequest: input.hasGitPublishRequest,
             githubReviewPath: input.githubReviewPath,
             pendingConnectorMutationTargets: input.pendingConnectorMutationTargets,

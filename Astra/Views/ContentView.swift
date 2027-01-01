@@ -64,6 +64,7 @@ struct ContentView: View {
     @State private var newWorkspaceDraft = NewWorkspaceDraft()
     @State private var workspaceCapabilityNotice: WorkspaceCapabilityNotice?
     @StateObject var browserSessionStore = ShelfBrowserSessionStore()
+    @StateObject var workspacePages = WorkspacePageStore()
     @StateObject var markdownSessionStore = ShelfMarkdownSessionStore()
     @StateObject var querySession = ShelfQuerySession()
     // App Studio is a conversation (center) + a docked live preview (the .appPreview shelf);
@@ -232,6 +233,7 @@ struct ContentView: View {
     private func applyWorkspaceNavigation() {
         presentation.setUsesWorkspaceBar(usesWorkspaceShell)
         rightPanel.setUsesShelfTabs(usesWorkspaceShell)
+        connectWorkspacePages()
         if !usesWorkspaceShell { workspaceActivity.stop() }
         if sceneSelection.usesWorkspaceSections != usesWorkspaceShell {
             sceneSelection.usesWorkspaceSections = usesWorkspaceShell
@@ -357,6 +359,7 @@ struct ContentView: View {
     }
 
     var currentBrowserSession: ShelfBrowserSession {
+        if usesWorkspaceShell { return workspacePages.emptySession }
         let policy = currentBrowserSessionPolicy
         return browserSessionStore.session(
             for: selectedTask?.id,
@@ -773,6 +776,7 @@ struct ContentView: View {
         .modifier(WorkspaceArchiveScope(workspace: shownWorkspace))
         .environment(\.restoreWorkspaceKeepingTask, restoreWorkspaceKeepingTask)
         .environment(\.unsentTaskText, composerDrafts)
+        .modifier(workspacePagesScope)
         // Not `onChange`: a document that comes and goes in one frame counts too.
         .onReceive(workspaceDocuments.$documents) { [owner = shelfOwner] documents in
             reconcileShelf(of: owner, with: documents)
@@ -1248,7 +1252,10 @@ struct ContentView: View {
     /// Shortcuts of buttons that only today's sidebar and toolbar have.
     @ViewBuilder
     private var workspaceShellHotkeys: some View {
-        if usesWorkspaceShell { hiddenHotkey("s", modifiers: [.command, .option]) { presentation.toggle() } }
+        if usesWorkspaceShell {
+            hiddenHotkey("s", modifiers: [.command, .option]) { presentation.toggle() }
+            TaskPageKeeper(taskQueue: runtime.taskQueue)
+        }
         // All tasks has a New task button of its own, which asks for the workspace.
         if usesWorkspaceShell, openGlobalPage != .allTasks, effectiveWorkspace != nil {
             // It stays taken in an archived workspace, where it does nothing: the
@@ -1511,7 +1518,7 @@ struct ContentView: View {
         .onChange(of: selectedTaskUnreadSignature) {
             markSelectedTaskReadIfNeeded()
         }
-        .background { if usesWorkspaceShell { WorkspaceWindowCloseQuestion(documents: markdownSessionStore) } }
+        .background { if usesWorkspaceShell { WorkspaceWindowCloseQuestion(documents: markdownSessionStore, pages: workspacePages) } }
     }
 
     /// Nil with today's sidebar: it never asked about unsaved text.
@@ -1682,7 +1689,7 @@ struct ContentView: View {
         guard canPresentWorkspaceCanvasItem(item) else { return }
         beginScreenTransitionIfNeeded(to: item, source: "shelf_action")
         commitWorkspaceCanvasItemChange {
-            rightPanel.presentCanvas(item, in: shelfOwner)
+            rightPanel.presentCanvas(item, in: shelfOwner, newPage: emptyShelfPage)
         }
         // With tabs the shelf belongs to the workspace, and no task remembers it.
         if !usesWorkspaceShell {
@@ -1837,6 +1844,7 @@ struct ContentView: View {
             }
         } else {
             guard canPresentWorkspaceCanvasItem(.browser) else { return }
+            if usesWorkspaceShell { return presentCanvas(.browser) }
             currentBrowserSession.bindToTask(selectedTask?.id, ownerID: selectedTask?.persistentModelID)
             loadPreferredGeneratedHTMLForBrowserShelfIfNeeded(source: "browser_shelf_open")
             presentCanvas(.browser)
@@ -1845,6 +1853,7 @@ struct ContentView: View {
 
     private func openBrowserCanvas(engine: ShelfBrowserEngine) {
         guard canPresentWorkspaceCanvasItem(.browser) else { return }
+        if usesWorkspaceShell { return openShelfBrowser(engine: engine) }
         let session = currentBrowserSession
         session.bindToTask(selectedTask?.id, ownerID: selectedTask?.persistentModelID)
         if session.engine != engine {
@@ -2146,8 +2155,9 @@ struct ContentView: View {
         }
     }
 
+    /// With workspace navigation the outputs of a task open pages of their own.
     func loadPreferredGeneratedHTMLForBrowserShelfIfNeeded(source: String) {
-        guard !selectedTaskPreferredHTMLPath.isEmpty else { return }
+        guard !usesWorkspaceShell, !selectedTaskPreferredHTMLPath.isEmpty else { return }
 
         let taskID = selectedTask?.id
         let policy = currentBrowserSessionPolicy
@@ -2304,6 +2314,7 @@ struct ContentView: View {
                 NSWorkspace.shared.open(url)
                 return
             }
+            if usesWorkspaceShell { return openShelfPage(showing: url, source: "generated_file") }
             let taskID = selectedTask?.id
             let policy = currentBrowserSessionPolicy
             let session = browserSessionStore.session(
@@ -2391,6 +2402,7 @@ struct ContentView: View {
 
     private func syncBrowserPresentation() {
         let policy = currentBrowserSessionPolicy
+        if usesWorkspaceShell { return applyToPages(policy) }
         browserSessionStore.setPresented(
             activeWorkspaceCanvasItem == .browser,
             taskID: selectedTask?.id,
@@ -2497,11 +2509,17 @@ struct ContentView: View {
 
     func handleTaskCreated(_ task: AgentTask) {
         promoteDraftBrowserSessionIfNeeded(to: task)
+        showCreatedTask(task)
+    }
+
+    func showCreatedTask(_ task: AgentTask) {
         setSelectedTask(task)
         presentRightRail(rememberShelfState: false)
     }
 
     private func promoteDraftBrowserSessionIfNeeded(to task: AgentTask) {
+        // The composer of an open draft has the same page as that of a new task.
+        if usesWorkspaceShell { return giveDraftPage(to: task) }
         guard sceneSelection.usesSharedComposerBrowser else { return }
         let wasPresented = activeWorkspaceCanvasItem == .browser
         let policy = currentBrowserSessionPolicy
@@ -2511,9 +2529,7 @@ struct ContentView: View {
             isPresented: wasPresented,
             enabledBrowserAdapters: policy.enabledBrowserAdapters,
             githubReadOnlyMode: policy.githubReadOnlyMode,
-            taskOwnerID: task.persistentModelID,
-            workspace: usesWorkspaceShell
-                ? ShelfFilesOwner(id: task.workspace?.id, ownerID: task.workspace?.persistentModelID) : nil
+            taskOwnerID: task.persistentModelID
         )
         guard promoted else { return }
 
@@ -2795,6 +2811,7 @@ struct ContentView: View {
         guard result.persisted else { return false }
         markdownSessionStore.releaseSession(forWorkspaceID: filesID, ownerID: filesOwnerID)
         rightPanel.forgetShelf(of: ShelfFilesOwner(id: filesID, ownerID: filesOwnerID))
+        WorkspacePageStore.closeAll(of: ShelfFilesOwner(id: filesID, ownerID: filesOwnerID))
         browserSessionStore.releaseSession(of: ShelfFilesOwner(id: filesID, ownerID: filesOwnerID))
         applyWorkspaceSelectionUpdate(selectionAfter(result.nextWorkspace))
         return true
@@ -2949,8 +2966,10 @@ struct ContentView: View {
         restoreRememberedWorkspaceCanvasItemIfAvailable()
     }
     private func bindTaskScopedSessions(to taskID: UUID?) {
-        currentBrowserSession.bindToTask(taskID, ownerID: selectedTask?.persistentModelID)
-        if !usesWorkspaceShell { currentMarkdownSession.bindToTask(taskID, ownerID: selectedTask?.persistentModelID) }
+        if !usesWorkspaceShell {
+            currentBrowserSession.bindToTask(taskID, ownerID: selectedTask?.persistentModelID)
+            currentMarkdownSession.bindToTask(taskID, ownerID: selectedTask?.persistentModelID)
+        }
         querySession.bindToTask(taskID)
     }
 
@@ -3016,6 +3035,8 @@ struct ContentView: View {
         // markdown sessions; otherwise they leak until the window closes.
         browserSessionStore.releaseSession(for: deletedTaskID, ownerID: filesOwnerID)
         markdownSessionStore.releaseSession(for: deletedTaskID, ownerID: filesOwnerID)
+        // Its page stays in the shelf, and is private again.
+        TaskPages.shared.forget(ShelfBrowserOwner(taskID: deletedTaskID, modelID: filesOwnerID))
     }
 
     private func requestDeleteTask(_ task: AgentTask) {

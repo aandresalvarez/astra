@@ -13,7 +13,8 @@ enum BrowserBridgeMCPProjection {
         "ASTRA_BROWSER_URL",
         "ASTRA_BROWSER_TOKEN",
         "ASTRA_BROWSER_DEBUG_CAPTURE",
-        "ASTRA_BROWSER_REQUIRED_ENGINE"
+        "ASTRA_BROWSER_REQUIRED_ENGINE",
+        ShelfBrowserBridgeRegistry.pageVariable
     ]
 
     /// The launch environment is the ground truth for whether this run carries
@@ -46,6 +47,19 @@ enum BrowserBridgeMCPProjection {
             ),
             permittedEnvironmentKeys: Set(environmentKeys)
         )
+    }
+
+    /// The tool that a run gets with its page is in the rules of the run too, or
+    /// the first look at the page stops the task. What changes the page still
+    /// asks (`AgentRuntimePolicyGuard`), and a rule that denies the tool wins.
+    static func allowingTool(
+        in render: ProviderPolicyRender, level: AgentPolicyLevel, profile: AgentRuntimeCapabilityProfile, hasPage: Bool
+    ) -> ProviderPolicyRender {
+        guard hasPage, level != .locked, profile.canDeliverBrowserBridgeMCPTool,
+              !render.allowedTools.contains(providerToolPermission) else { return render }
+        var next = render
+        next.allowedTools = (next.allowedTools + [providerToolPermission]).sorted()
+        return next
     }
 
     private static func astraBrowserToolPath() -> String {

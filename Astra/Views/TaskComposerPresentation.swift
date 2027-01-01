@@ -25,6 +25,8 @@ enum TaskComposerPresentation {
     static let decisionDetailsMaxHeight: CGFloat = 460
     static let inputHorizontalPadding: CGFloat = 14
     static let inputTopPadding: CGFloat = 10
+    /// Above the page of the task, in the first line of the box.
+    static let pageLineTopPadding: CGFloat = 12
     static let inputTopPaddingWithAttachments: CGFloat = 8
     static let inputBottomPadding: CGFloat = 4
     /// An empty composer is one line tall and grows with its text. Past the

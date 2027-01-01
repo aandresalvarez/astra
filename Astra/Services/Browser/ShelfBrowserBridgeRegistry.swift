@@ -11,6 +11,9 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         var hasEndpoint: Bool
         var hasCurrentURL: Bool
         var enabledBrowserAdapters: [String]
+        /// The person gave this page to the task, so it counts also when it is
+        /// empty or off screen.
+        var isGiven = false
 
         var isExposed: Bool {
             isEnabled && isTaskBound && hasEndpoint
@@ -29,10 +32,13 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         var isPresented: Bool
         var isEnabled: Bool
         var enabledBrowserAdapters: [String]
+        var isGiven: Bool
     }
 
     private let lock = NSLock()
     private var sessions: [UUID: Registration] = [:]
+    private var runs = ShelfBrowserRuns()
+    private var runObservers: [@Sendable (ShelfBrowserRunEvent) -> Void] = []
 
     init() {}
 
@@ -43,7 +49,7 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         backend: String = "embedded WebKit", taskID: UUID?,
         taskOwnerID: PersistentIdentifier? = nil, sessionID: UUID,
         accessToken: String? = nil, access: BrowserBridgeAccess? = nil, isPresented: Bool, isEnabled: Bool,
-        enabledBrowserAdapters: [String] = [], isLaunchSelected: Bool = true
+        enabledBrowserAdapters: [String] = [], isLaunchSelected: Bool = true, isGiven: Bool = false
     ) {
         lock.lock()
         defer { lock.unlock() }
@@ -52,12 +58,14 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
             owner: taskID.map { ShelfBrowserOwner(taskID: $0, modelID: taskOwnerID) },
             endpoint: endpoint, currentURL: currentURL, currentTitle: currentTitle,
             backend: backend, accessToken: accessToken, access: access, isPresented: isPresented,
-            isEnabled: isEnabled, enabledBrowserAdapters: normalizedAdapterList(enabledBrowserAdapters))
+            isEnabled: isEnabled, enabledBrowserAdapters: normalizedAdapterList(enabledBrowserAdapters),
+            isGiven: isGiven)
     }
 
     func reset() {
         lock.lock()
         sessions.removeAll()
+        runs = ShelfBrowserRuns()
         lock.unlock()
     }
 
@@ -70,20 +78,96 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
     /// Stop was pressed on the task's run: what it asks from here on is refused.
     /// The endpoint stays, and the task's next run is given a new token.
     func refuseNewRequests(of owner: ShelfBrowserOwner) {
-        lock.lock()
-        defer { lock.unlock() }
-        for state in sessions.values where state.owner == owner { state.access?.refuseCurrentToken() }
+        let stopped: ShelfBrowserRun? = lock.withLock {
+            for state in sessions.values where state.owner == owner { state.access?.refuseCurrentToken() }
+            return runs.current(of: owner)
+        }
+        if let stopped { tell(.stopped(stopped)) }
+    }
+
+    // MARK: Runs
+
+    /// A process of the task starts with this environment. The token in it says
+    /// which page it knows: the page can have changed hands since the
+    /// environment was made.
+    func runBegan(
+        of owner: ShelfBrowserOwner, runID: UUID?, environment: [String: String], pageChanges: TaskPageChanges
+    ) -> ShelfBrowserRun {
+        let token = environment["ASTRA_BROWSER_TOKEN"]
+        let run = lock.withLock {
+            let known = token.flatMap { token in
+                sessions.first { $0.value.owner == owner && $0.value.access?.token == token }?.key
+            }
+            let run = ShelfBrowserRun(id: UUID(), owner: owner, runID: runID, sessionID: known, token: token, pageChanges: pageChanges)
+            runs.began(run)
+            return run
+        }
+        tell(.began(run))
+        return run
+    }
+
+    /// The one place where every run ends: finished, failed, stopped or crashed.
+    /// What it left behind (a script that still runs) holds a token that is no
+    /// longer good for the page.
+    func runEnded(_ run: ShelfBrowserRun) {
+        let wasOn = lock.withLock {
+            guard runs.ended(run) else { return false }
+            if let id = run.sessionID, let token = run.token, let page = sessions[id], page.isGiven, page.owner == run.owner {
+                page.access?.refuse(token)
+            }
+            return true
+        }
+        if wasOn { tell(.ended(run)) }
+    }
+
+    /// The person allowed these changes of the page while the run is on.
+    func approve(_ commands: Set<String>, in run: ShelfBrowserRun) {
+        lock.withLock { runs.approve(commands, in: run) }
+    }
+
+    func currentRun(of owner: ShelfBrowserOwner) -> ShelfBrowserRun? {
+        lock.withLock { runs.current(of: owner) }
+    }
+
+    /// What the task may change in its page now.
+    func pageChanges(of owner: ShelfBrowserOwner) -> TaskPageChanges {
+        lock.withLock { runs.pageChanges(of: owner) }
+    }
+
+    /// Called on the thread where it happens, outside the lock.
+    func observeRuns(_ observer: @escaping @Sendable (ShelfBrowserRunEvent) -> Void) {
+        lock.withLock { runObservers.append(observer) }
+    }
+
+    private func tell(_ event: ShelfBrowserRunEvent) {
+        for observer in lock.withLock({ runObservers }) { observer(event) }
+    }
+
+    /// A page that was given a moment ago gets its address from the system a
+    /// few milliseconds later. A launch that comes right after waits for it, or
+    /// the first run would not know the page. It gives up after two seconds.
+    func waitForGivenPage(of owner: ShelfBrowserOwner) async {
+        for _ in 0..<100 {
+            guard let page = registration(for: owner), page.isGiven, page.endpoint == nil else { return }
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+        }
     }
 
     private func registration(for owner: ShelfBrowserOwner) -> Registration? {
         lock.lock()
         defer { lock.unlock() }
-        let matches = sessions.values.filter { $0.owner == owner && $0.isLaunchSelected }
+        let selected = sessions.values.filter { $0.owner == owner && $0.isLaunchSelected }
+        // The page that the person gave is the one the task has.
+        let given = selected.filter(\.isGiven)
+        let matches = given.isEmpty ? selected : given
         // More than one window may show the same task. No arbitrary endpoint
         // may become runtime authority when ownership is ambiguous.
         guard matches.count == 1 else { return nil }
         return matches.first
     }
+
+    /// Set only for a page that the person gave to the task.
+    static let pageVariable = "ASTRA_BROWSER_PAGE"
 
     func environmentVariables(for taskID: UUID, ownerID: PersistentIdentifier? = nil) -> [String: String] {
         guard let state = registration(for: ShelfBrowserOwner(taskID: taskID, modelID: ownerID)),
@@ -95,6 +179,9 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         if BrowserFailureDebugCapture.isEnabledByDefault() {
             variables[BrowserFailureDebugCapture.environmentVariable] = "1"
         }
+        // `astra-browser` waits longer for a page that the person can take over,
+        // and knows what it means when nobody answers.
+        if state.isGiven { variables[Self.pageVariable] = "1" }
         return variables
     }
 
@@ -104,7 +191,8 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         return PromptState(isEnabled: state?.isEnabled ?? false,
             isPresented: state?.isPresented ?? false, isTaskBound: state != nil,
             hasEndpoint: state?.endpoint != nil, hasCurrentURL: state?.currentURL?.isEmpty == false,
-            enabledBrowserAdapters: override.map(normalizedAdapterList) ?? state?.enabledBrowserAdapters ?? [])
+            enabledBrowserAdapters: override.map(normalizedAdapterList) ?? state?.enabledBrowserAdapters ?? [],
+            isGiven: state?.isGiven ?? false)
     }
 
     func promptContext(for taskID: UUID, ownerID: PersistentIdentifier? = nil,
@@ -158,9 +246,15 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
             ? "Enabled browser site adapters: none"
             : "Enabled browser site adapters: \(adapterIDs.joined(separator: ", "))"
 
-        return """
+        let isGiven = state?.isGiven == true
+        let opening = isGiven ? ShelfBrowserPagePrompt.opening : """
         Shelf Browser Session:
         A user-controlled browser is open in ASTRA's Shelf. It may contain authenticated pages the user opened manually.
+        """
+        let pageRules = isGiven ? "\n" + ShelfBrowserPagePrompt.rules : ""
+
+        return """
+        \(opening)
         Backend: \(backend)
         Task thread: \(taskID.uuidString)
         Bridge endpoint: \(endpoint)
@@ -211,7 +305,7 @@ final class ShelfBrowserBridgeRegistry: @unchecked Sendable {
         - Batch actions to reduce round trips: `astra-browser batch '{"actions":[{"action":"keypress","key":"h","modifiers":["command","shift"]}],"snapshotMode":"summary"}'`
 
         Safety rules:
-        - Use only this bridge for browser operation. Do not use osascript, System Events, AppleScript, macOS UI automation, or external browser automation as a fallback. If a needed browser action is missing, report the missing bridge capability.
+        - Use only this bridge for browser operation. Do not use osascript, System Events, AppleScript, macOS UI automation, or external browser automation as a fallback. If a needed browser action is missing, report the missing bridge capability.\(pageRules)
         - Never ask the user for passwords, MFA codes, or OAuth secrets. Let the user enter those directly in the browser.
         - Do not send emails, submit tickets/forms, delete data, approve access, make purchases, or commit externally visible changes without explicit user confirmation in the chat.
         - On mail pages, read-only tasks must not click Reply, Reply all, Forward, Send, Delete, Archive, Move, Mark read/unread, Junk, Report phishing, or Discard; these controls are blocked unless the user explicitly confirms the mailbox mutation.

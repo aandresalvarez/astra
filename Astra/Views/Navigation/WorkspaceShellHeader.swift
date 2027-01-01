@@ -135,7 +135,11 @@ struct WorkspaceShellHeader: View, Equatable {
             if task == nil, inputs.section == .routines { model.openRoutine = openRoutine(in: routines) }
         }
         if attention?.problems(in: workspace).isEmpty == false { model.brokenSections = [.capabilities] }
-        model.openTask = task.map { WorkspaceHeaderTask(task: $0, activity: activity, stop: attention?.stops[$0]) }
+        model.openTask = task.map {
+            WorkspaceHeaderTask(
+                task: $0, activity: activity, stop: attention?.stops[$0],
+                wait: activityModel.waits.wait(of: $0, activity: activity))
+        }
         if workspace.isArchived, let state = model.openTask?.state { model.openTask?.state = state.asRecord }
         model.isDetailsShown = inputs.isDetailsShown
         return model

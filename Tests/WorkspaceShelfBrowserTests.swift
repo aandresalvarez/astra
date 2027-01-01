@@ -3,7 +3,9 @@ import SwiftData
 import Testing
 @testable import ASTRA
 
-/// Without an open task each workspace has a page of its own in the browser.
+/// `ShelfBrowserSessionStore` with a workspace: without an open task each one has
+/// a page of its own. The window asks it for no browser with workspace
+/// navigation; `WorkspacePageStore` has the pages there.
 @Suite("The browser of a workspace", .serialized)
 @MainActor
 struct WorkspaceShelfBrowserTests {

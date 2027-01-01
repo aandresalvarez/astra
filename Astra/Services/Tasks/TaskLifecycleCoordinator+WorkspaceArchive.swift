@@ -7,9 +7,16 @@ import ASTRAModels
 /// `deleteWorkspace`.
 @MainActor
 extension TaskLifecycleCoordinator {
-    func archiveWork(in workspace: Workspace) -> WorkspaceArchiveWork {
+    func archiveWork(
+        in workspace: Workspace, waitsAtPages: [PersistentIdentifier: TaskPageWait]? = nil
+    ) -> WorkspaceArchiveWork {
         let active = (try? TaskTurnRequestRepository.allActiveRequests(in: modelContext)) ?? []
-        return WorkspaceArchiveWork(in: workspace, turnsInLine: Set(active.map(\.taskID)))
+        // A task that waits for the person at its page loses the page.
+        let waits = waitsAtPages ?? TaskPages.shared.waits
+        let atPage = waits.isEmpty ? [] : workspace.tasks.filter {
+            $0.isLive && !$0.isDone && waits[$0.persistentModelID] != nil
+        }
+        return WorkspaceArchiveWork(in: workspace, turnsInLine: Set(active.map(\.taskID)).union(atPage.map(\.id)))
     }
 
     /// Returns whether the workspace is archived in the store. When it is not,

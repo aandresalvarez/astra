@@ -199,7 +199,7 @@ enum RuntimeSandboxDenialDiagnostics {
         return segments
     }
 
-    private static func shellWords(in segment: String) -> [String] {
+    static func shellWords(in segment: String) -> [String] {
         var words: [String] = []
         var current = ""
         var quote: Character?

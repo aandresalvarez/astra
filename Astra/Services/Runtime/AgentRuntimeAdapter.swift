@@ -1401,14 +1401,19 @@ struct ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
         // provider's permission prompt. Otherwise the provider never asks, the
         // tool runs ungated, and only a post-hoc kill remains. They stay visible
         // (re-added below) so the model can still invoke them and be prompted.
+        // The same for the browser tool: Claude knows one tool for reading a page
+        // and for changing it, so it asks for each use, and ASTRA lets a read
+        // pass without the person (`AutoApprovalClassifier`). The page refuses a
+        // change that came another way (`TaskPageChanges`).
+        let askedBrowserTools = interactiveAsk == nil ? [] : mcpAllowedTools.filter(AgentRuntimePolicyGuard.isBrowserBridgeTool)
         let nativeAllowedTools = Array(Set(
             providerAllowed + runtimeSupportTools + artifactBootstrapTools + mcpAllowedTools
                 + (interactiveAsk == nil ? askFirstToolPermissions : [])
-        )).sorted()
+        ).subtracting(askedBrowserTools)).sorted()
         let usesArtifactBootstrapProfile = !artifactBootstrapTools.isEmpty
         let visibleToolSource = usesArtifactBootstrapProfile
             ? Array(Set(providerAllowed + runtimeSupportTools + artifactBootstrapTools + askFirstToolPermissions + mcpAllowedTools)).sorted()
-            : Array(Set(nativeAllowedTools + askFirstToolPermissions)).sorted()
+            : Array(Set(nativeAllowedTools + askedBrowserTools + askFirstToolPermissions)).sorted()
         let visibleTools = ClaudeVisibleToolProjection.visibleProviderTools(
             from: visibleToolSource,
             task: context.task,

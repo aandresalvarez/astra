@@ -26,8 +26,12 @@ struct KanbanPageContent {
         /// Tasks that a waiting message is about to run again.
         var busy: Set<PersistentIdentifier> = []
         /// The ones among them whose message waits for a decision of the person,
-        /// and the ones that stopped because of a capability.
+        /// the ones that stopped because of a capability, and the ones that wait
+        /// at their page.
         var asking: Set<PersistentIdentifier> = []
+        /// The last of these. They are in Review also while their run is on: the
+        /// agent does nothing until the person was at the page.
+        var atPage: Set<PersistentIdentifier> = []
         /// Tasks that the person put back in Review on this page. One that went
         /// straight into the closed fold would seem lost.
         var reopened: Set<PersistentIdentifier> = []
@@ -51,7 +55,9 @@ struct KanbanPageContent {
     init(tasks: [AgentTask], context: Context = Context(), calendar: Calendar = .current) {
         var members: [KanbanCategory: [AgentTask]] = [:]
         for task in tasks {
-            guard let category = KanbanCategory.allCases.first(where: { $0.includes(task) }) else { continue }
+            let isAtPage = !context.atPage.isEmpty && context.atPage.contains(task.persistentModelID)
+            guard let category = isAtPage ? .review : KanbanCategory.allCases.first(where: { $0.includes(task) })
+            else { continue }
             members[category, default: []].append(task)
         }
 
@@ -193,13 +199,14 @@ struct KanbanPageCardLine: Equatable {
         category: KanbanCategory,
         activity: TaskActivityPresentation? = nil,
         stop: CapabilityStop? = nil,
+        wait: TaskPageWait? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) {
         let last = TaskLastActivity.date(of: task)
         isFromRoutine = task.originScheduleID != nil
         state = category == .review
-            ? .resolve(status: task.status, isDone: task.isDone, activity: activity, stop: stop)
+            ? .resolve(status: task.status, isDone: task.isDone, activity: activity, stop: stop, wait: wait)
             : nil
         age = TaskLastActivity.daysLabel(for: last, now: now, calendar: calendar)
         date = Formatters.fullDate(last)

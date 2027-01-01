@@ -80,6 +80,9 @@ struct GoogleWorkspaceBrowserWorkflowContext {
     var readPage: (String?, Int?, Int?) async throws -> [String: Any]
     var waitSaved: (Double, Int) async throws -> [String: Any]
     var verifyText: (String, Bool) async throws -> [String: Any]
+    /// What the agent is told while the page waits for the person. Nil when the
+    /// workflow may go on.
+    var heldAnswer: () -> [String: Any]?
     var findControl: (String, String?, Int) async throws -> [String: Any]
     var clickControl: (String, String?, Bool) async throws -> [String: Any]
     var browserAdapterDisabledResponse: (String, String) -> [String: Any]
@@ -112,6 +115,14 @@ struct GoogleWorkspaceBrowserWorkflowContext {
 struct GoogleWorkspaceBrowserWorkflowAdapter: BrowserSiteWorkflowAdapter {
     let adapterID: String = BrowserSiteAdapterID.googleDrive
     let context: GoogleWorkspaceBrowserWorkflowContext
+
+    /// The answer when the page is not for this workflow any more. After it
+    /// nothing is written, also not to put an old text back: by then it would go
+    /// over what the person has in front of them.
+    private func heldAnswer(after steps: [String: Any]...) -> [String: Any]? {
+        guard let held = steps.first(where: TaskPageAnswers.stops) ?? context.heldAnswer() else { return nil }
+        return steps.isEmpty ? held : TaskPageAnswers.partDone(held)
+    }
 
     func googleDriveOpen(
         name: String,
@@ -266,6 +277,7 @@ struct GoogleWorkspaceBrowserWorkflowAdapter: BrowserSiteWorkflowAdapter {
 
         while Date().timeIntervalSince(waitStarted) <= timeout {
             try await Task.sleep(nanoseconds: interval)
+            if let held = heldAnswer() { return held }
 
             let object = try await context.rawSnapshotObject()
             lastURL = object["url"] as? String ?? context.currentURL()
@@ -507,6 +519,7 @@ struct GoogleWorkspaceBrowserWorkflowAdapter: BrowserSiteWorkflowAdapter {
         let clickResult = try await context.clickControl(buttonLabel, nil, true)
         try await Task.sleep(nanoseconds: 500_000_000)
         let saved = try await context.waitSaved(8, 500)
+        if let held = heldAnswer(after: saved) { return held }
         let present = try await context.verifyText(replacement, false)
         let oldAbsent = try await context.verifyText(find, true)
 
@@ -561,7 +574,10 @@ struct GoogleWorkspaceBrowserWorkflowAdapter: BrowserSiteWorkflowAdapter {
             _ = try await context.keypress("f", ["command"], false)
             try await Task.sleep(nanoseconds: 250_000_000)
             let findFieldJSON = try await context.type(nil, normalizedQuery, true, "Find in document", nil, nil, nil)
-            _ = try await context.keypress("Enter", [], false)
+            // Without the field the key would go to the document.
+            if ShelfBrowserSession.boolValue(try ShelfBrowserSession.jsonObject(from: findFieldJSON)["ok"]) {
+                _ = try await context.keypress("Enter", [], false)
+            }
             try await Task.sleep(nanoseconds: 300_000_000)
 
             let snapshotJSON = try await context.snapshot(.text, normalizedQuery, 2_000)
@@ -653,6 +669,7 @@ struct GoogleWorkspaceBrowserWorkflowAdapter: BrowserSiteWorkflowAdapter {
             let saved: [String: Any] = shouldWaitSaved
                 ? try await context.waitSaved(10, 500)
                 : ["ok": true, "skipped": true]
+            if let held = heldAnswer(after: saved) { return held }
             let verification: [String: Any]
             if let verifyText, !verifyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 verification = try await googleDocsFind(query: verifyText, closeFindBar: true)
@@ -907,6 +924,7 @@ struct GoogleWorkspaceBrowserWorkflowAdapter: BrowserSiteWorkflowAdapter {
     private func googleDocsReplaceDocumentViaBrowser(text: String, verifyText: String?) async throws -> [String: Any] {
         let started = Date()
         let backup = try await googleDocsReadDocumentViaBrowser()
+        if let held = heldAnswer() { return held }
         guard ShelfBrowserSession.boolValue(backup["ok"]),
               let originalText = backup["text"] as? String,
               !originalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -927,6 +945,7 @@ struct GoogleWorkspaceBrowserWorkflowAdapter: BrowserSiteWorkflowAdapter {
 
         let paste = try await googleDocsPasteFullDocumentText(text)
         let saved = try await context.waitSaved(12, 500)
+        if let held = heldAnswer(after: saved) { return held }
         let verificationQuery = GoogleWorkspaceBrowserService.googleDocsVerificationQuery(explicit: verifyText, text: text)
         let verification: [String: Any]
         if let verificationQuery {
@@ -934,6 +953,7 @@ struct GoogleWorkspaceBrowserWorkflowAdapter: BrowserSiteWorkflowAdapter {
         } else {
             verification = ["ok": true, "skipped": true]
         }
+        if let held = heldAnswer(after: verification) { return held }
 
         let pasteOK = ShelfBrowserSession.boolValue(paste["ok"])
         let savedOK = ShelfBrowserSession.boolValue(saved["ok"])

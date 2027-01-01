@@ -16,7 +16,7 @@ final class WorkspaceShelfOutputs {
 
         var symbolName: String {
             WorkspaceShelfFileRule.isPage(path)
-                ? WorkspaceShelfTab.browser.symbolName
+                ? WorkspaceShelfTab.pageSymbolName
                 : ShelfTextDocumentKind.infer(from: URL(fileURLWithPath: path)).systemImage
         }
         var id: String { path }

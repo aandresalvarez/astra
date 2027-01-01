@@ -12,20 +12,10 @@ enum WorkspaceShelfFileRule {
 
     static func isPage(_ path: String) -> Bool { ShelfArtifactRouter.shelfID(for: path) == .browser }
 
-    /// There is one browser tab, so an HTML file takes the place of the page in
-    /// it. From the tree it does so only when that page is a file too, or none:
-    /// a page of the web can hold a form, a sign-in, or the work of a task, and
-    /// "Back" does not bring those back. The file opens as text then, and its
-    /// tab offers "Show in Browser".
-    static func target(
-        for path: String, browserAddress: String, canUseBrowser: Bool
-    ) -> Target {
-        isPage(path) && canUseBrowser && !isWebPage(browserAddress) ? .browser : .document
-    }
-
-    private static func isWebPage(_ address: String) -> Bool {
-        guard let scheme = URL(string: address)?.scheme?.lowercased() else { return false }
-        return scheme == "http" || scheme == "https"
+    /// An HTML file gets a page of its own, so it never takes the place of what
+    /// the person has in another one. Where the browser is off it opens as text.
+    static func target(for path: String, canUseBrowser: Bool) -> Target {
+        isPage(path) && canUseBrowser ? .browser : .document
     }
 }
 

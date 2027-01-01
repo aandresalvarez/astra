@@ -164,7 +164,7 @@ enum BrowserBridgeRecoveryHints {
             kind = "choose-supported-action"
         case "dangerous_confirmation_required":
             command = nil
-            summary = "This browser action needs explicit user confirmation in chat before retrying with dangerous-action permission."
+            summary = "The person has to agree to this one. Find the control with analyze, then send exactly `astra-browser click --analysis ana_... --control ctl_...`: ASTRA asks the person when this task has to ask. If the answer is the same, the person has to press it in the page: look whether they did, and ask them if not."
             kind = "ask-confirmation"
         case "credential_input_blocked", "mfa_input_blocked":
             command = nil
