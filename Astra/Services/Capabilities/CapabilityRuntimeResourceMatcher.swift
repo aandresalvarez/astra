@@ -109,9 +109,11 @@ enum CapabilityRuntimeResourceMatcher {
     /// for approval. The records are always read, because an approved
     /// definition can still have a record its contents no longer match.
     static func launchablePackages(for workspace: Workspace?) -> [PluginPackage] {
-        guard let workspace else { return [] }
-        let packages = enabledPackages(for: workspace)
-        guard !packages.isEmpty else { return [] }
+        launchablePackages(enabledPackages(for: workspace), in: workspace)
+    }
+
+    static func launchablePackages(_ packages: [PluginPackage], in workspace: Workspace?) -> [PluginPackage] {
+        guard let workspace, !packages.isEmpty else { return packages }
         let context = CapabilityCatalogPolicyContext.currentUser(
             workspace: workspace,
             approvalRecords: loadedApprovalRecords(),

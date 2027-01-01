@@ -384,7 +384,7 @@ struct TaskCapabilityResolver {
 
     private func enabledCapabilityPackages() -> [PluginPackage] {
         if let cached = memo.enabledCapabilityPackages { return cached }
-        let packages = CapabilityRuntimeResourceMatcher.launchablePackages(for: task.workspace)
+        let packages = CapabilityRuntimeResourceMatcher.enabledPackages(for: task.workspace)
         memo.enabledCapabilityPackages = packages
         return packages
     }
@@ -595,11 +595,24 @@ struct TaskCapabilityResolver {
     }
 
     func promptScope(contextText: String = "") -> TaskCapabilityPromptScope {
-        makePromptScope(contextText: contextText, forcePrune: false)
+        launchResolver().makePromptScope(contextText: contextText, forcePrune: false)
     }
 
     func activationScope(contextText: String = "") -> TaskCapabilityPromptScope {
-        makePromptScope(contextText: contextText, forcePrune: true)
+        launchResolver().makePromptScope(contextText: contextText, forcePrune: true)
+    }
+
+    /// Resolves what a launch hands to the agent: the inventory less the
+    /// packages waiting for approval. The inventory itself keeps them, because
+    /// it also freezes a queued request's accounts and finds secrets to redact.
+    private func launchResolver() -> TaskCapabilityResolver {
+        let enabled = enabledCapabilityPackages()
+        let launchable = CapabilityRuntimeResourceMatcher.launchablePackages(enabled, in: task.workspace)
+        guard launchable.count < enabled.count else { return self }
+        let resolver = TaskCapabilityResolver(task: task, additionalCredentialGrants: additionalCredentialGrants,
+                                              runtime: runtime, secretStore: secretStore)
+        resolver.memo.enabledCapabilityPackages = launchable
+        return resolver
     }
 
     private func makePromptScope(contextText: String, forcePrune: Bool) -> TaskCapabilityPromptScope {

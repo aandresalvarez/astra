@@ -75,4 +75,40 @@ struct UnapprovedCapabilityLaunchTests {
         #expect(launchable("digest-of-older-contents").isEmpty)
         #expect(launchable(try CapabilityApprovalDigest.digest(for: package)) == [package.id])
     }
+
+    /// A queued request freezes its accounts from the inventory, and redaction
+    /// reads it too, so only the scope handed to the agent leaves it out.
+    @Test("the inventory keeps a package waiting for approval that the agent's scope leaves out")
+    func inventoryKeepsWhatTheLaunchScopeWithholds() throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-inventory")
+        var package = CapabilityPackageFactory.makePackage(name: "New Capability", description: "",
+            behaviorInstructions: "Follow the team's checklist.")
+        package.governance = .localDraft()
+        workspace.testEnabledCapabilityIDs = [package.id]
+        workspace.launchPluginDefinitions = [package]
+        context.insert(workspace)
+        let task = AgentTask(title: "Review", goal: "use New Capability", workspace: workspace)
+        context.insert(task)
+        try context.save()
+
+        func names(_ digest: String) -> (inventory: [String], launch: [String], activation: [String]) {
+            let record = CapabilityApprovalRecord(packageID: package.id, packageVersion: package.version, status: .approved,
+                approvedBy: "ASTRA Create", approvedAt: Date(), reviewNotes: "", sourceDigest: digest)
+            return CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [record] }) {
+                let resolver = TaskCapabilityResolver(task: task)
+                return (resolver.resourceInventory.behaviorSkills.map(\.name),
+                        resolver.promptScope(contextText: task.goal).behaviorSkills.map(\.name),
+                        resolver.activationScope(contextText: task.goal).behaviorSkills.map(\.name))
+            }
+        }
+        let stale = names("digest-of-older-contents")
+        #expect(stale.inventory == ["New Capability"])
+        #expect(stale.launch.isEmpty && stale.activation.isEmpty)
+        let approved = names(try CapabilityApprovalDigest.digest(for: package))
+        #expect(approved.inventory == ["New Capability"])
+        #expect(approved.launch == ["New Capability"] && approved.activation == ["New Capability"])
+    }
 }
