@@ -52,9 +52,11 @@ enum WorkspaceTasksPageContent {
     /// With the board's own padding this is a 20 pt margin.
     static let boardMargin = 20 - KanbanBoardLayout.outerPadding
 
-    /// A card is delegated work, so a draft gets one when it is sent.
+    /// A card is delegated work, so a draft gets one when it is sent. A run of
+    /// a routine has none when its answer is in the task that grows.
     static func boardTasks(_ tasks: [AgentTask]) -> [AgentTask] {
-        tasks.filter { !TaskHygiene.isHiddenFromBoard($0) }
+        let merged = RoutineMergedRuns(in: tasks)
+        return tasks.filter { !TaskHygiene.isHiddenFromBoard($0) && !merged.contains($0) }
     }
 
     /// Messages that wait to run, or run now. A finished task with one is about

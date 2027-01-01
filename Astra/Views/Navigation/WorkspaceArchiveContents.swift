@@ -29,7 +29,8 @@ extension WorkspaceArchiveContents {
     init(of workspace: Workspace, in modelContext: ModelContext) {
         let live = workspace.tasks.filter(\.isLive)
         drafts = live.filter { TaskHygiene.isHiddenFromBoard($0) }.count
-        tasks = live.count - drafts
+        // The answer of a merged run is in the task that grows, which counts.
+        tasks = WorkspaceTasksPageContent.boardTasks(live).count
         hasInstructions = !workspace.instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         facts = workspace.memories.count
         routines = workspace.schedules.filter(\.isLive).count

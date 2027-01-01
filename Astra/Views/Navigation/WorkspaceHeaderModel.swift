@@ -23,6 +23,8 @@ struct WorkspaceHeaderModel: Equatable {
     /// The pages with something that needs the person.
     var brokenSections: Set<WorkspaceSection> = []
     var openTask: WorkspaceHeaderTask?
+    /// A routine or a new one, in place of the tabs. Never with an open task.
+    var openRoutine: WorkspaceHeaderRoutine?
     var isDetailsShown = false
 
     var tile: WorkspaceTileLook { chosenTile ?? WorkspaceTileLook(name: workspaceName, id: workspaceID) }
@@ -58,6 +60,12 @@ struct WorkspaceHeaderModel: Equatable {
     /// The page that is selected when that list opens. Return in an open task
     /// goes back to the board.
     var pickerSelection: WorkspaceSection { openTask == nil ? selectedSection : .tasks }
+
+    /// What the row gives up in a narrow window.
+    var steps: [WorkspaceHeaderStep] {
+        openTask == nil && openRoutine != nil
+            ? WorkspaceHeaderStep.routine : WorkspaceHeaderStep.steps(isTaskOpen: openTask != nil)
+    }
 }
 
 /// The open task, as far as the header is concerned.
@@ -229,6 +237,9 @@ struct WorkspaceHeaderActions {
     var renameTask: ((String) -> Void)?
     var toggleDetails: (() -> Void)?
 
+    /// Runs the open routine once.
+    var runRoutine: (() -> Void)?
+
     var hasWorkspaceMenu: Bool { !WorkspaceHeaderOffers(self).isDisjoint(with: .workspaceMenu) }
 }
 
@@ -242,8 +253,9 @@ struct WorkspaceHeaderStep: Equatable, Identifiable {
     /// step. It grows from there into any room that is left. Nil hides the
     /// name; the tile stays.
     var workspaceNameWidth: CGFloat?
+    /// The same for the name of the open task or routine.
     var taskTitleWidth: CGFloat = 0
-    /// The words of New task and Details.
+    /// The words of New task, Details and Run now.
     var showsButtonWords = true
     /// The words of the state, and of Close task or Reopen task.
     var showsStateWords = true
@@ -272,6 +284,15 @@ struct WorkspaceHeaderStep: Equatable, Identifiable {
         WorkspaceHeaderStep(
             id: 4, workspaceNameWidth: nil, taskTitleWidth: 56, showsButtonWords: false, showsStateWords: false
         )
+    ]
+
+    /// With the page of a routine: long names, the words of the buttons, and
+    /// last the name of the workspace. The name of the routine never goes away.
+    static let routine: [WorkspaceHeaderStep] = [
+        WorkspaceHeaderStep(id: 0, workspaceNameWidth: 200, taskTitleWidth: 320),
+        WorkspaceHeaderStep(id: 1, workspaceNameWidth: 96, taskTitleWidth: 180),
+        WorkspaceHeaderStep(id: 2, workspaceNameWidth: 96, taskTitleWidth: 140, showsButtonWords: false),
+        WorkspaceHeaderStep(id: 3, workspaceNameWidth: nil, taskTitleWidth: 56, showsButtonWords: false)
     ]
 
     static func steps(isTaskOpen: Bool) -> [WorkspaceHeaderStep] { isTaskOpen ? task : sections }

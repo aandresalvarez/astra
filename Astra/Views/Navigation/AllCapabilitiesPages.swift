@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The open page of "All capabilities": the list, a capability, a connection,
-/// or the form of a new one.
+/// The open page of "All capabilities": the list, a capability, a connection, a
+/// new one of both, or what a file brings.
 ///
 /// It has no query. `CapabilityDirectory` reads the list off the main actor,
 /// and says when something changed.
@@ -37,6 +37,7 @@ struct AllCapabilitiesPages: View, Equatable {
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .background(Stanford.canvasBackground)
+        .environment(\.capabilityPageDone, state.done)
         .task(id: state.visit) { await actions.checkWorkspaces() }
     }
 
@@ -62,9 +63,28 @@ struct AllCapabilitiesPages: View, Equatable {
             }
         case .newConnection(of: let packageID):
             if let entry = directory.entry(packageID) {
-                ConnectionPageNew(state: state, entry: entry, actions: actions).id(visit)
+                ConnectionPageNew(state: state, entry: entry, actions: actions)
+                    .id(visit)
+                    // It can be the page after a new capability.
+                    .onAppear { state.newArrived() }
             } else {
                 missing("This capability is not here any more.")
+            }
+        case .new:
+            CapabilityNewPage(state: state, route: state.route, actions: actions).id(visit)
+        case .edit(let id):
+            let entry = directory.entry(id).flatMap { $0.isInstalled ? $0 : nil }
+            // It can be removed in another window. What the person typed stays.
+            if entry != nil || state.holdsText(at: state.route) {
+                CapabilityNewPage(state: state, route: state.route, entry: entry, actions: actions).id(visit)
+            } else {
+                missing("This capability is not here any more.")
+            }
+        case .file:
+            if let file = state.file {
+                CapabilityFilePage(state: state, file: file, actions: actions).id(visit)
+            } else {
+                missing("This file is not open any more.")
             }
         }
     }
@@ -96,8 +116,8 @@ struct AllCapabilitiesPages: View, Equatable {
 
     private func isListed(_ route: CapabilityRoute) -> Bool {
         switch route {
-        case .list: true
-        case .capability(let id), .newConnection(of: let id): directory.entry(id) != nil
+        case .list, .new, .file: true
+        case .capability(let id), .newConnection(of: let id), .edit(let id): directory.entry(id) != nil
         case .connection(let id, of: let packageID): directory.entry(packageID) != nil && directory.connection(id) != nil
         }
     }

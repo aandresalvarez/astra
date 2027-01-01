@@ -87,7 +87,8 @@ struct AllTasksContent: Equatable {
         var workspaces: [ObjectIdentifier: (row: AllTasksRow.Workspace?, isArchived: Bool)] = [:]
         var groups: [AllTasksGroup: [(row: AllTasksRow, order: Date)]] = [:]
 
-        for task in tasks {
+        let merged = RoutineMergedRuns(in: tasks)
+        for task in tasks where !merged.contains(task) {
             // Read once each: every read goes through the store's machinery,
             // and this runs up to four times a second while a task streams.
             let id = task.persistentModelID

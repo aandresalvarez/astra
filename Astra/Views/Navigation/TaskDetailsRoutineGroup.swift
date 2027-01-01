@@ -9,13 +9,12 @@ struct TaskDetailsRoutineGroup: View {
     let workspace: Workspace
     let relay: TaskDetailsRelay
 
-    @State private var draft: TaskDetailsRoutineDraft?
     @Environment(\.isWorkspaceArchived) private var isArchived
 
     var body: some View {
         if task.isLive, workspace.isLive {
             let routine = TaskDetailsRoutine(task: task, schedules: workspace.schedules)
-            if routine != nil || !isArchived { group(routine) }
+            if routine != nil || (!isArchived && relay.actions.repeatTask != nil) { group(routine) }
         }
     }
 
@@ -24,50 +23,20 @@ struct TaskDetailsRoutineGroup: View {
             TaskDetailsRoutineRow(name: routine?.schedule.name, detail: routine?.detail, help: routine?.help) {
                 if let routine {
                     relay.actions.openRoutine(routine.schedule)
-                } else if let repeatTask = relay.actions.repeatTask {
-                    repeatTask()
                 } else {
-                    beginRoutine()
+                    relay.actions.repeatTask?()
                 }
             }
-        }
-        .sheet(item: $draft) { draft in
-            ScheduleEditorView(
-                workspace: workspace,
-                prefillName: draft.name,
-                prefillGoal: draft.goal,
-                prefillRuntimeID: draft.runtimeID,
-                prefillModel: draft.model,
-                prefillBudget: draft.tokenBudget,
-                prefillSkillIDs: draft.skillIDs,
-                prefillConversationContext: draft.conversationContext,
-                prefillSourceTaskID: draft.id
-            )
-        }
-    }
-
-    private func beginRoutine() {
-        let task = task
-        let taskID = task.id
-        let workspacePath = TaskWorkspaceAccess(task: task).effectiveWorkspacePath
-        Task {
-            let transcript = await TaskDetailsRoutineDraft.transcript(taskID: taskID, workspacePath: workspacePath)
-            guard task.isLive else { return }
-            draft = TaskDetailsRoutineDraft(task: task, transcript: transcript)
         }
     }
 }
 
-/// What a new routine takes from the task, as "Convert to Routine" does.
+/// What a new routine takes from the task.
 struct TaskDetailsRoutineDraft: Identifiable, Equatable {
     /// The task it comes from.
     let id: UUID
     let name: String
     let goal: String
-    let runtimeID: String
-    let model: String
-    let tokenBudget: Int
-    let skillIDs: Set<String>
     let conversationContext: String
 
     @MainActor
@@ -75,10 +44,6 @@ struct TaskDetailsRoutineDraft: Identifiable, Equatable {
         id = task.id
         name = task.title
         goal = task.goal
-        runtimeID = task.resolvedRuntimeID.rawValue
-        model = task.model
-        tokenBudget = task.tokenBudget
-        skillIDs = Set(task.skills.map { $0.id.uuidString })
         conversationContext = (["Current task goal:\n\(task.goal)"]
             + (transcript.map { ["Recent task conversation transcript:\n\($0)"] } ?? []))
             .joined(separator: "\n\n")

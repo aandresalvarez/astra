@@ -111,7 +111,16 @@ enum AllCapabilitiesContent {
     static func workspaces(_ count: Int) -> String { count == 1 ? "1 workspace" : "\(count) workspaces" }
 
     static func maker(of entry: CapabilityEntry) -> String {
-        entry.source.isEmpty ? "an unknown author" : entry.source
+        if isByYou(entry) { return "you" }
+        return entry.source.isEmpty ? "an unknown author" : entry.source
+    }
+
+    private static let person: Set<String> = [NSFullUserName(), NSUserName()]
+
+    /// The person made it: a new capability gets the name of who uses this Mac.
+    /// One from a source has the name of that source, whoever wrote it.
+    static func isByYou(_ entry: CapabilityEntry, you: Set<String> = person) -> Bool {
+        !entry.source.isEmpty && entry.source == entry.package.author && you.contains(entry.source)
     }
 
     // MARK: Keyboard

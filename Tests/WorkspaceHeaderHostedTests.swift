@@ -29,6 +29,22 @@ struct WorkspaceHeaderHostedTests {
         }
     }
 
+    @Test("With the page of a routine the row fits every window width too", arguments: widths)
+    func routineRowFits(width: CGFloat) throws {
+        let title = String(repeating: "A long name of a routine ", count: 8)
+        for runNow in [WorkspaceHeaderRoutine.RunNow.ready, .running, nil] {
+            let routine = WorkspaceHeaderRoutine(id: UUID(), title: title, runNow: runNow)
+            let host = NSHostingView(rootView: makeRow(isTaskOpen: false, routine: routine))
+            let window = HostedWindow(content: host, size: CGSize(width: width, height: 52))
+            defer { window.close() }
+            let end = try #require(window.first(HeaderProbe.self) { $0.name == "trailing" })
+            let frame = end.convert(end.bounds, to: host)
+            #expect(frame.width == HeaderProbe.size.width)
+            #expect(frame.maxX <= width - 13, "\(String(describing: runNow)) ends at \(frame.maxX) of \(width)")
+            #expect(frame.minY >= 0 && frame.maxY <= 52)
+        }
+    }
+
     @Test("In the task list, typing searches, arrows move, Return opens and Escape closes")
     func taskListKeyboard() throws {
         let tasks = [("Report one", 3), ("Report two", 2), ("Notes", 1)].map { title, minute in
@@ -79,7 +95,7 @@ struct WorkspaceHeaderHostedTests {
         #expect(closes == 1)
     }
 
-    private func makeRow(isTaskOpen: Bool) -> some View {
+    private func makeRow(isTaskOpen: Bool, routine: WorkspaceHeaderRoutine? = nil) -> some View {
         var model = WorkspaceHeaderModel(workspaceID: UUID(), workspaceName: Self.longName)
         model.sections = WorkspaceSection.visible(hasApps: true)
         model.selectedSection = .capabilities
@@ -89,11 +105,13 @@ struct WorkspaceHeaderHostedTests {
             task.status = .completed
             model.openTask = WorkspaceHeaderTask(task: task)
         }
+        model.openRoutine = routine
         var actions = WorkspaceHeaderActions(openSection: { _ in }, newTask: {})
         actions.renameWorkspace = {}
         actions.archiveWorkspace = {}
         actions.toggleTaskDone = {}
         actions.toggleDetails = {}
+        actions.runRoutine = {}
         return WorkspaceHeaderRow(
             model: model,
             actions: actions,

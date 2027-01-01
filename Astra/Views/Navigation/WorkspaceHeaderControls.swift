@@ -60,6 +60,33 @@ struct WorkspaceHeaderCrumb<Label: View>: View {
     }
 }
 
+/// A name in the row that goes back to the page above this one.
+struct WorkspaceHeaderLinkCrumb: View {
+    let title: String
+    let help: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(Stanford.ui(14, weight: .medium))
+                .foregroundStyle(Stanford.textSecondary)
+                .padding(.horizontal, 7)
+                .frame(height: 36)
+                .background(
+                    Color.primary.opacity(isHovered ? Stanford.fillSoft : 0),
+                    in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { isHovered = $0 }
+        .help(help)
+    }
+}
+
 private struct WorkspaceHeaderCrumbStyle: ButtonStyle {
     let onPress: (TimeInterval) -> Void
 

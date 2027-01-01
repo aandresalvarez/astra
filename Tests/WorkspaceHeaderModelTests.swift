@@ -158,7 +158,7 @@ struct WorkspaceHeaderModelTests {
 
     @Test("Each step gives up more than the one before, and none gives something back")
     func stepsOnlyGiveUp() {
-        for steps in [WorkspaceHeaderStep.sections, WorkspaceHeaderStep.task] {
+        for steps in [WorkspaceHeaderStep.sections, WorkspaceHeaderStep.task, WorkspaceHeaderStep.routine] {
             #expect(steps.map(\.id) == Array(steps.indices))
             for (wide, narrow) in zip(steps, steps.dropFirst()) {
                 #expect(wide != narrow)

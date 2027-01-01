@@ -820,6 +820,7 @@ final class TaskQueue {
                 failPersistedTurn(request, reason: "runtime_not_started", modelContext: modelContext)
                 return false
             }
+            routeRoutineRunThatWentOn(task, modelContext: modelContext)
             return request.state == .completed
         }
 
@@ -912,13 +913,15 @@ final class TaskQueue {
         let taskID = request.taskID
         let persisted: Bool
         if state.isTerminal {
-            let workspace = (try? TaskTurnRequestOwnership.resolve(request, in: modelContext))?.workspace
+            let task = try? TaskTurnRequestOwnership.resolve(request, in: modelContext)
             persisted = WorkspacePersistenceCoordinator.saveAndAutoExport(
-                workspace: workspace,
+                workspace: task?.workspace,
                 modelContext: modelContext,
                 taskID: taskID,
                 auditFields: ["operation": "turn_request_\(state.rawValue)"]
             )
+            // The answer of a routine waited for this turn, which never started.
+            if persisted, request.kind == .followUp, let task { routeRoutineRunThatWentOn(task, modelContext: modelContext) }
         } else {
             // Waiting and admission transitions must survive an app quit, but
             // should not race the later terminal workspace-mirror export.

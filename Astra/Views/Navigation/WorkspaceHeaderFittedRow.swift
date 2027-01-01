@@ -21,9 +21,11 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            ForEach(WorkspaceHeaderStep.steps(isTaskOpen: model.openTask != nil)) { step in
+            ForEach(model.steps) { step in
                 if let task = model.openTask {
                     taskRow(task, step)
+                } else if let routine = model.openRoutine {
+                    routineRow(routine, step)
                 } else {
                     sectionsRow(step)
                 }
@@ -180,27 +182,8 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
 
     private func taskRow(_ task: WorkspaceHeaderTask, _ step: WorkspaceHeaderStep) -> some View {
         HStack(spacing: 4) {
-            WorkspaceHeaderCrumb(
-                isOpen: openPanel == .sections,
-                help: "Go to another page of \(model.workspaceName)",
-                accessibilityLabel: "Workspace: \(model.workspaceName)",
-                onPress: { relay.clicks.pressed(at: $0) },
-                action: { relay.toggle(.sections) },
-                label: {
-                    WorkspaceTile(look: model.tile, size: 26)
-                    if let width = step.workspaceNameWidth {
-                        name(model.workspaceName, font: Stanford.ui(14, weight: .medium), minimumWidth: width)
-                            .foregroundStyle(Stanford.textSecondary)
-                    }
-                }
-            )
-            .opensWorkspaceHeaderPanel(.sections)
-            .layoutPriority(1)
-            Text("/")
-                .font(Stanford.ui(15))
-                .foregroundStyle(Stanford.textTertiary)
-                .fixedSize()
-                .accessibilityHidden(true)
+            workspaceCrumb(step)
+            slash
             WorkspaceHeaderCrumb(
                 isOpen: openPanel == .tasks,
                 help: "\(task.title)\nGo to another task",
@@ -266,7 +249,71 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
         }
     }
 
-    // MARK: Both
+    // MARK: With the page of a routine
+
+    private func routineRow(_ routine: WorkspaceHeaderRoutine, _ step: WorkspaceHeaderStep) -> some View {
+        HStack(spacing: 4) {
+            workspaceCrumb(step)
+            slash
+            WorkspaceHeaderLinkCrumb(
+                title: WorkspaceSection.routines.title, help: "See every routine of \(model.workspaceName) (⌘[)"
+            ) { relay.actions.openSection(.routines) }
+            slash
+            // Only a name: a click on it reaches the row behind, which moves
+            // the window.
+            name(routine.title, font: Stanford.heading(17), minimumWidth: step.taskTitleWidth)
+                .foregroundStyle(Stanford.black)
+                .padding(.horizontal, 7)
+                .accessibilityAddTraits(.isHeader)
+                .allowsHitTesting(false)
+                .layoutPriority(2)
+            Spacer(minLength: 8)
+            HStack(spacing: 8) {
+                if let runNow = routine.runNow, offers.contains(.runRoutine) {
+                    WorkspaceHeaderButton(
+                        title: runNow.title,
+                        systemImage: runNow.symbolName,
+                        style: .bordered,
+                        showsTitle: step.showsButtonWords,
+                        showsIconWithTitle: runNow != .running,
+                        help: runNow.help,
+                        action: { relay.actions.runRoutine?() }
+                    )
+                    .disabled(runNow != .ready)
+                }
+                if model.showsNewTask { newTaskButton(step) }
+            }
+        }
+    }
+
+    // MARK: Shared
+
+    private func workspaceCrumb(_ step: WorkspaceHeaderStep) -> some View {
+        WorkspaceHeaderCrumb(
+            isOpen: openPanel == .sections,
+            help: "Go to another page of \(model.workspaceName)",
+            accessibilityLabel: "Workspace: \(model.workspaceName)",
+            onPress: { relay.clicks.pressed(at: $0) },
+            action: { relay.toggle(.sections) },
+            label: {
+                WorkspaceTile(look: model.tile, size: 26)
+                if let width = step.workspaceNameWidth {
+                    name(model.workspaceName, font: Stanford.ui(14, weight: .medium), minimumWidth: width)
+                        .foregroundStyle(Stanford.textSecondary)
+                }
+            }
+        )
+        .opensWorkspaceHeaderPanel(.sections)
+        .layoutPriority(1)
+    }
+
+    private var slash: some View {
+        Text("/")
+            .font(Stanford.ui(15))
+            .foregroundStyle(Stanford.textTertiary)
+            .fixedSize()
+            .accessibilityHidden(true)
+    }
 
     private func newTaskButton(_ step: WorkspaceHeaderStep) -> some View {
         WorkspaceHeaderButton(
@@ -324,6 +371,7 @@ struct WorkspaceHeaderOffers: OptionSet {
     static let toggleDetails = WorkspaceHeaderOffers(rawValue: 1 << 8)
     static let restoreWorkspace = WorkspaceHeaderOffers(rawValue: 1 << 9)
     static let deleteWorkspaceForever = WorkspaceHeaderOffers(rawValue: 1 << 10)
+    static let runRoutine = WorkspaceHeaderOffers(rawValue: 1 << 11)
 
     /// The "…" menu shows when it has anything to offer.
     static let workspaceMenu: WorkspaceHeaderOffers = [
@@ -347,5 +395,6 @@ extension WorkspaceHeaderOffers {
         if actions.toggleTaskDone != nil { insert(.toggleTaskDone) }
         if actions.renameTask != nil { insert(.renameTask) }
         if actions.toggleDetails != nil { insert(.toggleDetails) }
+        if actions.runRoutine != nil { insert(.runRoutine) }
     }
 }

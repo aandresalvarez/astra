@@ -52,6 +52,10 @@ struct CapabilityPage: View {
             case nil:
                 EmptyView()
             }
+            if entry.isInstalled, entry.canEdit {
+                CapabilityQuietButton("Edit", style: .bordered) { actions.show(.edit(entry.id)) }
+                    .help("Change its name and what tasks should know")
+            }
             Menu {
                 if entry.isInstalled { Button("All settings…") { actions.openAllSettings(entry.id) } }
                 if entry.canRemove || !entry.isInstalled {
@@ -201,33 +205,22 @@ struct CapabilityPage: View {
         }
     }
 
-    /// The text that tasks read, of a capability that somebody else wrote.
+    /// The text that tasks read, of a capability that does not come with ASTRA.
     @ViewBuilder
     private var instructions: some View {
-        let text = Self.instructions(of: entry.package)
-        if !text.isEmpty {
-            CapabilityPart(
-                "What tasks should know",
-                detail: entry.isYours ? "Written by its author" : "Read it before you turn it on. Tasks do what it says."
-            ) {
-                ScrollView {
-                    Text(text)
-                        .font(Stanford.ui(15))
-                        .lineSpacing(3)
-                        .foregroundStyle(Stanford.black)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 14)
-                }
-                .frame(maxHeight: 320)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
+        let text = CapabilityFileText.whole(Self.instructions(of: entry.package))
+        if !text.isEmpty { CapabilityInstructionsPart(text: text, detail: Self.instructionsDetail(of: entry)) }
+    }
+
+    static func instructionsDetail(of entry: CapabilityEntry) -> String {
+        if AllCapabilitiesContent.isByYou(entry) { return "Written by you" }
+        return entry.isYours ? "Written by its author" : "Read it before you turn it on. Tasks do what it says."
     }
 
     static func instructions(of package: PluginPackage) -> String {
         guard package.sourceMetadata?.kind != "built-in" else { return "" }
         return package.skills
+            .filter { !CapabilityFormEdit.onlyDeclaresKeys($0) }
             .map { $0.behaviorInstructions.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
             .joined(separator: "\n\n")
@@ -270,13 +263,13 @@ struct CapabilityFact: Equatable, Identifiable {
         return parts.compactMap { $0 }.joined(separator: ", ")
     }
 
-    private static func counted(_ count: Int, _ name: String) -> String? {
+    static func counted(_ count: Int, _ name: String) -> String? {
         guard count > 0 else { return nil }
         return count == 1 ? "1 \(name)" : "\(count) \(name)s"
     }
 }
 
-private struct CapabilitySideFacts: View {
+struct CapabilitySideFacts: View {
     let facts: [CapabilityFact]
 
     var body: some View {
@@ -294,7 +287,7 @@ private struct CapabilitySideFacts: View {
     }
 }
 
-private struct CapabilityFactsCard: View {
+struct CapabilityFactsCard: View {
     let facts: [CapabilityFact]
 
     var body: some View {

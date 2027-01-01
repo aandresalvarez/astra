@@ -403,21 +403,9 @@ struct TaskMainView: View {
                 contextPreviewSheet(for: contextPreviewRequest(messageText: text))
             }
         }
-        .sheet(isPresented: $showScheduleEditor) {
-            if let ws = task.workspace {
-                ScheduleEditorView(
-                    workspace: ws,
-                    prefillName: task.title,
-                    prefillGoal: task.goal,
-                    prefillRuntimeID: task.resolvedRuntimeID.rawValue,
-                    prefillModel: task.model,
-                    prefillBudget: task.tokenBudget,
-                    prefillSkillIDs: Set(task.skills.map { $0.id.uuidString }),
-                    prefillConversationContext: scheduleConversationContext,
-                    prefillSourceTaskID: task.id
-                )
-            }
-        }
+        .modifier(TaskRoutineEditor(
+            task: task, isPresented: $showScheduleEditor, conversation: { scheduleConversationContext }
+        ))
         .sheet(isPresented: $showCheckpointBrowser) {
             TaskCheckpointBrowserSheet(
                 task: task,

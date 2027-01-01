@@ -744,6 +744,8 @@ final class TaskLifecycleCoordinator {
         )
         modelContext.insert(event)
         WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
+        // No new turn follows, so a run of a routine that waited for this ends here.
+        taskQueue.routeRoutineRunThatWentOn(task, modelContext: modelContext)
     }
 
     private func recordValidationOverrideIfNeeded(for task: AgentTask) -> Bool {
@@ -842,8 +844,13 @@ final class TaskLifecycleCoordinator {
     /// two connectors for twelve approvals that way. Only the paused request's
     /// own relaunch counts. A new message is a new request that starts with
     /// nothing carried, which is what keeps an old approval from being replayed.
+    ///
+    /// The open question names its run. The newest one can be the answer of a
+    /// routine that was added while the question waits.
     private func oneRunGrantsHeldByPausedRequest(for task: AgentTask) -> [PermissionGrant] {
-        guard let pausedRun = task.runs.max(by: { $0.startedAt < $1.startedAt }),
+        let asking = TaskRuntimePermissionOpenRequestStore.latestRequestPayload(for: task)
+            .flatMap(PermissionApprovalEventPayload.decoded(from:))?.continuation?.runID
+        guard let pausedRun = task.runs.filter({ asking == nil || $0.id == asking }).max(by: { $0.startedAt < $1.startedAt }),
               pausedRun.typedStopReason == .permissionApprovalRequired,
               let requests = try? TaskTurnRequestRepository.requests(for: task, in: modelContext),
               let request = requests.last(where: { $0.runID == pausedRun.id }),

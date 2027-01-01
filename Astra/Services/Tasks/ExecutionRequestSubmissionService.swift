@@ -246,6 +246,7 @@ enum ExecutionRequestSubmissionService {
         for task: AgentTask,
         into modelContext: ModelContext,
         at date: Date = Date(),
+        persist: (() throws -> Void)? = nil,
         prepare: () -> Void = {},
         rollback: () -> Void = {}
     ) -> Result<Submission, SubmissionError> {
@@ -256,6 +257,7 @@ enum ExecutionRequestSubmissionService {
             task: task,
             modelContext: modelContext,
             at: date,
+            persist: persist,
             prepare: prepare,
             rollback: rollback
         )

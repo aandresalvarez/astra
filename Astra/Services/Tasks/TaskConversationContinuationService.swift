@@ -46,6 +46,9 @@ enum TaskConversationContinuationService {
             return .failure(.persistenceFailed("unknown"))
         }
         if task.isDone { task.isDone = false } // reopen: sidebar review/unread predicates gate on !isDone
+        // What a person says in the task of a routine's run is in no other
+        // task, so the lists keep it when it closes again (`RoutineMergedRuns`).
+        if task.originScheduleID != nil, task.chainedFromID != nil { task.chainedFromID = nil }
         var runsInterrupted = 0
         if task.status != .running {
             let interruptionSummary = TaskRunLifecycleService.cancelTask(

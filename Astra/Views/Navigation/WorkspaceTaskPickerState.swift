@@ -22,7 +22,7 @@ struct WorkspaceTaskPickerEntry: Equatable, Identifiable {
         activities: [PersistentIdentifier: TaskActivityPresentation] = [:]
     ) -> [WorkspaceTaskPickerEntry] {
         var lanes: [KanbanCategory: [AgentTask]] = [:]
-        for task in tasks where !TaskHygiene.isHiddenFromBoard(task) {
+        for task in WorkspaceTasksPageContent.boardTasks(tasks) {
             guard let lane = KanbanCategory.allCases.first(where: { $0.includes(task) }) else { continue }
             lanes[lane, default: []].append(task)
         }
