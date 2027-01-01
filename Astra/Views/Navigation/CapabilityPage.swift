@@ -40,7 +40,7 @@ struct CapabilityPage: View {
         CapabilityPageTitle(
             mark: CapabilityMark(capabilityID: entry.id, name: entry.name, symbolName: entry.symbolName),
             size: 60, title: entry.name,
-            detail: "By \(AllCapabilitiesContent.maker(of: entry)) · \(AllCapabilitiesContent.summary(of: entry))"
+            detail: AllCapabilitiesContent.pageLine(for: entry)
         ) {
             switch entry.newVersion {
             case .installed:

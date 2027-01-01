@@ -166,7 +166,7 @@ private struct AllCapabilitiesCell: View {
                     CapabilityLogoTile(item.logo)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(item.name).font(Stanford.ui(15, weight: .semibold))
-                        Text(item.summary).font(Stanford.ui(14))
+                        if !item.summary.isEmpty { Text(item.summary).font(Stanford.ui(14)) }
                         Text(item.line).font(Stanford.ui(13)).foregroundStyle(Stanford.textSecondary)
                     }
                     .foregroundStyle(Stanford.black)
@@ -176,11 +176,9 @@ private struct AllCapabilitiesCell: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("\(item.name)\n\(item.summary)")
+            .help([item.name, item.summary].filter { !$0.isEmpty }.joined(separator: "\n"))
             .accessibilityLabel(item.name)
-            .accessibilityValue(
-                [item.summary, item.line, item.mark.accessibilityText].compactMap { $0 }.joined(separator: ". ")
-            )
+            .accessibilityValue(item.spokenLine)
             mark
         }
         .padding(.horizontal, AllCapabilitiesLayout.cellPadding)
@@ -230,7 +228,7 @@ private struct AllCapabilitiesCell: View {
     }
 }
 
-private extension AllCapabilitiesItem.Mark {
+extension AllCapabilitiesItem.Mark {
     var accessibilityText: String? {
         switch self {
         case .none, .setUp, .turnOn: nil
