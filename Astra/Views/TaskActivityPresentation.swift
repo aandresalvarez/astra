@@ -246,8 +246,10 @@ struct TaskTurnMessageLifecyclePresentation: Equatable, Sendable {
     let title: String
     let detail: String?
     let systemImage: String
+    /// The run and its question say it beside the answer; VoiceOver reads it here.
+    var stoppedToAsk = false
 
-    var isVisible: Bool { state != .completed }
+    var isVisible: Bool { state != .completed && !stoppedToAsk }
 
     var accessibilityLabel: String {
         if let detail, !detail.isEmpty { return "\(title). \(detail)" }
@@ -319,13 +321,16 @@ struct TaskTurnMessageLifecyclePresentation: Equatable, Sendable {
             // work — possibly with partial changes — before failing, and must
             // not be reported as never having begun.
             let ranBeforeFailing = request.startedAt != nil
+            let stoppedToAsk = TaskPresentationState.stoppedToAsk(stopReason: request.terminalReason)
             return Self(
                 requestID: request.id,
                 messageEventID: request.messageEventID,
                 state: request.state,
-                title: ranBeforeFailing ? "Run failed" : "Couldn’t start",
-                detail: terminalDetail(request.terminalReason),
-                systemImage: "exclamationmark.triangle"
+                title: stoppedToAsk ? TaskPresentationState.failedRunLabel(stopReason: request.terminalReason ?? "")
+                    : ranBeforeFailing ? "Run failed" : "Couldn’t start",
+                detail: stoppedToAsk ? nil : terminalDetail(request.terminalReason),
+                systemImage: "exclamationmark.triangle",
+                stoppedToAsk: stoppedToAsk
             )
         case .cancelled:
             return Self(

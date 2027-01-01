@@ -928,6 +928,37 @@ extension TaskThreadSnapshotTests {
         })
     }
 
+    /// An agent that ASTRA stops to ask says "interrupted", and that read as a
+    /// failure above the question. What ASTRA itself could not do still shows.
+    @Test("A pause for a permission shows no failure, unless something failed", arguments: [
+        (["error", "permission.approval.requested"], "permission_approval_required", 0),
+        (["error", "error", "permission.approval.requested"], "permission_approval_required", 0),
+        (["error", "permission.approval.requested", "error"], "permission_approval_required", 1),
+        (["error"], "permission_approval_required", 1),
+        (["error", "permission.approval.requested"], "provider_process_failed", 1)
+    ])
+    func permissionPauseIsNotAFailure(types: [String], stopReason: String, errors: Int) throws {
+        let task = makeTask(status: .pendingUser)
+        let run = TaskRun(task: task)
+        run.status = .failed
+        run.stopReason = stopReason
+        let events = types.enumerated().map { index, type in
+            makeEvent(task: task, type: type, payload: type == "error" ? "interrupted" : "Approve to continue.",
+                      timestamp: Date(timeIntervalSince1970: Double(index + 1)), run: run)
+        }
+        let snapshot = TaskThreadSnapshot(goal: task.goal, createdAt: task.createdAt, events: events, runs: [run])
+        let visibleRun = try #require(snapshot.latestRun)
+        let shown = TaskRunNoticePresentationRules.displayed(snapshot.activity(for: visibleRun).notices, for: visibleRun)
+
+        #expect(shown.filter { $0.type == "error" }.count == errors)
+        #expect(shown.filter { $0.type != "error" }.count == types.filter { $0 != "error" }.count)
+        if errors == 0 {
+            let presentation = snapshot.activityPresentation(for: visibleRun)
+            #expect(presentation.issues.isEmpty && !presentation.prefersExpandedDetails)
+            #expect(presentation.approvals.count == 1)
+        }
+    }
+
     @Test("Runtime permission resume prompt is hidden behind compact approval row")
     func runtimePermissionResumePromptIsHiddenBehindCompactApprovalRow() {
         let task = makeTask(status: .running)

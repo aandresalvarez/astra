@@ -253,6 +253,17 @@ struct TaskActivityPresentationTests {
         #expect(runtimeChip?.title == "Run failed")
     }
 
+    @Test("A message whose run stopped to ask has no failure beside it", arguments: [
+        ("permission_approval_required", "Paused for permission"), (ContainerCredentialTrustEvent.stopReason, "Paused for your answer")
+    ])
+    func pausedMessageIsNotAFailure(reason: String, label: String) {
+        let asked = request(for: makeTask(status: .pendingUser), sequence: 1, state: .failed, terminalReason: reason)
+        let chip = TaskTurnMessageLifecyclePresentation.resolve(messageEventID: asked.messageEventID, requests: [asked])
+
+        #expect(chip?.isVisible == false)
+        #expect(chip?.accessibilityLabel == label)
+    }
+
     @Test("resolveByTaskID matches each task to only its own requests")
     func resolveByTaskIDGroupsRequestsPerTaskCorrectly() {
         let workspace = makeWorkspace()

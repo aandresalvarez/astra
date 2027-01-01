@@ -136,11 +136,17 @@ enum TaskRunNoticePresentationRules {
     /// ask, which the conversation carries in full and the dock answers.
     static func displayed(_ notices: [TaskRunNotice], for run: TaskRunSnapshot) -> [TaskRunNotice] {
         guard run.hasVPNWarning || stoppedToAsk(run) else { return notices }
-        return notices.filter { $0.type != "error" }
+        guard !run.hasVPNWarning, run.stopReason == TaskRunStopReason.permissionApprovalRequired.rawValue else {
+            return notices.filter { $0.type != "error" }
+        }
+        // Up to the question, the agent only says that it was stopped for it.
+        // An error after that is ASTRA's own, such as a pause it could not save.
+        guard let question = notices.lastIndex(where: { $0.type == "permission.approval.requested" }) else { return notices }
+        return notices[..<question].filter { $0.type != "error" } + notices[question...]
     }
 
     static func stoppedToAsk(_ run: TaskRunSnapshot) -> Bool {
-        run.stopReason == ContainerCredentialTrustEvent.stopReason
+        TaskPresentationState.stoppedToAsk(stopReason: run.stopReason)
     }
 
     static func shouldShowInline(_ notice: TaskRunNotice, for run: TaskRunSnapshot) -> Bool {
