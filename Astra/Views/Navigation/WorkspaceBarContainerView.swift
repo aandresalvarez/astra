@@ -13,7 +13,7 @@ import ASTRAPersistence
 /// the window.
 struct WorkspaceBarContainerView: View, Equatable {
     @Environment(\.modelContext) private var modelContext
-    @StateObject private var preferences = WorkspaceBarPreferences()
+    @ObservedObject var preferences = WorkspaceBarPreferences.shared
 
     let appUpdateController: AppUpdateController
     /// The one of the window. The header reads it too.
@@ -85,7 +85,6 @@ struct WorkspaceBarContainerView: View, Equatable {
         }
         .navigationTitle(selectedWorkspace?.name ?? "ASTRA")
         .onAppear {
-            preferences.reload()
             preferences.recordUse(of: usedID, workspaces: workspaces)
         }
         .onChange(of: usedID) {

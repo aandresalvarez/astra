@@ -33,6 +33,20 @@ struct WorkspaceBarPreferencesTests {
         #expect(!WorkspaceBarPreferences(defaults: defaults).isOthersOpen)
     }
 
+    /// Two owners would each keep the order they read, and the next workspace
+    /// opened in one window would write over what the other stored.
+    @Test("The bars of two windows have one owner of the order")
+    func windowsShareTheOwner() {
+        func bar() -> WorkspaceBarContainerView {
+            WorkspaceBarContainerView(
+                appUpdateController: AppUpdateController(), activityModel: WorkspaceBarActivityModel(),
+                workspaces: [], selectedWorkspace: nil, onOpenWorkspace: { _ in }, onSearch: {},
+                onNewWorkspace: {}, onImportWorkspace: {}, onNewTask: { _ in }
+            )
+        }
+        #expect(bar().preferences === bar().preferences)
+    }
+
     @Test("The order is the one that was stored")
     func readsStoredOrder() {
         let alpha = workspace("Alpha"), beta = workspace("Beta"), starred = workspace("Zulu", starred: true)

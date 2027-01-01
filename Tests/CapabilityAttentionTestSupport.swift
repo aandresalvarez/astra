@@ -147,6 +147,8 @@ final class CapabilityAttentionFixture {
     private(set) var saved: [[String: String]] = []
     var savingFails = false
     private(set) var serviceCalls = 0
+    /// What another window does while the service is asked, once.
+    var meanwhile: (() -> Void)?
 
     struct NotSaved: Error {}
 
@@ -180,9 +182,17 @@ final class CapabilityAttentionFixture {
             saved.append(values)
             replaceKey(of: try PluginOperations.account(id, in: context))
         }
-        actions.checkConnection = { [unowned self] _, _ in
+        actions.askConnection = { [unowned self] id, context in
+            @MainActor func subject() -> String? {
+                (try? PluginOperations.account(id, in: context)).map(CapabilityConnectionCheck.subject(of:))
+            }
             serviceCalls += 1
-            return CapabilityConnectionCheck(result: service, date: clock.now)
+            let check = CapabilityConnectionCheck(result: service, date: clock.now)
+            let asked = subject()
+            let change = meanwhile
+            meanwhile = nil
+            change?()
+            return CapabilityConnectionAnswer(check: check, isCurrent: subject() == asked)
         }
         model = CapabilityAttentionModel(cache: cache, actions: actions, stops: stops)
     }

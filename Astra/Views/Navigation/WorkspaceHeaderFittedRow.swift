@@ -340,6 +340,10 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
 
 /// The newest closures of the row, for a part that is not built again when only
 /// a closure changes.
+///
+/// It lives in the state of the row. A closure here that captures the row, as a
+/// method of it does, holds that state and with it this object, so a closed
+/// window would keep the row, its models and its actions for good.
 @MainActor
 final class WorkspaceHeaderRelay {
     private(set) var actions = WorkspaceHeaderActions(openSection: { _ in }, newTask: {})

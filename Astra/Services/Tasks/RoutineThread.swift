@@ -266,20 +266,29 @@ enum RoutineThread {
 /// them out: a routine of every 15 minutes makes 96 in a day. When a person deletes the task that grew, they are seen again, because
 /// they are then the only place with those answers.
 struct RoutineMergedRuns {
-    private let growing: Set<UUID>
+    /// The copy of an imported workspace has tasks with the same IDs, so an ID
+    /// alone can be the task of another workspace.
+    private struct Place: Hashable {
+        let workspace: PersistentIdentifier?
+        let task: UUID
+    }
 
-    /// `tasks`: all the tasks of the workspace, not a part of them. Reads one
-    /// field of each task, and the store never.
+    private let growing: Set<Place>
+
+    /// `tasks`: all the tasks of each workspace, not a part of them. Reads one
+    /// field of most tasks, and the store never.
     init(in tasks: [AgentTask]) {
         let targets = Set(tasks.compactMap(Self.target))
-        growing = targets.isEmpty ? [] : Set(tasks.lazy.map(\.id).filter(targets.contains))
+        growing = targets.isEmpty ? [] : Set(tasks.lazy.filter { targets.contains($0.id) }.map {
+            Place(workspace: $0.workspace?.persistentModelID, task: $0.id)
+        })
     }
 
     var isEmpty: Bool { growing.isEmpty }
 
     func contains(_ task: AgentTask) -> Bool {
         guard !growing.isEmpty, let target = Self.target(task) else { return false }
-        return growing.contains(target)
+        return growing.contains(Place(workspace: task.workspace?.persistentModelID, task: target))
     }
 
     static func leftOut(of tasks: [AgentTask]) -> [AgentTask] {

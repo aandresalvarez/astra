@@ -9,6 +9,11 @@ import ASTRAModels
 /// callers pass every workspace.
 @MainActor
 final class WorkspaceBarPreferences: ObservableObject {
+    /// The one the bar of every window uses, and the only one that changes
+    /// something. With one for each window, a window would write its old order
+    /// over what another one stored. Any other is made to read the order once.
+    static let shared = WorkspaceBarPreferences()
+
     @Published private(set) var sortMode: WorkspaceSidebarSortMode
     @Published private(set) var ordering: WorkspaceSidebarOrderingState
     @Published private(set) var isOthersOpen: Bool
@@ -29,19 +34,6 @@ final class WorkspaceBarPreferences: ObservableObject {
 
     func ordered(_ workspaces: [Workspace]) -> [Workspace] {
         WorkspaceSidebarOrdering.ordered(workspaces, mode: sortMode, state: ordering)
-    }
-
-    /// Reads the stored values again: another window can have changed them
-    /// since this one last showed the bar.
-    func reload() {
-        let storedMode = Self.storedSortMode(in: defaults)
-        if storedMode != sortMode { sortMode = storedMode }
-        let storedOrdering = WorkspaceSidebarOrderingStore.load(defaults: defaults)
-        if storedOrdering != ordering { ordering = storedOrdering }
-        let storedOpen = defaults.bool(forKey: Self.othersOpenKey)
-        if storedOpen != isOthersOpen { isOthersOpen = storedOpen }
-        let storedArchivedOpen = defaults.bool(forKey: Self.archivedOpenKey)
-        if storedArchivedOpen != isArchivedOpen { isArchivedOpen = storedArchivedOpen }
     }
 
     func setOthersOpen(_ isOpen: Bool) {

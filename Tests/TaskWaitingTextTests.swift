@@ -96,7 +96,7 @@ struct TaskWaitingTextTests {
         func sentence(_ publication: TaskWaitingText.Publication) -> String? {
             TaskWaitingText.sentence(for: .init(stopReason: .externalOutcomePending, publication: publication))
         }
-        #expect(sentence(.pending) == "A draft pull request is ready for your review before ASTRA publishes it.")
+        #expect(sentence(.pending) == "The pull request of this task needs your review before ASTRA publishes it.")
         #expect(sentence(.published) == nil)
     }
 
@@ -168,7 +168,7 @@ struct TaskWaitingTextTests {
         #expect(texts == [
             permission.persistentModelID: RuntimePermissionDecisionPresentation(payload: Self.permissionPayload).summary,
             question.persistentModelID: ContainerCredentialQuestion.title,
-            publication.persistentModelID: "A draft pull request is ready for your review before ASTRA publishes it."
+            publication.persistentModelID: "The pull request of this task needs your review before ASTRA publishes it."
         ])
     }
 

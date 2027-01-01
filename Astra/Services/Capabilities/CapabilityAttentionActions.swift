@@ -19,8 +19,8 @@ struct CapabilityAttentionActions {
     var saveKeys: @MainActor ([String: String], UUID, ModelContext) throws -> Void = {
         try CapabilityCatalogActionService().saveKeys($0, of: $1, modelContext: $2)
     }
-    var checkConnection: @MainActor (UUID, ModelContext) async -> CapabilityConnectionCheck = {
-        await CapabilityCatalogActionService().checkConnection($0, modelContext: $1)
+    var askConnection: @MainActor (UUID, ModelContext) async -> CapabilityConnectionAnswer = {
+        await CapabilityCatalogActionService().askConnection($0, modelContext: $1)
     }
     var isOnline: @Sendable () async -> Bool = { await CapabilityNetworkCheck.isOnline() }
     var store: @Sendable () -> SecretStore = { KeychainSecretStore() }

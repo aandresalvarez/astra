@@ -419,6 +419,31 @@ struct CapabilityAttentionModelTests {
         #expect(fixture.stops[task]?.isRepaired == true)
     }
 
+    @Test("An answer about a key or an address that another window replaced meanwhile repairs nothing", arguments: [
+        CapabilityConnectionCheck.Result.keyRefused, .noAnswer
+    ], [false, true])
+    func replacedMeanwhile(result: CapabilityConnectionCheck.Result, isAddress: Bool) async throws {
+        let fixture = try Fixture()
+        let (problem, workspaces) = try await missingKey(in: fixture)
+        let task = try await fixture.stoppedTask(by: problem, in: workspaces[0])
+        let connection = try PluginOperations.account(try #require(problem.connectionID), in: fixture.context)
+        fixture.keys.set(.value("example"), forKey: "TRACKER_TOKEN")
+        fixture.meanwhile = {
+            if isAddress { connection.baseURL = "https://support.example.org" } else { fixture.replaceKey(of: connection) }
+            fixture.service = result
+        }
+        fixture.model.begin(problem)
+        #expect(fixture.save("example", for: problem) == nil)
+        // The first answer was "works". The button is back, and the service
+        // was asked about what is there now.
+        #expect(await fixture.eventually { fixture.serviceCalls == 2 && fixture.model.step(of: problem) == .ask })
+        await fixture.check(workspaces[0])
+        let stop = try #require(fixture.stops[task])
+        #expect(!stop.isRepaired)
+        #expect(stop.hasNewKey == (result == .noAnswer))
+        #expect(fixture.model.problems(in: workspaces[0]).map(\.need) == (result == .noAnswer ? [] : [.key]))
+    }
+
     @Test("A key that could not be saved is not checked; the form stays with the reason, and no text has the key")
     func notSaved() async throws {
         let fixture = try Fixture()

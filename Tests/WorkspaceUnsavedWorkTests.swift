@@ -401,6 +401,13 @@ struct WorkspaceUnsavedWorkTests {
         #expect(workspace.instructions == "After")
         #expect(!draft.hasUnsavedChanges)
 
+        // Quitting stops when the store did not take the text.
+        draft.edit("Later")
+        let broken = WorkspaceContextSaver(workspace: workspace) { _ in throw CocoaError(.fileWriteUnknown) }
+        #expect(WorkspaceUnsavedWork.context(of: workspace, draft: draft, saver: broken).save()
+            == WorkspaceContextSaver.notSaved)
+        #expect(draft.text == "Later" && draft.hasUnsavedChanges)
+
         draft.edit("Mine")
         workspace.instructions = "Theirs"
         #expect(item.save()?.contains("changed somewhere else") == true)

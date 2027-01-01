@@ -92,6 +92,7 @@ final class CapabilityNewModel {
             stopWriting()
             writingError = nil
         }
+        stopWriting(unless: after.givesTheSameDraft(as: before))
         if after.server != before.server {
             stopChecking()
             serverCheck = .none
@@ -148,6 +149,7 @@ final class CapabilityNewModel {
         }
         conflict = nil
         original = fresh
+        stopWriting(unless: now.givesTheSameDraft(as: form))
         form = now
     }
 
@@ -233,6 +235,11 @@ final class CapabilityNewModel {
         isWriting = false
     }
 
+    /// A text about the old name or program must not land in the new form.
+    private func stopWriting(unless isSame: Bool) {
+        if isWriting, !isSame { stopWriting() }
+    }
+
     private func takeDraft(_ result: Result<String, Error>) {
         guard isWriting else { return }
         stopWriting()
@@ -275,6 +282,11 @@ final class CapabilityNewModel {
 extension CapabilityForm {
     /// The page of its first connection comes after it.
     var connectsAnAccount: Bool { editing == nil && need == .account }
+
+    /// Whether an agent is asked the same for a first text (`CapabilityFirstDraft`).
+    func givesTheSameDraft(as other: CapabilityForm) -> Bool {
+        name == other.name && line == other.line && need == other.need && program == other.program
+    }
 }
 
 private extension String {

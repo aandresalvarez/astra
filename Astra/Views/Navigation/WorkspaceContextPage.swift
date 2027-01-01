@@ -7,36 +7,39 @@ import ASTRAPersistence
 /// same save and export as in the other places that edit the workspace.
 @MainActor
 struct WorkspaceContextSaver {
-    let workspace: Workspace
-    let commit: (Workspace) -> Void
+    static let notSaved = "ASTRA could not save the change. Try again."
 
-    init(workspace: Workspace, commit: @escaping (Workspace) -> Void) {
+    let workspace: Workspace
+    /// Throws when the change is not in the store.
+    let commit: (Workspace) throws -> Void
+
+    init(workspace: Workspace, commit: @escaping (Workspace) throws -> Void) {
         self.workspace = workspace
         self.commit = commit
     }
 
     init(workspace: Workspace, modelContext: ModelContext) {
         self.init(workspace: workspace) {
-            WorkspacePersistenceCoordinator.scheduleAutoExport(workspace: $0, modelContext: modelContext)
+            try WorkspacePersistenceCoordinator.saveAndAutoExportOrThrow(workspace: $0, modelContext: modelContext)
         }
     }
 
     /// False when nothing was stored: there is no change, the saved text
-    /// changed somewhere else and someone has to choose, or the workspace was
-    /// deleted while the page was still open.
+    /// changed somewhere else and someone has to choose, the workspace was
+    /// deleted while the page was still open, or the save failed.
     @discardableResult
     func saveInstructions(of draft: WorkspaceContextDraft) -> Bool {
-        guard workspace.isLive, let text = draft.save(over: workspace.instructions) else { return false }
-        workspace.instructions = text
-        markChanged()
+        guard workspace.isLive, let text = draft.textToSave(over: workspace.instructions),
+              store(text, in: \.instructions, from: draft) else { return false }
+        draft.didSave(text)
         return true
     }
 
     func saveFact(of draft: WorkspaceContextDraft) {
         guard workspace.isLive, let fact = draft.fact, fact.canSave else { return }
         if fact.isChanged {
-            workspace.memories = WorkspaceContextFacts.saving(fact, in: workspace.memories)
-            markChanged()
+            let facts = WorkspaceContextFacts.saving(fact, in: workspace.memories)
+            guard store(facts, in: \.memories, from: draft) else { return }
         }
         draft.closeFact()
     }
@@ -45,15 +48,28 @@ struct WorkspaceContextSaver {
         guard workspace.isLive else { return }
         let remaining = WorkspaceContextFacts.removing(fact, at: index, from: workspace.memories)
         if remaining != workspace.memories {
-            workspace.memories = remaining
-            markChanged()
+            guard store(remaining, in: \.memories, from: draft) else { return }
         }
         draft.closeFact()
     }
 
-    private func markChanged() {
+    /// When the save fails, the workspace is as it was and the draft keeps what
+    /// the person wrote, so they can try again. The save logs the reason.
+    private func store<Value>(
+        _ value: Value, in field: ReferenceWritableKeyPath<Workspace, Value>, from draft: WorkspaceContextDraft
+    ) -> Bool {
+        let before = (value: workspace[keyPath: field], updatedAt: workspace.updatedAt)
+        workspace[keyPath: field] = value
         workspace.updatedAt = Date()
-        commit(workspace)
+        do {
+            try commit(workspace)
+            return true
+        } catch {
+            workspace[keyPath: field] = before.value
+            workspace.updatedAt = before.updatedAt
+            draft.saveFailed()
+            return false
+        }
     }
 }
 
@@ -182,6 +198,10 @@ private struct WorkspaceContextPageContent: View {
             }
             if draft.conflictingText != nil {
                 WorkspaceContextConflictLine(draft: draft)
+                Divider()
+            }
+            if draft.failedSaves > 0 {
+                WorkspaceContextFailureLine(draft: draft)
                 Divider()
             }
             ScrollView {
@@ -371,6 +391,21 @@ private struct WorkspaceContextConflictLine: View {
         .padding(.horizontal, WorkspacePageLayout.horizontalPadding)
         .frame(maxWidth: .infinity, minHeight: 40)
         .background(Stanford.statusWarn.opacity(Stanford.fillTint))
+    }
+}
+
+/// A change that is not in the store. What was written is still on the page.
+private struct WorkspaceContextFailureLine: View {
+    let draft: WorkspaceContextDraft
+
+    var body: some View {
+        WorkspaceCapabilityFailureLine(text: WorkspaceContextSaver.notSaved) { draft.hideFailedSave() }
+            // The same words again are another failure.
+            .id(draft.failedSaves)
+            .frame(maxWidth: WorkspacePageLayout.columnWidth)
+            .padding(.horizontal, WorkspacePageLayout.horizontalPadding)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
     }
 }
 

@@ -38,7 +38,8 @@ enum TaskWaitingText {
         switch reason {
         case .externalOutcomePending:
             switch evidence.publication {
-            case .pending: return "A draft pull request is ready for your review before ASTRA publishes it."
+            // ASTRA prepares the draft only when the person asks for the review.
+            case .pending: return "The pull request of this task needs your review before ASTRA publishes it."
             case .notRequested: return "The work is finished, but ASTRA has not confirmed it on GitHub."
             case .published: return nil
             }

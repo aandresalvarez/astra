@@ -229,6 +229,24 @@ struct TaskPageChangesTests {
         #expect(!click(0, approved: ["click", "--label", "Save the note"]))
         #expect(!click(0, approved: ["click", "--analysis", analysis.analysisID, "--control", analysis.controls[3].controlID]), "Another button was approved")
         #expect(!click(0, path: "/act") && !click(0, path: "/open"))
+
+        // The agent chooses the order of the options and how it writes them.
+        let (number, send) = (analysis.analysisID, analysis.controls[0].controlID)
+        func asked(_ command: String, path: String = "/click") -> Bool {
+            let keys = TaskPageChanges.commands(in: PermissionBroker.approvalGrants(for: .shell(command: "astra-browser " + command, toolName: Self.tool)))
+            return TaskPageChanges.approved(keys).isConfirmed(Self.request("POST", path, #"{"analysisID":"\#(number)","controlID":"\#(send)"}"#))
+        }
+        for (names, path) in [(["click"], "/click"), (["double-click", "doubleclick", "double_click"], "/doubleClick"), (["click-control", "clickcontrol"], "/clickControl")] {
+            for name in names {
+                for (first, second) in [("--analysis", "--control"), ("--analysis-id", "--control-id"), ("--analysis", "--control-id"), ("--analysis-id", "--control")] {
+                    #expect(asked("\(name) \(first) \(number) \(second) \(send)", path: path), "\(name) \(first) \(second)")
+                    #expect(asked("\(name) \(second) \(send) \(first) \(number)", path: path), "\(name) \(second) \(first)")
+                }
+            }
+        }
+        #expect(!asked("click --control \(analysis.controls[3].controlID) --analysis \(number)"), "Another button was approved")
+        #expect(!asked("click --analysis \(send) --control \(number)"), "The numbers changed places")
+        #expect(!asked("double-click --control \(send) --analysis \(number)"), "One click is not two")
         #expect(!TaskPageChanges.free.isConfirmed(Self.request("POST", "/click", "{}")), "Auto asked nobody")
 
         // What reaches the page.

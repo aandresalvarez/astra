@@ -489,7 +489,7 @@ struct ChatPanelView: View {
             liveComposer
                 .onChange(of: composerFocusRequest) { focusComposerInput() }
                 .onChange(of: isIdle) { onConversationChange?(!isIdle) }
-                .keepsUnsentDraft(in: unsentDraft, text: $messageText, files: $attachedFiles, messageCount: messages.count)
+                .keepsUnsentDraft(in: unsentDraft, text: $messageText, files: $attachedFiles, messages: messages)
         }
     }
 

@@ -363,7 +363,8 @@ extension WorkspaceConfigManager {
             func allowedSetting(_ key: String) -> Bool {
                 PluginActivation.componentID(ofSettingKey: key).map(allowed) ?? false
             }
-            for (key, value) in (ref.settings ?? [:]).sorted(by: { $0.key < $1.key }) where allowedSetting(key) {
+            for (key, value) in importedSettings(ref.settings ?? [:], connectorsByID: connectorsByID)
+                .sorted(by: { $0.key < $1.key }) where allowedSetting(key) {
                 WorkspaceCapabilityActivation.setConfigValue(value, forKey: key, on: activation)
             }
             // A chosen file's activation has fresh namespaces: no secret is
@@ -441,6 +442,18 @@ extension WorkspaceConfigManager {
         return projectedIDs
     }
 
+    /// A setting about one account has the account's ID at the end of its key:
+    /// that it is off, and its projects (`ConnectionSwitch`). A chosen file's
+    /// accounts get new IDs, so the key gets the ID of the row the import has
+    /// for it. Every other key stays as the file has it.
+    static func importedSettings(_ settings: [String: String], connectorsByID: [String: Connector]) -> [String: String] {
+        Dictionary(settings.sorted { $0.key < $1.key }.map { key, value -> (String, String) in
+            guard let end = key.lastIndex(of: "_"),
+                  let row = connectorsByID[String(key[key.index(after: end)...])] else { return (key, value) }
+            return ("\(key[...end])\(row.id.uuidString)", value)
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// The rows the mirror's own shared list names, by their ID here.
     static func listedSharedAccountIDs(of config: WorkspaceConfig, connectorsByID: [String: Connector]) -> Set<String> {
         Set(requestedActivation(from: config).globalConnectorIDs.map { connectorsByID[$0]?.id.uuidString ?? $0 })
@@ -476,7 +489,7 @@ extension WorkspaceConfigManager {
         return RetiredPluginActivation.PendingImport(
             digest: digest,
             source: ref.source,
-            settings: ref.settings,
+            settings: ref.settings.map { importedSettings($0, connectorsByID: connectorsByID) },
             overriddenComponentIDs: overrides.isEmpty ? nil : overrides.map(\.0),
             overridingRowIDs: overrides.isEmpty ? nil : overrides.map(\.1),
             accounts: accounts.isEmpty ? nil : accounts,

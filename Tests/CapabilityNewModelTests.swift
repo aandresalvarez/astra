@@ -213,6 +213,30 @@ struct CapabilityNewModelTests {
         #expect(model.form.instructions == "Count the files." && model.firstDraft == "Count the files.")
     }
 
+    @Test("A first text about an older name, line, need or program does not arrive", arguments: ["name", "line", "need", "program"])
+    func draftOfAnOlderForm(field: String) async throws {
+        let answers = Answers<String>()
+        let model = CapabilityNewModel(form { $0.line = "Check the files" }, tools: writer(answers))
+        await model.findWriter()
+        model.writeDraft()
+        try await settle { await answers.asked.count == 1 }
+        // The server is no part of what the agent is asked.
+        model.change { $0.server = "https://example.org/mcp" }
+        #expect(model.isWriting)
+        model.change {
+            switch field {
+            case "name": $0.name = "Another name"
+            case "line": $0.line = "Send the files"
+            case "need": $0.need = .account
+            default: $0.program = "jq"
+            }
+        }
+        #expect(!model.isWriting && model.offersDraft)
+        await answers.give("About the old form.", to: 0)
+        try await letItArrive()
+        #expect(model.form.instructions.isEmpty && model.firstDraft == nil)
+    }
+
     @Test("A second click stops it")
     func stoppedDraft() async throws {
         let answers = Answers<String>()

@@ -247,6 +247,25 @@ struct RoutineThreadTests {
         #expect(RoutineMergedRuns.leftOut(of: [first, second]).count == 2)
     }
 
+    @Test("A run is seen again in its own workspace when a copy of the workspace still has the task that grows")
+    func copies() throws {
+        let fixture = try RoutineFixture()
+        let copy = Workspace(name: "Study (copy)", primaryPath: "/tmp/astra-routines-copy")
+        fixture.context.insert(copy)
+        let growing = fixture.task("Report"), run = fixture.task("Report, later"), growingCopy = fixture.task("Report"), runCopy = fixture.task("Report, later")
+        (growingCopy.id, runCopy.id) = (growing.id, run.id)
+        for task in [growingCopy, runCopy] { task.workspace = copy }
+        for task in [run, runCopy] { (task.chainedFromID, task.originScheduleID, task.isDone) = (growing.id, UUID(), true) }
+        try fixture.context.save()
+
+        let all = RoutineMergedRuns(in: [growing, run, growingCopy, runCopy])
+        #expect(all.contains(run) && all.contains(runCopy))
+        // The person deleted the task that grew in one of the two.
+        let left = RoutineMergedRuns(in: [run, growingCopy, runCopy])
+        #expect(!left.contains(run) && left.contains(runCopy))
+        #expect(RoutineMergedRuns.leftOut(of: [run, growingCopy, runCopy]).map(\.persistentModelID) == [run, growingCopy].map(\.persistentModelID))
+    }
+
     @Test("The task of a run stays in the lists when the task that grows has only a part of it", arguments: [
         "two turns", "a message", "a planning message"
     ])

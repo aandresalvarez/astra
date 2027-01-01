@@ -196,6 +196,70 @@ struct CapabilityPageHostedTests {
         #expect(stage.state.connectionForm(of: "example-notes") == form)
     }
 
+    // MARK: What happens to a workspace
+
+    /// The part of the main window that tells the list.
+    private struct Feed: View {
+        let directory: CapabilityDirectory
+        @State private var list = WorkspaceListStore()
+        @Environment(\.modelContext) private var modelContext
+
+        var body: some View {
+            Color.clear.modifier(CapabilityDirectoryFeed(
+                isShown: true, workspaces: list.workspaces(in: modelContext), directory: directory, attention: nil
+            ))
+        }
+    }
+
+    @Test("A workspace that is renamed, archived or deleted is so in the list too, without a new start")
+    func workspaceChanges() async throws {
+        let container = try ModelContainer(
+            for: ASTRASchema.current, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        Self.retained.append(container)
+        let context = container.mainContext
+        let kept = Workspace(name: "Kept", primaryPath: ""), other = Workspace(name: "Other", primaryPath: "")
+        for workspace in [kept, other] {
+            context.insert(workspace)
+            WorkspaceCapabilityActivation.mutate(workspace) { $0.enableCapability(ExampleTracker.id) }
+        }
+        try context.save()
+        let directory = CapabilityDirectory(
+            checks: CapabilityConnectionCheckStore(defaults: InMemoryDefaults([:])),
+            readCatalog: { CapabilityDirectoryCatalog(packages: [ExampleTracker.package]) }
+        )
+        func names() -> [String] { directory.entry(ExampleTracker.id)?.onIn.map(\.name) ?? [] }
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: 100, height: 100), styleMask: [.borderless],
+            backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Feed(directory: directory).modelContainer(container))
+        window.orderBack(nil)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        try await Self.settle { names() == ["Kept", "Other"] }
+        #expect(names() == ["Kept", "Other"])
+
+        kept.name = "Renamed"
+        try context.save()
+        try await Self.settle { names() == ["Other", "Renamed"] }
+        #expect(names() == ["Other", "Renamed"])
+
+        // An archived one stays, after those in use.
+        other.archivedAt = Date()
+        try context.save()
+        try await Self.settle { names() == ["Renamed", "Other"] }
+        #expect(directory.entry(ExampleTracker.id)?.onIn.map(\.isArchived) == [false, true])
+
+        context.delete(other)
+        try context.save()
+        try await Self.settle { names() == ["Renamed"] }
+        #expect(names() == ["Renamed"])
+    }
+
     // MARK: Something new
 
     /// What the disk has. The list reads it off the main actor.

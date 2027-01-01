@@ -69,9 +69,12 @@ struct WorkspaceUnsavedWork {
             if draft.hasChangedInstructions { saver.saveInstructions(of: draft) }
             if draft.fact?.isChanged == true { saver.saveFact(of: draft) }
             guard draft.hasUnsavedChanges else { return nil }
-            return draft.conflictingText == nil
-                ? "A fact there has no text. Open Context to finish or cancel it."
-                : "The saved instructions changed somewhere else. Open Context to choose which text to keep."
+            if draft.conflictingText != nil {
+                return "The saved instructions changed somewhere else. Open Context to choose which text to keep."
+            }
+            return draft.hasChangedInstructions || draft.fact?.canSave == true
+                ? WorkspaceContextSaver.notSaved
+                : "A fact there has no text. Open Context to finish or cancel it."
         }
     }
 

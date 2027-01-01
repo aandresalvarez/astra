@@ -392,8 +392,18 @@ extension CapabilityAttentionModel {
         let slot = slot(of: connection, in: modelContext)
         steps[problem.repairID] = .checking(isCopied: false)
         start(for: problem) { [weak self, actions] in
-            let check = await actions.checkConnection(connection, modelContext)
+            let answer = await actions.askConnection(connection, modelContext)
             guard !Task.isCancelled, let self else { return }
+            guard answer.isCurrent else {
+                // Another window changed the connection meanwhile, so this says
+                // nothing about it. The button is back, and the service is
+                // asked about what is there now.
+                self.repairs[problem.repairID] = nil
+                self.steps[problem.repairID] = nil
+                await self.askService(about: connection, modelContext: modelContext)
+                return self.refresh(forgetting: [])
+            }
+            let check = answer.check
             let now = actions.now()
             switch check.result {
             case .works:
@@ -592,11 +602,9 @@ extension CapabilityAttentionModel {
 
     /// Only an answer about the key that is there now counts.
     private func askService(about connection: UUID, modelContext: ModelContext) async {
-        let slot = slot(of: connection, in: modelContext)
-        let check = await actions.checkConnection(connection, modelContext)
-        guard !Task.isCancelled, check.works || check.needsKey,
-              self.slot(of: connection, in: modelContext) == slot else { return }
-        serviceAnswered(connection, takesKey: check.works, slot: slot)
+        let answer = await actions.askConnection(connection, modelContext)
+        guard !Task.isCancelled, let needsKey = answer.needsKey else { return }
+        serviceAnswered(connection, takesKey: !needsKey, slot: slot(of: connection, in: modelContext))
     }
 
     /// A refused key that is perhaps another one now. Its problem stays, and
