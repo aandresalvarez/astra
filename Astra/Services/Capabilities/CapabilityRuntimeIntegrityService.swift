@@ -102,7 +102,7 @@ enum CapabilityRuntimeIntegrityService {
                     package,
                     task: task,
                     contextText: resolutionSnapshot.providerLaunchContextText,
-                    resolvedScope: (resolvedSkills, resolvedConnectors, resolvedScope.reachableLocalTools)
+                    resolvedScope: (resolvedSkills, resolvedScope.reachableLocalTools)
                 ) {
                     checks.append((package, .enabledPackage))
                     continue
@@ -689,20 +689,20 @@ enum CapabilityRuntimeIntegrityService {
     /// The launch scope already leaves a package waiting for approval out, with
     /// its pinned skills, tools and snapshots (`TaskCapabilityResolver`), so the
     /// run can go on without it. It stops only when the turn asks for that
-    /// package by name, or if a row the package owns still reaches the run.
+    /// package by name, or if a skill or tool the package owns still reaches the run. An
+    /// account it created does only when an approved plugin binds it.
     /// One shared word is not asking: "okay new one to review" stopped every
     /// launch in a workspace with "New Capability".
     private static func launchNeedsUnapprovedPackage(
         _ package: PluginPackage,
         task: AgentTask,
         contextText: String,
-        resolvedScope: (skills: [Skill], connectors: [Connector], tools: [LocalTool])
+        resolvedScope: (skills: [Skill], tools: [LocalTool])
     ) -> Bool {
         if resolvedScope.skills.contains(where: { skill in
             skill.originPackageID == package.id
                 || package.skills.contains { CapabilityRuntimeResourceMatcher.skillMatches($0, skill: skill) }
-        }) || resolvedScope.connectors.contains(where: { $0.originPackageID == package.id })
-            || resolvedScope.tools.contains(where: { $0.originPackageID == package.id }) {
+        }) || resolvedScope.tools.contains(where: { $0.originPackageID == package.id }) {
             return true
         }
         let turn = normalizedName(contextText)

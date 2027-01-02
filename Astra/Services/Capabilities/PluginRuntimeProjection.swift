@@ -48,6 +48,9 @@ struct PluginRuntimeProjection {
     /// no account to the one default of its service; this is the only place
     /// that flag leaves the bindings.
     var defaultAccountIDs: Set<UUID> = []
+    /// The projected accounts a plugin's own connector component binds, without
+    /// those that only came along attached to an override row.
+    var boundAccountIDs: Set<UUID> = []
 
     static let empty = PluginRuntimeProjection(skills: [], tools: [], connectors: [], unboundConnectorComponents: [:])
 
@@ -210,7 +213,8 @@ struct PluginRuntimeProjection {
             connectors: connectors,
             unboundConnectorComponents: unbound,
             accountOwnerSkillIDs: owners,
-            defaultAccountIDs: projectedDefaults(projectedBindings)
+            defaultAccountIDs: projectedDefaults(projectedBindings),
+            boundAccountIDs: Set(projectedBindings.compactMap { $0.account?.id })
         )
     }
 

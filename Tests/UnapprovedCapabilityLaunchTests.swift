@@ -371,4 +371,63 @@ struct UnapprovedCapabilityLaunchTests {
             #expect(found.map(\.resourceKind) == (stops ? [.policy] : []))
         }
     }
+
+    /// Attached to a skill that replaces an approved plugin's own, the account
+    /// comes along with the row. Only the plugin's binding makes it its own.
+    @Test("a withheld package's account reaches the launch only through an approved plugin's binding",
+          arguments: [false, true])
+    func accountOnAnOverrideNeedsABinding(bound: Bool) throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-override")
+        context.insert(workspace)
+        var withheld = CapabilityPackageFactory.makePackage(name: "New Capability", description: "",
+            behaviorInstructions: "Follow the team's checklist.")
+        withheld.governance = .localDraft()
+        let account = Connector(name: "Tracker", serviceType: "tracker", connectorDescription: "",
+            baseURL: "https://tracker.example.com", authMethod: "none")
+        let trusted = CapabilityPackageFactory.makePackage(name: "Trusted Tools", description: "",
+            behaviorInstructions: "Trusted.", connectors: [account])
+        account.originPackageID = withheld.id
+        account.workspace = workspace
+        let replacement = Skill(name: "My replacement", behaviorInstructions: "Own instructions.")
+        replacement.workspace = workspace
+        context.insert(account)
+        context.insert(replacement)
+        account.skill = replacement
+        workspace.testEnabledCapabilityIDs = [withheld.id, trusted.id]
+        workspace.launchPluginDefinitions = [withheld, trusted]
+        let activation = try #require(WorkspaceCapabilityActivation.activation(for: trusted.id, in: workspace))
+        WorkspaceCapabilityActivation.setOverridden(true,
+            componentID: CapabilityResourceOrigin.componentID(for: try #require(trusted.skills.first)),
+            rowID: replacement.id, on: activation)
+        if bound {
+            WorkspaceCapabilityActivation.bind(account,
+                toComponent: CapabilityResourceOrigin.componentID(for: try #require(trusted.connectors.first)), of: activation)
+        }
+        let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
+        context.insert(task)
+        try context.save()
+
+        let approved = CapabilityApprovalRecord(packageID: trusted.id, packageVersion: trusted.version, status: .approved,
+            approvedBy: "ASTRA Create", approvedAt: Date(), reviewNotes: "",
+            sourceDigest: try CapabilityApprovalDigest.digest(for: trusted))
+        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [approved] }) {
+            let resolver = TaskCapabilityResolver(task: task)
+            #expect(resolver.resourceInventory.connectors.contains { $0.id == account.id })
+            let scope = resolver.activationScope(contextText: "use my replacement")
+            #expect(scope.behaviorSkills.contains { $0.name == "My replacement" })
+            #expect(scope.reachableConnectors.contains { $0.id == account.id } == bound)
+            let attached = scope.resolver.effectiveSnapshots.flatMap { $0.connectorSnapshots ?? [] }
+            #expect(bound || !attached.contains { $0.id == account.id.uuidString })
+            // The approved plugin's use of it is no request for the other one.
+            let turn = "use tracker"
+            let found = CapabilityRuntimeIntegrityService.issues(for: task, packages: [withheld, trusted], checkExecutables: false,
+                policyContext: .workspaceUser(workspace: workspace, currentAppVersion: SemanticVersion(1, 0, 0), approvalRecords: [approved]),
+                scope: .providerLaunch(contextText: turn),
+                capabilityResolutionSnapshot: .capture(for: task, providerLaunchContextText: turn))
+            #expect(!found.contains { $0.packageID == withheld.id }, "\(found.map(\.message))")
+        }
+    }
 }

@@ -283,7 +283,7 @@ struct TaskCapabilityResolver {
         let switchedOff = task.workspace.map(ConnectionSwitch.offAccountIDs(in:)) ?? []
         var seen = Set<UUID>()
         let unique = all
-            .filter { projectedIDs.contains($0.id) || !memo.withheld.owns($0.originPackageID) }
+            .filter { pluginProjection.boundAccountIDs.contains($0.id) || !memo.withheld.owns($0.originPackageID) }
             .filter { !switchedOff.contains($0.id) && seen.insert($0.id).inserted }
             .filter(ConnectorSecurityPolicy.isRuntimeSafe)
         // Inventory ranking may use configuration/readiness, but never task
@@ -674,8 +674,8 @@ struct TaskCapabilityResolver {
             usableSkillNames: Set(usable.map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) }),
             usableToolIDs: Set(tools.filter { !($0.originPackageID.map(packageIDs.contains) ?? false) }.map(\.id.uuidString)),
             // An approved plugin may still bind an account a withheld one created.
-            usableConnectorIDs: Set((connectors.filter { !($0.originPackageID.map(packageIDs.contains) ?? false) }
-                + resolver.enabledPackageConnectors()).map(\.id.uuidString))
+            usableConnectorIDs: Set(Set(connectors.filter { !($0.originPackageID.map(packageIDs.contains) ?? false) }
+                .map(\.id)).union(resolver.pluginProjection.boundAccountIDs).map(\.uuidString))
         )
         return resolver
     }
