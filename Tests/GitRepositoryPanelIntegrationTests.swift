@@ -96,6 +96,7 @@ struct GitRepositoryPanelIntegrationTests {
         /// one in flight. Tests block on this rather than on a clock.
         let lookupGate = GitPanelOperationGate()
         var createGate: GitPanelOperationGate?
+        var statusGate: GitPanelOperationGate?
         var createFailure: GitHubCLIError?
         private(set) var createCallCount = 0
 
@@ -124,7 +125,10 @@ struct GitRepositoryPanelIntegrationTests {
         func getLocalBranches(at repoPath: String) async -> [String] { localBranches }
         func checkoutBranch(_ branch: String, at repoPath: String) async throws {}
         func createBranch(_ branch: String, from base: String?, at repoPath: String) async throws {}
-        func getStatusFiles(at repoPath: String) async -> [GitStatusFile] { statusFiles }
+        func getStatusFiles(at repoPath: String) async -> [GitStatusFile] {
+            await statusGate?.noteStarted()
+            return statusFiles
+        }
         func stageFile(_ file: GitStatusFile, at repoPath: String) async throws {}
         func stageAll(at repoPath: String) async throws {}
         func unstageFile(_ file: GitStatusFile, at repoPath: String) async throws {}
@@ -340,6 +344,43 @@ struct GitRepositoryPanelIntegrationTests {
         #expect(repos.map(\.path) == [WorkspacePathPresentation.standardizedPath(repo)])
         #expect(repos.first?.name == URL(fileURLWithPath: repo).lastPathComponent)
         #expect(repos.first?.id == repos.first?.path)
+    }
+
+    @MainActor
+    @Test("A repository appears with its files counted, never as clean while they are")
+    func repositoryAppearsWithItsFilesCounted() async throws {
+        let primary = try makeTempDir("primary-first-look")
+        let repo = try makeTempDir("repo-first-look")
+        defer {
+            try? FileManager.default.removeItem(atPath: primary)
+            try? FileManager.default.removeItem(atPath: repo)
+        }
+
+        let fakeGit = FakeGitRepositoryOperations()
+        fakeGit.statusFiles = [GitStatusFile(relativePath: "Astra/Counted.swift", status: "M", isStaged: false)]
+        fakeGit.aheadBehind = (ahead: 0, behind: 1)
+        fakeGit.upstream = true
+        let gate = GitPanelOperationGate()
+        await gate.gate(call: 1)
+        fakeGit.statusGate = gate
+
+        let viewModel = WorkspaceGitViewModel(git: fakeGit)
+        viewModel.setWorkspaceForTesting(
+            Workspace(name: "First look", primaryPath: primary, additionalPaths: [repo]))
+        // Choosing a repository reads it.
+        viewModel.selectedRepository = GitRepositoryInfo(name: "First look", path: repo)
+        await gate.waitForStart(1)
+        // Time for the branch, which is already read, to come through.
+        for _ in 0..<200 { await Task.yield() }
+        #expect(viewModel.currentBranch.isEmpty)
+        #expect(TaskDetailsChanges(viewModel) == nil)
+
+        await gate.openGate()
+        await viewModel.waitForPendingRefresh()
+        let changes = try #require(TaskDetailsChanges(viewModel))
+        #expect(changes.branch == "feature/test")
+        #expect(changes.filesText == "1 changed")
+        #expect(viewModel.behind == 1)
     }
 
     @MainActor

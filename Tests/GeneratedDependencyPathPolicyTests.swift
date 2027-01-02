@@ -46,6 +46,11 @@ struct GeneratedDependencyPathPolicyTests {
         #expect(TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent(".venv/lib/python3.13/site-packages/pip/__init__.py"))
         #expect(TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent("venv/bin/activate"))
         #expect(TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent("src/__pycache__/module.cpython-313.pyc"))
+        // npm's cache: its downloads, its debug logs and what npx unpacked.
+        #expect(TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent("npm-cache/_logs/2026-06-27T05_00_31_495Z-debug-0.log"))
+        #expect(TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent(".npm-cache/_update-notifier-last-checked"))
+        #expect(TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent(".npm/_npx/be65209f/package.json"))
+        #expect(TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent("tmp/_cacache/content-v2/sha512/0c/f7/b9a5"))
         // Case-folded: the volume usually is.
         #expect(TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent("Library/DerivedData/Astra/Build/x"))
     }
@@ -55,6 +60,8 @@ struct GeneratedDependencyPathPolicyTests {
         #expect(!TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent("venv-notes/setup.md"))
         #expect(!TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent("my_node_modules/report.md"))
         #expect(!TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent("reports/venv.md"))
+        #expect(!TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent("npm-cache-report.md"))
+        #expect(!TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent("logs/server-debug-0.log"))
         #expect(!TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent(""))
         // Left out on purpose: a user's own deliverable lands in these.
         #expect(!TaskOutputArtifactPathPolicy.hasGeneratedDependencyComponent("dist/report.html"))

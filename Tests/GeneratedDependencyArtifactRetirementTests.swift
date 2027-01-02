@@ -44,6 +44,7 @@ struct GeneratedDependencyArtifactRetirementTests {
             taskFolder + "/.venv/lib/python3.12/site-packages/pkg/__init__.py",
             taskFolder + "/app/node_modules/left-pad/index.js",
             taskFolder + "/Build/DerivedData/Info.plist",
+            taskFolder + "/npm-cache/_logs/2026-06-27T05_00_31_495Z-debug-0.log",
             resolvedTaskFolder + "/.venv/bin/activate",
             root.path + "/tools/site-packages/helper.py"
         ]
