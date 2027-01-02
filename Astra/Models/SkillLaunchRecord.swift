@@ -93,7 +93,7 @@ public struct SkillLaunchRecord: Codable, Equatable, Sendable {
         return task.skills.filter {
             !$0.isDeleted && !overrides.contains($0.id)
                 && ($0.isGlobal || $0.workspace == nil || $0.workspace?.id == workspace.id)
-                && ($0.originPackageID == nil
+                && ($0.originPackageID == nil || workspace.launchAuthoredSkillIDs.contains($0.id)
                     || WorkspaceCapabilityActivation.hasPendingLegacyEnablement($0.originPackageID, in: workspace)
                     || ($0.isGlobal && WorkspaceCapabilityActivation.hasSharedResource(.skill, id: $0.id, in: workspace)))
         }.map { Self($0, workspaceID: workspace.id) }

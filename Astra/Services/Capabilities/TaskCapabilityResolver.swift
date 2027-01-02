@@ -126,6 +126,8 @@ struct TaskCapabilityResolver {
         var usableSkillNames = Set<String>()
         var usableToolIDs = Set<String>()
         var usableConnectorIDs = Set<String>()
+        /// Accounts a plugin that may run binds, whoever created them.
+        var boundAccountIDs = Set<UUID>()
 
         func owns(_ originPackageID: String?) -> Bool {
             originPackageID.map(packageIDs.contains) ?? false
@@ -283,7 +285,7 @@ struct TaskCapabilityResolver {
         let switchedOff = task.workspace.map(ConnectionSwitch.offAccountIDs(in:)) ?? []
         var seen = Set<UUID>()
         let unique = all
-            .filter { pluginProjection.boundAccountIDs.contains($0.id) || !memo.withheld.owns($0.originPackageID) }
+            .filter { memo.withheld.boundAccountIDs.contains($0.id) || !memo.withheld.owns($0.originPackageID) }
             .filter { !switchedOff.contains($0.id) && seen.insert($0.id).inserted }
             .filter(ConnectorSecurityPolicy.isRuntimeSafe)
         // Inventory ranking may use configuration/readiness, but never task
@@ -669,6 +671,8 @@ struct TaskCapabilityResolver {
         let tools = (rows.flatMap(\.localTools) + workspaceLocalTools() + globalLocalTools()).filter { !overriding.contains($0.id) }
             + projected.flatMap(\.localTools) + resolver.enabledPackageLocalTools()
         let connectors = usable.flatMap(\.connectors) + workspaceConnectors() + globalConnectors()
+        let runnable = CapabilityRuntimeResourceMatcher.runnablePackageIDs(resolver.enabledCapabilityPackages(), in: task.workspace)
+        let bound = resolver.pluginProjection.boundAccountIDs.filter { runnable.contains($0.key) }.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
         resolver.memo.withheld = WithheldCapabilities(
             packageIDs: packageIDs,
             usableSkillIDs: Set(usable.map(\.id.uuidString)),
@@ -676,7 +680,8 @@ struct TaskCapabilityResolver {
             usableToolIDs: Set(tools.filter { !($0.originPackageID.map(packageIDs.contains) ?? false) }.map(\.id.uuidString)),
             // An approved plugin may still bind an account a withheld one created.
             usableConnectorIDs: Set(Set(connectors.filter { !($0.originPackageID.map(packageIDs.contains) ?? false) }
-                .map(\.id)).union(resolver.pluginProjection.boundAccountIDs).map(\.uuidString))
+                .map(\.id)).union(bound).map(\.uuidString)),
+            boundAccountIDs: bound
         )
         return resolver
     }

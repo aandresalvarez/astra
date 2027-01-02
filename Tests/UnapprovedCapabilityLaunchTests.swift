@@ -375,8 +375,8 @@ struct UnapprovedCapabilityLaunchTests {
     /// Attached to a skill that replaces an approved plugin's own, the account
     /// comes along with the row. Only the plugin's binding makes it its own.
     @Test("a withheld package's account reaches the launch only through an approved plugin's binding",
-          arguments: [false, true])
-    func accountOnAnOverrideNeedsABinding(bound: Bool) throws {
+          arguments: [(false, false), (true, false), (true, true)])
+    func accountOnAnOverrideNeedsABinding(bound: Bool, blocked: Bool) throws {
         let container = try ModelContainer(for: ASTRASchema.current,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
@@ -410,7 +410,7 @@ struct UnapprovedCapabilityLaunchTests {
         context.insert(task)
         try context.save()
 
-        let approved = CapabilityApprovalRecord(packageID: trusted.id, packageVersion: trusted.version, status: .approved,
+        let approved = CapabilityApprovalRecord(packageID: trusted.id, packageVersion: trusted.version, status: blocked ? .blocked : .approved,
             approvedBy: "ASTRA Create", approvedAt: Date(), reviewNotes: "",
             sourceDigest: try CapabilityApprovalDigest.digest(for: trusted))
         CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [approved] }) {
@@ -418,9 +418,9 @@ struct UnapprovedCapabilityLaunchTests {
             #expect(resolver.resourceInventory.connectors.contains { $0.id == account.id })
             let scope = resolver.activationScope(contextText: "use my replacement")
             #expect(scope.behaviorSkills.contains { $0.name == "My replacement" })
-            #expect(scope.reachableConnectors.contains { $0.id == account.id } == bound)
+            #expect(scope.reachableConnectors.contains { $0.id == account.id } == (bound && !blocked))
             let attached = scope.resolver.effectiveSnapshots.flatMap { $0.connectorSnapshots ?? [] }
-            #expect(bound || !attached.contains { $0.id == account.id.uuidString })
+            #expect((bound && !blocked) || !attached.contains { $0.id == account.id.uuidString })
             // The approved plugin's use of it is no request for the other one.
             let turn = "use tracker"
             let found = CapabilityRuntimeIntegrityService.issues(for: task, packages: [withheld, trusted], checkExecutables: false,
@@ -594,7 +594,9 @@ struct UnapprovedCapabilityLaunchTests {
         let context = container.mainContext
         let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-continued")
         context.insert(workspace)
-        let trusted = CapabilityPackageFactory.makePackage(name: "Trusted Tools", description: "", behaviorInstructions: "Trusted.")
+        var trusted = CapabilityPackageFactory.makePackage(name: "Trusted Tools", description: "", behaviorInstructions: "Trusted.")
+        // Runs only while its approval record stands.
+        trusted.governance = .localDraft()
         workspace.testEnabledCapabilityIDs = [trusted.id]
         let skill = Skill(name: "Shared skill", behaviorInstructions: "Shared instructions.")
         skill.isGlobal = true
@@ -618,6 +620,57 @@ struct UnapprovedCapabilityLaunchTests {
             let launch = TaskExecutionLaunchSnapshotApplicator.detachedTask(snapshot, from: task)
             let continued = TaskExecutionPolicySnapshotV1(task: launch, pluginDefinitions: [trusted])
             #expect(continued.authoredSkills?.map(\.credentialNamespaceID) == [namespace])
+            // Its plugin stays named, for an approval withdrawn later.
+            #expect(continued.authoredSkills?.map(\.originPackageID) == [trusted.id])
+            request.executionPolicySnapshotJSON = TaskEvent.payloadString(continued)
+        }
+        let again = try #require(TaskExecutionLaunchSnapshotApplicator.snapshot(request: request, from: task))
+        for (records, runs) in [([approved], true), ([], false)] {
+            CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ records }) {
+                let launch = TaskExecutionLaunchSnapshotApplicator.detachedTask(again, from: task)
+                let scope = TaskCapabilityResolver(task: launch).promptScope(contextText: "use the shared skill")
+                #expect(scope.reachableBehaviorInstructions.contains("Shared instructions.") == runs)
+            }
+        }
+    }
+
+    @Test("an approved plugin's skill deleted while queued is not taken for a withheld one of the same name")
+    func deletedSkillWithASharedNameLaunches() throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-deleted-name")
+        context.insert(workspace)
+        var withheld = CapabilityPackageFactory.makePackage(name: "New Capability", description: "",
+            behaviorInstructions: "Follow the team's checklist.")
+        withheld.governance = .localDraft()
+        withheld.skills[0].name = "Code Checklist"
+        let trusted = CapabilityPackageFactory.makePackage(name: "Trusted Tools", description: "", behaviorInstructions: "Trusted.")
+        workspace.testEnabledCapabilityIDs = [withheld.id, trusted.id]
+        let skill = Skill(name: "Code Checklist", behaviorInstructions: "Shared instructions.")
+        skill.isGlobal = true
+        skill.originPackageID = trusted.id
+        workspace.enabledGlobalSkillIDs = [skill.id.uuidString]
+        context.insert(skill)
+        let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
+        task.skills = [skill]
+        context.insert(task)
+        let request = TaskTurnRequest(task: task, messageEventID: UUID(), sequence: 1, pluginDefinitions: [withheld, trusted])
+        context.insert(request)
+        try context.save()
+        let snapshot = try #require(TaskExecutionLaunchSnapshotApplicator.snapshot(request: request, from: task))
+        context.delete(skill)
+        try context.save()
+        let approved = try approval(of: trusted)
+        try CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [approved] }) {
+            let launch = TaskExecutionLaunchSnapshotApplicator.detachedTask(snapshot, from: task)
+            let turn = "use the code checklist"
+            let found = CapabilityRuntimeIntegrityService.issues(for: launch, packages: [withheld, trusted], checkExecutables: false,
+                policyContext: .workspaceUser(workspace: try #require(launch.workspace), currentAppVersion: SemanticVersion(1, 0, 0),
+                                              approvalRecords: [approved]),
+                scope: .providerLaunch(contextText: turn),
+                capabilityResolutionSnapshot: .capture(for: launch, providerLaunchContextText: turn))
+            #expect(!found.contains { $0.packageID == withheld.id }, "\(found.map(\.message))")
         }
     }
 }

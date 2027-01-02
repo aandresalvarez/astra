@@ -90,6 +90,12 @@ public final class Workspace: Identifiable {
     @Transient
     public var launchStandaloneToolRoles: TaskStandaloneToolRoles.LaunchEvidence? = nil
 
+    /// On a never-inserted launch copy only: the skills its request accepted as
+    /// selected on their own (`SkillLaunchRecord.captureAuthored`). The lists
+    /// that said so may have changed while it waited.
+    @Transient
+    public var launchAuthoredSkillIDs: Set<UUID> = []
+
     public init(
         name: String,
         primaryPath: String,

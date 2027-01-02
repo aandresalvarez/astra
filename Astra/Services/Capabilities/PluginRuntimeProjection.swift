@@ -48,9 +48,10 @@ struct PluginRuntimeProjection {
     /// no account to the one default of its service; this is the only place
     /// that flag leaves the bindings.
     var defaultAccountIDs: Set<UUID> = []
-    /// The projected accounts a plugin's own connector component binds, without
-    /// those that only came along attached to an override row.
-    var boundAccountIDs: Set<UUID> = []
+    /// The projected accounts each plugin's own connector component binds, by
+    /// plugin ID, without those that only came along attached to an override
+    /// row.
+    var boundAccountIDs: [String: Set<UUID>] = [:]
 
     static let empty = PluginRuntimeProjection(skills: [], tools: [], connectors: [], unboundConnectorComponents: [:])
 
@@ -90,6 +91,7 @@ struct PluginRuntimeProjection {
         var bindingOwners: [UUID: [(spec: PluginConnector, package: PluginPackage)]] = [:]
         var owners: [UUID: Set<UUID>] = [:]
         var projectedBindings: [AccountBinding] = []
+        var boundAccountIDs: [String: Set<UUID>] = [:]
         // Read once, from every activation here: an account two plugins bind
         // is off for both when either one's switch says so.
         let switchedOff = ConnectionSwitch.offAccountIDs(in: workspace)
@@ -158,6 +160,7 @@ struct PluginRuntimeProjection {
                     for account in accounts { owners[account.id, default: []].insert(primarySkill.id) }
                 }
                 let usableAccountIDs = Set(accounts.map(\.id))
+                boundAccountIDs[package.id, default: []].formUnion(usableAccountIDs)
                 projectedBindings += activation.bindings.filter { binding in
                     !binding.isDeleted && binding.componentID == componentID
                         && binding.account.map { usableAccountIDs.contains($0.id) } == true
@@ -214,7 +217,7 @@ struct PluginRuntimeProjection {
             unboundConnectorComponents: unbound,
             accountOwnerSkillIDs: owners,
             defaultAccountIDs: projectedDefaults(projectedBindings),
-            boundAccountIDs: Set(projectedBindings.compactMap { $0.account?.id })
+            boundAccountIDs: boundAccountIDs
         )
     }
 

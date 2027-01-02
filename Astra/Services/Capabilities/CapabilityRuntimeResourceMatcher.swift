@@ -135,6 +135,14 @@ enum CapabilityRuntimeResourceMatcher {
         return Set(packages.filter { CapabilityCatalogPolicy.decision(for: $0, context: context).awaitsApprovalOnly }.map(\.id))
     }
 
+    /// Those of `packages` every policy lets run. `enabledPackages` applies one
+    /// only under a pack policy, so it can still hold a blocked plugin.
+    static func runnablePackageIDs(_ packages: [PluginPackage], in workspace: Workspace?) -> Set<String> {
+        guard let workspace else { return [] }
+        let context = CapabilityCatalogPolicyContext.currentUser(workspace: workspace, approvalRecords: loadedApprovalRecords())
+        return Set(packages.filter { CapabilityCatalogPolicy.decision(for: $0, context: context).canRun }.map(\.id))
+    }
+
     static func skillMatches(_ pluginSkill: PluginSkill, skill: Skill) -> Bool {
         normalizedName(pluginSkill.name) == normalizedName(skill.name)
     }
