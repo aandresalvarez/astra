@@ -440,7 +440,7 @@ struct MacOSPermissionsSectionView: View {
                 HStack(alignment: .top, spacing: 7) {
                     Text("\(index + 1)")
                         .font(Stanford.caption(10).weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Stanford.workspaceTileText)
                         .frame(width: 16, height: 16)
                         .background(tint)
                         .clipShape(Circle())

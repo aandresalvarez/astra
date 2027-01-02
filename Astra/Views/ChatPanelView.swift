@@ -819,7 +819,7 @@ struct ChatPanelView: View {
                         .font(Stanford.body(15))
                         .fontWeight(.medium)
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Stanford.workspaceTileText)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
                 .background(Stanford.interactive)

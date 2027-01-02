@@ -280,6 +280,42 @@ struct ThemeTests {
         }
     }
 
+    @Test("Words on a fill read in both appearances")
+    func wordsOnAFillClearAA() throws {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let words = try #require(resolvedHexAndAlpha(Stanford.workspaceTileText, appearance)).hex
+            let fills = [
+                ("accent", Stanford.interactive), ("healthy", Stanford.statusHealthy), ("warn", Stanford.statusWarn),
+                ("error", Stanford.statusError), ("gray", Stanford.coolGrey)
+            ]
+            for (name, fill) in fills {
+                let hex = try #require(resolvedHexAndAlpha(fill, appearance)).hex
+                #expect(contrastRatio(words, hex) >= 4.5, "\(name) in \(appearance.rawValue)")
+            }
+            for (name, fill) in [("stop", Stanford.cardinalRed), ("delete", Stanford.destructiveFill)] {
+                let hex = try #require(resolvedHexAndAlpha(fill, appearance)).hex
+                #expect(contrastRatio(0xFFFFFF, hex) >= 4.5, "white on \(name) in \(appearance.rawValue)")
+            }
+        }
+    }
+
+    @Test("White words stand only on a fill that is dark in both appearances")
+    func whiteWordsStandOnDarkFills() throws {
+        // The accent and the colors of a state are light in dark mode. Their words
+        // take `workspaceTileText`. These three stand on the frame or on a deep red.
+        let onDark = ["WorkspaceHeaderControls.swift", "WorkspaceArchiveSheet.swift", "ComposerToolbar.swift"]
+        let views = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Astra/Views")
+        let files = try #require(FileManager.default.enumerator(at: views, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" }
+        #expect(files.count > 100)
+        let white = try files
+            .filter { try String(contentsOf: $0, encoding: .utf8).contains(".foregroundStyle(.white)") }
+            .map(\.lastPathComponent)
+        #expect(Set(white).isSubset(of: onDark), "Use Stanford.workspaceTileText: \(white)")
+    }
+
     @Test("The words of a code file clear AA on a page and on the shelf")
     func codeWordsClearAA() throws {
         let words = [
