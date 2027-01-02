@@ -129,9 +129,24 @@ struct UnapprovedCapabilityAuditTests {
         #expect(try fixture.stops(message).contains("Jira") == stops)
     }
 
-    @Test("\"try again\" keeps the line breaks of the message it repeats")
-    func retryKeepsLines() throws {
+    @Test("a tag counts only in a plain request", arguments: [
+        ("review the pull requests", false), ("help with project management", false),
+        ("list my google drive files", false), ("use google drive to find it", true)
+    ])
+    func tags(message: String, stops: Bool) throws {
         let fixture = try Fixture()
+        var package = draft()
+        package.tags = ["pull-requests", "project management", "google-drive"]
+        try fixture.enable(package)
+        #expect(try fixture.stops(message).contains(package.name) == stops)
+    }
+
+    @Test("\"try again\" keeps the line breaks of the message it repeats", arguments: [
+        "Summarize the notes", "Fix the login bug Review the changes"
+    ])
+    func retryKeepsLines(goal: String) throws {
+        let fixture = try Fixture()
+        fixture.task.goal = goal
         try fixture.enable(draft("Review"))
         fixture.context.insert(TaskEvent(task: fixture.task, eventType: TaskEventTypes.Conversation.userMessage,
                                          payload: "Fix the login bug\nReview the changes"))

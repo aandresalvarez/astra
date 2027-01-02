@@ -60,8 +60,11 @@ struct UnapprovedCapabilityRequest {
 
         // "Jira" is no ordinary word in a capability that connects to Jira.
         let services = package.connectors.flatMap { Self.service($0.serviceType) }
-        // A one-word tag ("review") is ordinary wording; "google-drive" is a name.
+        // Tags classify ("review", "pull-requests"), so one of several words
+        // counts only in a plain request, unless it is part of the package's
+        // name: "google-drive" in "Google Drive Browser".
         let tags = package.tags.filter { Self.words(in: $0).contains(" ") }
+        let nameTags = tags.filter { " \(Self.words(in: package.name)) ".contains(" \(Self.words(in: $0)) ") }
         // A row may have been renamed since.
         let skills = package.skills.map(\.name)
             + inventory.behaviorSkills.filter { isPackageRow($0.originPackageID, $0.id) }.map(\.name)
@@ -74,13 +77,13 @@ struct UnapprovedCapabilityRequest {
             + inventory.connectors.filter { isPackageRow($0.originPackageID, $0.id) })
             .filter { !$0.isDeleted && !usableAccountIDs.contains($0.id) }
             .flatMap { [$0.name, WorkspaceCapabilityActivation.alias(of: $0, in: workspace)] }
-        if ([package.name] + tags + skills + connectors + accounts + package.mcpServers.map(\.displayName))
+        if ([package.name] + nameTags + skills + connectors + accounts + package.mcpServers.map(\.displayName))
             .contains(where: { isNamed($0, services: Set(services.map(Self.words(in:)))) }) {
             return true
         }
-        // A service no name here tells of counts only in a plain request: "fix
-        // the GitHub link" needs no GitHub account.
-        if services.contains(where: { !isUsable($0) && isPlainlyRequested($0) }) { return true }
+        // So does a service no name here tells of: "fix the GitHub link" needs
+        // no GitHub account.
+        if (tags + services).contains(where: { !isUsable($0) && isPlainlyRequested($0) }) { return true }
 
         // A tool's name is often an instruction ("Run tests"), so it counts only
         // as a name, however many words it has.
@@ -174,7 +177,7 @@ struct UnapprovedCapabilityRequest {
                 let texts = sources + (index == 0 ? [submittedText, task.goal] : [])
                 return texts.first { isCut(part, from: onOneLine($0)) } ?? original(of: part, in: texts) ?? part
             }
-            return original(of: part, in: [submittedText, task.goal]) ?? original(of: part, in: messages.map(\.payload)) ?? part
+            return original(of: part, in: sources + [submittedText, task.goal]) ?? original(of: part, in: messages.map(\.payload)) ?? part
         }.joined(separator: "\n")
     }
 
