@@ -335,7 +335,8 @@ struct TaskCapabilityResolver {
     }
 
     private func enabledPackageSkills() -> [Skill] {
-        pluginProjection.skills + pendingLegacySkills()
+        // An approved plugin can name a withheld one's skill as an override.
+        (pluginProjection.skills + pendingLegacySkills()).filter { !memo.withheld.owns($0.originPackageID) }
     }
 
     /// A deferred migration leaves V19's explicit selections authoritative.
@@ -663,7 +664,7 @@ struct TaskCapabilityResolver {
         let rows = (task.skills + workspaceSkills() + globalSkills()).filter {
             !$0.isDeleted && !overriding.contains($0.id) && !($0.originPackageID.map(packageIDs.contains) ?? false)
         }
-        let projected = resolver.enabledPackageSkills()
+        let projected = resolver.enabledPackageSkills().filter { !($0.originPackageID.map(packageIDs.contains) ?? false) }
         let usable = rows + projected
         let tools = (rows.flatMap(\.localTools) + workspaceLocalTools() + globalLocalTools()).filter { !overriding.contains($0.id) }
             + projected.flatMap(\.localTools) + resolver.enabledPackageLocalTools()
@@ -736,7 +737,8 @@ struct TaskCapabilityResolver {
         var includedSkillIDs = Set<UUID>()
 
         func includeSkill(_ skill: Skill?) {
-            guard let skill = canonicalSkill(skill),
+            // An account that stays can still name a withheld plugin's skill.
+            guard let skill = canonicalSkill(skill), !memo.withheld.owns(skill.originPackageID),
                   includedSkillIDs.insert(skill.id).inserted else { return }
             includedSkills.append(skill)
         }

@@ -486,4 +486,67 @@ struct UnapprovedCapabilityLaunchTests {
             #expect(scope.resolver.effectiveSnapshots.map(\.name) == ["Own skill"])
         }
     }
+
+    enum SkillPath: String, CaseIterable { case override, accountParent }
+
+    /// Neither path pins the skill: an approved plugin names it as the
+    /// replacement for its own, or an account the workspace lists has it.
+    @Test("a withheld package's skill reaches no launch through another plugin or an account",
+          arguments: SkillPath.allCases, [false, true])
+    func skillReachedIndirectlyIsWithheld(path: SkillPath, deletedWhileQueued: Bool) throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-indirect")
+        context.insert(workspace)
+        var withheld = CapabilityPackageFactory.makePackage(name: "New Capability", description: "",
+            behaviorInstructions: "Follow the team's checklist.")
+        withheld.governance = .localDraft()
+        let trusted = CapabilityPackageFactory.makePackage(name: "Trusted Tools", description: "", behaviorInstructions: "Trusted.")
+        workspace.testEnabledCapabilityIDs = [withheld.id, trusted.id]
+        workspace.launchPluginDefinitions = [withheld, trusted]
+        let skill = Skill(name: "Renamed skill", behaviorInstructions: "Withheld instructions.")
+        skill.originPackageID = withheld.id
+        skill.workspace = workspace
+        context.insert(skill)
+        switch path {
+        case .override:
+            let activation = try #require(WorkspaceCapabilityActivation.activation(for: trusted.id, in: workspace))
+            WorkspaceCapabilityActivation.setOverridden(true,
+                componentID: CapabilityResourceOrigin.componentID(for: try #require(trusted.skills.first)),
+                rowID: skill.id, on: activation)
+        case .accountParent:
+            let account = Connector(name: "Tracker", serviceType: "tracker", baseURL: "https://tracker.example.com", authMethod: "none")
+            account.isGlobal = true
+            context.insert(account)
+            account.skill = skill
+            workspace.enabledGlobalConnectorIDs = [account.id.uuidString]
+        }
+        let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
+        context.insert(task)
+        try context.save()
+        let approved = CapabilityApprovalRecord(packageID: trusted.id, packageVersion: trusted.version, status: .approved,
+            approvedBy: "ASTRA Create", approvedAt: Date(), reviewNotes: "",
+            sourceDigest: try CapabilityApprovalDigest.digest(for: trusted))
+        try CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [approved] }) {
+            var launch = task
+            if deletedWhileQueued {
+                let request = TaskTurnRequest(task: task, messageEventID: UUID(), sequence: 1, pluginDefinitions: [withheld, trusted],
+                    accountInventory: TaskExecutionLaunchSnapshotApplicator.accountInventory(for: task))
+                context.insert(request)
+                try context.save()
+                let snapshot = try #require(TaskExecutionLaunchSnapshotApplicator.snapshot(request: request, from: task))
+                context.delete(skill)
+                try context.save()
+                launch = TaskExecutionLaunchSnapshotApplicator.detachedTask(snapshot, from: task)
+            }
+            let resolver = TaskCapabilityResolver(task: launch)
+            #expect(resolver.resourceInventory.behaviorSkills.contains { $0.name == "Renamed skill" })
+            for scope in [resolver.promptScope(contextText: "use tracker"), resolver.activationScope(contextText: "use tracker")] {
+                #expect(!scope.behaviorSkills.contains { $0.name == "Renamed skill" })
+                #expect(!scope.resolver.effectiveSnapshots.contains { $0.name == "Renamed skill" })
+                #expect(!scope.reachableBehaviorInstructions.contains("Withheld instructions."))
+            }
+        }
+    }
 }
