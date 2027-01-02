@@ -102,6 +102,7 @@ enum CapabilityRuntimeIntegrityService {
                     package,
                     task: task,
                     contextText: resolutionSnapshot.providerLaunchContextText,
+                    rowSkills: reachableSkills,
                     usableSkills: TaskCapabilityResolver(task: task).launchSkills,
                     resolvedScope: (resolvedSkills, resolvedScope.reachableLocalTools)
                 ) {
@@ -702,6 +703,7 @@ enum CapabilityRuntimeIntegrityService {
         _ package: PluginPackage,
         task: AgentTask,
         contextText: String,
+        rowSkills: [Skill],
         usableSkills: [Skill],
         resolvedScope: (skills: [Skill], tools: [LocalTool])
     ) -> Bool {
@@ -712,9 +714,10 @@ enum CapabilityRuntimeIntegrityService {
         let turn = normalizedName(contextText)
         let text = turn.isEmpty ? normalizedName("\(task.title) \(task.goal)") : turn
         // Asking for one of its skills is asking for the package, unless a skill
-        // the launch may use has that name.
+        // the launch may use has that name. Its row may have been renamed.
         let usable = Set(usableSkills.map { normalizedName($0.name) })
-        let skills = package.skills.map(\.name).filter { !usable.contains(normalizedName($0)) }
+        let rowNames = rowSkills.filter { CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: [package.id]) }.map(\.name)
+        let skills = (package.skills.map(\.name) + rowNames).filter { !usable.contains(normalizedName($0)) }
         let raw = turn.isEmpty ? "\(task.title)\n\(task.goal)" : contextText
         if skills.contains(where: { isWrittenAsAName($0, in: raw) }) { return true }
         // A one-word tag ("review") is ordinary wording; "google-drive" is a name.

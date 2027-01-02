@@ -667,8 +667,15 @@ struct TaskCapabilityResolver {
         launchResolver().makePromptScope(contextText: contextText, forcePrune: true)
     }
 
-    /// Every skill a launch may use, before the turn narrows them.
-    var launchSkills: [Skill] { launchResolver().allBehaviorSkills }
+    /// Every skill a launch may use, before the turn narrows them. Less those
+    /// of a plugin that is on but blocked: the run stops if it needs one.
+    var launchSkills: [Skill] {
+        let resolver = launchResolver()
+        let packages = resolver.enabledCapabilityPackages()
+        let blocked = Set(packages.map(\.id)).subtracting(
+            CapabilityRuntimeResourceMatcher.runnablePackageIDs(packages, in: task.workspace))
+        return resolver.allBehaviorSkills.filter { !CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: blocked) }
+    }
 
     /// Resolves what a launch hands to the agent: the inventory less the
     /// packages waiting for approval. The inventory itself keeps them, because

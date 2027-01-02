@@ -875,4 +875,59 @@ struct UnapprovedCapabilityLaunchTests {
             #expect(found.contains { $0.packageID == package.id } == turn.stops, "\(found.map(\.message))")
         }
     }
+
+    @Test("asking for a withheld skill by the name its row was given stops",
+          arguments: [("use the Code Checklist", true), ("summarize the notes", false)])
+    func namingARenamedSkillStops(turn: (message: String, stops: Bool)) throws {
+        let found = try issuesForNamedSkill(turn.message, rowName: "Code Checklist", packageSkillName: "Release Steps", blockedNamesake: false)
+        #expect(found.contains("New Capability") == turn.stops, "\(found)")
+    }
+
+    /// Its own name is only ordinary words, so its own check can miss the turn.
+    @Test("a blocked plugin's skill of the same name does not stand in for a withheld one")
+    func blockedNamesakeDoesNotStandIn() throws {
+        let found = try issuesForNamedSkill("use the Data App", rowName: nil, packageSkillName: "Data App", blockedNamesake: true)
+        #expect(found.contains("New Capability"), "\(found)")
+    }
+
+    /// The packages a turn stops for, by name.
+    private func issuesForNamedSkill(_ message: String, rowName: String?, packageSkillName: String, blockedNamesake: Bool) throws -> [String] {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-named-skill")
+        context.insert(workspace)
+        var withheld = CapabilityPackageFactory.makePackage(name: "New Capability", description: "", behaviorInstructions: "Steps.")
+        withheld.governance = .localDraft()
+        withheld.skills[0].name = packageSkillName
+        var packages = [withheld]
+        var records: [CapabilityApprovalRecord] = []
+        if blockedNamesake {
+            var blocked = CapabilityPackageFactory.makePackage(name: "Blocked Tools", description: "", behaviorInstructions: "Blocked.")
+            blocked.skills[0].name = packageSkillName
+            var record = try approval(of: blocked)
+            record.status = .blocked
+            records = [record]
+            packages.append(blocked)
+        }
+        workspace.testEnabledCapabilityIDs = packages.map(\.id)
+        workspace.launchPluginDefinitions = packages
+        let task = AgentTask(title: "Notes", goal: "Summarize the notes", workspace: workspace)
+        context.insert(task)
+        if let rowName {
+            let skill = Skill(name: rowName, behaviorInstructions: "Steps.")
+            skill.workspace = workspace
+            skill.originPackageID = withheld.id
+            skill.originComponentID = CapabilityResourceOrigin.componentID(for: withheld.skills[0])
+            context.insert(skill)
+            task.skills = [skill]
+        }
+        try context.save()
+        return CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ records }) {
+            CapabilityRuntimeIntegrityService.issues(for: task, packages: packages, checkExecutables: false,
+                policyContext: .workspaceUser(workspace: workspace, currentAppVersion: SemanticVersion(1, 0, 0), approvalRecords: records),
+                scope: .providerLaunch(contextText: message),
+                capabilityResolutionSnapshot: .capture(for: task, providerLaunchContextText: message)).map(\.packageName)
+        }
+    }
 }
