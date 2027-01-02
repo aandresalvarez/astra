@@ -668,12 +668,18 @@ struct TaskCapabilityResolver {
     }
 
     /// Every skill a launch may use, before the turn narrows them. Less those
-    /// of a plugin that is on but blocked: the run stops if it needs one.
+    /// of a plugin that is on but may not run, with the rows that replace
+    /// them: the run stops if it needs one.
     var launchSkills: [Skill] {
-        let resolver = launchResolver()
-        let packages = resolver.enabledCapabilityPackages()
-        let blocked = Set(packages.map(\.id)).subtracting(
-            CapabilityRuntimeResourceMatcher.runnablePackageIDs(packages, in: task.workspace))
+        let launch = launchResolver()
+        let packages = launch.enabledCapabilityPackages()
+        let runnable = CapabilityRuntimeResourceMatcher.runnablePackageIDs(packages, in: task.workspace)
+        let resolver = TaskCapabilityResolver(task: task, additionalCredentialGrants: additionalCredentialGrants,
+                                              runtime: runtime, secretStore: secretStore)
+        resolver.memo.withheld = launch.memo.withheld
+        resolver.memo.enabledCapabilityPackages = packages.filter { runnable.contains($0.id) }
+        // Read before the pack policy, which may already have dropped one.
+        let blocked = CapabilityRuntimeResourceMatcher.enabledPackageIDs(in: task.workspace).subtracting(runnable)
         return resolver.allBehaviorSkills.filter { !CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: blocked) }
     }
 

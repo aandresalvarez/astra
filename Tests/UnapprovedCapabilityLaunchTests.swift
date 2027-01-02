@@ -885,19 +885,27 @@ struct UnapprovedCapabilityLaunchTests {
     @Test("asking for a withheld skill by the name its row was given stops",
           arguments: [("use the Code Checklist", true), ("summarize the notes", false)])
     func namingARenamedSkillStops(turn: (message: String, stops: Bool)) throws {
-        let found = try issuesForNamedSkill(turn.message, rowName: "Code Checklist", packageSkillName: "Release Steps", blockedNamesake: false)
+        let found = try issuesForNamedSkill(turn.message, rowName: "Code Checklist", packageSkillName: "Release Steps", blockedNamesake: nil)
         #expect(found.contains("New Capability") == turn.stops, "\(found)")
     }
 
     /// Its own name is only ordinary words, so its own check can miss the turn.
-    @Test("a blocked plugin's skill of the same name does not stand in for a withheld one")
-    func blockedNamesakeDoesNotStandIn() throws {
-        let found = try issuesForNamedSkill("use the Data App", rowName: nil, packageSkillName: "Data App", blockedNamesake: true)
+    @Test("a blocked plugin's skill of the same name does not stand in for a withheld one", arguments: Namesake.allCases)
+    func blockedNamesakeDoesNotStandIn(_ namesake: Namesake) throws {
+        let found = try issuesForNamedSkill("use the Data App", rowName: nil, packageSkillName: "Data App", blockedNamesake: namesake)
         #expect(found.contains("New Capability"), "\(found)")
     }
 
+    enum Namesake: CaseIterable {
+        case ownSkill
+        /// The person's row in place of the plugin's skill. It records no plugin.
+        case overridden
+        /// Shared with the workspace, from a plugin a pack policy already dropped.
+        case droppedByPackPolicy
+    }
+
     /// The packages a turn stops for, by name.
-    private func issuesForNamedSkill(_ message: String, rowName: String?, packageSkillName: String, blockedNamesake: Bool) throws -> [String] {
+    private func issuesForNamedSkill(_ message: String, rowName: String?, packageSkillName: String, blockedNamesake: Namesake?) throws -> [String] {
         let container = try ModelContainer(for: ASTRASchema.current,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
@@ -908,9 +916,9 @@ struct UnapprovedCapabilityLaunchTests {
         withheld.skills[0].name = packageSkillName
         var packages = [withheld]
         var records: [CapabilityApprovalRecord] = []
-        if blockedNamesake {
+        if blockedNamesake != nil {
             var blocked = CapabilityPackageFactory.makePackage(name: "Blocked Tools", description: "", behaviorInstructions: "Blocked.")
-            blocked.skills[0].name = packageSkillName
+            blocked.skills[0].name = blockedNamesake == .ownSkill ? packageSkillName : "Blocked steps"
             var record = try approval(of: blocked)
             record.status = .blocked
             records = [record]
@@ -928,9 +936,26 @@ struct UnapprovedCapabilityLaunchTests {
             context.insert(skill)
             task.skills = [skill]
         }
+        if let blocked = packages.dropFirst().first, blockedNamesake != .ownSkill {
+            let skill = Skill(name: packageSkillName, behaviorInstructions: "Other steps.")
+            if blockedNamesake == .overridden { skill.workspace = workspace } else { skill.isGlobal = true }
+            context.insert(skill)
+            if blockedNamesake == .overridden {
+                let activation = try #require(WorkspaceCapabilityActivation.activation(for: blocked.id, in: workspace))
+                WorkspaceCapabilityActivation.setOverridden(true,
+                    componentID: CapabilityResourceOrigin.componentID(for: blocked.skills[0]), rowID: skill.id, on: activation)
+            } else {
+                workspace.enabledPackIDs = ["pack.that.is.not.installed"]
+                workspace.enabledGlobalSkillIDs = [skill.id.uuidString]
+                skill.originPackageID = blocked.id
+                task.skills = [skill]
+            }
+        }
         try context.save()
         return CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ records }) {
-            CapabilityRuntimeIntegrityService.issues(for: task, packages: packages, checkExecutables: false,
+            // Under a pack policy the run stops for another reason too.
+            #expect(!TaskCapabilityResolver(task: task).launchSkills.contains { $0.name == packageSkillName })
+            return CapabilityRuntimeIntegrityService.issues(for: task, packages: packages, checkExecutables: false,
                 policyContext: .workspaceUser(workspace: workspace, currentAppVersion: SemanticVersion(1, 0, 0), approvalRecords: records),
                 scope: .providerLaunch(contextText: message),
                 capabilityResolutionSnapshot: .capture(for: task, providerLaunchContextText: message)).map(\.packageName)

@@ -111,6 +111,10 @@ enum CapabilityRuntimeResourceMatcher {
         return packageDefinitions(for: workspace, library: library).filter { enabledIDs.contains($0.id) }
     }
 
+    static func enabledPackageIDs(in workspace: Workspace?) -> Set<String> {
+        Set(workspace.map { enabledDefinitions(for: $0) }?.map(\.id) ?? [])
+    }
+
     /// `enabledPackages` a launch may hand to the agent: less those waiting
     /// for approval.
     static func launchablePackages(for workspace: Workspace?) -> [PluginPackage] {
