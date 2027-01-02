@@ -201,8 +201,21 @@ struct UnapprovedCapabilityLaunchTests {
         #expect(approved.providerLaunch.reachableLocalTools.contains { $0.command == "withheld-cli" })
     }
 
-    @Test("a saved snapshot stays out after its skill row is gone")
-    func snapshotWithoutARowIsWithheld() throws {
+    /// The package may have renamed or dropped the skill since, so nothing but
+    /// a live row tells whose a snapshot is.
+    @Test("a saved snapshot stays out after its skill row is gone, whatever its name",
+          arguments: ["New Capability", "Name before the edit"])
+    func snapshotWithoutARowIsWithheld(name: String) throws {
+        try checkSnapshots(orphan: name, packPolicy: false)
+    }
+
+    /// A pack rule about any plugin drops a draft from the enabled packages.
+    @Test("a pack rule about another plugin does not let a withheld snapshot in")
+    func snapshotIsWithheldUnderAPackRule() throws {
+        try checkSnapshots(orphan: "New Capability", packPolicy: true)
+    }
+
+    private func checkSnapshots(orphan: String, packPolicy: Bool) throws {
         let container = try ModelContainer(for: ASTRASchema.current,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
@@ -212,21 +225,69 @@ struct UnapprovedCapabilityLaunchTests {
         package.governance = .localDraft()
         workspace.testEnabledCapabilityIDs = [package.id]
         workspace.launchPluginDefinitions = [package]
+        // A pack that is on but not installed leaves the policy unresolved,
+        // which filters every package by what it may run.
+        if packPolicy { workspace.enabledPackIDs = ["pack.that.is.not.installed"] }
         context.insert(workspace)
+        let own = Skill(name: "New helper", behaviorInstructions: "Own instructions.")
+        own.workspace = workspace
+        context.insert(own)
         let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
         context.insert(task)
         task.skillSnapshots = [
-            SkillSnapshotConfig(skill: Skill(name: "New Capability", behaviorInstructions: "Withheld instructions.")),
-            SkillSnapshotConfig(skill: Skill(name: "New helper", behaviorInstructions: "Own instructions."))
+            SkillSnapshotConfig(skill: Skill(name: orphan, behaviorInstructions: "Withheld instructions.")),
+            SkillSnapshotConfig(skill: own)
         ]
         try context.save()
-        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [] }) {
-            let resolver = TaskCapabilityResolver(task: task)
-            for scope in [resolver.promptScope(contextText: "okay new one"), resolver.activationScope(contextText: "okay new one")] {
-                #expect(scope.resolver.effectiveSnapshots.map(\.name) == ["New helper"])
-                #expect(scope.reachableBehaviorInstructions == ["Own instructions."])
+        func scopes(_ records: [CapabilityApprovalRecord]) -> [TaskCapabilityPromptScope] {
+            CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ records }) {
+                let resolver = TaskCapabilityResolver(task: task)
+                return [resolver.promptScope(contextText: "new name before the edit"),
+                        resolver.activationScope(contextText: "new name before the edit")]
             }
         }
+        if packPolicy {
+            let enabled = CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [] }) {
+                CapabilityRuntimeResourceMatcher.enabledPackages(for: workspace)
+            }
+            #expect(enabled.isEmpty, "the pack rule must drop the draft, or this checks nothing")
+        }
+        for scope in scopes([]) {
+            #expect(scope.resolver.effectiveSnapshots.map(\.name) == ["New helper"])
+            #expect(scope.reachableBehaviorInstructions == ["Own instructions."])
+        }
         #expect(task.skillSnapshots.count == 2)
+        guard !packPolicy else { return }
+        // With nothing waiting for approval, history is used as before.
+        let approved = CapabilityApprovalRecord(packageID: package.id, packageVersion: package.version, status: .approved,
+            approvedBy: "ASTRA Create", approvedAt: Date(), reviewNotes: "",
+            sourceDigest: try CapabilityApprovalDigest.digest(for: package))
+        for scope in scopes([approved]) {
+            #expect(scope.reachableBehaviorInstructions.contains("Own instructions."))
+            #expect(orphan == "New Capability" || scope.reachableBehaviorInstructions.contains("Withheld instructions."))
+        }
+    }
+
+    @Test("a name in any script is a name", arguments: [
+        ("レビュー", "use レビュー", true), ("レビュー", "レビューを使って", true), ("レビュー", "新しいものを確認して", false),
+        ("Revisión", "usa la revision ahora", true), ("Обзор", "используй Обзор", true), ("Обзор", "обзоры за неделю", false)
+    ])
+    func namesInAnyScript(name: String, message: String, stops: Bool) throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-script")
+        var package = CapabilityPackageFactory.makePackage(name: name, description: "",
+            behaviorInstructions: "Follow the team's checklist.")
+        package.governance = .localDraft()
+        workspace.testEnabledCapabilityIDs = [package.id]
+        context.insert(workspace)
+        let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
+        context.insert(task)
+        try context.save()
+        let found = CapabilityRuntimeIntegrityService.issues(for: task, packages: [package], checkExecutables: false,
+            policyContext: .workspaceUser(workspace: workspace, currentAppVersion: SemanticVersion(1, 0, 0), approvalRecords: []),
+            scope: .providerLaunch(contextText: message))
+        #expect(found.map(\.resourceKind) == (stops ? [.policy] : []))
     }
 }

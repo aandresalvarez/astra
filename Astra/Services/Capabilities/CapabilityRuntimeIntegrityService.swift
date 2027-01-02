@@ -703,12 +703,29 @@ enum CapabilityRuntimeIntegrityService {
             || resolvedScope.tools.contains(where: { $0.originPackageID == package.id }) {
             return true
         }
-        let turn = normalizedSearchText(contextText)
-        let text = turn.isEmpty ? normalizedSearchText("\(task.title) \(task.goal)") : turn
+        let turn = normalizedName(contextText)
+        let text = turn.isEmpty ? normalizedName("\(task.title) \(task.goal)") : turn
         // A one-word tag ("review") is ordinary wording; "google-drive" is a name.
-        let names = [normalizedSearchText(package.name)]
-            + package.tags.map(normalizedSearchText).filter { $0.contains(" ") }
-        return names.contains { !$0.isEmpty && " \(text) ".contains(" \($0) ") }
+        let names = [normalizedName(package.name)]
+            + package.tags.map(normalizedName).filter { $0.contains(" ") }
+        return names.contains { name in
+            guard !name.isEmpty else { return false }
+            return isWrittenWithoutSpaces(name) ? text.contains(name) : " \(text) ".contains(" \(name) ")
+        }
+    }
+
+    /// Words in any script, apart by one space. `normalizedSearchText` keeps
+    /// only ASCII, so a name such as "レビュー" came out empty and never matched.
+    private static func normalizedName(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .split { !$0.isLetter && !$0.isNumber }
+            .joined(separator: " ")
+    }
+
+    /// Chinese, Japanese and Thai put no space around a name, and Korean adds
+    /// its particles to it.
+    private static func isWrittenWithoutSpaces(_ name: String) -> Bool {
+        name.range(of: #"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Thai}]"#, options: .regularExpression) != nil
     }
 
     private static func shouldCheckEnabledPackage(

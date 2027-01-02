@@ -67,11 +67,10 @@ enum CapabilityRuntimeResourceMatcher {
         packPolicy: PackResolvedPolicy? = nil
     ) -> [PluginPackage] {
         guard let workspace else { return [] }
-        let enabledIDs = Set(workspace.enabledCapabilityIDs)
-        guard !enabledIDs.isEmpty else { return [] }
-        let definitions = packageDefinitions(for: workspace, library: library)
+        let definitions = enabledDefinitions(for: workspace, library: library)
+        guard !definitions.isEmpty else { return [] }
         return packPolicyAllowedPackages(
-            definitions.filter { enabledIDs.contains($0.id) },
+            definitions,
             workspace: workspace,
             approvalRecords: approvalRecords,
             packPolicy: packPolicy,
@@ -105,21 +104,35 @@ enum CapabilityRuntimeResourceMatcher {
         )
     }
 
-    /// `enabledPackages` a launch may hand to the agent: less those waiting
-    /// for approval. The records are always read, because an approved
-    /// definition can still have a record its contents no longer match.
-    static func launchablePackages(for workspace: Workspace?) -> [PluginPackage] {
-        launchablePackages(enabledPackages(for: workspace), in: workspace)
+    /// The definitions of every plugin the workspace has on, before any policy.
+    private static func enabledDefinitions(for workspace: Workspace, library: CapabilityLibrary = CapabilityLibrary()) -> [PluginPackage] {
+        let enabledIDs = Set(workspace.enabledCapabilityIDs)
+        guard !enabledIDs.isEmpty else { return [] }
+        return packageDefinitions(for: workspace, library: library).filter { enabledIDs.contains($0.id) }
     }
 
-    static func launchablePackages(_ packages: [PluginPackage], in workspace: Workspace?) -> [PluginPackage] {
-        guard let workspace, !packages.isEmpty else { return packages }
+    /// `enabledPackages` a launch may hand to the agent: less those waiting
+    /// for approval.
+    static func launchablePackages(for workspace: Workspace?) -> [PluginPackage] {
+        let withheld = withheldPackageIDs(for: workspace)
+        return enabledPackages(for: workspace).filter { !withheld.contains($0.id) }
+    }
+
+    /// The plugins that are on but wait for approval. Read before the pack
+    /// policy, which may already have dropped one from `enabledPackages`: its
+    /// pinned skills and snapshots must stay out of the launch all the same.
+    /// The records are always read, because an approved definition can still
+    /// have a record its contents no longer match.
+    static func withheldPackageIDs(for workspace: Workspace?) -> Set<String> {
+        guard let workspace else { return [] }
+        let packages = enabledDefinitions(for: workspace)
+        guard !packages.isEmpty else { return [] }
         let context = CapabilityCatalogPolicyContext.currentUser(
             workspace: workspace,
             approvalRecords: loadedApprovalRecords(),
             packPolicy: .empty
         )
-        return packages.filter { !CapabilityCatalogPolicy.decision(for: $0, context: context).awaitsApprovalOnly }
+        return Set(packages.filter { CapabilityCatalogPolicy.decision(for: $0, context: context).awaitsApprovalOnly }.map(\.id))
     }
 
     static func skillMatches(_ pluginSkill: PluginSkill, skill: Skill) -> Bool {

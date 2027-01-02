@@ -117,19 +117,24 @@ struct TaskCapabilityResolver {
     /// What a launch leaves out because its package waits for approval. The
     /// package list alone is not enough: a task can carry the package's skill
     /// pinned as a row, with its tools, or saved as a snapshot. A snapshot
-    /// records no origin, so it is known by the row it copied or by name.
+    /// records no origin, and the package may have renamed or dropped the skill
+    /// since, so it is used only when it copies a skill that is still there and
+    /// that no withheld package owns.
     private struct WithheldCapabilities {
         var packageIDs = Set<String>()
-        var skillIDs = Set<String>()
-        var skillNames = Set<String>()
+        var usableSkillIDs = Set<String>()
+        var usableSkillNames = Set<String>()
 
         func owns(_ originPackageID: String?) -> Bool {
             originPackageID.map(packageIDs.contains) ?? false
         }
 
         func owns(_ snapshot: SkillSnapshotConfig) -> Bool {
-            snapshot.id.map(skillIDs.contains) == true
-                || skillNames.contains(CapabilityRuntimeResourceMatcher.normalizedName(snapshot.name))
+            guard !packageIDs.isEmpty else { return false }
+            guard let id = snapshot.id else {
+                return !usableSkillNames.contains(CapabilityRuntimeResourceMatcher.normalizedName(snapshot.name))
+            }
+            return !usableSkillIDs.contains(id)
         }
     }
 
@@ -633,23 +638,22 @@ struct TaskCapabilityResolver {
     /// packages waiting for approval. The inventory itself keeps them, because
     /// it also freezes a queued request's accounts and finds secrets to redact.
     private func launchResolver() -> TaskCapabilityResolver {
-        let enabled = enabledCapabilityPackages()
-        let launchable = CapabilityRuntimeResourceMatcher.launchablePackages(enabled, in: task.workspace)
-        guard launchable.count < enabled.count else { return self }
+        let packageIDs = CapabilityRuntimeResourceMatcher.withheldPackageIDs(for: task.workspace)
+        guard !packageIDs.isEmpty else { return self }
         let resolver = TaskCapabilityResolver(task: task, additionalCredentialGrants: additionalCredentialGrants,
                                               runtime: runtime, secretStore: secretStore)
-        resolver.memo.enabledCapabilityPackages = launchable
-        let launchableIDs = Set(launchable.map(\.id))
-        let withheld = enabled.filter { !launchableIDs.contains($0.id) }
-        let packageIDs = Set(withheld.map(\.id))
-        let ownedRows = (task.skills + workspaceSkills()).filter { $0.originPackageID.map(packageIDs.contains) ?? false }
-        // An override row names no origin; it is the plugin's while only the
-        // inventory projects it.
-        let projected = Set(enabledPackageSkills().map(\.id)).subtracting(resolver.enabledPackageSkills().map(\.id))
+        resolver.memo.enabledCapabilityPackages = enabledCapabilityPackages().filter { !packageIDs.contains($0.id) }
+        // An override row names no origin. It is a plugin's, and usable only
+        // while the launch itself projects it.
+        let overriding = overridingRowIDs()
+        let rows = (task.skills + workspaceSkills() + globalSkills()).filter {
+            !$0.isDeleted && !overriding.contains($0.id) && !($0.originPackageID.map(packageIDs.contains) ?? false)
+        }
+        let usable = rows + resolver.enabledPackageSkills()
         resolver.memo.withheld = WithheldCapabilities(
             packageIDs: packageIDs,
-            skillIDs: Set((ownedRows.map(\.id) + projected).map(\.uuidString)),
-            skillNames: Set(withheld.flatMap(\.skills).map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) })
+            usableSkillIDs: Set(usable.map(\.id.uuidString)),
+            usableSkillNames: Set(usable.map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) })
         )
         return resolver
     }
