@@ -93,7 +93,7 @@ enum CapabilityRuntimeIntegrityService {
         var checks: [(PluginPackage, CapabilityRuntimeIntegrityIssue.Source)] = []
         for package in packages where rawEnabledPackageIDs.contains(package.id) && !heldContracts.contains(package.id) {
             if requestedScope.isProviderLaunch, let policyContext,
-               CapabilityCatalogPolicy.decision(for: package, context: policyContext).awaitsApprovalOnly {
+               case let decision = CapabilityCatalogPolicy.decision(for: package, context: policyContext), decision.awaitsApproval {
                 // Decided here, not by the relevance matcher below: it drops
                 // ordinary words, so it would miss "use Data App". The text is
                 // the one the scope was resolved for: after "use New
@@ -108,11 +108,14 @@ enum CapabilityRuntimeIntegrityService {
                     checks.append((package, .enabledPackage))
                     continue
                 }
-                AppLogger.audit(.capabilityRuntimeIntegrity, category: "Capabilities", taskID: task.id, fields: [
-                    "result": "withheld_pending_approval",
-                    "package_id": package.id
-                ], level: .warning)
-                continue
+                // With another reason to block it too, the checks below decide.
+                if decision.awaitsApprovalOnly {
+                    AppLogger.audit(.capabilityRuntimeIntegrity, category: "Capabilities", taskID: task.id, fields: [
+                        "result": "withheld_pending_approval",
+                        "package_id": package.id
+                    ], level: .warning)
+                    continue
+                }
             }
             if runtimeEnabledPackageIDs.contains(package.id) {
                 guard shouldCheckEnabledPackage(

@@ -846,4 +846,32 @@ struct UnapprovedCapabilityLaunchTests {
             #expect(!scope.reachableBehaviorInstructions.contains("Restricted steps."))
         }
     }
+
+    /// Its name is only ordinary words, which the relevance matcher drops.
+    @Test("asking by name for a draft that is also limited to a role or a tag stops",
+          arguments: [CapabilityVisibility.roleScoped, .workspaceScoped], [("use Data App", true), ("summarize the notes", false)])
+    func namingARestrictedDraftStops(visibility: CapabilityVisibility, turn: (message: String, stops: Bool)) throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-restricted-name")
+        context.insert(workspace)
+        var package = CapabilityPackageFactory.makePackage(name: "Data App", description: "", behaviorInstructions: "Steps.")
+        package.governance = .localDraft()
+        package.governance.visibility = visibility
+        package.governance.allowedRoles = ["lead"]
+        package.governance.allowedWorkspaceTags = ["finance"]
+        workspace.testEnabledCapabilityIDs = [package.id]
+        workspace.launchPluginDefinitions = [package]
+        let task = AgentTask(title: "Notes", goal: "Summarize the notes", workspace: workspace)
+        context.insert(task)
+        try context.save()
+        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [] }) {
+            let found = CapabilityRuntimeIntegrityService.issues(for: task, packages: [package], checkExecutables: false,
+                policyContext: .workspaceUser(workspace: workspace, currentAppVersion: SemanticVersion(1, 0, 0), approvalRecords: []),
+                scope: .providerLaunch(contextText: turn.message),
+                capabilityResolutionSnapshot: .capture(for: task, providerLaunchContextText: turn.message))
+            #expect(found.contains { $0.packageID == package.id } == turn.stops, "\(found.map(\.message))")
+        }
+    }
 }
