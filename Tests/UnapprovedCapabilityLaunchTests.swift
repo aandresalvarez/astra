@@ -673,4 +673,36 @@ struct UnapprovedCapabilityLaunchTests {
             #expect(!found.contains { $0.packageID == withheld.id }, "\(found.map(\.message))")
         }
     }
+
+    /// A row that records no plugin may be the user's own.
+    @Test("a skill with no recorded plugin stops the launch only when it is the withheld one's copy",
+          arguments: [("My own steps.", false), ("Follow the team's checklist.\n", true)])
+    func sameNameAloneDoesNotStop(instructions: String, stops: Bool) throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-own-name")
+        context.insert(workspace)
+        var withheld = CapabilityPackageFactory.makePackage(name: "New Capability", description: "",
+            behaviorInstructions: "Follow the team's checklist.")
+        withheld.governance = .localDraft()
+        withheld.skills[0].name = "Code Checklist"
+        workspace.testEnabledCapabilityIDs = [withheld.id]
+        workspace.launchPluginDefinitions = [withheld]
+        let skill = Skill(name: "Code Checklist", behaviorInstructions: instructions)
+        skill.workspace = workspace
+        context.insert(skill)
+        let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
+        task.skills = [skill]
+        context.insert(task)
+        try context.save()
+        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [] }) {
+            let turn = "use the code checklist"
+            let found = CapabilityRuntimeIntegrityService.issues(for: task, packages: [withheld], checkExecutables: false,
+                policyContext: .workspaceUser(workspace: workspace, currentAppVersion: SemanticVersion(1, 0, 0), approvalRecords: []),
+                scope: .providerLaunch(contextText: turn),
+                capabilityResolutionSnapshot: .capture(for: task, providerLaunchContextText: turn))
+            #expect(found.contains { $0.packageID == withheld.id } == stops, "\(found.map(\.message))")
+        }
+    }
 }

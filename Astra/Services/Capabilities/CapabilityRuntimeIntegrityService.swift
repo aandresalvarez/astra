@@ -700,10 +700,15 @@ enum CapabilityRuntimeIntegrityService {
         resolvedScope: (skills: [Skill], tools: [LocalTool])
     ) -> Bool {
         if resolvedScope.skills.contains(where: { skill in
-            // A name only tells for a row that records no plugin: an approved
-            // one may call its own skill the same.
+            // A row that records no plugin may be the user's own, or one that
+            // replaces an approved plugin's skill. A shared name does not make
+            // it this package's; its instructions do.
             guard let origin = skill.originPackageID, !origin.isEmpty else {
-                return package.skills.contains { CapabilityRuntimeResourceMatcher.skillMatches($0, skill: skill) }
+                return package.skills.contains {
+                    CapabilityRuntimeResourceMatcher.skillMatches($0, skill: skill)
+                        && $0.behaviorInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+                            == skill.behaviorInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
             }
             return origin == package.id
         }) || resolvedScope.tools.contains(where: { $0.originPackageID == package.id }) {
