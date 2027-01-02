@@ -155,6 +155,9 @@ struct WorkspaceAppDetailDataLoader {
             }
     }
 
+    /// The newest runs, and every older one that still waits for an answer. Opening
+    /// an HTML app stores runs of its own, so without the second part a few visits
+    /// would push a pending approval out of the page.
     private func runSnapshots(
         _ runs: [WorkspaceAppRun],
         appID: UUID
@@ -167,8 +170,9 @@ struct WorkspaceAppDetailDataLoader {
                 }
                 return lhs.actionID < rhs.actionID
             }
-            .prefix(8)
-            .map { run in
+            .enumerated()
+            .filter { $0.offset < 8 || $0.element.status == .waiting }
+            .map { _, run in
                 WorkspaceAppRunSnapshot(
                     id: run.id,
                     actionID: run.actionID,
