@@ -433,7 +433,9 @@ struct UnapprovedCapabilityLaunchTests {
 
     /// A queued request brings back a row deleted while it waited. The copy
     /// must still say which package it came from, or nothing withholds it.
-    @Test("a withheld package's row deleted while the request waits comes back withheld", arguments: ["tool", "skill"])
+    /// Nor may one that stays but lost its plugin (`PluginActivationMigration`).
+    @Test("a withheld package's row deleted or detached while the request waits comes back withheld",
+          arguments: ["tool", "skill", "detached tool"])
     func rowDeletedWhileQueuedStaysWithheld(deleted: String) throws {
         let container = try ModelContainer(for: ASTRASchema.current,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -471,7 +473,11 @@ struct UnapprovedCapabilityLaunchTests {
         try #require(snapshot.authoredSkills?.count == 2)
 
         // The person's own tool goes too: what they submitted still runs.
-        if deleted == "tool" { tools.values.forEach(context.delete) } else { context.delete(shared) }
+        switch deleted {
+        case "tool": tools.values.forEach(context.delete)
+        case "skill": context.delete(shared)
+        default: tools["withheld-cli"]?.originPackageID = nil
+        }
         try context.save()
 
         CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [] }) {
