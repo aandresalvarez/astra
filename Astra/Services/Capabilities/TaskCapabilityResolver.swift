@@ -122,6 +122,9 @@ struct TaskCapabilityResolver {
     /// that no withheld package owns.
     private struct WithheldCapabilities {
         var packageIDs = Set<String>()
+        /// Their skills, for rows that record no plugin
+        /// (`CapabilityRuntimeResourceMatcher.copyKey`).
+        var skillCopyKeys = Set<String>()
         var usableSkillIDs = Set<String>()
         var usableSkillNames = Set<String>()
         var usableToolIDs = Set<String>()
@@ -131,6 +134,12 @@ struct TaskCapabilityResolver {
 
         func owns(_ originPackageID: String?) -> Bool {
             originPackageID.map(packageIDs.contains) ?? false
+        }
+
+        func owns(_ skill: Skill) -> Bool {
+            guard !packageIDs.isEmpty else { return false }
+            return owns(skill.originPackageID)
+                || CapabilityRuntimeResourceMatcher.copyKey(of: skill).map(skillCopyKeys.contains) ?? false
         }
 
         func owns(_ snapshot: SkillSnapshotConfig) -> Bool {
@@ -238,7 +247,7 @@ struct TaskCapabilityResolver {
         // the skill of a connector a shared list turned on.
         let overriding = overridingRowIDs()
         for connector in connectors {
-            guard let skill = connector.skill, !overriding.contains(skill.id),
+            guard let skill = connector.skill, !overriding.contains(skill.id), !memo.withheld.owns(skill),
                   permitsLegacyOrigin(skill.originPackageID, id: skill.id, shared: skill.isGlobal, kind: .skill) else { continue }
             combined.append(skill)
         }
@@ -338,7 +347,7 @@ struct TaskCapabilityResolver {
 
     private func enabledPackageSkills() -> [Skill] {
         // An approved plugin can name a withheld one's skill as an override.
-        (pluginProjection.skills + pendingLegacySkills()).filter { !memo.withheld.owns($0.originPackageID) }
+        (pluginProjection.skills + pendingLegacySkills()).filter { !memo.withheld.owns($0) }
     }
 
     /// A deferred migration leaves V19's explicit selections authoritative.
@@ -412,7 +421,8 @@ struct TaskCapabilityResolver {
     private func pinnedSkills() -> [Skill] {
         let overriding = overridingRowIDs()
         return task.skills.filter {
-            !overriding.contains($0.id) && permitsLegacyOrigin($0.originPackageID, id: $0.id, shared: $0.isGlobal, kind: .skill)
+            !overriding.contains($0.id) && !memo.withheld.owns($0)
+                && permitsLegacyOrigin($0.originPackageID, id: $0.id, shared: $0.isGlobal, kind: .skill)
         }
     }
 
@@ -655,34 +665,37 @@ struct TaskCapabilityResolver {
     /// packages waiting for approval. The inventory itself keeps them, because
     /// it also freezes a queued request's accounts and finds secrets to redact.
     private func launchResolver() -> TaskCapabilityResolver {
-        let packageIDs = CapabilityRuntimeResourceMatcher.withheldPackageIDs(for: task.workspace)
-        guard !packageIDs.isEmpty else { return self }
+        let packages = CapabilityRuntimeResourceMatcher.withheldPackages(for: task.workspace)
+        guard !packages.isEmpty else { return self }
+        let packageIDs = Set(packages.map(\.id))
         let resolver = TaskCapabilityResolver(task: task, additionalCredentialGrants: additionalCredentialGrants,
                                               runtime: runtime, secretStore: secretStore)
         resolver.memo.enabledCapabilityPackages = enabledCapabilityPackages().filter { !packageIDs.contains($0.id) }
+        let runnable = CapabilityRuntimeResourceMatcher.runnablePackageIDs(resolver.enabledCapabilityPackages(), in: task.workspace)
+        // A skill an approved plugin has too is approved.
+        var withheld = WithheldCapabilities(packageIDs: packageIDs,
+            skillCopyKeys: CapabilityRuntimeResourceMatcher.copyKeys(of: packages).subtracting(
+                CapabilityRuntimeResourceMatcher.copyKeys(of: resolver.enabledCapabilityPackages().filter { runnable.contains($0.id) })))
         // An override row names no origin. It is a plugin's, and usable only
         // while the launch itself projects it.
         let overriding = overridingRowIDs()
         let rows = (task.skills + workspaceSkills() + globalSkills()).filter {
-            !$0.isDeleted && !overriding.contains($0.id) && !($0.originPackageID.map(packageIDs.contains) ?? false)
+            !$0.isDeleted && !overriding.contains($0.id) && !withheld.owns($0)
         }
-        let projected = resolver.enabledPackageSkills().filter { !($0.originPackageID.map(packageIDs.contains) ?? false) }
+        let projected = resolver.enabledPackageSkills().filter { !withheld.owns($0) }
         let usable = rows + projected
         let tools = (rows.flatMap(\.localTools) + workspaceLocalTools() + globalLocalTools()).filter { !overriding.contains($0.id) }
             + projected.flatMap(\.localTools) + resolver.enabledPackageLocalTools()
         let connectors = usable.flatMap(\.connectors) + workspaceConnectors() + globalConnectors()
-        let runnable = CapabilityRuntimeResourceMatcher.runnablePackageIDs(resolver.enabledCapabilityPackages(), in: task.workspace)
         let bound = resolver.pluginProjection.boundAccountIDs.filter { runnable.contains($0.key) }.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
-        resolver.memo.withheld = WithheldCapabilities(
-            packageIDs: packageIDs,
-            usableSkillIDs: Set(usable.map(\.id.uuidString)),
-            usableSkillNames: Set(usable.map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) }),
-            usableToolIDs: Set(tools.filter { !($0.originPackageID.map(packageIDs.contains) ?? false) }.map(\.id.uuidString)),
-            // An approved plugin may still bind an account a withheld one created.
-            usableConnectorIDs: Set(Set(connectors.filter { !($0.originPackageID.map(packageIDs.contains) ?? false) }
-                .map(\.id)).union(bound).map(\.uuidString)),
-            boundAccountIDs: bound
-        )
+        withheld.usableSkillIDs = Set(usable.map(\.id.uuidString))
+        withheld.usableSkillNames = Set(usable.map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) })
+        withheld.usableToolIDs = Set(tools.filter { !withheld.owns($0.originPackageID) }.map(\.id.uuidString))
+        // An approved plugin may still bind an account a withheld one created.
+        withheld.usableConnectorIDs = Set(Set(connectors.filter { !withheld.owns($0.originPackageID) }
+            .map(\.id)).union(bound).map(\.uuidString))
+        withheld.boundAccountIDs = bound
+        resolver.memo.withheld = withheld
         return resolver
     }
 
@@ -743,7 +756,7 @@ struct TaskCapabilityResolver {
 
         func includeSkill(_ skill: Skill?) {
             // An account that stays can still name a withheld plugin's skill.
-            guard let skill = canonicalSkill(skill), !memo.withheld.owns(skill.originPackageID),
+            guard let skill = canonicalSkill(skill), !memo.withheld.owns(skill),
                   includedSkillIDs.insert(skill.id).inserted else { return }
             includedSkills.append(skill)
         }

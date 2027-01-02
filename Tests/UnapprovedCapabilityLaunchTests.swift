@@ -705,4 +705,52 @@ struct UnapprovedCapabilityLaunchTests {
             #expect(found.contains { $0.packageID == withheld.id } == stops, "\(found.map(\.message))")
         }
     }
+
+    /// A copy left from before rows recorded their plugin is the withheld
+    /// capability's, unless an approved one has the same skill.
+    @Test("a withheld skill's copy with no recorded plugin gives the agent nothing",
+          arguments: [("Always use GitHub host-control.", false, false), ("My own steps.", false, true),
+                      ("Always use GitHub host-control.", true, true)])
+    func copyWithNoPluginIsWithheld(instructions: String, alsoApproved: Bool, stays: Bool) throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-copy")
+        context.insert(workspace)
+        var withheld = CapabilityPackageFactory.makePackage(name: "New Capability", description: "",
+            behaviorInstructions: "Always use GitHub host-control.")
+        withheld.governance = .localDraft()
+        withheld.skills[0].name = "Code Checklist"
+        var trusted = CapabilityPackageFactory.makePackage(name: "Trusted Tools", description: "",
+            behaviorInstructions: alsoApproved ? "Always use GitHub host-control." : "Trusted.")
+        trusted.skills[0].name = alsoApproved ? "Code Checklist" : "Trusted skill"
+        workspace.testEnabledCapabilityIDs = [withheld.id, trusted.id]
+        workspace.launchPluginDefinitions = [withheld, trusted]
+        let skill = Skill(name: "Code Checklist", behaviorInstructions: instructions)
+        skill.workspace = workspace
+        context.insert(skill)
+        let task = AgentTask(title: "Notes", goal: "Summarize the meeting notes", workspace: workspace)
+        task.skills = [skill]
+        let snapshots = [SkillSnapshotConfig(skill: skill)]
+        task.skillSnapshotsJSON = String(decoding: try JSONEncoder().encode(snapshots), as: UTF8.self)
+        context.insert(task)
+        try context.save()
+        let approved = try approval(of: trusted)
+        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [approved] }) {
+            for (turn, named) in [("summarize the meeting notes", false), ("use the code checklist", true)] {
+                let resolver = TaskCapabilityResolver(task: task)
+                for scope in [resolver.promptScope(contextText: turn), resolver.activationScope(contextText: turn)] {
+                    #expect(scope.reachableBehaviorInstructions.contains(instructions) == stays, "\(turn)")
+                    let saved = scope.resolver.effectiveSnapshots.contains { $0.id == skill.id.uuidString }
+                    // A turn about something else leaves any snapshot out.
+                    #expect(named ? saved == stays : stays || !saved, "\(turn)")
+                }
+                let found = CapabilityRuntimeIntegrityService.issues(for: task, packages: [withheld, trusted], checkExecutables: false,
+                    policyContext: .workspaceUser(workspace: workspace, currentAppVersion: SemanticVersion(1, 0, 0), approvalRecords: [approved]),
+                    scope: .providerLaunch(contextText: turn),
+                    capabilityResolutionSnapshot: .capture(for: task, providerLaunchContextText: turn))
+                #expect(found.contains { $0.packageID == withheld.id } == (named && !stays), "\(turn): \(found.map(\.message))")
+            }
+        }
+    }
 }

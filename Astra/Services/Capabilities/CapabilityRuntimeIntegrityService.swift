@@ -102,6 +102,7 @@ enum CapabilityRuntimeIntegrityService {
                     package,
                     task: task,
                     contextText: resolutionSnapshot.providerLaunchContextText,
+                    inventorySkills: reachableSkills,
                     resolvedScope: (resolvedSkills, resolvedScope.reachableLocalTools)
                 ) {
                     checks.append((package, .enabledPackage))
@@ -697,28 +698,23 @@ enum CapabilityRuntimeIntegrityService {
         _ package: PluginPackage,
         task: AgentTask,
         contextText: String,
+        inventorySkills: [Skill],
         resolvedScope: (skills: [Skill], tools: [LocalTool])
     ) -> Bool {
-        if resolvedScope.skills.contains(where: { skill in
-            // A row that records no plugin may be the user's own, or one that
-            // replaces an approved plugin's skill. A shared name does not make
-            // it this package's; its instructions do.
-            guard let origin = skill.originPackageID, !origin.isEmpty else {
-                return package.skills.contains {
-                    CapabilityRuntimeResourceMatcher.skillMatches($0, skill: skill)
-                        && $0.behaviorInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
-                            == skill.behaviorInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-            }
-            return origin == package.id
-        }) || resolvedScope.tools.contains(where: { $0.originPackageID == package.id }) {
+        if resolvedScope.skills.contains(where: { $0.originPackageID == package.id })
+            || resolvedScope.tools.contains(where: { $0.originPackageID == package.id }) {
             return true
         }
         let turn = normalizedName(contextText)
         let text = turn.isEmpty ? normalizedName("\(task.title) \(task.goal)") : turn
+        // Asking for a skill the scope left out as this package's copy is asking
+        // for the package: the row may look like the user's own.
+        let usable = Set(resolvedScope.skills.compactMap(CapabilityRuntimeResourceMatcher.copyKey(of:)))
+        let withheldCopies = CapabilityRuntimeResourceMatcher.copyKeys(of: [package]).subtracting(usable)
+        let copies = inventorySkills.filter { CapabilityRuntimeResourceMatcher.copyKey(of: $0).map(withheldCopies.contains) ?? false }
         // A one-word tag ("review") is ordinary wording; "google-drive" is a name.
         let names = [normalizedName(package.name)]
-            + package.tags.map(normalizedName).filter { $0.contains(" ") }
+            + (package.tags + copies.map(\.name)).map(normalizedName).filter { $0.contains(" ") }
         return names.contains { name in
             guard !name.isEmpty else { return false }
             return isWrittenWithoutSpaces(name) ? text.contains(name) : " \(text) ".contains(" \(name) ")

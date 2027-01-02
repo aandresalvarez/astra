@@ -114,7 +114,7 @@ enum CapabilityRuntimeResourceMatcher {
     /// `enabledPackages` a launch may hand to the agent: less those waiting
     /// for approval.
     static func launchablePackages(for workspace: Workspace?) -> [PluginPackage] {
-        let withheld = withheldPackageIDs(for: workspace)
+        let withheld = Set(withheldPackages(for: workspace).map(\.id))
         return enabledPackages(for: workspace).filter { !withheld.contains($0.id) }
     }
 
@@ -123,7 +123,7 @@ enum CapabilityRuntimeResourceMatcher {
     /// pinned skills and snapshots must stay out of the launch all the same.
     /// The records are always read, because an approved definition can still
     /// have a record its contents no longer match.
-    static func withheldPackageIDs(for workspace: Workspace?) -> Set<String> {
+    static func withheldPackages(for workspace: Workspace?) -> [PluginPackage] {
         guard let workspace else { return [] }
         let packages = enabledDefinitions(for: workspace)
         guard !packages.isEmpty else { return [] }
@@ -132,7 +132,24 @@ enum CapabilityRuntimeResourceMatcher {
             approvalRecords: loadedApprovalRecords(),
             packPolicy: .empty
         )
-        return Set(packages.filter { CapabilityCatalogPolicy.decision(for: $0, context: context).awaitsApprovalOnly }.map(\.id))
+        return packages.filter { CapabilityCatalogPolicy.decision(for: $0, context: context).awaitsApprovalOnly }
+    }
+
+    /// What tells a plugin's skill in a row that records no plugin. A name is
+    /// not enough, since the row may be the user's own; the instructions have
+    /// to be the same too.
+    static func copyKey(name: String, instructions: String) -> String {
+        normalizedName(name) + "\n" + instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func copyKeys(of packages: [PluginPackage]) -> Set<String> {
+        Set(packages.flatMap(\.skills).map { copyKey(name: $0.name, instructions: $0.behaviorInstructions) })
+    }
+
+    /// Nil for a row that records its plugin.
+    static func copyKey(of skill: Skill) -> String? {
+        guard normalizedOrigin(skill.originPackageID).isEmpty else { return nil }
+        return copyKey(name: skill.name, instructions: skill.behaviorInstructions)
     }
 
     /// Those of `packages` every policy lets run. `enabledPackages` applies one
