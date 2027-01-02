@@ -225,6 +225,12 @@ struct WorkspaceShellHeaderActions {
 /// here, and its controls.
 struct WorkspaceShellEmptyHeader: View, Equatable {
     let openTask: AgentTask?
+    var isDetailsShown = false
+    var toggleDetails: () -> Void = {}
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.openTask === rhs.openTask && lhs.isDetailsShown == rhs.isDetailsShown
+    }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -237,6 +243,7 @@ struct WorkspaceShellEmptyHeader: View, Equatable {
                 WorkspaceShellTaskMenuSlot()
                 Spacer(minLength: 8)
                 WorkspaceShellTaskControlsSlot()
+                WorkspaceHeaderDetailsButton(isShown: isDetailsShown, toggle: toggleDetails)
             } else {
                 Spacer(minLength: 0)
             }

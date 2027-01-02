@@ -54,8 +54,7 @@ enum AgentGeneratedFilesListPresentation {
 struct AgentGeneratedFilesListView: View {
     let listing: TaskGeneratedFileListing
     let onOpen: ((String) -> Void)?
-    /// Nil where the task has no details to show.
-    let onShowDetails: (() -> Void)?
+    let onShowDetails: () -> Void
     @State private var isExpanded = false
     @State private var isOpen = false
 
@@ -101,11 +100,9 @@ struct AgentGeneratedFilesListView: View {
                     case .expandInline:
                         overflowButton("Show all") { isExpanded = true }
                     case .showDetails:
-                        if let onShowDetails {
-                            overflowButton(AgentGeneratedFilesListPresentation.detailsTitle(pathCount: pathCount),
-                                           action: onShowDetails)
-                                .help("Show the task details")
-                        }
+                        overflowButton(AgentGeneratedFilesListPresentation.detailsTitle(pathCount: pathCount),
+                                       action: onShowDetails)
+                            .help("Show the task details")
                     }
                 }
                 // Under the counted line's text: its icon column plus spacing.

@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
 import ASTRAModels
 import ASTRAPersistence
@@ -179,6 +181,58 @@ struct TaskDetailsOutputsLoaderTests {
         #expect(await desk.asked == [other.id])
         await desk.finishReads()
         #expect(await TaskDetailsFixture.wait { loader.files(of: other) != nil })
+    }
+
+    @Test("A task that waits for its first run has a folder to open, and one without a workspace has none")
+    func folderBeforeTheFirstRun() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-details-folder-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try TaskDetailsFixture(primaryPath: root.path)
+        let task = try fixture.task("Waits")
+        #expect(TaskDetailsFiles.existingFolder(of: task) == nil)
+
+        let folder = try TaskWorkspaceAccess(task: task).ensureTaskFolder()
+        #expect(task.runs.isEmpty)
+        #expect(TaskDetailsFiles.existingFolder(of: task) == folder)
+
+        task.workspace = nil
+        #expect(TaskDetailsFiles.existingFolder(of: task) == nil)
+    }
+
+    @Test("The details of a task without a workspace have its attachments")
+    func withoutAWorkspace() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-details-alone-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let brief = root.appendingPathComponent("brief.pdf").path
+        try "brief".write(toFile: brief, atomically: true, encoding: .utf8)
+        let fixture = try TaskDetailsFixture()
+        let task = try fixture.task("Alone")
+        task.workspace = nil
+        task.inputs = [brief]
+        try fixture.context.save()
+
+        let model = TaskDetailsModel()
+        let host = NSHostingView(rootView: TaskDetailsColumn(
+            task: task, workspace: nil, sshReloadTrigger: 0, model: model, actions: TaskDetailsActions()
+        ).modelContainer(fixture.container))
+        host.frame = NSRect(x: 0, y: 0, width: TaskDetailsColumn.width, height: 600)
+        let window = NSWindow(
+            contentRect: NSRect(x: -10000, y: -10000, width: TaskDetailsColumn.width, height: 600),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        #expect(await TaskDetailsFixture.wait { model.outputs.files(of: task) != nil })
+        let files = try #require(model.outputs.files(of: task))
+        #expect(files.attached.map(\.name) == ["brief.pdf"])
+        #expect(files.attached.first?.canBeRemoved(isDraft: false, isArchived: false) == true)
+        #expect(files.folder == nil)
     }
 
     @Test("One read finds the files of the task, what was attached, its folder and its last run")

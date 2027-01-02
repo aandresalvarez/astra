@@ -107,8 +107,7 @@ struct RunActivitySelectedTabView<ToolsContent: View, PolicyContent: View, LogsC
     let planItems: [TaskProtocolTodoItem]
     let updateHistoryAnchorID: UUID?
     let onSelectUpdateHistoryAnchor: (UUID?) -> Void
-    /// Nil where the page has no list of files to show.
-    let onOpenFiles: (() -> Void)?
+    let onOpenFiles: () -> Void
     private let toolsContent: () -> ToolsContent
     private let policyContent: () -> PolicyContent
     private let logsContent: () -> LogsContent
@@ -120,7 +119,7 @@ struct RunActivitySelectedTabView<ToolsContent: View, PolicyContent: View, LogsC
         planItems: [TaskProtocolTodoItem],
         updateHistoryAnchorID: UUID?,
         onSelectUpdateHistoryAnchor: @escaping (UUID?) -> Void,
-        onOpenFiles: (() -> Void)?,
+        onOpenFiles: @escaping () -> Void,
         @ViewBuilder toolsContent: @escaping () -> ToolsContent,
         @ViewBuilder policyContent: @escaping () -> PolicyContent,
         @ViewBuilder logsContent: @escaping () -> LogsContent
@@ -154,24 +153,21 @@ struct RunActivitySelectedTabView<ToolsContent: View, PolicyContent: View, LogsC
         case .tools:
             toolsContent()
         case .files:
-            Button { onOpenFiles?() } label: {
+            Button(action: onOpenFiles) {
                 HStack(spacing: 8) {
                     Image(systemName: "doc.text")
                         .font(Stanford.ui(11))
                     Text("\(presentation.files.count) changed \(presentation.files.count == 1 ? "file" : "files")")
                         .font(Stanford.chatSection())
                     Spacer(minLength: 8)
-                    if onOpenFiles != nil {
-                        Image(systemName: "arrow.right")
-                            .font(Stanford.ui(10))
-                    }
+                    Image(systemName: "arrow.right")
+                        .font(Stanford.ui(10))
                 }
-                .foregroundStyle(onOpenFiles == nil ? Stanford.textSecondary : Stanford.workspaceAccent)
+                .foregroundStyle(Stanford.workspaceAccent)
                 .frame(minHeight: RunActivityLayout.tabMinimumHitHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(onOpenFiles == nil)
         case .policy:
             policyContent()
         case .logs:

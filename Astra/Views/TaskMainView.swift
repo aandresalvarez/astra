@@ -872,11 +872,6 @@ struct TaskMainView: View {
         .accessibilityLabel("\(diagnosticFileCount) diagnostic files")
     }
 
-    /// Nil for a task without a workspace, which has no details beside it.
-    private var showTaskDetailsAction: (() -> Void)? {
-        task.workspace == nil ? nil : { wantsTaskDetails = true }
-    }
-
     private var diagnosticFileCount: Int {
         diagnosticFileGroupsCache.reduce(0) { $0 + $1.items.count }
     }
@@ -902,8 +897,8 @@ struct TaskMainView: View {
         return formatter.string(fromByteCount: size)
     }
 
-    private func openTaskFolder() {
-        NSWorkspace.shared.open(URL(fileURLWithPath: TaskWorkspaceAccess(task: task).taskFolder))
+    private func openTaskFolder(_ folder: String?) {
+        if let folder { NSWorkspace.shared.open(URL(fileURLWithPath: folder)) }
     }
 
     private var taskDiagnosticsPopover: some View {
@@ -1028,7 +1023,7 @@ struct TaskMainView: View {
                 if !TaskWorkspaceAccess(task: task).taskFolder.isEmpty {
                     Button {
                         isShowingDiagnosticsPopover = false
-                        openTaskFolder()
+                        openTaskFolder(TaskWorkspaceAccess(task: task).taskFolder)
                     } label: {
                         Label("Open task folder", systemImage: "folder")
                             .font(Stanford.caption(12).weight(.medium))
@@ -1294,8 +1289,10 @@ struct TaskMainView: View {
             }
 
             // Outputs has it too, but only a task that made something has those.
-            Button("Open Task Folder", systemImage: "folder", action: openTaskFolder)
-                .disabled(currentThreadSnapshot.sortedRuns.isEmpty)
+            // The items are built while the menu is open, and look at the disk then.
+            let folder = TaskDetailsFiles.existingFolder(of: task)
+            Button("Open Task Folder", systemImage: "folder") { openTaskFolder(folder) }
+                .disabled(folder == nil)
 
             // It leads to a fork, which an archived workspace does not get.
             if !isWorkspaceArchived {
@@ -1956,7 +1953,7 @@ struct TaskMainView: View {
                 AgentGeneratedFilesListView(
                     listing: threadViewModel.generatedFileListing,
                     onOpen: onOpenGeneratedFile,
-                    onShowDetails: showTaskDetailsAction
+                    onShowDetails: { wantsTaskDetails = true }
                 )
             }
 
@@ -1998,8 +1995,8 @@ struct TaskMainView: View {
                             )
                         )
 
-                        if visibleFileChangeCount > 0, let showTaskDetailsAction {
-                            Button(action: showTaskDetailsAction) {
+                        if visibleFileChangeCount > 0 {
+                            Button { wantsTaskDetails = true } label: {
                                 Image(systemName: "doc.text")
                                     .font(Stanford.ui(12))
                             }
@@ -2387,7 +2384,7 @@ struct TaskMainView: View {
                     runActivityDisclosureState.setUpdateHistoryAnchor(anchorID, runID: run.id)
                 }
             },
-            onOpenFiles: showTaskDetailsAction,
+            onOpenFiles: { wantsTaskDetails = true },
             toolsContent: {
                 toolActivityList(presentation.tools)
             },

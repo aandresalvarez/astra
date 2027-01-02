@@ -204,14 +204,7 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
             // To close the task is in the strip over the composer, beside the
             // result, and a new one starts in the row of the workspace.
             if offers.contains(.toggleDetails) {
-                WorkspaceHeaderButton(
-                    title: "Details",
-                    systemImage: "checklist.unchecked",
-                    style: .quiet(isOn: model.isDetailsShown),
-                    showsTitle: false,
-                    help: model.isDetailsShown ? "Hide the task details" : "Show the task details",
-                    action: { relay.actions.toggleDetails?() }
-                )
+                WorkspaceHeaderDetailsButton(isShown: model.isDetailsShown) { relay.actions.toggleDetails?() }
             }
         }
     }

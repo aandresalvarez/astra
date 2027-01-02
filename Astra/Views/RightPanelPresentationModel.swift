@@ -30,9 +30,9 @@ final class RightPanelPresentationModel: ObservableObject {
     /// Whether a panel takes room from the page: the signal
     /// `SidebarPresentationModel` needs to decide whether the workspace bar
     /// still has room for its names.
-    func hasAnyPanelPresented(hasWorkspace: Bool, hasOpenTask: Bool, shelfOwner: ShelfFilesOwner?) -> Bool {
+    func hasAnyPanelPresented(hasOpenTask: Bool, shelfOwner: ShelfFilesOwner?) -> Bool {
         // An open shelf can show "New tab", which is no canvas item.
-        shelf(of: shelfOwner).isOpen || (hasWorkspace && showsDetails(hasOpenTask: hasOpenTask))
+        shelf(of: shelfOwner).isOpen || showsDetails(hasOpenTask: hasOpenTask)
     }
 
     func showsDetails(hasOpenTask: Bool) -> Bool {

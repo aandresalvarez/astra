@@ -279,6 +279,23 @@ struct WorkspaceHeaderMoreMenu<Items: View>: View {
     }
 }
 
+/// Opens the details of the open task.
+struct WorkspaceHeaderDetailsButton: View {
+    let isShown: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        WorkspaceHeaderButton(
+            title: "Details",
+            systemImage: "checklist.unchecked",
+            style: .quiet(isOn: isShown),
+            showsTitle: false,
+            help: isShown ? "Hide the task details" : "Show the task details",
+            action: toggle
+        )
+    }
+}
+
 /// The state of the open task: an icon, and its words while there is room.
 struct WorkspaceHeaderStateLabel: View {
     let state: WorkspaceHeaderTaskState

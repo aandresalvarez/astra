@@ -32,7 +32,8 @@ struct TaskDetailsColumn: View {
     static let width: CGFloat = 264
 
     let task: AgentTask
-    let workspace: Workspace
+    /// Nil for a task that belongs to none: it still has files and numbers.
+    let workspace: Workspace?
     let sshReloadTrigger: Int
     /// Owned by the window: a pull request draft that is being written, or an
     /// image that downloads, is still here when the person comes back from
@@ -50,7 +51,7 @@ struct TaskDetailsColumn: View {
             Divider()
             // Asked here too: the compared content is not built again when only
             // the task under it is deleted.
-            if task.isLive, workspace.isLive {
+            if task.isLive, workspace?.isLive != false {
                 TaskDetailsContent(
                     task: task, workspace: workspace, sshReloadTrigger: sshReloadTrigger,
                     model: model, relay: relay
@@ -89,7 +90,7 @@ enum TaskDetailsGroupKind: CaseIterable {
 
 struct TaskDetailsContent: View, Equatable {
     let task: AgentTask
-    let workspace: Workspace
+    let workspace: Workspace?
     let sshReloadTrigger: Int
     let model: TaskDetailsModel
     let relay: TaskDetailsRelay
@@ -102,7 +103,7 @@ struct TaskDetailsContent: View, Equatable {
 
     var body: some View {
         // A deleted model can be drawn once more, and its arrays then trap.
-        if task.isLive, workspace.isLive {
+        if task.isLive, workspace?.isLive != false {
             ScrollView {
                 VStack(alignment: .leading, spacing: TaskDetailsLayout.groupSpacing) {
                     ForEach(TaskDetailsGroupKind.allCases, id: \.self, content: group)
@@ -123,14 +124,14 @@ struct TaskDetailsContent: View, Equatable {
     /// The column asks for a group again by itself.
     @ViewBuilder
     private func group(_ kind: TaskDetailsGroupKind) -> some View {
-        if task.isLive, workspace.isLive { liveGroup(kind) }
+        if task.isLive, workspace?.isLive != false { liveGroup(kind) }
     }
 
     @ViewBuilder
     private func liveGroup(_ kind: TaskDetailsGroupKind) -> some View {
         switch kind {
         case .changes:
-            if let git = model.git(for: task, in: workspace) {
+            if let workspace, let git = model.git(for: task, in: workspace) {
                 TaskDetailsChangesGroup(
                     git: git, unavailable: model.worktreeProblem(of: task),
                     canChooseCheckout: model.canChooseCheckout(for: task), relay: relay
@@ -143,9 +144,9 @@ struct TaskDetailsContent: View, Equatable {
         case .remoteJobs:
             TaskDetailsRemoteJobsGroup(task: task)
         case .runsIn:
-            TaskDetailsRunsInGroup(task: task, workspace: workspace, model: model, relay: relay)
+            if let workspace { TaskDetailsRunsInGroup(task: task, workspace: workspace, model: model, relay: relay) }
         case .routine:
-            TaskDetailsRoutineGroup(task: task, workspace: workspace, relay: relay)
+            if let workspace { TaskDetailsRoutineGroup(task: task, workspace: workspace, relay: relay) }
         case .usage:
             TaskDetailsUsageGroup(task: task, model: model)
         }
@@ -157,7 +158,7 @@ private struct TaskDetailsLifecycle: ViewModifier {
     private typealias Rail = WorkspaceRailEnvironmentLifecycle
 
     let task: AgentTask
-    let workspace: Workspace
+    let workspace: Workspace?
     let sshReloadTrigger: Int
     let model: TaskDetailsModel
 
@@ -170,10 +171,16 @@ private struct TaskDetailsLifecycle: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        if task.isLive, workspace.isLive { watched(content) } else { content }
+        if !task.isLive || workspace?.isLive == false {
+            content
+        } else if let workspace {
+            watchingTask(watching(workspace, content))
+        } else {
+            watchingTask(content)
+        }
     }
 
-    private func watched(_ content: Content) -> some View {
+    private func watching(_ workspace: Workspace, _ content: Content) -> some View {
         content
             .task(id: Rail.RepositoryContext(workspace: workspace, task: task)) {
                 guard await deferViewUpdate() else { return }
@@ -187,6 +194,15 @@ private struct TaskDetailsLifecycle: ViewModifier {
             .task(id: ServersKey(workspacePath: workspace.primaryPath, reloadTrigger: sshReloadTrigger)) {
                 await model.loadServers(workspacePath: workspace.primaryPath)
             }
+            .task(id: returnsToApp) {
+                guard returnsToApp > 0 else { return }
+                // Docker or its image may have come or gone outside ASTRA.
+                await model.loadContainers(of: task, in: workspace, looksAgain: true)
+            }
+    }
+
+    private func watchingTask(_ content: some View) -> some View {
+        content
             .background { TaskDetailsOutputsTrigger(task: task, loader: model.outputs).id(task.persistentModelID) }
             .onAppear { model.columnAppeared() }
             .onDisappear { model.columnDisappeared() }
@@ -195,16 +211,11 @@ private struct TaskDetailsLifecycle: ViewModifier {
                 model.resume()
                 returnsToApp += 1
             }
-            .task(id: returnsToApp) {
-                guard returnsToApp > 0 else { return }
-                // Docker or its image may have come or gone outside ASTRA.
-                await model.loadContainers(of: task, in: workspace, looksAgain: true)
-            }
     }
 
     /// The models publish, which a view update does not allow.
     private func deferViewUpdate() async -> Bool {
         do { try await Task.sleep(for: .milliseconds(1)) } catch { return false }
-        return !Task.isCancelled && task.isLive && workspace.isLive
+        return !Task.isCancelled && task.isLive && workspace?.isLive != false
     }
 }

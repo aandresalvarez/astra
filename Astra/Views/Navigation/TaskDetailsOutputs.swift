@@ -14,6 +14,18 @@ struct TaskDetailsFiles: Equatable, Sendable {
     /// Its folder, while there is one.
     var folder: String?
     var lastRun: TaskDetailsUsage.LastRun?
+
+    /// The folder of a task, which can be there before its first run. Nil also
+    /// for a task without a workspace, which has no place for one. It looks at
+    /// the disk, so a view that is drawn often does not ask.
+    @MainActor
+    static func existingFolder(of task: AgentTask) -> String? {
+        task.isLive ? existing(TaskWorkspaceAccess(task: task).taskFolder) : nil
+    }
+
+    static func existing(_ folder: String) -> String? {
+        FileManager.default.fileExists(atPath: folder) ? folder : nil
+    }
 }
 
 /// The files of the open task, and its last run.
@@ -164,7 +176,7 @@ final class TaskDetailsOutputsLoader {
             return TaskDetailsFiles(
                 outputs: WorkspaceRailOutputPresentation.facts(from: files),
                 attached: TaskDetailsAttachment.list(inputs: request.inputs, messagePaths: files.messagePaths),
-                folder: FileManager.default.fileExists(atPath: folder) ? folder : nil,
+                folder: TaskDetailsFiles.existing(folder),
                 lastRun: try TaskDetailsUsage.LastRun.read(of: request.scope.ownerID, in: context)
             )
         }

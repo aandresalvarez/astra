@@ -134,7 +134,7 @@ struct WorkspaceShellNavigationTests {
         let model = RightPanelPresentationModel(defaults: InMemoryDefaults())
         model.setDetailsShown(true)
         #expect(!model.showsDetails(hasOpenTask: false))
-        #expect(!model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: false, shelfOwner: nil))
+        #expect(!model.hasAnyPanelPresented(hasOpenTask: false, shelfOwner: nil))
         #expect(model.showsDetails(hasOpenTask: true))
         #expect(model.isDetailsShown)
     }
@@ -156,7 +156,7 @@ struct WorkspaceShellNavigationTests {
         let model = RightPanelPresentationModel(defaults: InMemoryDefaults())
         #expect(!model.showsDetails(hasOpenTask: true))
         model.openShelfTab(.start, in: owner)
-        #expect(model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: false, shelfOwner: owner))
+        #expect(model.hasAnyPanelPresented(hasOpenTask: false, shelfOwner: owner))
     }
 
     @Test("A shelf leaves the choice for Details")
