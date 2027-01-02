@@ -124,6 +124,8 @@ struct TaskCapabilityResolver {
         var packageIDs = Set<String>()
         var usableSkillIDs = Set<String>()
         var usableSkillNames = Set<String>()
+        var usableToolIDs = Set<String>()
+        var usableConnectorIDs = Set<String>()
 
         func owns(_ originPackageID: String?) -> Bool {
             originPackageID.map(packageIDs.contains) ?? false
@@ -135,6 +137,18 @@ struct TaskCapabilityResolver {
                 return !usableSkillNames.contains(CapabilityRuntimeResourceMatcher.normalizedName(snapshot.name))
             }
             return !usableSkillIDs.contains(id)
+        }
+
+        /// A skill that stays can have a withheld package's tool or account
+        /// attached, and its snapshot would grant the tool's command.
+        func trimmed(_ snapshot: SkillSnapshotConfig) -> SkillSnapshotConfig {
+            guard !packageIDs.isEmpty else { return snapshot }
+            var copy = snapshot
+            copy.localToolIDs = copy.localToolIDs?.filter(usableToolIDs.contains)
+            copy.localToolSnapshots = copy.localToolSnapshots?.filter { $0.id.map(usableToolIDs.contains) ?? false }
+            copy.connectorIDs = copy.connectorIDs?.filter(usableConnectorIDs.contains)
+            copy.connectorSnapshots = copy.connectorSnapshots?.filter { $0.id.map(usableConnectorIDs.contains) ?? false }
+            return copy
         }
     }
 
@@ -649,11 +663,19 @@ struct TaskCapabilityResolver {
         let rows = (task.skills + workspaceSkills() + globalSkills()).filter {
             !$0.isDeleted && !overriding.contains($0.id) && !($0.originPackageID.map(packageIDs.contains) ?? false)
         }
-        let usable = rows + resolver.enabledPackageSkills()
+        let projected = resolver.enabledPackageSkills()
+        let usable = rows + projected
+        let tools = (rows.flatMap(\.localTools) + workspaceLocalTools() + globalLocalTools()).filter { !overriding.contains($0.id) }
+            + projected.flatMap(\.localTools) + resolver.enabledPackageLocalTools()
+        let connectors = usable.flatMap(\.connectors) + workspaceConnectors() + globalConnectors()
         resolver.memo.withheld = WithheldCapabilities(
             packageIDs: packageIDs,
             usableSkillIDs: Set(usable.map(\.id.uuidString)),
-            usableSkillNames: Set(usable.map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) })
+            usableSkillNames: Set(usable.map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) }),
+            usableToolIDs: Set(tools.filter { !($0.originPackageID.map(packageIDs.contains) ?? false) }.map(\.id.uuidString)),
+            // An approved plugin may still bind an account a withheld one created.
+            usableConnectorIDs: Set((connectors.filter { !($0.originPackageID.map(packageIDs.contains) ?? false) }
+                + resolver.enabledPackageConnectors()).map(\.id.uuidString))
         )
         return resolver
     }
@@ -847,11 +869,11 @@ struct TaskCapabilityResolver {
     /// The task's saved snapshots this resolution may use. The task keeps all
     /// of them; a launch leaves out the ones a withheld package owns.
     private var skillSnapshots: [SkillSnapshotConfig] {
-        task.skillSnapshots.filter { !memo.withheld.owns($0) }
+        task.skillSnapshots.filter { !memo.withheld.owns($0) }.map(memo.withheld.trimmed)
     }
 
     private var effectiveSkillSnapshots: [SkillSnapshotConfig] {
-        let liveSnapshots = allBehaviorSkills.map(SkillSnapshotConfig.init(skill:))
+        let liveSnapshots = allBehaviorSkills.map { memo.withheld.trimmed(SkillSnapshotConfig(skill: $0)) }
         guard !skillSnapshots.isEmpty else { return liveSnapshots }
         guard !liveSnapshots.isEmpty else { return skillSnapshots }
 
@@ -908,7 +930,7 @@ struct TaskCapabilityResolver {
         let effectiveReachableConnectors = reachableConnectors ?? connectors
         let effectiveReachableLocalTools = reachableLocalTools ?? localTools
         let skillIDs = Set(skills.map(\.id))
-        let liveSnapshots = skills.map(SkillSnapshotConfig.init(skill:))
+        let liveSnapshots = skills.map { memo.withheld.trimmed(SkillSnapshotConfig(skill: $0)) }
         let liveSnapshotIDs = Set(liveSnapshots.compactMap(\.id))
         let liveSnapshotNames = Set(liveSnapshots.map { $0.name.lowercased() })
         let standaloneTools = localTools.filter { $0.skill == nil }

@@ -95,11 +95,13 @@ enum CapabilityRuntimeIntegrityService {
             if requestedScope.isProviderLaunch, let policyContext,
                CapabilityCatalogPolicy.decision(for: package, context: policyContext).awaitsApprovalOnly {
                 // Decided here, not by the relevance matcher below: it drops
-                // ordinary words, so it would miss "use Data App".
+                // ordinary words, so it would miss "use Data App". The text is
+                // the one the scope was resolved for: after "use New
+                // Capability" stopped, "try again" still asks for it.
                 if launchNeedsUnapprovedPackage(
                     package,
                     task: task,
-                    contextText: requestedScope.contextText,
+                    contextText: resolutionSnapshot.providerLaunchContextText,
                     resolvedScope: (resolvedSkills, resolvedConnectors, resolvedScope.reachableLocalTools)
                 ) {
                     checks.append((package, .enabledPackage))

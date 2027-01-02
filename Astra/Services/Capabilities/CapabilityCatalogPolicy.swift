@@ -193,7 +193,13 @@ struct CapabilityCatalogDecision: Equatable {
     /// leaves such a package out and goes on; every other reason still stops it.
     var awaitsApprovalOnly: Bool {
         guard blockers.contains(.draftRequiresApproval) || blockers.contains(.approvalDigestMismatch) else { return false }
-        return nonApprovalBlockers.allSatisfy { $0 == .adminOnly }
+        // A pack's own review gate is another review, and still stops the run.
+        return blockers.allSatisfy {
+            switch $0 {
+            case .draftRequiresApproval, .adminApprovalRequired, .approvalDigestMismatch, .adminOnly: true
+            default: false
+            }
+        }
     }
 
     /// The blockers `hasNonApprovalBlockers` counts, in order.

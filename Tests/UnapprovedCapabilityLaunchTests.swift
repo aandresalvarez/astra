@@ -290,4 +290,85 @@ struct UnapprovedCapabilityLaunchTests {
             scope: .providerLaunch(contextText: message))
         #expect(found.map(\.resourceKind) == (stops ? [.policy] : []))
     }
+
+    /// The skill is the person's, so it stays; the tool is the package's.
+    @Test("a withheld package's tool on a skill that stays grants nothing", arguments: [true, false])
+    func toolOnARetainedSkillIsWithheld(pinned: Bool) throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-child-tool")
+        var package = CapabilityPackageFactory.makePackage(name: "New Capability", description: "",
+            behaviorInstructions: "Follow the team's checklist.")
+        package.governance = .localDraft()
+        workspace.testEnabledCapabilityIDs = [package.id]
+        workspace.launchPluginDefinitions = [package]
+        context.insert(workspace)
+        let own = Skill(name: "Own skill", behaviorInstructions: "Own instructions.")
+        own.workspace = workspace
+        context.insert(own)
+        for (command, origin) in [("withheld-cli", package.id as String?), ("own-cli", nil)] {
+            let tool = LocalTool(name: command, toolDescription: "", command: command)
+            tool.originPackageID = origin
+            tool.skill = own
+            context.insert(tool)
+        }
+        let task = AgentTask(title: "Review", goal: "use own skill", workspace: workspace)
+        context.insert(task)
+        // Pinned, the launch reads the row; otherwise, the saved snapshot.
+        if pinned { task.skills = [own] } else { task.skillSnapshots = [SkillSnapshotConfig(skill: own)] }
+        try context.save()
+
+        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [] }) {
+            let resolver = TaskCapabilityResolver(task: task)
+            for scope in [resolver.promptScope(contextText: "use own skill"), resolver.activationScope(contextText: "use own skill")] {
+                #expect(scope.resolver.effectiveSnapshots.map(\.name) == ["Own skill"])
+                #expect(scope.resolver.resolvedAllowedTools.contains("own-cli"))
+                #expect(!scope.resolver.resolvedAllowedTools.contains("withheld-cli"))
+            }
+            let inventory = resolver.resolvedScope(.fullInventory)
+            #expect(inventory.resolver.resolvedAllowedTools.contains("withheld-cli"))
+        }
+        #expect(pinned || task.skillSnapshots.first?.localToolSnapshots?.count == 2)
+    }
+
+    @Test("a pack's own review gate is not a wait for approval only")
+    func packReviewGateStillStops() {
+        func decision(_ blockers: [CapabilityCatalogBlocker]) -> CapabilityCatalogDecision {
+            CapabilityCatalogDecision(governance: .localDraft(), isVisible: true, canInstall: false, canEnable: false,
+                canRun: false, requiresApproval: true, blockers: blockers, warnings: [], policyEvidence: [])
+        }
+        let draft = decision([.draftRequiresApproval, .adminOnly, .adminApprovalRequired])
+        #expect(draft.awaitsApprovalOnly)
+        let gated = decision([.draftRequiresApproval, .packPolicyReviewRequired("Security review")])
+        #expect(!gated.awaitsApprovalOnly)
+    }
+
+    @Test("\"try again\" asks for what the message before it asked for",
+          arguments: [("try again", true), ("okay new one to review", false)])
+    func retryKeepsAsking(message: String, stops: Bool) throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-retry")
+        var package = CapabilityPackageFactory.makePackage(name: "New Capability", description: "",
+            behaviorInstructions: "Follow the team's checklist.")
+        package.governance = .localDraft()
+        workspace.testEnabledCapabilityIDs = [package.id]
+        workspace.launchPluginDefinitions = [package]
+        context.insert(workspace)
+        let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
+        context.insert(task)
+        context.insert(TaskEvent(task: task, eventType: TaskEventTypes.Conversation.userMessage,
+                                 payload: "use New Capability on this"))
+        try context.save()
+        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [] }) {
+            let snapshot = TaskCapabilityResolutionSnapshot.capture(for: task, providerLaunchContextText: message,
+                turnIntentSnapshot: TaskTurnIntentResolver.preview(for: task, acceptedTurn: message))
+            let found = CapabilityRuntimeIntegrityService.issues(for: task, packages: [package], checkExecutables: false,
+                policyContext: .workspaceUser(workspace: workspace, currentAppVersion: SemanticVersion(1, 0, 0), approvalRecords: []),
+                scope: .providerLaunch(contextText: message), capabilityResolutionSnapshot: snapshot)
+            #expect(found.map(\.resourceKind) == (stops ? [.policy] : []))
+        }
+    }
 }
