@@ -210,6 +210,19 @@ struct TaskDetailsFactsTests {
 
     // MARK: - Usage
 
+    @Test("An attachment is taken away only where nothing else would put it back")
+    func removingAnAttachment() throws {
+        let attached = TaskDetailsAttachment.list(inputs: ["/tmp/brief.pdf"], messagePaths: ["/tmp/photo.png"])
+        let input = try #require(attached.first { $0.isInput })
+        let sent = try #require(attached.first { !$0.isInput })
+        #expect(input.canBeRemoved(isDraft: false, isArchived: false))
+        // The composer of a draft saves its own list of these files.
+        #expect(!input.canBeRemoved(isDraft: true, isArchived: false))
+        #expect(!input.canBeRemoved(isDraft: false, isArchived: true))
+        // What came with a message is a part of it.
+        #expect(!sent.canBeRemoved(isDraft: false, isArchived: false))
+    }
+
     @Test("Usage says what the task used, and never how much a model can take")
     func usage() {
         let start = Date(timeIntervalSinceReferenceDate: 0)

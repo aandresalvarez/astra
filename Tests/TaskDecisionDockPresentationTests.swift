@@ -418,6 +418,19 @@ struct TaskDecisionDockPresentationTests {
         #expect(closed.secondaryDecisionActions.isEmpty)
     }
 
+    @MainActor
+    @Test("a notice in the place of the dock leaves Close task to the menu", arguments: [
+        TaskStatus.failed, .cancelled, .budgetExceeded
+    ])
+    func noticeLeavesClosingToTheMenu(status: TaskStatus) throws {
+        let dock = try #require(TaskDecisionDockPresentation.build(context(status: status)))
+        let stop = CapabilityStop(reason: .sessionExpired, runID: nil, date: Date(), workspaceID: nil)
+        #expect(dock.closesOrReopensTask)
+        #expect(WorkspaceShellTaskMenuItems.offered(by: dock, behind: nil) == [.close, .reopen])
+        #expect(WorkspaceShellTaskMenuItems.offered(by: dock, behind: stop).isEmpty)
+        #expect(WorkspaceShellTaskMenuItems.offered(by: nil, behind: nil).isEmpty)
+    }
+
     @Test("artifact open is suppressed when thread already shows artifact card")
     func artifactOpenIsSuppressedWhenThreadAlreadyShowsArtifactCard() throws {
         let presentation = TaskDecisionDockPresentation.build(context(

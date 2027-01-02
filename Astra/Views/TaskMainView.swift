@@ -372,7 +372,8 @@ struct TaskMainView: View {
         .preference(
             key: WorkspaceShellTaskControls.Key.self,
             value: .init(
-                menu: AnyView(moreMenu(besides: dockPresentation)), view: AnyView(taskControlBar(decisionDockVisible: decisionDockVisible))
+                menu: AnyView(moreMenu(leavingOut: WorkspaceShellTaskMenuItems.offered(by: dockPresentation, behind: stop))),
+                view: AnyView(taskControlBar(decisionDockVisible: decisionDockVisible))
             )
         )
         .environment(\.openURL, OpenURLAction { url in
@@ -901,6 +902,10 @@ struct TaskMainView: View {
         return formatter.string(fromByteCount: size)
     }
 
+    private func openTaskFolder() {
+        NSWorkspace.shared.open(URL(fileURLWithPath: TaskWorkspaceAccess(task: task).taskFolder))
+    }
+
     private var taskDiagnosticsPopover: some View {
         let groups = diagnosticFileGroupsCache
 
@@ -1023,7 +1028,7 @@ struct TaskMainView: View {
                 if !TaskWorkspaceAccess(task: task).taskFolder.isEmpty {
                     Button {
                         isShowingDiagnosticsPopover = false
-                        NSWorkspace.shared.open(URL(fileURLWithPath: TaskWorkspaceAccess(task: task).taskFolder))
+                        openTaskFolder()
                     } label: {
                         Label("Open task folder", systemImage: "folder")
                             .font(Stanford.caption(12).weight(.medium))
@@ -1267,11 +1272,9 @@ struct TaskMainView: View {
         WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
     }
 
-    private func moreMenu(besides dock: TaskDecisionDockPresentation?) -> some View {
+    private func moreMenu(leavingOut offered: Set<WorkspaceShellTaskMenu.Item>) -> some View {
         WorkspaceHeaderMoreMenu {
-            WorkspaceShellTaskMenuItems(
-                place: .first, leavingOut: dock?.closesOrReopensTask == true ? [.close, .reopen] : []
-            )
+            WorkspaceShellTaskMenuItems(place: .first, leavingOut: offered)
             Button {
                 ChatCopyButton.write(TaskConversationMarkdown.conversation(
                     title: task.title,
@@ -1289,6 +1292,10 @@ struct TaskMainView: View {
             } label: {
                 Label("Copy Task ID", systemImage: "number")
             }
+
+            // Outputs has it too, but only a task that made something has those.
+            Button("Open Task Folder", systemImage: "folder", action: openTaskFolder)
+                .disabled(currentThreadSnapshot.sortedRuns.isEmpty)
 
             // It leads to a fork, which an archived workspace does not get.
             if !isWorkspaceArchived {

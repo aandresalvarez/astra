@@ -59,7 +59,8 @@ the rules.
 The details are also the one place for what a task has and used: its files
 (Outputs), what was attached to it (Attached) and its numbers (Usage). A control
 that wants to show the files of a task opens the details; it does not get a
-popover with a second list.
+popover with a second list. A group without rows does not show, so what has to be
+there for every task, such as the way to its folder, is also in the "…" menu.
 
 The header of a task names it and opens what is at its right: the details and the
 shelf. Everything else is where it belongs. What changes the task is in the "…"

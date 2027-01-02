@@ -298,6 +298,10 @@ struct TaskDetailsAttachment: Equatable, Identifiable, Sendable {
 
     var id: String { path }
 
+    /// The composer of a draft has these files as its own list and saves that
+    /// list, so what is taken away here would come back with the next message.
+    func canBeRemoved(isDraft: Bool, isArchived: Bool) -> Bool { isInput && !isDraft && !isArchived }
+
     var symbolName: String { isMissing ? "exclamationmark.triangle" : isFolder ? "folder" : "paperclip" }
 
     var help: String {

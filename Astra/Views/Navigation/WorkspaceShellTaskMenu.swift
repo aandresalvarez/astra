@@ -128,6 +128,14 @@ struct WorkspaceShellTaskMenuItems: View {
     var leavingOut: Set<WorkspaceShellTaskMenu.Item> = []
     @Environment(\.workspaceShellTaskMenu) private var menu
 
+    /// A notice about a capability stands in the place of the strip, and has no
+    /// button to close the task.
+    static func offered(
+        by dock: TaskDecisionDockPresentation?, behind stop: CapabilityStop?
+    ) -> Set<WorkspaceShellTaskMenu.Item> {
+        stop == nil && dock?.closesOrReopensTask == true ? [.close, .reopen] : []
+    }
+
     var body: some View {
         if let menu {
             switch place {

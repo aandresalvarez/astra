@@ -39,6 +39,12 @@ enum ComposerAttachments {
         return merged
     }
 
+    /// `inputs` without the file at `path`, in every spelling it is stored with.
+    static func inputs(_ inputs: [String], removing path: String) -> [String] {
+        let removed = TaskFileIndex.normalizedPath(path)
+        return inputs.filter { !isAttachment($0) || TaskFileIndex.normalizedPath($0) != removed }
+    }
+
     static func displayName(for path: String) -> String {
         URL(fileURLWithPath: path.trimmingCharacters(in: .whitespacesAndNewlines)).lastPathComponent
     }

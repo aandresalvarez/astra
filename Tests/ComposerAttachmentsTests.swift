@@ -164,6 +164,17 @@ struct ComposerAttachmentsTests {
         #expect(attached.map(\.symbolName) == ["paperclip", "exclamationmark.triangle", "exclamationmark.triangle"])
     }
 
+    @Test("A file is taken away in every spelling it is stored with, and nothing else is")
+    func removingAnAttachment() {
+        let inputs = ["  /tmp/brief.pdf\n", "Previous task output: /tmp/brief.pdf", "/tmp/brief.pdf", "/tmp/plan.md"]
+        // The details show both spellings as one row.
+        #expect(TaskDetailsAttachment.list(inputs: inputs, messagePaths: []).count == 2)
+        let left = ["Previous task output: /tmp/brief.pdf", "/tmp/plan.md"]
+        #expect(ComposerAttachments.inputs(inputs, removing: "  /tmp/brief.pdf\n") == left)
+        #expect(ComposerAttachments.inputs(inputs, removing: "/tmp/brief.pdf") == left)
+        #expect(ComposerAttachments.inputs(left, removing: "/tmp/other.pdf") == left)
+    }
+
     @Test("Selected directories with file-like names open as directories", arguments: ["docs.html", "data.sql", "README"])
     func folderMetadataPreservesDirectoryKind(name: String) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-input-kind-\(UUID())")

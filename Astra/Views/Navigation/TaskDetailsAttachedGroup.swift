@@ -32,7 +32,8 @@ struct TaskDetailsAttachedGroup: View {
                 TaskDetailsAttachmentRow(
                     attachment: attachment,
                     open: { open(attachment) },
-                    remove: attachment.isInput && !isArchived ? { remove(attachment) } : nil
+                    remove: attachment.canBeRemoved(isDraft: task.status == .draft, isArchived: isArchived)
+                        ? { remove(attachment) } : nil
                 )
             }
             if count < attachments.count {
@@ -52,7 +53,7 @@ struct TaskDetailsAttachedGroup: View {
 
     private func remove(_ attachment: TaskDetailsAttachment) {
         guard task.isLive else { return }
-        task.inputs.removeAll { $0 == attachment.path }
+        task.inputs = ComposerAttachments.inputs(task.inputs, removing: attachment.path)
         WorkspacePersistenceCoordinator.saveAndAutoExport(
             workspace: task.workspace, modelContext: modelContext, taskID: task.id,
             auditFields: ["operation": "task_input_removed", "was_missing": String(attachment.isMissing)]
@@ -64,10 +65,11 @@ struct TaskDetailsAttachedGroup: View {
 private struct TaskDetailsAttachmentRow: View {
     let attachment: TaskDetailsAttachment
     let open: () -> Void
-    /// Nil for what came with a message, or in an archived workspace.
+    /// Nil for what stays: see `TaskDetailsAttachment.canBeRemoved`.
     let remove: (() -> Void)?
 
     @State private var isHovered = false
+    @FocusState private var isRemoveFocused: Bool
 
     var body: some View {
         Button(action: open) {
@@ -80,28 +82,27 @@ private struct TaskDetailsAttachmentRow: View {
         .buttonStyle(TaskDetailsRowButtonStyle())
         .disabled(attachment.isMissing)
         .overlay(alignment: .trailing) {
-            if showsRemove, let remove {
+            // There also while nobody sees it, so that the keyboard gets to it.
+            if let remove {
                 Button(action: remove) {
                     Image(systemName: "xmark.circle.fill")
                         .font(Stanford.ui(12))
-                        .foregroundStyle(Stanford.textTertiary)
+                        .foregroundStyle(showsRemove ? Stanford.textTertiary : Color.clear)
                         .frame(width: 22, height: 22, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .focused($isRemoveFocused)
                 .help(Self.removeHelp)
                 .accessibilityLabel("Remove \(attachment.name) from this chat")
             }
         }
         .onHover { isHovered = $0 }
         .help(attachment.help)
-        .accessibilityActions {
-            if let remove { Button("Remove from this chat", action: remove) }
-        }
     }
 
     /// A missing file is there only to be taken away.
-    private var showsRemove: Bool { remove != nil && (isHovered || attachment.isMissing) }
+    private var showsRemove: Bool { remove != nil && (isHovered || isRemoveFocused || attachment.isMissing) }
 
     private static let removeHelp = "Leave this file out of the next messages. It stays on disk."
 }
