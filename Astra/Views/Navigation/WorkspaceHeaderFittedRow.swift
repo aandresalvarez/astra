@@ -194,55 +194,24 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
             }
             .opensWorkspaceHeaderPanel(.tasks)
             .layoutPriority(2)
+            WorkspaceHeaderMoreMenuPlace()
             if step.showsState {
                 WorkspaceHeaderStateLabel(state: task.state, showsTitle: step.showsStateWords)
                     .padding(.leading, step.showsStateWords ? 6 : 2)
             }
             Spacer(minLength: 8)
-            taskButtons(task, step)
-        }
-    }
-
-    private func taskButtons(_ task: WorkspaceHeaderTask, _ step: WorkspaceHeaderStep) -> some View {
-        HStack(spacing: step.showsStateWords ? 8 : 6) {
-            if offers.contains(.toggleTaskDone) {
-                let toggleDone = { relay.actions.toggleTaskDone?() ?? () }
-                if task.canReopen {
-                    WorkspaceHeaderButton(
-                        title: TaskPresentationState.reopenTaskActionTitle,
-                        systemImage: "arrow.uturn.backward",
-                        style: .plain,
-                        showsTitle: step.showsStateWords,
-                        showsIconWithTitle: false,
-                        help: "Reopen this task to continue working",
-                        action: toggleDone
-                    )
-                } else if task.canClose {
-                    WorkspaceHeaderButton(
-                        title: TaskPresentationState.closeTaskActionTitle,
-                        systemImage: "checkmark",
-                        style: .plain,
-                        showsTitle: step.showsStateWords,
-                        showsIconWithTitle: false,
-                        help: "Close this task. You can reopen it.",
-                        action: toggleDone
-                    )
-                }
-            }
+            // Beside the button of the shelf: both open something at the right.
+            // To close the task is in the strip over the composer, beside the
+            // result, and a new one starts in the row of the workspace.
             if offers.contains(.toggleDetails) {
-                WorkspaceFrameRule()
                 WorkspaceHeaderButton(
                     title: "Details",
-                    systemImage: "info.circle",
+                    systemImage: "checklist.unchecked",
                     style: .quiet(isOn: model.isDetailsShown),
-                    showsTitle: step.showsButtonWords,
+                    showsTitle: false,
                     help: model.isDetailsShown ? "Hide the task details" : "Show the task details",
                     action: { relay.actions.toggleDetails?() }
                 )
-            }
-            if model.showsNewTask {
-                WorkspaceFrameRule()
-                newTaskButton(step, isIconOnly: true)
             }
         }
     }
@@ -317,12 +286,12 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
             .accessibilityHidden(true)
     }
 
-    private func newTaskButton(_ step: WorkspaceHeaderStep, isIconOnly: Bool = false) -> some View {
+    private func newTaskButton(_ step: WorkspaceHeaderStep) -> some View {
         WorkspaceHeaderButton(
             title: "New task",
             systemImage: "square.and.pencil",
-            style: isIconOnly ? .quiet(isOn: false) : .primary,
-            showsTitle: step.showsButtonWords && !isIconOnly,
+            style: .primary,
+            showsTitle: step.showsButtonWords,
             help: "New task in \(model.workspaceName) (⌘N)",
             action: { relay.actions.newTask() }
         )
@@ -372,7 +341,6 @@ struct WorkspaceHeaderOffers: OptionSet {
     static let toggleWorkspaceStar = WorkspaceHeaderOffers(rawValue: 1 << 3)
     static let openWorkspaceFolder = WorkspaceHeaderOffers(rawValue: 1 << 4)
     static let archiveWorkspace = WorkspaceHeaderOffers(rawValue: 1 << 5)
-    static let toggleTaskDone = WorkspaceHeaderOffers(rawValue: 1 << 6)
     static let renameTask = WorkspaceHeaderOffers(rawValue: 1 << 7)
     static let toggleDetails = WorkspaceHeaderOffers(rawValue: 1 << 8)
     static let restoreWorkspace = WorkspaceHeaderOffers(rawValue: 1 << 9)
@@ -398,7 +366,6 @@ extension WorkspaceHeaderOffers {
         if actions.archiveWorkspace != nil { insert(.archiveWorkspace) }
         if actions.restoreWorkspace != nil { insert(.restoreWorkspace) }
         if actions.deleteWorkspaceForever != nil { insert(.deleteWorkspaceForever) }
-        if actions.toggleTaskDone != nil { insert(.toggleTaskDone) }
         if actions.renameTask != nil { insert(.renameTask) }
         if actions.toggleDetails != nil { insert(.toggleDetails) }
         if actions.runRoutine != nil { insert(.runRoutine) }

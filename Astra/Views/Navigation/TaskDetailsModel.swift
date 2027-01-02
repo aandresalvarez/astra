@@ -30,6 +30,8 @@ final class TaskDetailsModel {
     /// Its own model: the other one is about the open task, and changes that.
     private var newWork: (workspace: PersistentIdentifier, docker: WorkspaceDockerViewModel)?
     private var servers: (workspacePath: String, connections: [SSHConnection])?
+    /// The task whose page should show what its next message sends.
+    private(set) var contextPreviewTask: PersistentIdentifier?
 
     /// What the docker model holds, also while no column is on screen.
     @ObservationIgnored private var containerOwner: (task: AgentTask?, workspace: Workspace)?
@@ -292,6 +294,17 @@ final class TaskDetailsModel {
         }
         guard !Task.isCancelled else { return }
         servers = (workspacePath, connections)
+    }
+
+    // MARK: - Usage
+
+    func showContextPreview(of task: AgentTask) { contextPreviewTask = task.persistentModelID }
+
+    /// True once for each request, and only for the page of that task.
+    func takeContextPreviewRequest(of task: AgentTask) -> Bool {
+        guard let wanted = contextPreviewTask, task.isLive, wanted == task.persistentModelID else { return false }
+        contextPreviewTask = nil
+        return true
     }
 
     // MARK: - On screen

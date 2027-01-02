@@ -10,7 +10,6 @@ struct WorkspaceShellTaskMenu {
         case pin
         case unpin
         case close
-        /// Only in a list: the header has a button for it.
         case reopen
         case runNow
         case cancel
@@ -25,24 +24,16 @@ struct WorkspaceShellTaskMenu {
     let perform: (Item) -> Void
 
     /// `delete` is not here: it closes the menu, after the task's own items.
-    /// A list has no button beside the menu that closes and opens a task.
     static func items(
         status: TaskStatus,
         isDone: Bool,
         isPinned: Bool,
         activity: TaskActivityPresentation?,
-        canRename: Bool = true,
-        hasDoneButton: Bool = true
+        canRename: Bool = true
     ) -> [Item] {
         var items: [Item] = canRename ? [.rename] : []
         items.append(isPinned ? .unpin : .pin)
-        // The row has a button for a finished task. The menu has the other
-        // cases, such as a task that asks for input, so both never show at once.
-        if status != .running, !isDone,
-           !hasDoneButton || !WorkspaceHeaderTask.canClose(status: status, isDone: isDone, activity: activity) {
-            items.append(.close)
-        }
-        if !hasDoneButton, WorkspaceHeaderTask.canReopen(status: status, isDone: isDone) { items.append(.reopen) }
+        if status != .running { items.append(isDone ? .reopen : .close) }
         if status == .queued { items.append(.runNow) }
         if status == .running { items.append(.cancel) }
         if activity?.cancellableQueuedRequest != nil { items.append(.cancelQueuedMessage) }
@@ -91,14 +82,13 @@ extension WorkspaceShellHeaderActions {
         for task: AgentTask,
         activity: TaskActivityPresentation?,
         rename: (() -> Void)?,
-        hasDoneButton: Bool = true,
         togglePinned: @escaping (AgentTask) -> Void
     ) -> WorkspaceShellTaskMenu {
         let queuedRequestID = activity?.cancellableQueuedRequest?.id
         return WorkspaceShellTaskMenu(
             items: WorkspaceShellTaskMenu.items(
                 status: task.status, isDone: task.isDone, isPinned: task.isPinned,
-                activity: activity, canRename: rename != nil, hasDoneButton: hasDoneButton
+                activity: activity, canRename: rename != nil
             ),
             isForConversation: task.status == .draft
         ) { item in
@@ -127,20 +117,25 @@ extension EnvironmentValues {
     }
 }
 
-/// One end of the task's "…" menu. It shows nothing where nobody offers a menu.
+/// One end of the task's "…" menu, with the line that parts it from the task's
+/// own items between both. It shows nothing where nobody offers a menu, such as
+/// in an archived workspace, so the task's own items never start with a line.
 struct WorkspaceShellTaskMenuItems: View {
     enum Place { case first, last }
 
     let place: Place
+    /// What the page of the task has a button for.
+    var leavingOut: Set<WorkspaceShellTaskMenu.Item> = []
     @Environment(\.workspaceShellTaskMenu) private var menu
 
     var body: some View {
         if let menu {
             switch place {
             case .first:
-                ForEach(menu.items, id: \.self) { menu.button($0) }
-            case .last:
+                ForEach(menu.items.filter { !leavingOut.contains($0) }, id: \.self) { menu.button($0) }
                 MenuDivider()
+            case .last:
+                if !menu.isForConversation { MenuDivider() }
                 menu.button(.delete)
             }
         }
@@ -159,17 +154,9 @@ extension WorkspaceShellTaskMenu {
 /// conversation that is not a task yet.
 struct WorkspaceShellTaskMenuButton: View {
     var body: some View {
-        AppMenu(name: "More actions") {
+        WorkspaceHeaderMoreMenu {
             WorkspaceShellTaskMenuItems(place: .first)
             WorkspaceShellTaskMenuItems(place: .last)
-        } label: {
-            Image(systemName: "ellipsis").font(Stanford.ui(13, weight: .semibold))
         }
-        .menuStyle(.button)
-        .buttonStyle(.borderless)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("More actions")
-        .accessibilityLabel("More actions")
     }
 }

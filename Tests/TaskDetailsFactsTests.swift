@@ -13,7 +13,9 @@ struct TaskDetailsFactsTests {
 
     @Test("The groups come in the order of the column")
     func groupOrder() {
-        #expect(TaskDetailsGroupKind.allCases == [.changes, .outputs, .remoteJobs, .runsIn, .routine])
+        #expect(TaskDetailsGroupKind.allCases == [
+            .changes, .outputs, .attached, .remoteJobs, .runsIn, .routine, .usage
+        ])
     }
 
     // MARK: - Changes
@@ -204,6 +206,47 @@ struct TaskDetailsFactsTests {
         #expect(ids(jobs(open: [0], of: 9)) == ["0", "5", "6", "7", "8"])
         #expect(ids(jobs(open: [0, 1, 2, 3, 4, 5], of: 9)) == ["0", "1", "2", "3", "4", "5"])
         #expect(ids(jobs(open: [0], of: 9), all: true).count == 9)
+    }
+
+    // MARK: - Usage
+
+    @Test("Usage says what the task used, and never how much a model can take")
+    func usage() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let all = TaskDetailsUsage(
+            tokens: 310_000, tokenBudget: 500_000, costUSD: 1.25,
+            lastRun: .init(startedAt: start, completedAt: start.addingTimeInterval(21), inputTokens: 85_800)
+        ).rows(offersPreview: true)
+        #expect(all.map(\.title) == ["Context", "Tokens", "Budget", "Cost", "Last run"])
+        #expect(all.map(\.value) == [
+            Formatters.formatTokens(85_800), Formatters.formatTokens(310_000), Formatters.formatTokens(500_000),
+            "$1.25", "21s"
+        ])
+        #expect(all.allSatisfy { !$0.value.contains("/") })
+        #expect(all.filter(\.opensPreview).map(\.title) == ["Context"])
+    }
+
+    @Test("Usage leaves out what there is not, but keeps the way to the preview of the next message")
+    func usageWithoutNumbers() {
+        #expect(TaskDetailsUsage().rows(offersPreview: false).isEmpty)
+        let preview = TaskDetailsUsage().rows(offersPreview: true)
+        #expect(preview.map(\.title) == ["Context"])
+        #expect(preview.first?.value == "")
+
+        // It runs, in a workspace that cannot send a next message.
+        let running = TaskDetailsUsage(
+            costUSD: 0.004, lastRun: .init(startedAt: Date(), completedAt: nil, inputTokens: 900)
+        ).rows(offersPreview: false)
+        #expect(running.map(\.title) == ["Context", "Cost"])
+        #expect(running.map(\.opensPreview) == [false, false])
+        #expect(running.last?.value == "< $0.01")
+    }
+
+    @Test("A length has at most two units", arguments: [
+        (-4, "0s"), (0, "0s"), (59, "59s"), (60, "1m 0s"), (185, "3m 5s"), (3_600, "1h 0m"), (7_530, "2h 5m")
+    ])
+    func runLength(seconds: Int, text: String) {
+        #expect(TaskDetailsUsage.duration(seconds) == text)
     }
 
     // MARK: - Runs in

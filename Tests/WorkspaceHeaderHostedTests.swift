@@ -29,6 +29,31 @@ struct WorkspaceHeaderHostedTests {
         }
     }
 
+    @Test("The menu of the task stands beside its name, and stays the same one when the window gets narrow")
+    func taskMenuStaysBesideTheName() throws {
+        let host = NSHostingView(rootView: makeRow(isTaskOpen: true, title: "Monthly numbers"))
+        let window = HostedWindow(content: host, size: CGSize(width: 1600, height: 52))
+        defer { window.close() }
+        func frame(_ name: String) throws -> CGRect {
+            let view = try #require(window.first(HeaderProbe.self) { $0.name == name })
+            return view.convert(view.bounds, to: host)
+        }
+        let menu = try #require(window.first(HeaderProbe.self) { $0.name == "taskMenu" })
+        // A short name, so the rest of a wide row is free.
+        #expect(try frame("taskMenu").maxX < 900)
+        #expect(try frame("taskControls").minX > 1400)
+        let wide = try frame("taskMenu").minX
+
+        // Each width can take another step of the row, and the menu can be open.
+        for width in Self.widths.reversed() {
+            window.window.setContentSize(CGSize(width: width, height: 52))
+            window.settle()
+            #expect(window.first(HeaderProbe.self) { $0.name == "taskMenu" } === menu, "at \(width)")
+            #expect(try frame("taskMenu").maxX < frame("taskControls").minX, "at \(width)")
+        }
+        #expect(try frame("taskMenu").minX < wide)
+    }
+
     @Test("With the page of a routine the row fits every window width too", arguments: widths)
     func routineRowFits(width: CGFloat) throws {
         let title = String(repeating: "A long name of a routine ", count: 8)
@@ -121,6 +146,7 @@ struct WorkspaceHeaderHostedTests {
                 model: WorkspaceHeaderModel(workspaceID: UUID(), workspaceName: "Sample data"),
                 actions: WorkspaceHeaderActions(openSection: { _ in }, newTask: { withExtendedLifetime(owner) {} }),
                 taskMenu: { _ in EmptyView() },
+                taskControls: { EmptyView() },
                 trailing: { HeaderProbeView(name: "trailing") }
             ))
             window.settle { isShown() }
@@ -133,13 +159,16 @@ struct WorkspaceHeaderHostedTests {
         #expect(held == nil)
     }
 
-    private func makeRow(isTaskOpen: Bool, routine: WorkspaceHeaderRoutine? = nil) -> some View {
+    private func makeRow(
+        isTaskOpen: Bool, title: String = String(repeating: "A long task title ", count: 12),
+        routine: WorkspaceHeaderRoutine? = nil
+    ) -> some View {
         var model = WorkspaceHeaderModel(workspaceID: UUID(), workspaceName: Self.longName)
         model.sections = WorkspaceSection.visible(hasApps: true)
         model.selectedSection = .capabilities
         model.counts = [.tasks: 1_234, .apps: 12, .capabilities: 48, .routines: 16]
         if isTaskOpen {
-            let task = AgentTask(title: String(repeating: "A long task title ", count: 12), goal: "Goal")
+            let task = AgentTask(title: title, goal: "Goal")
             task.status = .completed
             model.openTask = WorkspaceHeaderTask(task: task)
         }
@@ -147,13 +176,13 @@ struct WorkspaceHeaderHostedTests {
         var actions = WorkspaceHeaderActions(openSection: { _ in }, newTask: {})
         actions.renameWorkspace = {}
         actions.archiveWorkspace = {}
-        actions.toggleTaskDone = {}
         actions.toggleDetails = {}
         actions.runRoutine = {}
         return WorkspaceHeaderRow(
             model: model,
             actions: actions,
             taskMenu: { _ in HeaderProbeView(name: "taskMenu") },
+            taskControls: { HeaderProbeView(name: "taskControls") },
             trailing: { HeaderProbeView(name: "trailing") }
         )
     }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftData
 import SwiftUI
@@ -173,36 +174,72 @@ struct WorkspaceShellNavigationTests {
         (.queued, [.rename, .pin, .close, .runNow]),
         (.running, [.rename, .pin, .cancel]),
         (.pendingUser, [.rename, .pin, .close]),
-        (.completed, [.rename, .pin]),
-        (.failed, [.rename, .pin, .retry]),
-        (.cancelled, [.rename, .pin, .retry]),
-        (.budgetExceeded, [.rename, .pin, .retry]),
+        (.completed, [.rename, .pin, .close]),
+        (.failed, [.rename, .pin, .close, .retry]),
+        (.cancelled, [.rename, .pin, .close, .retry]),
+        (.budgetExceeded, [.rename, .pin, .close, .retry]),
     ]
 
     @Test("The menu offers what fits the state of the task", arguments: TaskStatus.allCases)
     func menuItems(status: TaskStatus) throws {
         let expected = try #require(Self.menus.first { $0.0 == status }?.1)
         #expect(WorkspaceShellTaskMenu.items(status: status, isDone: false, isPinned: false, activity: nil) == expected)
-        // Close is in the row or in the menu, never in both and never in neither.
-        if status != .running {
-            #expect(expected.contains(.close) != WorkspaceHeaderTask.canClose(status: status, isDone: false))
-        }
     }
 
-    @Test("A closed task has no second Close, and a pinned one can be unpinned")
+    @Test("The shell's ends of the menu bring their lines, so the page's own items never start with one")
+    func menuLines() {
+        func height(_ menu: WorkspaceShellTaskMenu?) -> CGFloat {
+            NSHostingView(rootView: VStack(spacing: 0) {
+                WorkspaceShellTaskMenuItems(place: .first)
+                WorkspaceShellTaskMenuItems(place: .last)
+            }.environment(\.workspaceShellTaskMenu, menu)).fittingSize.height
+        }
+        let line = NSHostingView(rootView: MenuDivider()).fittingSize.height
+        let task = WorkspaceShellTaskMenu(items: [.rename, .pin]) { _ in }
+        let conversation = WorkspaceShellTaskMenu(items: [.rename, .pin], isForConversation: true) { _ in }
+        // An archived workspace: only the page's own items.
+        #expect(height(nil) == 0)
+        // The page's own items go between two lines; a conversation has none.
+        #expect(line > 0)
+        #expect(height(task) == height(conversation) + line)
+    }
+
+    @Test("What the page of the task has a button for is not in its menu too")
+    func menuLeavesOut() {
+        func height(_ items: [WorkspaceShellTaskMenu.Item], leavingOut: Set<WorkspaceShellTaskMenu.Item> = []) -> CGFloat {
+            NSHostingView(rootView: VStack(spacing: 0) {
+                WorkspaceShellTaskMenuItems(place: .first, leavingOut: leavingOut)
+            }.environment(\.workspaceShellTaskMenu, WorkspaceShellTaskMenu(items: items) { _ in })).fittingSize.height
+        }
+        #expect(height([.rename, .pin, .close], leavingOut: [.close, .reopen]) == height([.rename, .pin]))
+        #expect(height([.rename, .pin, .close]) > height([.rename, .pin]))
+    }
+
+    @Test("The row of the open workspace starts a task, unless it is narrow or in the archive")
+    func rowButtons() {
+        func buttons(isSelected: Bool = true, isNarrow: Bool = false, isArchived: Bool = false) -> [WorkspaceBarRow.RowButton] {
+            WorkspaceBarRow.buttons(isSelected: isSelected, isNarrow: isNarrow, isArchived: isArchived)
+        }
+        #expect(buttons() == [.newTask, .options])
+        #expect(buttons(isArchived: true) == [.options])
+        #expect(buttons(isNarrow: true).isEmpty)
+        #expect(buttons(isSelected: false).isEmpty)
+    }
+
+    @Test("A closed task can be opened again, and a pinned one can be unpinned")
     func menuOfClosedTask() {
         #expect(WorkspaceShellTaskMenu.items(status: .completed, isDone: true, isPinned: true, activity: nil)
-            == [.rename, .unpin])
+            == [.rename, .unpin, .reopen])
         #expect(WorkspaceShellTaskMenu.items(
             status: .completed, isDone: false, isPinned: false, activity: nil, canRename: false
-        ) == [.pin])
+        ) == [.pin, .close])
     }
 
-    @Test("In a list the menu closes and opens every task that does not run", arguments: TaskStatus.allCases)
-    func menuItemsInList(status: TaskStatus) {
+    @Test("The menu closes and opens every task that does not run", arguments: TaskStatus.allCases)
+    func menuClosesAndReopens(status: TaskStatus) {
         func items(isDone: Bool) -> [WorkspaceShellTaskMenu.Item] {
             WorkspaceShellTaskMenu.items(
-                status: status, isDone: isDone, isPinned: false, activity: nil, hasDoneButton: false
+                status: status, isDone: isDone, isPinned: false, activity: nil
             )
         }
         #expect(items(isDone: false).contains(.close) == (status != .running))

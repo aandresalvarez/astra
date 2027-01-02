@@ -191,6 +191,10 @@ struct TaskDecisionDockPresentation: Equatable {
         flattenedSupportActions.filter(\.kind.isDecisionDockUtility)
     }
     var showsDetailsToggle: Bool { hasDetails }
+    /// The "…" menu of the task has Close or Reopen only where this is false.
+    var closesOrReopensTask: Bool {
+        ([primaryAction].compactMap { $0 } + flattenedSupportActions).contains { $0.kind.closesOrReopensTask }
+    }
     var secondaryDecisionActions: [TaskDecisionDockAction] {
         flattenedSupportActions.filter { !$0.kind.isDecisionDockUtility }
     }
@@ -826,7 +830,7 @@ struct TaskDecisionDockPresentation: Equatable {
             compactMeta: compactEvidenceMeta(context),
             metrics: metrics(context),
             details: details(context),
-            primaryAction: context.canToggleDone ? action(.closeTask, title: TaskPresentationState.closeTaskActionTitle, systemImage: "checkmark.circle") : nil,
+            primaryAction: closeOverflowActions(context, closeTitle: nil).first,
             secondaryActions: [
                 context.hasApprovedPermissionContinuation && context.canResume
                     ? action(.resume, title: "Continue approved request", systemImage: "play.fill") : nil,
@@ -865,7 +869,7 @@ struct TaskDecisionDockPresentation: Equatable {
             summary: "Reopen it if you need to continue with this task.",
             metrics: metrics(context),
             details: details(context),
-            primaryAction: context.canToggleDone ? action(.reopenTask, title: TaskPresentationState.reopenTaskActionTitle, systemImage: "arrow.uturn.backward") : nil,
+            primaryAction: closeOverflowActions(context, closeTitle: nil).first,
             secondaryActions: [
                 firstArtifactAction(context)
             ].compactMap { $0 },
@@ -1195,7 +1199,10 @@ struct TaskDecisionDockPresentation: Equatable {
     ) -> [TaskDecisionDockAction] {
         guard context.canToggleDone else { return [] }
         if context.isClosed {
-            return [action(.reopenTask, title: TaskPresentationState.reopenTaskActionTitle, systemImage: "arrow.uturn.backward")]
+            return [action(
+                .reopenTask, title: TaskPresentationState.reopenTaskActionTitle, systemImage: "arrow.uturn.backward",
+                help: "Reopen this task to continue working"
+            )]
         }
         let title = closeTitle ?? TaskPresentationState.closeTaskActionTitle
         let kind: TaskDecisionDockActionKind = switch title {
@@ -1206,7 +1213,9 @@ struct TaskDecisionDockPresentation: Equatable {
         default:
             .closeTask
         }
-        return [action(kind, title: title, systemImage: "checkmark.circle")]
+        return [action(
+            kind, title: title, systemImage: "checkmark.circle", help: "Close this task. You can reopen it."
+        )]
     }
 
     private static func firstArtifactAction(_ context: Context) -> TaskDecisionDockAction? {
@@ -1290,6 +1299,12 @@ struct TaskDecisionDockPresentation: Equatable {
             if !trimmed.isEmpty { return trimmed }
         }
         return ""
+    }
+}
+
+extension TaskDecisionDockActionKind {
+    var closesOrReopensTask: Bool {
+        [.closeTask, .closeAnyway, .closeWithoutRunningPlan, .reopenTask].contains(self)
     }
 }
 

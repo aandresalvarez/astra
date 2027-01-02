@@ -6,7 +6,7 @@ import ASTRAPersistence
 /// What the column asks the window to do.
 @MainActor
 struct TaskDetailsActions {
-    /// Opens a file this task made. The path is absolute.
+    /// Opens a file this task made or got. The path is absolute.
     var openOutput: (String) -> Void = { _ in }
     /// Opens a changed file of the checkout. The path is absolute, and the file
     /// was there when the person clicked.
@@ -23,8 +23,8 @@ struct TaskDetailsActions {
     var editServer: ((SSHConnection) -> Void)?
 }
 
-/// What the open task changed and made, and where it runs: a column beside the
-/// conversation, with its own line at the left edge.
+/// What the open task changed, made and used, and where it runs: a column beside
+/// the conversation, with its own line at the left edge.
 ///
 /// It stays while the person goes from task to task, so everything it loads is
 /// kept with the task or the checkout it is about, and is shown only for that.
@@ -80,9 +80,11 @@ final class TaskDetailsRelay {
 enum TaskDetailsGroupKind: CaseIterable {
     case changes
     case outputs
+    case attached
     case remoteJobs
     case runsIn
     case routine
+    case usage
 }
 
 struct TaskDetailsContent: View, Equatable {
@@ -136,12 +138,16 @@ struct TaskDetailsContent: View, Equatable {
             }
         case .outputs:
             TaskDetailsOutputsGroup(task: task, loader: model.outputs, relay: relay)
+        case .attached:
+            TaskDetailsAttachedGroup(task: task, loader: model.outputs, relay: relay)
         case .remoteJobs:
             TaskDetailsRemoteJobsGroup(task: task)
         case .runsIn:
             TaskDetailsRunsInGroup(task: task, workspace: workspace, model: model, relay: relay)
         case .routine:
             TaskDetailsRoutineGroup(task: task, workspace: workspace, relay: relay)
+        case .usage:
+            TaskDetailsUsageGroup(task: task, model: model)
         }
     }
 }

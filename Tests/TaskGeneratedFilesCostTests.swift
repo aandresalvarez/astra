@@ -37,7 +37,7 @@ struct TaskGeneratedFilesCostTests {
         for isExpanded in [false, true] {
             let visible = Presentation.visiblePaths(huge, isExpanded: isExpanded)
             #expect(visible.count == Presentation.collapsedRowLimit)
-            #expect(Presentation.overflow(pathCount: huge.count, visibleCount: visible.count) == .openFilesIndex)
+            #expect(Presentation.overflow(pathCount: huge.count, visibleCount: visible.count) == .showDetails)
         }
 
         let short = paths(20)
@@ -53,7 +53,7 @@ struct TaskGeneratedFilesCostTests {
         let overLimit = paths(Presentation.expandedRowLimit + 1)
         #expect(Presentation.visiblePaths(overLimit, isExpanded: true).count == Presentation.collapsedRowLimit)
         #expect(Presentation.overflow(pathCount: 3, visibleCount: 3) == .allShown)
-        #expect(Presentation.filesIndexTitle(pathCount: 51) == "Show all 51 in Files")
+        #expect(Presentation.detailsTitle(pathCount: 51) == "Show all 51 in Details")
     }
 
     @Test("A refresh advances the revision only when the folder's files change")
@@ -97,17 +97,11 @@ struct TaskGeneratedFilesCostTests {
         let decisionArtifacts = try sourceFile("Astra/Views/TaskMainViewDecisionArtifacts.swift")
         let card = try sourceFile("Astra/Views/Components/AgentGeneratedFilesListView.swift")
 
-        // Both `.task(id:)` keys hear about the folder's files by revision.
-        let keys = [
-            try code(in: taskMainView, from: "private var headerFileItemsInputSignature: String {",
-                     to: "private func recomputeHeaderFileItems()"),
-            try code(in: decisionArtifacts, from: "var decisionArtifactPathsInputSignature: String {",
-                     to: "func recomputeDecisionArtifactPaths()")
-        ]
-        for key in keys {
-            #expect(key.range(of: #"generatedFilePaths\b"#, options: .regularExpression) == nil)
-            #expect(key.contains("threadViewModel.generatedFilePathsRevision"))
-        }
+        // The `.task(id:)` key hears about the folder's files by revision.
+        let key = try code(in: decisionArtifacts, from: "var decisionArtifactPathsInputSignature: String {",
+                           to: "func recomputeDecisionArtifactPaths()")
+        #expect(key.range(of: #"generatedFilePaths\b"#, options: .regularExpression) == nil)
+        #expect(key.contains("threadViewModel.generatedFilePathsRevision"))
 
         // The card touches the list only through its count and the bounded
         // visible slice, and takes the duplicate basenames precomputed.

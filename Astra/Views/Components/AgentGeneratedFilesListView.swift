@@ -4,8 +4,8 @@ import ASTRACore
 
 /// How many rows the generated-files card lays out. The card is an eager stack
 /// inside a transcript bubble, and its input is the whole task folder, so it
-/// expands inline only while the list is short; a longer list opens the task's
-/// Files index, which is lazy.
+/// expands inline only while the list is short; a longer list opens the details
+/// of the task, where the rows are lazy.
 enum AgentGeneratedFilesListPresentation {
     static let collapsedRowLimit = 6
     static let expandedRowLimit = 50
@@ -21,8 +21,8 @@ enum AgentGeneratedFilesListPresentation {
         case allShown
         /// The rest fits in the card: "Show all" expands it.
         case expandInline
-        /// Too many rows for the bubble: open the Files index instead.
-        case openFilesIndex
+        /// Too many rows for the bubble: show the task details instead.
+        case showDetails
     }
 
     static func visiblePaths(_ paths: [String], isExpanded: Bool) -> ArraySlice<String> {
@@ -31,11 +31,11 @@ enum AgentGeneratedFilesListPresentation {
 
     static func overflow(pathCount: Int, visibleCount: Int) -> Overflow {
         guard pathCount > visibleCount else { return .allShown }
-        return pathCount <= expandedRowLimit ? .expandInline : .openFilesIndex
+        return pathCount <= expandedRowLimit ? .expandInline : .showDetails
     }
 
-    static func filesIndexTitle(pathCount: Int) -> String {
-        "Show all \(pathCount.formatted()) in Files"
+    static func detailsTitle(pathCount: Int) -> String {
+        "Show all \(pathCount.formatted()) in Details"
     }
 }
 
@@ -45,8 +45,8 @@ enum AgentGeneratedFilesListPresentation {
 ///
 /// It reads as lines of the conversation, not as a card: one or two files are
 /// named, each on a line that opens it; more are one line with a count that
-/// opens the list. The task's Files index and Outputs panel hold the same
-/// files, so nothing is lost while the line is closed.
+/// opens the list. The task's details hold the same files, so nothing is lost
+/// while the line is closed.
 ///
 /// Per body pass it touches only the visible rows and the count. Anything a
 /// row needs from the whole list comes precomputed on the listing: recounting
@@ -54,7 +54,8 @@ enum AgentGeneratedFilesListPresentation {
 struct AgentGeneratedFilesListView: View {
     let listing: TaskGeneratedFileListing
     let onOpen: ((String) -> Void)?
-    let onShowAllFiles: () -> Void
+    /// Nil where the task has no details to show.
+    let onShowDetails: (() -> Void)?
     @State private var isExpanded = false
     @State private var isOpen = false
 
@@ -99,10 +100,12 @@ struct AgentGeneratedFilesListView: View {
                         EmptyView()
                     case .expandInline:
                         overflowButton("Show all") { isExpanded = true }
-                    case .openFilesIndex:
-                        overflowButton(AgentGeneratedFilesListPresentation.filesIndexTitle(pathCount: pathCount),
-                                       action: onShowAllFiles)
-                            .help("Open the task's Files list")
+                    case .showDetails:
+                        if let onShowDetails {
+                            overflowButton(AgentGeneratedFilesListPresentation.detailsTitle(pathCount: pathCount),
+                                           action: onShowDetails)
+                                .help("Show the task details")
+                        }
                     }
                 }
                 // Under the counted line's text: its icon column plus spacing.

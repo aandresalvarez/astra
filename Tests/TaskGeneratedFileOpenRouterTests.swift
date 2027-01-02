@@ -127,21 +127,4 @@ struct TaskGeneratedFileOpenRouterTests {
             canOpenInShelf: false
         ) == nil)
     }
-
-    @Test("text shelf affordance includes only files destination items")
-    func textShelfAffordanceIncludesOnlyFilesDestinationItems() {
-        let items = [
-            TaskFileItem(path: "/tmp/index.html", source: "output", destination: .browser),
-            TaskFileItem(path: "/tmp/report.md", source: "output", destination: .files),
-            TaskFileItem(path: "/tmp/data.json", source: "output", destination: .files),
-            TaskFileItem(path: "/tmp/image.png", source: "output", destination: nil)
-        ]
-
-        #expect(TaskGeneratedFileOpenRouter.textShelfItems(items).map(\.path) == [
-            "/tmp/report.md",
-            "/tmp/data.json"
-        ])
-        #expect(TaskGeneratedFileOpenRouter.canOpenTextShelfItems(items, canOpenInShelf: true))
-        #expect(!TaskGeneratedFileOpenRouter.canOpenTextShelfItems(items, canOpenInShelf: false))
-    }
 }

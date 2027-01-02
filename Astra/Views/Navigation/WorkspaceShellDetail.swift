@@ -18,7 +18,7 @@ struct WorkspaceShellDetail<Header: View & Equatable, Trailing: View, Content: V
                 header
                     .equatable()
                     .environment(\.workspaceShellSlots, WorkspaceShellSlots(
-                        taskControls: controls?.view, trailing: AnyView(trailing)
+                        taskMenu: controls?.menu, taskControls: controls?.view, trailing: AnyView(trailing)
                     ))
                     .padding(.trailing, headerTrailingInset)
             }
@@ -29,6 +29,7 @@ struct WorkspaceShellDetail<Header: View & Equatable, Trailing: View, Content: V
 /// What the row shows and does not own. It goes through the environment, so a
 /// change reaches the slots and does not build the row again.
 struct WorkspaceShellSlots {
+    var taskMenu: AnyView?
     var taskControls: AnyView?
     var trailing: AnyView?
 }
@@ -44,16 +45,24 @@ extension EnvironmentValues {
     }
 }
 
-struct WorkspaceShellTaskControlsSlot: View {
+struct WorkspaceShellTaskMenuSlot: View {
     @Environment(\.workspaceShellSlots) private var slots
     @Environment(\.workspaceShellTaskMenu) private var menu
 
     var body: some View {
-        if let controls = slots.taskControls {
-            controls
+        if let taskMenu = slots.taskMenu {
+            taskMenu
         } else if menu?.isForConversation == true {
             WorkspaceShellTaskMenuButton()
         }
+    }
+}
+
+struct WorkspaceShellTaskControlsSlot: View {
+    @Environment(\.workspaceShellSlots) private var slots
+
+    var body: some View {
+        if let controls = slots.taskControls { controls }
     }
 }
 

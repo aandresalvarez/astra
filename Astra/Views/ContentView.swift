@@ -903,6 +903,8 @@ struct ContentView: View {
             .environment(\.capabilityAttention, runtime.capabilityAttention)
             .environment(\.openCapabilitiesPage, openCapabilitiesPage)
             .environment(\.repeatOpenTask, repeatOpenTask)
+            .environment(\.showTaskDetails) { setTaskDetailsPresented(true) }
+            .environment(taskDetailsModel)
             .environment(capabilityDirectory)
             .modifier(CapabilityDirectoryFeed(
                 isShown: showsCapabilities, workspaces: workspaces,

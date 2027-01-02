@@ -15,15 +15,15 @@ implementation rules.
 > "suppress the dock Details when the thread shows run details" rule — the
 > no-duplication goal is unchanged; ownership moved to the dock.
 
-> Amendment (2026-12-31): the header of the workspace has the buttons
-> `Close task` / `Reopen task` and `Details` (the column beside the
-> conversation), so the dock repeats neither. It closes or opens a task only
-> where the header has no button for it: a task that asks for input, a queued
-> one, or one without a workspace
-> (`WorkspaceHeaderTask.stripTogglesDone`). The run inspector opens from the
-> dock's own status (icon, title, evidence and a chevron), not from a button
-> named `Details`. `Close anyway` and `Close without running plan` follow the
-> same rule, because they do what `Close task` does.
+> Amendment (2027-01-01): a task is closed and reopened in the dock, beside the
+> result. The header has no button for it. Some states have no such action in the
+> dock: a draft, or a permission that has to be answered first. There the "…"
+> menu beside the task's name offers it
+> (`TaskDecisionDockPresentation.closesOrReopensTask`), so the two never show it
+> at once. A running task cannot be closed. As the primary action it has a border
+> and not the tone color: it is a choice, not the next step. The run inspector
+> opens from the dock's own status (icon, title, evidence and a chevron), not from
+> a button named `Details`, which is the column beside the conversation.
 
 The dock is not a replacement for the conversation, run details, Mission
 Control, artifact cards, or task state evidence. It is the final decision
@@ -231,7 +231,8 @@ Rules:
 
 - At most one primary action.
 - Primary action is right-most.
-- Primary action uses the presentation tone color.
+- Primary action uses the presentation tone color, except `Close task` and
+  `Reopen task`, which have a border.
 - Secondary destructive or low-confidence actions may be quiet text buttons.
 - Action labels must not truncate into ambiguity. If space is insufficient,
   wrap the action group as a group before overlapping.

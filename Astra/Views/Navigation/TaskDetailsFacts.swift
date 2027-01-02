@@ -55,6 +55,7 @@ enum TaskDetailsFilePath {
 /// The first rows of a list, until the person asks for all of them.
 enum TaskDetailsShortList {
     static let outputLimit = 5
+    static let attachmentLimit = 5
     static let changedFileLimit = 10
     static let serverLimit = 3
     static let remoteJobLimit = 5
@@ -277,5 +278,137 @@ struct TaskDetailsRoutine {
 
     var help: String {
         startsThisTask ? "Open the routine that starts this task" : "Open the routine made from this task"
+    }
+}
+
+// MARK: - Attached
+
+/// A file or a folder that the person gave to the task.
+struct TaskDetailsAttachment: Equatable, Identifiable, Sendable {
+    /// As the task or the message keeps it.
+    let path: String
+    /// Where it is on disk.
+    let filePath: String
+    let name: String
+    let isFolder: Bool
+    let isMissing: Bool
+    /// The task keeps it for each next message, so the person can take it away.
+    /// What came with one message is a part of that message.
+    let isInput: Bool
+
+    var id: String { path }
+
+    var symbolName: String { isMissing ? "exclamationmark.triangle" : isFolder ? "folder" : "paperclip" }
+
+    var help: String {
+        isMissing ? "\(filePath)\n\nMissing: macOS may have removed it from a temporary folder." : filePath
+    }
+
+    /// First those of the task and then those of its messages, each once. A
+    /// missing one stays, so that it can be taken away. Reads the disk.
+    static func list(
+        inputs: [String], messagePaths: [String], fileManager: FileManager = .default
+    ) -> [TaskDetailsAttachment] {
+        var seen: Set<String> = []
+        let given = ComposerAttachments.paths(in: inputs).map { (path: $0, isInput: true) }
+            + messagePaths.map { (path: $0, isInput: false) }
+        let found = given.compactMap { item -> (path: String, filePath: String, isInput: Bool)? in
+            let filePath = TaskFileIndex.normalizedPath(item.path)
+            return seen.insert(filePath).inserted ? (item.path, filePath, item.isInput) : nil
+        }
+        let repeated = WorkspaceRailSectionPresentation.duplicateBasenames(found.map(\.filePath))
+        return found.map { item in
+            var isFolder = ObjCBool(false)
+            let exists = fileManager.fileExists(atPath: item.filePath, isDirectory: &isFolder)
+            return TaskDetailsAttachment(
+                path: item.path, filePath: item.filePath,
+                name: WorkspaceRailSectionPresentation.outputDisplayName(item.filePath, duplicateBasenames: repeated),
+                isFolder: isFolder.boolValue, isMissing: !exists, isInput: item.isInput
+            )
+        }
+    }
+}
+
+// MARK: - Usage
+
+/// What the task has used. Nothing says how much a model can take: ASTRA does
+/// not know that number.
+struct TaskDetailsUsage: Equatable {
+    struct LastRun: Equatable, Sendable {
+        var startedAt: Date
+        /// Nil while it runs.
+        var completedAt: Date?
+        /// What the agent read, the conversation so far among it.
+        var inputTokens: Int
+    }
+
+    struct Row: Equatable, Identifiable {
+        let symbolName: String
+        let title: String
+        let value: String
+        let help: String
+        /// The row shows what the next message sends.
+        var opensPreview = false
+
+        var id: String { title }
+    }
+
+    var tokens = 0
+    /// Zero for no limit.
+    var tokenBudget = 0
+    var costUSD = 0.0
+    var lastRun: LastRun?
+
+    /// Only what there is to say. The way to the preview does not depend on a
+    /// number, so a task that has not run yet has it too.
+    func rows(offersPreview: Bool) -> [Row] {
+        var rows: [Row] = []
+        let context = lastRun?.inputTokens ?? 0
+        if context > 0 || offersPreview {
+            let help = [
+                context > 0 ? "Tokens that the last run read" : nil,
+                offersPreview ? "See what the next message sends" : nil
+            ]
+            rows.append(Row(
+                symbolName: "circle.dashed", title: "Context",
+                value: context > 0 ? Formatters.formatTokens(context) : "",
+                help: help.compactMap { $0 }.joined(separator: "\n"),
+                opensPreview: offersPreview
+            ))
+        }
+        if tokens > 0 {
+            rows.append(Row(
+                symbolName: "number", title: "Tokens", value: Formatters.formatTokens(tokens),
+                help: "Tokens that this task has used"
+            ))
+        }
+        if tokenBudget > 0 {
+            rows.append(Row(
+                symbolName: "speedometer", title: "Budget", value: Formatters.formatTokens(tokenBudget),
+                help: "Tokens that this task can use"
+            ))
+        }
+        if costUSD > 0 {
+            rows.append(Row(
+                symbolName: "dollarsign.circle", title: "Cost",
+                value: costUSD < 0.01 ? "< $0.01" : String(format: "$%.2f", costUSD),
+                help: "What the provider reported for this task"
+            ))
+        }
+        if let lastRun, let completedAt = lastRun.completedAt {
+            rows.append(Row(
+                symbolName: "clock", title: "Last run",
+                value: Self.duration(Int(completedAt.timeIntervalSince(lastRun.startedAt))),
+                help: "How long the last run took"
+            ))
+        }
+        return rows
+    }
+
+    static func duration(_ seconds: Int) -> String {
+        let seconds = max(0, seconds)
+        if seconds < 60 { return "\(seconds)s" }
+        if seconds < 3_600 { return "\(seconds / 60)m \(seconds % 60)s" }
+        return "\(seconds / 3_600)h \(seconds % 3_600 / 60)m"
     }
 }

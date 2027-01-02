@@ -30,8 +30,9 @@ struct WorkspaceHeaderModel: Equatable {
     var tile: WorkspaceTileLook { chosenTile ?? WorkspaceTileLook(name: workspaceName, id: workspaceID) }
 
     /// Overview and Tasks hold the composer, so a button there would be a
-    /// second way to the same field.
-    var showsNewTask: Bool { !isArchived && (openTask != nil || !selectedSection.hasComposer) }
+    /// second way to the same field. Beside an open task it would read as an
+    /// action on that task.
+    var showsNewTask: Bool { !isArchived && openTask == nil && !selectedSection.hasComposer }
 
     func count(for section: WorkspaceSection) -> Int? {
         switch section {
@@ -75,8 +76,6 @@ struct WorkspaceHeaderTask: Equatable, Identifiable {
     let id: PersistentIdentifier
     let title: String
     var state: WorkspaceHeaderTaskState
-    let canClose: Bool
-    let canReopen: Bool
 
     init(
         task: AgentTask, activity: TaskActivityPresentation? = nil,
@@ -85,29 +84,6 @@ struct WorkspaceHeaderTask: Equatable, Identifiable {
         id = task.persistentModelID
         title = task.title
         state = .resolve(status: task.status, isDone: task.isDone, activity: activity, stop: stop, wait: wait)
-        canClose = Self.canClose(status: task.status, isDone: task.isDone, activity: activity)
-        canReopen = Self.canReopen(status: task.status, isDone: task.isDone)
-    }
-
-    /// Only a finished task in review. One that asks for input still has work
-    /// to do, and one with a message that waits is about to run again.
-    static func canClose(status: TaskStatus, isDone: Bool, activity: TaskActivityPresentation? = nil) -> Bool {
-        KanbanCategory.review.includes(status: status, isDone: isDone)
-            && status != .pendingUser
-            && (activity?.kind ?? .idle) == .idle
-    }
-
-    static func canReopen(status: TaskStatus, isDone: Bool) -> Bool {
-        isDone && status != .running
-    }
-
-    /// Whether the strip over the composer closes or opens the task. Only where
-    /// the row has no button for it, so both never show at once: a task that
-    /// asks for input, or one without a workspace, whose row has only its name.
-    static func stripTogglesDone(status: TaskStatus, isDone: Bool, isInWorkspace: Bool) -> Bool {
-        guard status != .running, status != .draft else { return false }
-        guard isInWorkspace else { return true }
-        return !canClose(status: status, isDone: isDone) && !canReopen(status: status, isDone: isDone)
     }
 
     /// The title to save after a rename, or nil when there is nothing to save.
@@ -260,8 +236,6 @@ struct WorkspaceHeaderActions {
     /// Called once, when the list opens.
     var taskPickerEntries: () -> [WorkspaceTaskPickerEntry] = { [] }
     var openTask: (PersistentIdentifier) -> Void = { _ in }
-    /// Closes the task, or reopens a closed one.
-    var toggleTaskDone: (() -> Void)?
     /// Receives the new title, already trimmed.
     var renameTask: ((String) -> Void)?
     var toggleDetails: (() -> Void)?
@@ -284,9 +258,9 @@ struct WorkspaceHeaderStep: Equatable, Identifiable {
     var workspaceNameWidth: CGFloat?
     /// The same for the name of the open task or routine.
     var taskTitleWidth: CGFloat = 0
-    /// The words of New task, Details and Run now.
+    /// The words of New task and Run now.
     var showsButtonWords = true
-    /// The words of the state, and of Close task or Reopen task.
+    /// The words of the state.
     var showsStateWords = true
     /// The icon of the state.
     var showsState = true
@@ -303,22 +277,17 @@ struct WorkspaceHeaderStep: Equatable, Identifiable {
         WorkspaceHeaderStep(id: 4, workspaceNameWidth: 72, showsButtonWords: false, showsTabs: false)
     ]
 
-    /// With an open task: long names, the words of the buttons, the name of the
+    /// With an open task: long names, the words of the state, the name of the
     /// workspace, and last the icon of the state. The last one is for a window
     /// at its smallest with the names of the bar and the shelf both open.
     static let task: [WorkspaceHeaderStep] = [
         WorkspaceHeaderStep(id: 0, workspaceNameWidth: 200, taskTitleWidth: 320),
         WorkspaceHeaderStep(id: 1, workspaceNameWidth: 96, taskTitleWidth: 180),
-        WorkspaceHeaderStep(id: 2, workspaceNameWidth: 96, taskTitleWidth: 140, showsButtonWords: false),
+        WorkspaceHeaderStep(id: 2, workspaceNameWidth: 96, taskTitleWidth: 140),
+        WorkspaceHeaderStep(id: 3, workspaceNameWidth: 96, taskTitleWidth: 120, showsStateWords: false),
+        WorkspaceHeaderStep(id: 4, workspaceNameWidth: nil, taskTitleWidth: 56, showsStateWords: false),
         WorkspaceHeaderStep(
-            id: 3, workspaceNameWidth: 96, taskTitleWidth: 120, showsButtonWords: false, showsStateWords: false
-        ),
-        WorkspaceHeaderStep(
-            id: 4, workspaceNameWidth: nil, taskTitleWidth: 56, showsButtonWords: false, showsStateWords: false
-        ),
-        WorkspaceHeaderStep(
-            id: 5, workspaceNameWidth: nil, taskTitleWidth: 40, showsButtonWords: false, showsStateWords: false,
-            showsState: false
+            id: 5, workspaceNameWidth: nil, taskTitleWidth: 40, showsStateWords: false, showsState: false
         )
     ]
 

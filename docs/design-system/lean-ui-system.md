@@ -56,6 +56,18 @@ there. Their facts are in `Astra/Views/Navigation/TaskDetailsFacts.swift` and
 `Astra/Views/WorkspaceRailSectionPresentation.swift`, and the tests of both pin
 the rules.
 
+The details are also the one place for what a task has and used: its files
+(Outputs), what was attached to it (Attached) and its numbers (Usage). A control
+that wants to show the files of a task opens the details; it does not get a
+popover with a second list.
+
+The header of a task names it and opens what is at its right: the details and the
+shelf. Everything else is where it belongs. What changes the task is in the "…"
+menu beside its name. `Close task` is in the strip over the composer, beside the
+result it accepts, and in the menu only while the strip does not offer it. `New
+task` is on the row of the workspace, because a task belongs to a workspace and
+not to another task.
+
 ## Colors And Menus
 
 - Every color has a name in `Astra/Views/StanfordTheme.swift`. A view never

@@ -477,6 +477,20 @@ struct TaskDetailsModelTests {
         #expect(model.containers(for: first) == nil)
     }
 
+    @Test("The page of a task shows its preview once for each request, and not that of another task")
+    func contextPreview() throws {
+        let fixture = try TaskDetailsFixture()
+        let task = try fixture.task("Open")
+        let other = try fixture.task("Other")
+        let model = TaskDetailsModel(makeDocker: fakeDocker, findContainers: { _ in false })
+        #expect(!model.takeContextPreviewRequest(of: task))
+
+        model.showContextPreview(of: task)
+        #expect(!model.takeContextPreviewRequest(of: other))
+        #expect(model.takeContextPreviewRequest(of: task))
+        #expect(!model.takeContextPreviewRequest(of: task))
+    }
+
     @Test("Servers belong to the workspace they were read for")
     func servers() async throws {
         let checkouts = try Checkouts()

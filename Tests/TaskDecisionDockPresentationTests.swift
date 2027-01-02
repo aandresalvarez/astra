@@ -379,10 +379,10 @@ struct TaskDecisionDockPresentationTests {
         #expect(dock.secondaryDecisionActions.map(\.kind) == [.closeTask])
     }
 
-    @Test("with the button in the header the dock neither closes nor opens the task, and keeps the rest", arguments: [
+    @Test("where a task cannot change the dock neither closes nor opens it, and keeps the rest", arguments: [
         TaskStatus.completed, .failed, .cancelled, .budgetExceeded
     ], [false, true])
-    func headerOwnsClosing(status: TaskStatus, isClosed: Bool) throws {
+    func closingFollowsTheTask(status: TaskStatus, isClosed: Bool) throws {
         let closing: Set<TaskDecisionDockActionKind> = [.closeTask, .closeAnyway, .closeWithoutRunningPlan, .reopenTask]
         func kinds(_ dock: TaskDecisionDockPresentation) -> [TaskDecisionDockActionKind] {
             ([dock.primaryAction].compactMap { $0 } + dock.secondaryDecisionActions + dock.utilityActions).map(\.kind)
@@ -395,11 +395,27 @@ struct TaskDecisionDockPresentationTests {
             input.canToggleDone = false
             let after = try #require(TaskDecisionDockPresentation.build(input))
             #expect(!closing.isDisjoint(with: kinds(before)))
+            // The "…" menu has it only where the dock does not.
+            #expect(before.closesOrReopensTask && !after.closesOrReopensTask)
             #expect(kinds(after) == kinds(before).filter { !closing.contains($0) })
             #expect(after.title == before.title && after.compactMeta == before.compactMeta)
             // The status still opens the details of the run.
             #expect(after.showsDetailsToggle)
         }
+    }
+
+    @Test("a finished result has Close task as its one button, and a closed task has Reopen task")
+    func closeTaskBesideTheResult() throws {
+        var input = context(status: .completed)
+        let ready = try #require(TaskDecisionDockPresentation.build(input))
+        #expect(ready.primaryAction?.kind == .closeTask)
+        #expect(ready.primaryAction?.title == "Close task")
+        #expect(ready.secondaryDecisionActions.isEmpty)
+
+        input.isClosed = true
+        let closed = try #require(TaskDecisionDockPresentation.build(input))
+        #expect(closed.primaryAction?.kind == .reopenTask)
+        #expect(closed.secondaryDecisionActions.isEmpty)
     }
 
     @Test("artifact open is suppressed when thread already shows artifact card")

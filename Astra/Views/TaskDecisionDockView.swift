@@ -292,7 +292,7 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
                 .font(Stanford.caption(12).weight(.semibold))
                 .labelStyle(.titleAndIcon)
                 .foregroundStyle(buttonForeground(action, isPrimary: isPrimary))
-                .padding(.horizontal, isPrimary ? 11 : (isQuiet(action) ? 4 : 9))
+                .padding(.horizontal, isPrimary ? 11 : (look(action, isPrimary: false) == .quiet ? 4 : 9))
                 .padding(.vertical, 5)
                 .background(
                     RoundedRectangle(cornerRadius: Stanford.radiusSmall, style: .continuous)
@@ -322,31 +322,39 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
         if !action.isEnabled {
             return Stanford.coolGrey.opacity(0.7)
         }
-        if isQuiet(action) {
-            return action.kind == .dismissCorrection ? Stanford.failed : Stanford.coolGrey
-        }
+        switch look(action, isPrimary: isPrimary) {
+        case .quiet: return action.kind == .dismissCorrection ? Stanford.failed : Stanford.coolGrey
+        case .outlined: return Stanford.black.opacity(0.84)
         // The tones are light in dark mode, where white words do not read on them.
-        return isPrimary ? Stanford.workspaceTileText : Stanford.black.opacity(0.84)
+        case .filled: return Stanford.workspaceTileText
+        }
     }
 
     private func buttonBackground(_ action: TaskDecisionDockAction, isPrimary: Bool) -> Color {
         if !action.isEnabled {
             return Stanford.fog.opacity(0.8)
         }
-        if isQuiet(action) {
-            return .clear
+        switch look(action, isPrimary: isPrimary) {
+        case .quiet: return .clear
+        case .outlined: return Color.primary.opacity(0.025)
+        case .filled: return toneColor
         }
-        return isPrimary ? toneColor : Color.primary.opacity(0.025)
     }
 
     private func buttonStroke(_ action: TaskDecisionDockAction, isPrimary: Bool) -> Color {
         if !action.isEnabled {
             return Stanford.borderSubtle
         }
-        if isQuiet(action) {
-            return .clear
-        }
-        return isPrimary ? toneColor.opacity(0) : Stanford.borderRest
+        return look(action, isPrimary: isPrimary) == .outlined ? Stanford.borderRest : .clear
+    }
+
+    private enum ButtonLook { case quiet, outlined, filled }
+
+    /// To close or reopen a task is the next step only when nothing else is, and
+    /// even then it is a choice: a border, and not the color of the strip.
+    private func look(_ action: TaskDecisionDockAction, isPrimary: Bool) -> ButtonLook {
+        if isPrimary { return action.kind.closesOrReopensTask ? .outlined : .filled }
+        return isQuiet(action) ? .quiet : .outlined
     }
 
     private func isQuiet(_ action: TaskDecisionDockAction) -> Bool {
