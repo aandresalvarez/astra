@@ -601,23 +601,24 @@ final class WorkspaceGitViewModel: ObservableObject {
         async let unpushed = git.getUnpushedCommitCount(at: path)
         async let trees = git.listWorktrees(at: rootPath)
 
-        self.currentBranch = await branch
-        self.branches = await localBranches
-        self.statusFiles = await files
-        let stats = await diffStats
-        self.additions = stats.additions
-        self.deletions = stats.deletions
-        self.hasUpstream = await upstream
-        self.hasRemote = await remote
-        self.unpushedCount = await unpushed
-        self.worktrees = await trees
-        if let ab = await aheadBehind {
-            self.ahead = ab.ahead
-            self.behind = ab.behind
-        } else {
-            self.ahead = 0
-            self.behind = 0
-        }
+        // All of it is read before any of it shows: a branch beside files still
+        // being counted reads as a clean checkout.
+        let facts = await (
+            branch: branch, branches: localBranches, files: files, stats: diffStats,
+            hasUpstream: upstream, hasRemote: remote, unpushed: unpushed, worktrees: trees,
+            aheadBehind: aheadBehind
+        )
+        currentBranch = facts.branch
+        branches = facts.branches
+        statusFiles = facts.files
+        additions = facts.stats.additions
+        deletions = facts.stats.deletions
+        hasUpstream = facts.hasUpstream
+        hasRemote = facts.hasRemote
+        unpushedCount = facts.unpushed
+        worktrees = facts.worktrees
+        ahead = facts.aheadBehind?.ahead ?? 0
+        behind = facts.aheadBehind?.behind ?? 0
         reconcileActiveWorkingPathWithDisk()
         refreshOpenPullRequest(force: force)
     }

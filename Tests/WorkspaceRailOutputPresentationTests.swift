@@ -129,6 +129,33 @@ struct WorkspaceRailOutputPresentationTests {
         #expect(WorkspaceRailOutputPresentation.facts(from: files).files.count == 1)
     }
 
+    @Test("npm's cache in the task folder is no output, found there or recorded by a run")
+    func npmCacheIsNoOutput() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("task-folder")
+        let log = folder.appendingPathComponent("npm-cache/_logs/2026-06-27T05_00_31_495Z-debug-0.log")
+        let download = folder.appendingPathComponent("npm-cache/_cacache/content-v2/sha512/0c/f7/b9a5")
+        let report = folder.appendingPathComponent("report.md")
+        for file in [log, download, report] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "Synthetic output".write(to: file, atomically: true, encoding: .utf8)
+        }
+        let container = try ModelContainer(for: ASTRASchema.current, migrationPlan: ASTRAMigrationPlan.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let task = AgentTask(title: "npx", goal: "Run a tool with npx")
+        context.insert(task)
+        let run = TaskRun(task: task)
+        run.appendHostFileChanges([.init(path: log.path, changeType: "Write")])
+        context.insert(run)
+        try context.save()
+        let files = try TaskHeaderFilesReader.facts(scope: .init(task: task), inputs: [],
+            taskFolder: folder.path, workspacePath: root.path, modelContext: context)
+        let outputs = WorkspaceRailOutputPresentation.facts(from: files).files
+        #expect(outputs.map { URL(fileURLWithPath: $0.path).lastPathComponent } == ["report.md"])
+    }
+
     @Test("Folder discovery, deletions and unknown provenance do not become Outputs")
     func outputEvidence() {
         let facts = WorkspaceRailOutputPresentation.facts(from: .init(items: [

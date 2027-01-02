@@ -29,6 +29,9 @@ public enum TaskOutputArtifactPathPolicy {
     /// carry no ambiguity. `target`, `dist`, and `build` are left out on
     /// purpose: a user's own output legitimately lands in those.
     ///
+    /// The npm names are its cache, which an agent that runs `npx` inside the
+    /// task folder keeps there: downloads (`_cacache`) and debug logs.
+    ///
     /// Spelled lowercased because `hasGeneratedDependencyComponent` lowercases
     /// each candidate before looking it up; the volume is usually
     /// case-insensitive, so `DerivedData` and `derivedData` have to compare
@@ -38,6 +41,8 @@ public enum TaskOutputArtifactPathPolicy {
         ".git",
         ".gradle",
         ".mypy_cache",
+        ".npm",
+        ".npm-cache",
         ".pytest_cache",
         ".ruff_cache",
         ".swiftpm",
@@ -45,8 +50,10 @@ public enum TaskOutputArtifactPathPolicy {
         ".tox",
         ".venv",
         "__pycache__",
+        "_cacache",
         "deriveddata",
         "node_modules",
+        "npm-cache",
         "pods",
         "site-packages",
         "venv"
