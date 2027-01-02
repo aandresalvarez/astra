@@ -326,17 +326,13 @@ struct WorkspaceCanvasPanelView: View {
     // it visible in the plan header — not buried in a menu — with a chevron to make
     // its tappable nature obvious.
     private var permissionModePill: some View {
-        AppMenu(name: "Approval mode") {
-            Button {
-                skipPermissions = true
-            } label: {
-                Label("Auto mode - run steps without pausing", systemImage: "bolt.fill")
-            }
-            Button {
-                skipPermissions = false
-            } label: {
-                Label("Ask mode - keep approval checkpoints", systemImage: "checkmark.shield")
-            }
+        AppMenu(name: "Approval mode", startsAtCurrent: true) {
+            MenuChoice(
+                "Auto mode - run steps without pausing", systemImage: "bolt.fill", isCurrent: skipPermissions
+            ) { skipPermissions = true }
+            MenuChoice(
+                "Ask mode - keep approval checkpoints", systemImage: "checkmark.shield", isCurrent: !skipPermissions
+            ) { skipPermissions = false }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: skipPermissions ? "bolt.fill" : "checkmark.shield")

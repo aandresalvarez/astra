@@ -4,10 +4,11 @@ import SwiftUI
 /// metadata next, and the exact `--model` value kept visible underneath.
 struct ModelMenuItemLabel: View {
     let presentation: RuntimeModelMenuOptionPresentation
+    /// Only for a menu of macOS. A row of the app's menu has a mark of its own.
     let isSelected: Bool
     @Environment(\.appMenu) private var menu
 
-    init(presentation: RuntimeModelMenuOptionPresentation, isSelected: Bool) {
+    init(presentation: RuntimeModelMenuOptionPresentation, isSelected: Bool = false) {
         self.presentation = presentation
         self.isSelected = isSelected
     }
@@ -28,9 +29,7 @@ struct ModelMenuItemLabel: View {
                 }
             }
             Spacer(minLength: 8)
-            if isSelected {
-                if menu != nil { MenuCheckmark() } else { Image(systemName: "checkmark") }
-            }
+            if isSelected { Image(systemName: "checkmark") }
         }
         // The menus of Settings are of macOS, which does not read it.
         .padding(.vertical, 5)

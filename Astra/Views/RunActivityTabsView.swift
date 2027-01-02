@@ -40,13 +40,12 @@ struct RunActivityTabStrip: View {
                 Spacer(minLength: 0)
             }
 
-            AppMenu(name: "Run activity view") {
+            AppMenu(name: "Run activity view", startsAtCurrent: true) {
                 ForEach(tabs) { descriptor in
-                    Button {
-                        onSelect(descriptor.tab)
-                    } label: {
-                        Label(descriptor.accessibilityLabel, systemImage: descriptor.tab.systemImage)
-                    }
+                    MenuChoice(
+                        descriptor.accessibilityLabel, systemImage: descriptor.tab.systemImage,
+                        isCurrent: descriptor.tab == selectedTab
+                    ) { onSelect(descriptor.tab) }
                 }
             } label: {
                 HStack(spacing: 7) {

@@ -114,6 +114,29 @@ struct AppMenuTests {
         #expect(model.rows.count == 4)
     }
 
+    @Test("The models of App Studio start at the one in use")
+    func modelInUse() throws {
+        let runtime = try #require(AgentRuntimeAdapterRegistry.runtimeIDs.first)
+        let models = RuntimeModelAvailability.models(
+            for: runtime, cache: RuntimeSettingsSnapshotStore.runtimeSnapshot().runtimeModelCache
+        )
+        let inUse = try #require(models.last)
+        let picker = WorkspaceAppStudioModelPicker(
+            runtimeID: .constant(runtime.rawValue), model: .constant(inUse), cacheRevision: 0
+        )
+        let model = AppMenuModel()
+        let host = try HostedMenu(
+            VStack(spacing: 0) { picker.choices }
+                .buttonStyle(AppMenuButtonStyle())
+                .environment(\.appMenu, model)
+                .onPreferenceChange(AppMenuRowsKey.self) { model.rows = $0 }
+        )
+        defer { host.close() }
+        host.settle { model.rows.count >= models.count }
+        #expect(model.rows.filter(\.isCurrent).count == 1)
+        #expect(model.rows.last?.isCurrent == true)
+    }
+
     @Test("Return takes the chosen row, and with none the row that has it as its shortcut", arguments: [0, 2])
     func returnKey(downs: Int) async throws {
         let log = Log()

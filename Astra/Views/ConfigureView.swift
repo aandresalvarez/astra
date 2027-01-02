@@ -1857,13 +1857,11 @@ struct TemplateEditorView: View {
             VStack(alignment: .leading, spacing: FormLayout.groupSpacing) {
                 // Name & icon
                 HStack(spacing: 12) {
-                    AppMenu(name: "Icon") {
+                    AppMenu(name: "Icon", startsAtCurrent: true) {
                         ForEach(templateIcons, id: \.self) { icon in
-                            Button {
+                            MenuChoice(icon, systemImage: icon, isCurrent: template.icon == icon) {
                                 template.icon = icon
                                 template.updatedAt = Date()
-                            } label: {
-                                Label(icon, systemImage: icon)
                             }
                         }
                     } label: {
