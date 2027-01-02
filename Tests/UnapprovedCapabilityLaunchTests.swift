@@ -422,12 +422,13 @@ struct UnapprovedCapabilityLaunchTests {
             let attached = scope.resolver.effectiveSnapshots.flatMap { $0.connectorSnapshots ?? [] }
             #expect((bound && !blocked) || !attached.contains { $0.id == account.id.uuidString })
             // The approved plugin's use of it is no request for the other one.
+            // Without one, the turn asks for an account the run does not get.
             let turn = "use tracker"
             let found = CapabilityRuntimeIntegrityService.issues(for: task, packages: [withheld, trusted], checkExecutables: false,
                 policyContext: .workspaceUser(workspace: workspace, currentAppVersion: SemanticVersion(1, 0, 0), approvalRecords: [approved]),
                 scope: .providerLaunch(contextText: turn),
                 capabilityResolutionSnapshot: .capture(for: task, providerLaunchContextText: turn))
-            #expect(!found.contains { $0.packageID == withheld.id }, "\(found.map(\.message))")
+            #expect(found.contains { $0.packageID == withheld.id } == !(bound && !blocked), "\(found.map(\.message))")
         }
     }
 

@@ -14,6 +14,8 @@ struct UnapprovedCapabilityRequest {
     /// As the person wrote it: line breaks tell where a sentence starts.
     private let text: String
     private let words: String
+    /// The same with file names left in, for a name that looks like one ("Node.js").
+    private let wordsWithFiles: String
     private let inventory: TaskCapabilityPromptScope
     private let usableTools: [LocalTool]
     private let usableConnectors: [Connector]
@@ -25,7 +27,9 @@ struct UnapprovedCapabilityRequest {
         self.workspace = workspace
         inventory = snapshot.fullInventory
         let turn = Self.writtenTurn(snapshot.providerLaunchContextText, submittedText: submittedText, task: task)
-        text = Self.withoutPaths(Self.words(in: turn).isEmpty ? "\(task.title)\n\(task.goal)" : turn)
+        let withFiles = Self.withoutPaths(Self.words(in: turn).isEmpty ? "\(task.title)\n\(task.goal)" : turn)
+        wordsWithFiles = Self.words(in: withFiles)
+        text = Self.withoutFileNames(withFiles)
         words = Self.words(in: text)
 
         let enabled = Set(WorkspaceCapabilityActivation.state(of: workspace).capabilityIDs)
@@ -55,6 +59,8 @@ struct UnapprovedCapabilityRequest {
             CapabilityRuntimeResourceMatcher.isOrigin(origin, in: [package.id]) || overriding.contains(id.uuidString)
         }
 
+        // "Jira" is no ordinary word in a capability that connects to Jira.
+        let services = Set(package.connectors.map { Self.words(in: $0.serviceType) })
         // A one-word tag ("review") is ordinary wording; "google-drive" is a name.
         let tags = package.tags.filter { Self.words(in: $0).contains(" ") }
         // A row may have been renamed since.
@@ -69,7 +75,7 @@ struct UnapprovedCapabilityRequest {
             + inventory.connectors.filter { isPackageRow($0.originPackageID, $0.id) })
             .filter { !$0.isDeleted && !usableAccountIDs.contains($0.id) }
             .flatMap { [$0.name, WorkspaceCapabilityActivation.alias(of: $0, in: workspace)] }
-        if ([package.name] + tags + skills + connectors + accounts + package.mcpServers.map(\.displayName)).contains(where: isNamed) {
+        if ([package.name] + tags + skills + connectors + accounts + package.mcpServers.map(\.displayName)).contains(where: { isNamed($0, services: services) }) {
             return true
         }
 
@@ -85,14 +91,23 @@ struct UnapprovedCapabilityRequest {
         usableNames.contains(Self.words(in: name))
     }
 
-    private func isNamed(_ name: String) -> Bool {
+    private func isNamed(_ name: String, services: Set<String>) -> Bool {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isUsable(name) else { return false }
         // One word with a capital of its own may be ordinary wording ("please
-        // review this"), so it counts only as a name.
+        // review this"), so it counts only as a name, or in a plain request.
         let isOrdinaryWord = !Self.words(in: name).contains(" ") && !Self.isDistinctive(name)
-            && name.first.map { $0.isUppercase || $0.isLowercase } == true
-        return isOrdinaryWord ? isWrittenAsAName(name) : hasWords(of: name)
+            && !services.contains(Self.words(in: name)) && name.first.map { $0.isUppercase || $0.isLowercase } == true
+        return isOrdinaryWord ? isWrittenAsAName(name) || isPlainlyRequested(name) : hasWords(of: name)
+    }
+
+    /// "use jira", in any case. What follows must not go on with the phrase:
+    /// "use review comments" is about the comments.
+    private func isPlainlyRequested(_ name: String) -> Bool {
+        let request = #"(?<![\p{L}\p{N}])(use|using|usa|usar|usando|utiliza|utilizar|utilizando)\s+"#
+            + NSRegularExpression.escapedPattern(for: name)
+            + #"(?=\s*($|[.,;:!?\n])|\s+(to|for|on|and|now|please|para|en|y|ahora)(?![\p{L}\p{N}]))"#
+        return text.range(of: request, options: [.regularExpression, .caseInsensitive, .diacriticInsensitive]) != nil
     }
 
     /// "REDCap", "google-drive" and "s3" are nobody's ordinary wording.
@@ -103,6 +118,7 @@ struct UnapprovedCapabilityRequest {
     }
 
     private func hasWords(of name: String) -> Bool {
+        let words = name.contains(".") ? wordsWithFiles : words
         let name = Self.words(in: name)
         guard !name.isEmpty else { return false }
         return Self.isWrittenWithoutSpaces(name) ? words.contains(name) : " \(words) ".contains(" \(name) ")
@@ -158,7 +174,7 @@ struct UnapprovedCapabilityRequest {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// A web address, a path or a file names a place, not a capability:
+    /// A web address or a path names a place, not a capability:
     /// "https://github.com/team/data-app/pull/3", "src/google-drive.md". Each
     /// goes whole, in any script. "/Checklist" alone is no path.
     private static func withoutPaths(_ text: String) -> String {
@@ -166,9 +182,15 @@ struct UnapprovedCapabilityRequest {
         return [
             #"[A-Za-z][A-Za-z0-9+.\-]*://[^\s、。，「」（）()<>"“”]*"#,
             "\(character)*(/\(character)*){2,}",
-            "\(character)+/\(character)+",
-            #"[\p{L}\p{N}]+([-_][\p{L}\p{N}]+)+\.[A-Za-z][A-Za-z0-9]{0,4}\b"#
+            "\(character)+/\(character)+"
         ].reduce(text) { $0.replacingOccurrences(of: $1, with: " ", options: .regularExpression) }
+    }
+
+    /// Nor does a file: "Checklist.md". An extension is all in one case, unlike
+    /// a sentence that starts without a space ("Checklist.Then").
+    private static func withoutFileNames(_ text: String) -> String {
+        text.replacingOccurrences(of: #"[\p{L}\p{N}_.\-]+\.([a-z][a-z0-9]*|[A-Z][A-Z0-9]*)(?![\p{L}\p{N}])"#,
+                                  with: " ", options: .regularExpression)
     }
 
     /// Words in any script, apart by one space.

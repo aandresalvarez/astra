@@ -88,12 +88,36 @@ struct UnapprovedCapabilityAuditTests {
         ("Data App", "look at https://example.com/team/data-app/pull/3", false), ("Data App", "use data app", true),
         ("Google Drive", "review src/google-drive.md", false), ("Google Drive", "review google-drive.md", false),
         ("レビュー", "review https://example.com/レビュー", false), ("レビュー", "docs/レビュー.md を確認", false),
-        ("Data App", "see https://example.com/a, then use Data App", true), ("Checklist", "run /Checklist", true)
+        ("Data App", "see https://example.com/a, then use Data App", true), ("Checklist", "run /Checklist", true),
+        ("Checklist", "please review Checklist.md", false), ("Google Drive", "please review google-drive.markdown", false),
+        ("Checklist", "first use Checklist.Then stop", true), ("Node.js", "use Node.js for this", true)
     ])
     func oneWordNames(name: String, message: String, stops: Bool) throws {
         let fixture = try Fixture()
         try fixture.enable(draft(name))
         #expect(try fixture.stops(message).contains(name) == stops)
+    }
+
+    @Test("a plain request counts in any case", arguments: [
+        ("use jira", true), ("please use jira to list my tickets", true), ("usa jira para ver mis tareas", true),
+        ("list tickets using jira.", true), ("we use jira tickets as titles", false), ("what is jira", false)
+    ])
+    func plainRequest(message: String, stops: Bool) throws {
+        let fixture = try Fixture()
+        try fixture.enable(draft("Jira"))
+        #expect(try fixture.stops(message).contains("Jira") == stops)
+    }
+
+    @Test("the name of the service it connects to counts in any case and place", arguments: [
+        ("Jira: list my assigned tickets", true), ("list my jira tickets", true), ("summarize the notes", false)
+    ])
+    func serviceName(message: String, stops: Bool) throws {
+        let fixture = try Fixture()
+        var package = draft("Jira")
+        package.connectors = [PluginConnector(name: "Jira", serviceType: "jira", icon: "link", description: "",
+            baseURL: "https://jira.example.com", authMethod: "none", credentialHints: [], configHints: [], notes: "")]
+        try fixture.enable(package)
+        #expect(try fixture.stops(message).contains("Jira") == stops)
     }
 
     @Test("\"try again\" keeps the line breaks of the message it repeats")
@@ -212,6 +236,9 @@ struct UnapprovedCapabilityAuditTests {
         package.minAppVersion = "99.0.0"
         package.localTools = [ledgerTool()]
         try fixture.enable(package)
+        let scope = try fixture.scope(message)
+        #expect(!scope.reachableLocalTools.contains { $0.name == "Ledger Export" })
+        #expect(!scope.reachableBehaviorInstructions.contains { $0.contains("Steps.") })
         #expect(try fixture.stops(message).contains(package.name) == stops)
     }
 

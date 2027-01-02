@@ -122,7 +122,8 @@ enum CapabilityRuntimeResourceMatcher {
         return enabledPackages(for: workspace).filter { !withheld.contains($0.id) }
     }
 
-    /// The plugins that are on but wait for approval. Read before the pack
+    /// The plugins that are on but wait for approval, whatever else blocks them:
+    /// the check before a launch may let a turn about something else go on. Read before the pack
     /// policy, which may already have dropped one from `enabledPackages`: its
     /// pinned skills and snapshots must stay out of the launch all the same.
     /// The records are always read, because an approved definition can still
@@ -137,7 +138,7 @@ enum CapabilityRuntimeResourceMatcher {
             approvalRecords: loadedApprovalRecords(),
             packPolicy: .empty
         )
-        return packages.filter { CapabilityCatalogPolicy.decision(for: $0, context: context).awaitsApprovalOnly }
+        return packages.filter { CapabilityCatalogPolicy.decision(for: $0, context: context).awaitsApproval }
     }
 
     /// What tells a plugin's skill in a row that records no plugin. A name is
