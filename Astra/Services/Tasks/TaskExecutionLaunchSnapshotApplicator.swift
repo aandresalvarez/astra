@@ -73,6 +73,7 @@ enum TaskExecutionLaunchSnapshotApplicator {
             workspace.launchStandaloneToolRoles = snapshot.standaloneToolIDs.map {
                 TaskStandaloneToolRoles.LaunchEvidence.accepted($0)
             } ?? .legacy
+            workspace.launchAuthoredSkillIDs = Set((snapshot.authoredSkills ?? []).map(\.id))
             WorkspaceCapabilityActivation.applyFrozenPendingLegacy(snapshot.pendingLegacyPluginState, to: workspace)
             // The accounts and definitions frozen with them: an account
             // edited or deleted, or a plugin updated, while the request
@@ -107,6 +108,8 @@ enum TaskExecutionLaunchSnapshotApplicator {
                 definitionsFrozen: snapshot.pluginActivations != nil && snapshot.pluginDefinitions != nil,
                 frozenRowIDs: frozenRowIDs
             )
+            restoreOrigins(of: (authoredRecords ?? []) + (snapshot.pluginOverrides?.skills ?? []),
+                           tools: snapshot.pluginOverrides?.localTools ?? [], in: workspace)
             // With the record of removed ones: the rows a Remove kept out of
             // scope at submission stay out, even if the plugin was added back.
             WorkspaceCapabilityActivation.applyFrozenRetired(snapshot.retiredPluginActivations, to: workspace)
@@ -367,6 +370,34 @@ enum TaskExecutionLaunchSnapshotApplicator {
                 if existing == nil, !attached.isGlobal { copy.workspace = workspace }
                 copy.skill = skill
                 return copy
+            }
+        }
+    }
+
+    /// A skill or tool whose row was deleted or lost its plugin since says
+    /// which plugin it came from, so a launch can withhold it with that plugin, now or in the
+    /// request that continues this one. Only for one the frozen activations
+    /// have on: a shared skill accepted on its own runs as submitted
+    /// whatever became of its plugin. One that waits for an Update counts as off
+    /// here too, unless it also waits for approval: then nothing of it may run.
+    private static func restoreOrigins(
+        of records: [SkillLaunchRecord], tools: [PluginOverrideRecords.ToolRecord], in workspace: Workspace
+    ) {
+        let withheld = Set(CapabilityRuntimeResourceMatcher.withheldPackages(for: workspace).map(\.id))
+        func restores(_ origin: String) -> Bool {
+            withheld.contains(origin) || !WorkspaceCapabilityActivation.isPluginOriginDisabled(origin, in: workspace)
+        }
+        for record in records {
+            guard let origin = record.originPackageID, restores(origin),
+                  let copy = workspace.skills.first(where: { $0.id == record.id }), copy.originPackageID == nil else { continue }
+            copy.originPackageID = origin
+        }
+        let copies = workspace.localTools + workspace.skills.flatMap(\.localTools)
+        for record in records.flatMap({ $0.attachedTools ?? [] }) + tools {
+            guard let origin = record.originPackageID, restores(origin) else { continue }
+            for copy in copies where copy.id == record.id && copy.originPackageID == nil {
+                copy.originPackageID = origin
+                copy.originComponentID = record.originComponentID
             }
         }
     }

@@ -130,7 +130,8 @@ enum TaskPermissionContinuation {
         return TaskTurnIntentSnapshot(
             taskID: task.id, sourceEventID: sourceEventID, acceptedTurn: binding.originalUserRequest,
             inheritedTurn: intent.inheritedTurn, activeObjective: intent.activeObjective,
-            attachmentPaths: intent.attachmentPaths, pinnedSkillIDs: intent.pinnedSkillIDs, isReferential: intent.isReferential
+            attachmentPaths: intent.attachmentPaths, pinnedSkillIDs: intent.pinnedSkillIDs, isReferential: intent.isReferential,
+            textEventIDs: intent.textEventIDs
         )
     }
 

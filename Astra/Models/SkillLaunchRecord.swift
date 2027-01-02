@@ -19,6 +19,9 @@ public struct SkillLaunchRecord: Codable, Equatable, Sendable {
     public let isGlobal: Bool
     public let createdAt: Date
     public let updatedAt: Date
+    /// The plugin that created the row. Absent from a request recorded
+    /// before skills kept it.
+    public let originPackageID: String?
     /// The accounts and tools attached to the row that its workspace
     /// reaches through it, frozen with it: an attachment edited or
     /// deleted while the request waits does not change the run either.
@@ -46,6 +49,7 @@ public struct SkillLaunchRecord: Codable, Equatable, Sendable {
         isGlobal = skill.isGlobal
         createdAt = skill.createdAt
         updatedAt = skill.updatedAt
+        originPackageID = skill.originPackageID
         attachedConnectors = skill.connectors
             .filter { !$0.isDeleted && ($0.isGlobal || $0.workspace?.id == workspaceID) }
             .map(PluginAccountRecord.forLaunch)
@@ -89,7 +93,7 @@ public struct SkillLaunchRecord: Codable, Equatable, Sendable {
         return task.skills.filter {
             !$0.isDeleted && !overrides.contains($0.id)
                 && ($0.isGlobal || $0.workspace == nil || $0.workspace?.id == workspace.id)
-                && ($0.originPackageID == nil
+                && ($0.originPackageID == nil || workspace.launchAuthoredSkillIDs.contains($0.id)
                     || WorkspaceCapabilityActivation.hasPendingLegacyEnablement($0.originPackageID, in: workspace)
                     || ($0.isGlobal && WorkspaceCapabilityActivation.hasSharedResource(.skill, id: $0.id, in: workspace)))
         }.map { Self($0, workspaceID: workspace.id) }

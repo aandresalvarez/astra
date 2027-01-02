@@ -48,6 +48,12 @@ struct PluginRuntimeProjection {
     /// no account to the one default of its service; this is the only place
     /// that flag leaves the bindings.
     var defaultAccountIDs: Set<UUID> = []
+    /// The projected accounts each plugin's own connector component binds, by
+    /// plugin ID, without those that only came along attached to an override
+    /// row.
+    var boundAccountIDs: [String: Set<UUID>] = [:]
+    /// The same for the tools of each plugin's own tool components.
+    var componentToolIDs: [String: Set<UUID>] = [:]
 
     static let empty = PluginRuntimeProjection(skills: [], tools: [], connectors: [], unboundConnectorComponents: [:])
 
@@ -87,6 +93,8 @@ struct PluginRuntimeProjection {
         var bindingOwners: [UUID: [(spec: PluginConnector, package: PluginPackage)]] = [:]
         var owners: [UUID: Set<UUID>] = [:]
         var projectedBindings: [AccountBinding] = []
+        var boundAccountIDs: [String: Set<UUID>] = [:]
+        var componentToolIDs: [String: Set<UUID>] = [:]
         // Read once, from every activation here: an account two plugins bind
         // is off for both when either one's switch says so.
         let switchedOff = ConnectionSwitch.offAccountIDs(in: workspace)
@@ -155,6 +163,7 @@ struct PluginRuntimeProjection {
                     for account in accounts { owners[account.id, default: []].insert(primarySkill.id) }
                 }
                 let usableAccountIDs = Set(accounts.map(\.id))
+                boundAccountIDs[package.id, default: []].formUnion(usableAccountIDs)
                 projectedBindings += activation.bindings.filter { binding in
                     !binding.isDeleted && binding.componentID == componentID
                         && binding.account.map { usableAccountIDs.contains($0.id) } == true
@@ -182,6 +191,7 @@ struct PluginRuntimeProjection {
                 let componentID = CapabilityResourceOrigin.componentID(for: spec)
                 if overridden.contains(componentID) {
                     if let row = overridingTool(for: componentID, of: activation, in: workspace) {
+                        componentToolIDs[package.id, default: []].insert(row.id)
                         // A replacement no skill of this plugin owns (none,
                         // or one a workspace kept without the plugin) still
                         // belongs to its plugin: the runtime gets a copy wired
@@ -197,7 +207,9 @@ struct PluginRuntimeProjection {
                     }
                     if !overrideRowIsGone(in: workspace) { continue }
                 }
-                tools.append(makeTool(spec, package: package, activation: activation, componentID: componentID, skill: primarySkill))
+                let tool = makeTool(spec, package: package, activation: activation, componentID: componentID, skill: primarySkill)
+                componentToolIDs[package.id, default: []].insert(tool.id)
+                tools.append(tool)
             }
         }
         for (id, entry) in copies {
@@ -210,7 +222,9 @@ struct PluginRuntimeProjection {
             connectors: connectors,
             unboundConnectorComponents: unbound,
             accountOwnerSkillIDs: owners,
-            defaultAccountIDs: projectedDefaults(projectedBindings)
+            defaultAccountIDs: projectedDefaults(projectedBindings),
+            boundAccountIDs: boundAccountIDs,
+            componentToolIDs: componentToolIDs
         )
     }
 

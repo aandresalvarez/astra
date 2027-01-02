@@ -36,12 +36,15 @@ enum TaskTurnIntentResolver {
         authorship: TaskTurnAuthorship = .user
     ) -> TaskTurnIntentSnapshot {
         let submittedTurn: String?
+        var textEventIDs = [sourceEventID].compactMap { $0 }
         switch authorship {
         case .user:
             submittedTurn = acceptedTurn
         case .generatedContinuation:
             // The turn being executed is still the last one the user accepted.
-            submittedTurn = latestPriorUserTurn(for: task, excluding: sourceEventID)
+            let prior = latestPriorUserTurn(for: task, excluding: sourceEventID)
+            submittedTurn = prior?.payload
+            textEventIDs = [prior?.id].compactMap { $0 }
         }
         let currentTurn = bounded(
             firstNonEmpty(submittedTurn, task.goal),
@@ -50,11 +53,11 @@ enum TaskTurnIntentResolver {
         let referential = isReferentialTurn(currentTurn)
         // A generated continuation already resolved to the prior user turn, so
         // inheriting it a second time would only duplicate the same prose.
-        let inheritedTurn = referential
-            ? latestPriorUserTurn(for: task, excluding: sourceEventID)
-                .map { bounded($0, limit: maxTurnCharacters) }
-                .flatMap { $0 == currentTurn ? nil : $0 }
-            : nil
+        let inherited = referential ? latestPriorUserTurn(for: task, excluding: sourceEventID) : nil
+        let inheritedTurn = inherited
+            .map { bounded($0.payload, limit: maxTurnCharacters) }
+            .flatMap { $0 == currentTurn ? nil : $0 }
+        if inheritedTurn != nil, let inherited { textEventIDs.append(inherited.id) }
         let activeObjective = bounded(
             TaskContextStateManager.activeObjectiveText(for: task),
             limit: maxObjectiveCharacters
@@ -68,7 +71,8 @@ enum TaskTurnIntentResolver {
             activeObjective: activeObjective.isEmpty ? nil : activeObjective,
             attachmentPaths: includeTaskInputs ? unique(task.inputs) : [],
             pinnedSkillIDs: unique(task.skills.map(\.id)),
-            isReferential: referential
+            isReferential: referential,
+            textEventIDs: textEventIDs
         )
     }
 
@@ -78,10 +82,8 @@ enum TaskTurnIntentResolver {
     ) -> TaskTurnIntentSnapshot {
         let currentTurn = bounded(acceptedTurn, limit: maxTurnCharacters)
         let referential = isReferentialTurn(currentTurn)
-        let inheritedTurn = referential
-            ? latestPriorUserTurn(for: task, excluding: nil)
-                .map { bounded($0, limit: maxTurnCharacters) }
-            : nil
+        let inherited = referential ? latestPriorUserTurn(for: task, excluding: nil) : nil
+        let inheritedTurn = inherited.map { bounded($0.payload, limit: maxTurnCharacters) }
         // Resolving the objective reconstructs the plan from the task's events,
         // and this runs after every pause in typing. `activationText` — the only
         // reader of `activeObjective` — consults it just for a referential turn
@@ -102,14 +104,15 @@ enum TaskTurnIntentResolver {
             activeObjective: activeObjective.isEmpty ? nil : activeObjective,
             attachmentPaths: [],
             pinnedSkillIDs: unique(task.skills.map(\.id)),
-            isReferential: referential
+            isReferential: referential,
+            textEventIDs: [inherited?.id].compactMap { $0 }
         )
     }
 
     private static func latestPriorUserTurn(
         for task: AgentTask,
         excluding sourceEventID: UUID?
-    ) -> String? {
+    ) -> TaskEvent? {
         let hiddenEventIDs = TaskPendingTurnMessageVisibility.pendingMessageEventIDs(for: task)
         return task.events
             .filter {
@@ -119,10 +122,8 @@ enum TaskTurnIntentResolver {
                         || $0.type == TaskPlanConversationEventTypes.userMessage)
             }
             .sorted { $0.timestamp > $1.timestamp }
-            .lazy
-            .map(\.payload)
-            .first { payload in
-                let text = bounded(payload, limit: maxTurnCharacters)
+            .first { event in
+                let text = bounded(event.payload, limit: maxTurnCharacters)
                 return !text.isEmpty
                     && !TaskContextStateManager.isGeneratedResumeInstruction(text)
                     && !isLowSignalAcknowledgement(text)

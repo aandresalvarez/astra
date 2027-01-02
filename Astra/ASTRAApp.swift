@@ -1435,8 +1435,7 @@ public struct ASTRAApp: App {
     private static func migrateDisallowedToolsToBehavior(in skills: [Skill]) -> Int {
         var migrated = 0
         for skill in skills where !skill.disallowedTools.isEmpty {
-            let toolList = skill.disallowedTools.joined(separator: ", ")
-            let rule = "\nDo NOT use these tools: \(toolList)."
+            let rule = PluginSkillDenials.note(skill.disallowedTools)
             if !skill.behaviorInstructions.contains(rule) {
                 skill.behaviorInstructions += rule
             }

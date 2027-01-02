@@ -88,10 +88,51 @@ enum CapabilityRuntimeIntegrityService {
         let switchedOff = task.workspace.map(ConnectionSwitch.offAccountIDs(in:)) ?? []
         let launchConnectorIDs = Set(resolvedConnectors.map(\.id))
 
-        let contractIssues = PluginQueuedContractValidation.issues(in: workspace, packages: packages)
-        let heldContracts = Set(contractIssues.map(\.packageID))
+        var contractIssues = PluginQueuedContractValidation.issues(in: workspace, packages: packages)
         var checks: [(PluginPackage, CapabilityRuntimeIntegrityIssue.Source)] = []
-        for package in packages where rawEnabledPackageIDs.contains(package.id) && !heldContracts.contains(package.id) {
+        // Built once, and only when a plugin here waits for approval.
+        var unapprovedRequest: UnapprovedCapabilityRequest?
+        for package in packages where rawEnabledPackageIDs.contains(package.id) {
+            if requestedScope.isProviderLaunch, let policyContext,
+               case let decision = CapabilityCatalogPolicy.decision(for: package, context: policyContext), decision.awaitsApproval {
+                let request = unapprovedRequest ?? UnapprovedCapabilityRequest(
+                    task: task,
+                    workspace: workspace,
+                    packages: packages,
+                    policyContext: policyContext,
+                    snapshot: resolutionSnapshot,
+                    submittedText: requestedScope.contextText
+                )
+                unapprovedRequest = request
+                // Decided by name, not by the relevance matcher below: it drops
+                // ordinary words, so it would miss "use Data App".
+                let isAskedFor = request.asks(for: package)
+                // The launch scope already leaves the plugin out, so the run can
+                // go on without it, unless one of its skills or tools got there
+                // some other way.
+                if decision.awaitsApprovalOnly {
+                    // Its changed contents are what waits for approval, so a
+                    // queued request needs no new submission to go on.
+                    contractIssues.removeAll { $0.packageID == package.id }
+                    if isAskedFor || resolvedSkills.contains(where: { $0.originPackageID == package.id })
+                        || resolvedScope.reachableLocalTools.contains(where: { $0.originPackageID == package.id }) {
+                        checks.append((package, .enabledPackage))
+                    } else {
+                        AppLogger.audit(.capabilityRuntimeIntegrity, category: "Capabilities", taskID: task.id, fields: [
+                            "result": "withheld_pending_approval",
+                            "package_id": package.id
+                        ], level: .warning)
+                    }
+                    continue
+                }
+                // With another reason to block it too, the checks below decide
+                // about a turn that does not name it.
+                if isAskedFor, !contractIssues.contains(where: { $0.packageID == package.id }) {
+                    checks.append((package, .enabledPackage))
+                    continue
+                }
+            }
+            guard !contractIssues.contains(where: { $0.packageID == package.id }) else { continue }
             if runtimeEnabledPackageIDs.contains(package.id) {
                 guard shouldCheckEnabledPackage(
                     package,

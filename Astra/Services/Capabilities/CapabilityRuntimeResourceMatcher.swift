@@ -67,11 +67,10 @@ enum CapabilityRuntimeResourceMatcher {
         packPolicy: PackResolvedPolicy? = nil
     ) -> [PluginPackage] {
         guard let workspace else { return [] }
-        let enabledIDs = Set(workspace.enabledCapabilityIDs)
-        guard !enabledIDs.isEmpty else { return [] }
-        let definitions = packageDefinitions(for: workspace, library: library)
+        let definitions = enabledDefinitions(for: workspace, library: library)
+        guard !definitions.isEmpty else { return [] }
         return packPolicyAllowedPackages(
-            definitions.filter { enabledIDs.contains($0.id) },
+            definitions,
             workspace: workspace,
             approvalRecords: approvalRecords,
             packPolicy: packPolicy,
@@ -103,6 +102,94 @@ enum CapabilityRuntimeResourceMatcher {
             packPolicy: packPolicy,
             resolvePackPolicyIfNeeded: false
         )
+    }
+
+    /// The definitions of every plugin the workspace has on, before any policy.
+    private static func enabledDefinitions(for workspace: Workspace, library: CapabilityLibrary = CapabilityLibrary()) -> [PluginPackage] {
+        let enabledIDs = Set(workspace.enabledCapabilityIDs)
+        guard !enabledIDs.isEmpty else { return [] }
+        return packageDefinitions(for: workspace, library: library).filter { enabledIDs.contains($0.id) }
+    }
+
+    static func enabledPackageIDs(in workspace: Workspace?) -> Set<String> {
+        Set(workspace.map { enabledDefinitions(for: $0) }?.map(\.id) ?? [])
+    }
+
+    /// `enabledPackages` a launch may hand to the agent: less those waiting
+    /// for approval.
+    static func launchablePackages(for workspace: Workspace?) -> [PluginPackage] {
+        let withheld = Set(withheldPackages(for: workspace).map(\.id))
+        return enabledPackages(for: workspace).filter { !withheld.contains($0.id) }
+    }
+
+    /// The plugins that are on but wait for approval, whatever else blocks them:
+    /// the check before a launch may let a turn about something else go on. Read before the pack
+    /// policy, which may already have dropped one from `enabledPackages`: its
+    /// pinned skills and snapshots must stay out of the launch all the same.
+    /// The records are always read, because an approved definition can still
+    /// have a record its contents no longer match. Read as an admin, so that a
+    /// draft limited to a role is withheld too.
+    static func withheldPackages(for workspace: Workspace?) -> [PluginPackage] {
+        guard let workspace else { return [] }
+        let packages = enabledDefinitions(for: workspace)
+        guard !packages.isEmpty else { return [] }
+        let context = CapabilityCatalogPolicyContext.currentUser(
+            workspace: workspace,
+            approvalRecords: loadedApprovalRecords(),
+            packPolicy: .empty
+        )
+        return packages.filter { CapabilityCatalogPolicy.decision(for: $0, context: context).awaitsApproval }
+    }
+
+    /// What tells a plugin's skill in a row that records no plugin. A name is
+    /// not enough, since the row may be the user's own; the instructions have
+    /// to be the same too.
+    static func copyKey(name: String, instructions: String) -> String {
+        normalizedName(name) + "\n" + instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func copyKeys(of packages: [PluginPackage]) -> Set<String> {
+        Set(packages.flatMap(\.skills).flatMap { skill in
+            [skill.behaviorInstructions, PluginSkillDenials.folded(into: skill)].map { copyKey(name: skill.name, instructions: $0) }
+        })
+    }
+
+    /// The same for a tool: the same name running the same command.
+    static func copyKey(name: String, type: String, command: String, arguments: String) -> String {
+        [normalizedName(name), normalizedName(type)].joined(separator: "\n") + "\n"
+            + [command, arguments].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "\n")
+    }
+
+    static func toolCopyKeys(of packages: [PluginPackage]) -> Set<String> {
+        Set(packages.flatMap(\.localTools).map {
+            copyKey(name: $0.name, type: $0.toolType, command: $0.command, arguments: $0.arguments)
+        })
+    }
+
+    /// Nil for a row that records its plugin.
+    static func copyKey(of tool: LocalTool) -> String? {
+        guard normalizedOrigin(tool.originPackageID).isEmpty else { return nil }
+        return copyKey(name: tool.name, type: tool.toolType, command: tool.command, arguments: tool.arguments)
+    }
+
+    /// Nil for a row that records its plugin.
+    static func copyKey(of skill: Skill) -> String? {
+        guard normalizedOrigin(skill.originPackageID).isEmpty else { return nil }
+        return copyKey(name: skill.name, instructions: skill.behaviorInstructions)
+    }
+
+    /// Those of `packages` every policy lets run. `enabledPackages` applies one
+    /// only under a pack policy, so it can still hold a blocked plugin. Read as
+    /// the check before a launch does (`AgentRuntimeLaunchPreflight`): as a
+    /// workspace user, not an admin.
+    static func runnablePackageIDs(_ packages: [PluginPackage], in workspace: Workspace?) -> Set<String> {
+        guard let workspace else { return [] }
+        let context = CapabilityCatalogPolicyContext.workspaceUser(workspace: workspace, approvalRecords: loadedApprovalRecords())
+        return Set(packages.filter { CapabilityCatalogPolicy.decision(for: $0, context: context).canRun }.map(\.id))
+    }
+
+    static func isOrigin(_ originPackageID: String?, in packageIDs: Set<String>) -> Bool {
+        packageIDs.contains(normalizedOrigin(originPackageID))
     }
 
     static func skillMatches(_ pluginSkill: PluginSkill, skill: Skill) -> Bool {
@@ -284,6 +371,10 @@ enum CapabilityRuntimeResourceMatcher {
         guard needsApprovalRecords(packages: packages, packPolicy: packPolicy) else {
             return []
         }
+        return loadedApprovalRecords()
+    }
+
+    private static func loadedApprovalRecords() -> [CapabilityApprovalRecord] {
         approvalRecordsLoaderLock.lock()
         defer { approvalRecordsLoaderLock.unlock() }
         return approvalRecordsLoaderForTesting?() ?? CapabilityApprovalStore().records()

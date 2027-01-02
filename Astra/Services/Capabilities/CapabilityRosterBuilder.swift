@@ -16,7 +16,7 @@ import ASTRAModels
 /// which is where least privilege is enforced.
 enum CapabilityRosterBuilder {
     static func roster(for workspace: Workspace?) -> String? {
-        let packages = CapabilityRuntimeResourceMatcher.enabledPackages(for: workspace)
+        let packages = CapabilityRuntimeResourceMatcher.launchablePackages(for: workspace)
         guard !packages.isEmpty else { return nil }
         let lines = packages
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }

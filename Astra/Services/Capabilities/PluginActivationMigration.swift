@@ -834,8 +834,7 @@ enum PluginActivationMigration {
             return true
         }
         guard skill.disallowedTools.isEmpty, !spec.disallowedTools.isEmpty else { return false }
-        let note = "\nDo NOT use these tools: \(spec.disallowedTools.joined(separator: ", "))."
-        return skill.behaviorInstructions == spec.behaviorInstructions + note
+        return skill.behaviorInstructions == PluginSkillDenials.folded(into: spec)
     }
 
     private static func hasAuthoredAttachments(_ skill: Skill) -> Bool {

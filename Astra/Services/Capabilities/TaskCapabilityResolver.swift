@@ -37,6 +37,8 @@ struct TaskCapabilityResolutionSnapshot {
     let providerLaunch: TaskCapabilityPromptScope
     let providerLaunchContextText: String
     let connectorCredentialExposurePolicy: ConnectorRuntimeProjection.CredentialExposurePolicy
+    /// The messages the context text was taken from (`TaskTurnIntentSnapshot.textEventIDs`).
+    let contextTextEventIDs: [UUID]
 
     static func capture(
         for task: AgentTask,
@@ -61,7 +63,8 @@ struct TaskCapabilityResolutionSnapshot {
             fullInventory: resolver.resolvedScope(.fullInventory),
             providerLaunch: resolver.activationScope(contextText: activationText),
             providerLaunchContextText: activationText,
-            connectorCredentialExposurePolicy: resolver.connectorCredentialExposurePolicy
+            connectorCredentialExposurePolicy: resolver.connectorCredentialExposurePolicy,
+            contextTextEventIDs: turnIntentSnapshot?.textEventIDs ?? []
         )
     }
 
@@ -85,7 +88,8 @@ struct TaskCapabilityResolutionSnapshot {
             fullInventory: fullInventory.reprojectingConnectorEnvironment(policy: policy, secretStore: secretStore),
             providerLaunch: providerLaunch.reprojectingConnectorEnvironment(policy: policy, secretStore: secretStore),
             providerLaunchContextText: providerLaunchContextText,
-            connectorCredentialExposurePolicy: policy
+            connectorCredentialExposurePolicy: policy,
+            contextTextEventIDs: contextTextEventIDs
         )
     }
 
@@ -114,10 +118,96 @@ struct TaskCapabilityResolver {
     /// read shares the same projected skills and their attached account copies.
     private let memo = Memo()
 
+    /// What a launch leaves out because its package waits for approval. The
+    /// package list alone is not enough: a task can carry the package's skill
+    /// pinned as a row, with its tools, or saved as a snapshot. A snapshot
+    /// records no origin, and the package may have renamed or dropped the skill
+    /// since, so it is used only when it copies a skill that is still there and
+    /// that no withheld package owns.
+    private struct WithheldCapabilities {
+        var packageIDs = Set<String>()
+        /// Their skills, for rows that record no plugin
+        /// (`CapabilityRuntimeResourceMatcher.copyKey`).
+        var skillCopyKeys = Set<String>()
+        var toolCopyKeys = Set<String>()
+        var usableSkillIDs = Set<String>()
+        var usableSkillNames = Set<String>()
+        /// The usable ones whose row records its plugin.
+        var usableOriginSkillIDs = Set<String>()
+        var usableToolIDs = Set<String>()
+        /// The usable ones an approved plugin has, by origin or as a component.
+        var approvedToolIDs = Set<String>()
+        var usableConnectorIDs = Set<String>()
+        /// Accounts a plugin that may run binds, whoever created them.
+        var boundAccountIDs = Set<UUID>()
+        /// The same for the tools of its own components.
+        var componentToolIDs = Set<UUID>()
+        /// Shared tools and accounts the workspace lists on their own.
+        var listedIDs = Set<String>()
+
+        /// An attachment of a withheld skill goes with it, unless the workspace
+        /// or a plugin that may run has it on its own.
+        func withholds(_ tool: LocalTool) -> Bool {
+            guard !packageIDs.isEmpty else { return false }
+            if owns(tool.originPackageID) { return true }
+            if componentToolIDs.contains(tool.id) { return false }
+            if CapabilityRuntimeResourceMatcher.copyKey(of: tool).map(toolCopyKeys.contains) ?? false { return true }
+            return !listedIDs.contains(tool.id.uuidString) && tool.skill.map(owns) ?? false
+        }
+
+        /// An account with no recorded plugin is the person's, whatever
+        /// connector it resembles.
+        func withholds(_ account: Connector) -> Bool {
+            guard !packageIDs.isEmpty, !boundAccountIDs.contains(account.id) else { return false }
+            return owns(account.originPackageID)
+                || !listedIDs.contains(account.id.uuidString) && account.skill.map(owns) ?? false
+        }
+
+        func owns(_ originPackageID: String?) -> Bool {
+            originPackageID.map(packageIDs.contains) ?? false
+        }
+
+        func owns(_ skill: Skill) -> Bool {
+            guard !packageIDs.isEmpty else { return false }
+            return owns(skill.originPackageID)
+                || CapabilityRuntimeResourceMatcher.copyKey(of: skill).map(skillCopyKeys.contains) ?? false
+        }
+
+        func owns(_ snapshot: SkillSnapshotConfig) -> Bool {
+            guard !packageIDs.isEmpty else { return false }
+            // Its row may have been edited since, and no longer be a copy.
+            if skillCopyKeys.contains(CapabilityRuntimeResourceMatcher.copyKey(
+                name: snapshot.name, instructions: snapshot.behaviorInstructions
+            )), !(snapshot.id.map(usableOriginSkillIDs.contains) ?? false) { return true }
+            guard let id = snapshot.id else {
+                return !usableSkillNames.contains(CapabilityRuntimeResourceMatcher.normalizedName(snapshot.name))
+            }
+            return !usableSkillIDs.contains(id)
+        }
+
+        /// A skill that stays can have a withheld package's tool or account
+        /// attached, and its snapshot would grant the tool's command. The tool's
+        /// row may have been edited since, so what was saved is checked too.
+        func trimmed(_ snapshot: SkillSnapshotConfig) -> SkillSnapshotConfig {
+            guard !packageIDs.isEmpty else { return snapshot }
+            var copy = snapshot
+            copy.localToolIDs = copy.localToolIDs?.filter(usableToolIDs.contains)
+            copy.localToolSnapshots = copy.localToolSnapshots?.filter { tool in
+                guard let id = tool.id, usableToolIDs.contains(id) else { return false }
+                return approvedToolIDs.contains(id) || !toolCopyKeys.contains(CapabilityRuntimeResourceMatcher.copyKey(
+                    name: tool.name, type: tool.toolType, command: tool.command, arguments: tool.arguments))
+            }
+            copy.connectorIDs = copy.connectorIDs?.filter(usableConnectorIDs.contains)
+            copy.connectorSnapshots = copy.connectorSnapshots?.filter { $0.id.map(usableConnectorIDs.contains) ?? false }
+            return copy
+        }
+    }
+
     private final class Memo {
         var projection: PluginRuntimeProjection?
         var pendingLegacySkills: [Skill]?
         var enabledCapabilityPackages: [PluginPackage]?
+        var withheld = WithheldCapabilities()
         var globalSkills: [Skill]?
         var globalConnectors: [Connector]?
         var globalLocalTools: [LocalTool]?
@@ -197,7 +287,7 @@ struct TaskCapabilityResolver {
         // the skill of a connector a shared list turned on.
         let overriding = overridingRowIDs()
         for connector in connectors {
-            guard let skill = connector.skill, !overriding.contains(skill.id),
+            guard let skill = connector.skill, !overriding.contains(skill.id), !memo.withheld.owns(skill),
                   permitsLegacyOrigin(skill.originPackageID, id: skill.id, shared: skill.isGlobal, kind: .skill) else { continue }
             combined.append(skill)
         }
@@ -239,10 +329,12 @@ struct TaskCapabilityResolver {
 
         // Whatever way an account got here, one that is switched off in this
         // workspace goes no further: this list is what a run, its broker and
-        // its environment are built from.
+        // its environment are built from. An account a withheld plugin created
+        // stays only when an approved plugin binds it.
         let switchedOff = task.workspace.map(ConnectionSwitch.offAccountIDs(in:)) ?? []
         var seen = Set<UUID>()
         let unique = all
+            .filter { !memo.withheld.withholds($0) }
             .filter { !switchedOff.contains($0.id) && seen.insert($0.id).inserted }
             .filter(ConnectorSecurityPolicy.isRuntimeSafe)
         // Inventory ranking may use configuration/readiness, but never task
@@ -272,7 +364,7 @@ struct TaskCapabilityResolver {
 
         var seen = Set<UUID>()
         return all.filter {
-            seen.insert($0.id).inserted
+            !memo.withheld.withholds($0) && seen.insert($0.id).inserted
                 && LocalToolSecurityPolicy.isSafe(command: $0.command, arguments: $0.arguments)
         }
     }
@@ -294,7 +386,8 @@ struct TaskCapabilityResolver {
     }
 
     private func enabledPackageSkills() -> [Skill] {
-        pluginProjection.skills + pendingLegacySkills()
+        // An approved plugin can name a withheld one's skill as an override.
+        (pluginProjection.skills + pendingLegacySkills()).filter { !memo.withheld.owns($0) }
     }
 
     /// A deferred migration leaves V19's explicit selections authoritative.
@@ -368,13 +461,15 @@ struct TaskCapabilityResolver {
     private func pinnedSkills() -> [Skill] {
         let overriding = overridingRowIDs()
         return task.skills.filter {
-            !overriding.contains($0.id) && permitsLegacyOrigin($0.originPackageID, id: $0.id, shared: $0.isGlobal, kind: .skill)
+            !overriding.contains($0.id) && !memo.withheld.owns($0)
+                && permitsLegacyOrigin($0.originPackageID, id: $0.id, shared: $0.isGlobal, kind: .skill)
         }
     }
 
     private func permitsLegacyOrigin(_ pluginID: String?, id: UUID, shared: Bool,
                                      kind: WorkspaceCapabilityActivation.SharedResourceKind) -> Bool {
         guard let workspace = task.workspace else { return true }
+        guard !memo.withheld.owns(pluginID) else { return false }
         return WorkspaceCapabilityActivation.permitsPendingLegacyResource(pluginID, id: id, shared: shared, kind: kind, in: workspace)
     }
 
@@ -599,11 +694,78 @@ struct TaskCapabilityResolver {
     }
 
     func promptScope(contextText: String = "") -> TaskCapabilityPromptScope {
-        makePromptScope(contextText: contextText, forcePrune: false)
+        launchResolver().makePromptScope(contextText: contextText, forcePrune: false)
     }
 
     func activationScope(contextText: String = "") -> TaskCapabilityPromptScope {
-        makePromptScope(contextText: contextText, forcePrune: true)
+        launchResolver().makePromptScope(contextText: contextText, forcePrune: true)
+    }
+
+    /// Every skill a launch may use, before the turn narrows them. Less those
+    /// of a plugin that is on but may not run, with the rows that replace
+    /// them: the run stops if it needs one.
+    var launchSkills: [Skill] {
+        let launch = launchResolver()
+        let packages = launch.enabledCapabilityPackages()
+        let runnable = CapabilityRuntimeResourceMatcher.runnablePackageIDs(packages, in: task.workspace)
+        let resolver = TaskCapabilityResolver(task: task, additionalCredentialGrants: additionalCredentialGrants,
+                                              runtime: runtime, secretStore: secretStore)
+        resolver.memo.withheld = launch.memo.withheld
+        resolver.memo.enabledCapabilityPackages = packages.filter { runnable.contains($0.id) }
+        // Read before the pack policy, which may already have dropped one.
+        let blocked = CapabilityRuntimeResourceMatcher.enabledPackageIDs(in: task.workspace).subtracting(runnable)
+        return resolver.allBehaviorSkills.filter { !CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: blocked) }
+    }
+
+    /// Resolves what a launch hands to the agent: the inventory less the
+    /// packages waiting for approval. The inventory itself keeps them, because
+    /// it also freezes a queued request's accounts and finds secrets to redact.
+    private func launchResolver() -> TaskCapabilityResolver {
+        let packages = CapabilityRuntimeResourceMatcher.withheldPackages(for: task.workspace)
+        guard !packages.isEmpty else { return self }
+        let packageIDs = Set(packages.map(\.id))
+        let resolver = TaskCapabilityResolver(task: task, additionalCredentialGrants: additionalCredentialGrants,
+                                              runtime: runtime, secretStore: secretStore)
+        resolver.memo.enabledCapabilityPackages = enabledCapabilityPackages().filter { !packageIDs.contains($0.id) }
+        let runnable = CapabilityRuntimeResourceMatcher.runnablePackageIDs(resolver.enabledCapabilityPackages(), in: task.workspace)
+        // A skill or tool an approved plugin has too is approved.
+        let approved = resolver.enabledCapabilityPackages().filter { runnable.contains($0.id) }
+        var withheld = WithheldCapabilities(packageIDs: packageIDs,
+            skillCopyKeys: CapabilityRuntimeResourceMatcher.copyKeys(of: packages)
+                .subtracting(CapabilityRuntimeResourceMatcher.copyKeys(of: approved)),
+            toolCopyKeys: CapabilityRuntimeResourceMatcher.toolCopyKeys(of: packages)
+                .subtracting(CapabilityRuntimeResourceMatcher.toolCopyKeys(of: approved)))
+        // An override row names no origin. It is a plugin's, and usable only
+        // while the launch itself projects it.
+        let overriding = overridingRowIDs()
+        let rows = (task.skills + workspaceSkills() + globalSkills()).filter {
+            !$0.isDeleted && !overriding.contains($0.id) && !withheld.owns($0)
+        }
+        let projected = resolver.enabledPackageSkills().filter { !withheld.owns($0) }
+        let usable = rows + projected
+        let tools = (rows.flatMap(\.localTools) + workspaceLocalTools() + globalLocalTools()).filter { !overriding.contains($0.id) }
+            + projected.flatMap(\.localTools) + resolver.enabledPackageLocalTools()
+        let connectors = usable.flatMap(\.connectors) + workspaceConnectors() + globalConnectors()
+        func ofRunnable(_ ids: [String: Set<UUID>]) -> Set<UUID> {
+            ids.filter { runnable.contains($0.key) }.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
+        }
+        // An approved plugin may still bind an account a withheld one created.
+        withheld.boundAccountIDs = ofRunnable(resolver.pluginProjection.boundAccountIDs)
+        withheld.componentToolIDs = ofRunnable(resolver.pluginProjection.componentToolIDs)
+        let listed = task.workspace.map(WorkspaceCapabilityActivation.state(of:))
+        withheld.listedIDs = Set((listed?.globalToolIDs ?? []) + (listed?.globalConnectorIDs ?? []))
+        withheld.usableSkillIDs = Set(usable.map(\.id.uuidString))
+        withheld.usableOriginSkillIDs = Set(usable.filter { CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: runnable) }.map(\.id.uuidString))
+        withheld.usableSkillNames = Set(usable.map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) })
+        let usableTools = tools.filter { !withheld.withholds($0) }
+        withheld.usableToolIDs = Set(usableTools.map(\.id.uuidString))
+        withheld.approvedToolIDs = Set(usableTools.filter {
+            withheld.componentToolIDs.contains($0.id) || CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: runnable)
+        }.map(\.id.uuidString))
+        withheld.usableConnectorIDs = Set(connectors.filter { !withheld.withholds($0) }.map(\.id.uuidString)
+            + withheld.boundAccountIDs.map(\.uuidString))
+        resolver.memo.withheld = withheld
+        return resolver
     }
 
     private func makePromptScope(contextText: String, forcePrune: Bool) -> TaskCapabilityPromptScope {
@@ -662,7 +824,8 @@ struct TaskCapabilityResolver {
         var includedSkillIDs = Set<UUID>()
 
         func includeSkill(_ skill: Skill?) {
-            guard let skill = canonicalSkill(skill),
+            // An account that stays can still name a withheld plugin's skill.
+            guard let skill = canonicalSkill(skill), !memo.withheld.owns(skill),
                   includedSkillIDs.insert(skill.id).inserted else { return }
             includedSkills.append(skill)
         }
@@ -792,16 +955,22 @@ struct TaskCapabilityResolver {
         )
     }
 
+    /// The task's saved snapshots this resolution may use. The task keeps all
+    /// of them; a launch leaves out the ones a withheld package owns.
+    private var skillSnapshots: [SkillSnapshotConfig] {
+        task.skillSnapshots.filter { !memo.withheld.owns($0) }.map(memo.withheld.trimmed)
+    }
+
     private var effectiveSkillSnapshots: [SkillSnapshotConfig] {
-        let liveSnapshots = allBehaviorSkills.map(SkillSnapshotConfig.init(skill:))
-        guard !task.skillSnapshots.isEmpty else { return liveSnapshots }
-        guard !liveSnapshots.isEmpty else { return task.skillSnapshots }
+        let liveSnapshots = allBehaviorSkills.map { memo.withheld.trimmed(SkillSnapshotConfig(skill: $0)) }
+        guard !skillSnapshots.isEmpty else { return liveSnapshots }
+        guard !liveSnapshots.isEmpty else { return skillSnapshots }
 
         var combined = liveSnapshots
         var seenIDs = Set(liveSnapshots.compactMap(\.id))
         var seenNames = Set(liveSnapshots.map { $0.name.lowercased() })
 
-        for snapshot in task.skillSnapshots {
+        for snapshot in skillSnapshots {
             let hasMatchingID = snapshot.id.map { seenIDs.contains($0) } ?? false
             let nameKey = snapshot.name.lowercased()
             guard !hasMatchingID && !seenNames.contains(nameKey) else { continue }
@@ -816,14 +985,14 @@ struct TaskCapabilityResolver {
     }
 
     private var detachedSkillSnapshots: [SkillSnapshotConfig] {
-        guard !task.skillSnapshots.isEmpty else { return [] }
+        guard !skillSnapshots.isEmpty else { return [] }
         let liveSkills = allBehaviorSkills
-        guard !liveSkills.isEmpty else { return task.skillSnapshots }
+        guard !liveSkills.isEmpty else { return skillSnapshots }
 
         let liveIDs = Set(liveSkills.map { $0.id.uuidString })
         let liveNames = Set(liveSkills.map { $0.name.lowercased() })
 
-        return task.skillSnapshots.filter { snapshot in
+        return skillSnapshots.filter { snapshot in
             if let id = snapshot.id, liveIDs.contains(id) {
                 return false
             }
@@ -850,7 +1019,7 @@ struct TaskCapabilityResolver {
         let effectiveReachableConnectors = reachableConnectors ?? connectors
         let effectiveReachableLocalTools = reachableLocalTools ?? localTools
         let skillIDs = Set(skills.map(\.id))
-        let liveSnapshots = skills.map(SkillSnapshotConfig.init(skill:))
+        let liveSnapshots = skills.map { memo.withheld.trimmed(SkillSnapshotConfig(skill: $0)) }
         let liveSnapshotIDs = Set(liveSnapshots.compactMap(\.id))
         let liveSnapshotNames = Set(liveSnapshots.map { $0.name.lowercased() })
         let standaloneTools = localTools.filter { $0.skill == nil }
@@ -866,7 +1035,7 @@ struct TaskCapabilityResolver {
                 .map(\.command)
         )
 
-        var detachedSnapshots = task.skillSnapshots.filter { snapshot in
+        var detachedSnapshots = skillSnapshots.filter { snapshot in
             if let id = snapshot.id, liveSnapshotIDs.contains(id) {
                 return false
             }
