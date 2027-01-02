@@ -661,6 +661,9 @@ struct TaskCapabilityResolver {
         launchResolver().makePromptScope(contextText: contextText, forcePrune: true)
     }
 
+    /// Every skill a launch may use, before the turn narrows them.
+    var launchSkills: [Skill] { launchResolver().allBehaviorSkills }
+
     /// Resolves what a launch hands to the agent: the inventory less the
     /// packages waiting for approval. The inventory itself keeps them, because
     /// it also freezes a queued request's accounts and finds secrets to redact.

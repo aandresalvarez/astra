@@ -102,7 +102,7 @@ enum CapabilityRuntimeIntegrityService {
                     package,
                     task: task,
                     contextText: resolutionSnapshot.providerLaunchContextText,
-                    inventorySkills: reachableSkills,
+                    usableSkills: TaskCapabilityResolver(task: task).launchSkills,
                     resolvedScope: (resolvedSkills, resolvedScope.reachableLocalTools)
                 ) {
                     checks.append((package, .enabledPackage))
@@ -690,15 +690,16 @@ enum CapabilityRuntimeIntegrityService {
     /// The launch scope already leaves a package waiting for approval out, with
     /// its pinned skills, tools and snapshots (`TaskCapabilityResolver`), so the
     /// run can go on without it. It stops only when the turn asks for that
-    /// package by name, or if a skill or tool of the package still reaches the
-    /// run. An account it created does only when an approved plugin binds it.
+    /// package or one of its skills by name, or if a skill or tool of the
+    /// package still reaches the run. An account it created does only when an
+    /// approved plugin binds it.
     /// One shared word is not asking: "okay new one to review" stopped every
     /// launch in a workspace with "New Capability".
     private static func launchNeedsUnapprovedPackage(
         _ package: PluginPackage,
         task: AgentTask,
         contextText: String,
-        inventorySkills: [Skill],
+        usableSkills: [Skill],
         resolvedScope: (skills: [Skill], tools: [LocalTool])
     ) -> Bool {
         if resolvedScope.skills.contains(where: { $0.originPackageID == package.id })
@@ -707,14 +708,13 @@ enum CapabilityRuntimeIntegrityService {
         }
         let turn = normalizedName(contextText)
         let text = turn.isEmpty ? normalizedName("\(task.title) \(task.goal)") : turn
-        // Asking for a skill the scope left out as this package's copy is asking
-        // for the package: the row may look like the user's own.
-        let usable = Set(resolvedScope.skills.compactMap(CapabilityRuntimeResourceMatcher.copyKey(of:)))
-        let withheldCopies = CapabilityRuntimeResourceMatcher.copyKeys(of: [package]).subtracting(usable)
-        let copies = inventorySkills.filter { CapabilityRuntimeResourceMatcher.copyKey(of: $0).map(withheldCopies.contains) ?? false }
+        // Asking for one of its skills is asking for the package, unless a skill
+        // the launch may use has that name.
+        let usable = Set(usableSkills.map { normalizedName($0.name) })
+        let skillNames = package.skills.map { normalizedName($0.name) }.filter { !usable.contains($0) }
         // A one-word tag ("review") is ordinary wording; "google-drive" is a name.
         let names = [normalizedName(package.name)]
-            + (package.tags + copies.map(\.name)).map(normalizedName).filter { $0.contains(" ") }
+            + (package.tags.map(normalizedName) + skillNames).filter { $0.contains(" ") }
         return names.contains { name in
             guard !name.isEmpty else { return false }
             return isWrittenWithoutSpaces(name) ? text.contains(name) : " \(text) ".contains(" \(name) ")
