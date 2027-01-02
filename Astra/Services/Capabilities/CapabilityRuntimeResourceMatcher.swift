@@ -163,6 +163,10 @@ enum CapabilityRuntimeResourceMatcher {
         return Set(packages.filter { CapabilityCatalogPolicy.decision(for: $0, context: context).canRun }.map(\.id))
     }
 
+    static func isOrigin(_ originPackageID: String?, in packageIDs: Set<String>) -> Bool {
+        packageIDs.contains(normalizedOrigin(originPackageID))
+    }
+
     static func skillMatches(_ pluginSkill: PluginSkill, skill: Skill) -> Bool {
         normalizedName(pluginSkill.name) == normalizedName(skill.name)
     }

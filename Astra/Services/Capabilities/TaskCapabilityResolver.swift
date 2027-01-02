@@ -698,7 +698,7 @@ struct TaskCapabilityResolver {
         let connectors = usable.flatMap(\.connectors) + workspaceConnectors() + globalConnectors()
         let bound = resolver.pluginProjection.boundAccountIDs.filter { runnable.contains($0.key) }.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
         withheld.usableSkillIDs = Set(usable.map(\.id.uuidString))
-        withheld.usableOriginSkillIDs = Set(usable.filter { CapabilityRuntimeResourceMatcher.copyKey(of: $0) == nil }.map(\.id.uuidString))
+        withheld.usableOriginSkillIDs = Set(usable.filter { CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: runnable) }.map(\.id.uuidString))
         withheld.usableSkillNames = Set(usable.map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) })
         withheld.usableToolIDs = Set(tools.filter { !withheld.owns($0.originPackageID) }.map(\.id.uuidString))
         // An approved plugin may still bind an account a withheld one created.

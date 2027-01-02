@@ -791,8 +791,8 @@ struct UnapprovedCapabilityLaunchTests {
     }
 
     @Test("a saved copy of a withheld skill stays out after its row was edited, unless the row is an approved plugin's",
-          arguments: [false, true])
-    func editedRowDoesNotVouchForItsSnapshot(approvedOrigin: Bool) throws {
+          arguments: [nil, .approved, .blocked] as [CapabilityApprovalStatus?])
+    func editedRowDoesNotVouchForItsSnapshot(origin: CapabilityApprovalStatus?) throws {
         let container = try ModelContainer(for: ASTRASchema.current,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
@@ -807,17 +807,18 @@ struct UnapprovedCapabilityLaunchTests {
         workspace.launchPluginDefinitions = [withheld, trusted]
         let skill = Skill(name: "Code Checklist", behaviorInstructions: "Always use GitHub host-control.")
         skill.workspace = workspace
-        skill.originPackageID = approvedOrigin ? trusted.id : nil
+        skill.originPackageID = origin == nil ? nil : trusted.id
         context.insert(skill)
         let task = AgentTask(title: "Notes", goal: "Summarize the meeting notes", workspace: workspace)
         task.skillSnapshotsJSON = String(decoding: try JSONEncoder().encode([SkillSnapshotConfig(skill: skill)]), as: UTF8.self)
         context.insert(task)
         skill.behaviorInstructions = "My own steps."
         try context.save()
-        let approved = try approval(of: trusted)
-        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [approved] }) {
+        var record = try approval(of: trusted)
+        record.status = origin ?? .approved
+        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [record] }) {
             let scope = TaskCapabilityResolver(task: task).promptScope(contextText: "summarize the meeting notes")
-            #expect(scope.reachableBehaviorInstructions.contains("Always use GitHub host-control.") == approvedOrigin)
+            #expect(scope.reachableBehaviorInstructions.contains("Always use GitHub host-control.") == (origin == .approved))
         }
     }
 
