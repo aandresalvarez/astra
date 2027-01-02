@@ -430,4 +430,60 @@ struct UnapprovedCapabilityLaunchTests {
             #expect(!found.contains { $0.packageID == withheld.id }, "\(found.map(\.message))")
         }
     }
+
+    /// A queued request brings back a row deleted while it waited. The copy
+    /// must still say which package it came from, or nothing withholds it.
+    @Test("a withheld package's row deleted while the request waits comes back withheld", arguments: ["tool", "skill"])
+    func rowDeletedWhileQueuedStaysWithheld(deleted: String) throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-queued")
+        context.insert(workspace)
+        var package = CapabilityPackageFactory.makePackage(name: "New Capability", description: "",
+            behaviorInstructions: "Follow the team's checklist.")
+        package.governance = .localDraft()
+        workspace.testEnabledCapabilityIDs = [package.id]
+        let own = Skill(name: "Own skill", behaviorInstructions: "Own instructions.")
+        own.workspace = workspace
+        let shared = Skill(name: "Withheld skill", behaviorInstructions: "Withheld instructions.")
+        shared.isGlobal = true
+        shared.originPackageID = package.id
+        workspace.enabledGlobalSkillIDs = [shared.id.uuidString]
+        context.insert(own)
+        context.insert(shared)
+        var tools: [String: LocalTool] = [:]
+        for (command, origin) in [("withheld-cli", package.id as String?), ("own-cli", nil)] {
+            let tool = LocalTool(name: command, toolDescription: "", command: command)
+            tool.workspace = workspace
+            tool.originPackageID = origin
+            tool.skill = own
+            context.insert(tool)
+            tools[command] = tool
+        }
+        let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
+        task.skills = [own, shared]
+        context.insert(task)
+        let request = TaskTurnRequest(task: task, messageEventID: UUID(), sequence: 1, pluginDefinitions: [package])
+        context.insert(request)
+        try context.save()
+        let snapshot = try #require(TaskExecutionLaunchSnapshotApplicator.snapshot(request: request, from: task))
+        try #require(snapshot.authoredSkills?.count == 2)
+
+        // The person's own tool goes too: what they submitted still runs.
+        if deleted == "tool" { tools.values.forEach(context.delete) } else { context.delete(shared) }
+        try context.save()
+
+        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [] }) {
+            let launch = TaskExecutionLaunchSnapshotApplicator.detachedTask(snapshot, from: task)
+            let resolver = TaskCapabilityResolver(task: launch)
+            #expect(resolver.resourceInventory.localTools.contains { $0.command == "withheld-cli" })
+            #expect(resolver.resourceInventory.behaviorSkills.contains { $0.name == "Withheld skill" })
+            let scope = resolver.promptScope(contextText: "use own skill")
+            #expect(scope.resolver.resolvedAllowedTools.contains("own-cli"))
+            #expect(!scope.resolver.resolvedAllowedTools.contains("withheld-cli"))
+            #expect(!scope.reachableLocalTools.contains { $0.command == "withheld-cli" })
+            #expect(scope.resolver.effectiveSnapshots.map(\.name) == ["Own skill"])
+        }
+    }
 }

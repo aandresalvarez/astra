@@ -22,6 +22,10 @@ public struct PluginOverrideRecords: Codable, Equatable, Sendable {
         public let skillID: UUID?
         public let createdAt: Date
         public let updatedAt: Date
+        /// The plugin that created the row. Absent from a request recorded
+        /// before tools kept it.
+        public let originPackageID: String?
+        public let originComponentID: String?
 
         public init(_ tool: LocalTool) {
             id = tool.id
@@ -35,6 +39,8 @@ public struct PluginOverrideRecords: Codable, Equatable, Sendable {
             skillID = tool.skill.flatMap { $0.isDeleted ? nil : $0.id }
             createdAt = tool.createdAt
             updatedAt = tool.updatedAt
+            originPackageID = tool.originPackageID
+            originComponentID = tool.originComponentID
         }
 
         /// Writes these contents onto `tool`, a launch copy (never a stored
@@ -55,6 +61,8 @@ public struct PluginOverrideRecords: Codable, Equatable, Sendable {
         public func makeTool() -> LocalTool {
             let tool = LocalTool(name: name, toolDescription: toolDescription, icon: icon, toolType: toolType, command: command, arguments: arguments)
             tool.id = id
+            tool.originPackageID = originPackageID
+            tool.originComponentID = originComponentID
             apply(to: tool)
             return tool
         }
