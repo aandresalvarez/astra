@@ -127,6 +127,8 @@ struct TaskCapabilityResolver {
         var skillCopyKeys = Set<String>()
         var usableSkillIDs = Set<String>()
         var usableSkillNames = Set<String>()
+        /// The usable ones whose row records its plugin.
+        var usableOriginSkillIDs = Set<String>()
         var usableToolIDs = Set<String>()
         var usableConnectorIDs = Set<String>()
         /// Accounts a plugin that may run binds, whoever created them.
@@ -144,6 +146,10 @@ struct TaskCapabilityResolver {
 
         func owns(_ snapshot: SkillSnapshotConfig) -> Bool {
             guard !packageIDs.isEmpty else { return false }
+            // Its row may have been edited since, and no longer be a copy.
+            if skillCopyKeys.contains(CapabilityRuntimeResourceMatcher.copyKey(
+                name: snapshot.name, instructions: snapshot.behaviorInstructions
+            )), !(snapshot.id.map(usableOriginSkillIDs.contains) ?? false) { return true }
             guard let id = snapshot.id else {
                 return !usableSkillNames.contains(CapabilityRuntimeResourceMatcher.normalizedName(snapshot.name))
             }
@@ -692,6 +698,7 @@ struct TaskCapabilityResolver {
         let connectors = usable.flatMap(\.connectors) + workspaceConnectors() + globalConnectors()
         let bound = resolver.pluginProjection.boundAccountIDs.filter { runnable.contains($0.key) }.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
         withheld.usableSkillIDs = Set(usable.map(\.id.uuidString))
+        withheld.usableOriginSkillIDs = Set(usable.filter { CapabilityRuntimeResourceMatcher.copyKey(of: $0) == nil }.map(\.id.uuidString))
         withheld.usableSkillNames = Set(usable.map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) })
         withheld.usableToolIDs = Set(tools.filter { !withheld.owns($0.originPackageID) }.map(\.id.uuidString))
         // An approved plugin may still bind an account a withheld one created.

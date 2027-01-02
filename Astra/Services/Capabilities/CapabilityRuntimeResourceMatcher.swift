@@ -122,7 +122,8 @@ enum CapabilityRuntimeResourceMatcher {
     /// policy, which may already have dropped one from `enabledPackages`: its
     /// pinned skills and snapshots must stay out of the launch all the same.
     /// The records are always read, because an approved definition can still
-    /// have a record its contents no longer match.
+    /// have a record its contents no longer match. Read as an admin, so that a
+    /// draft limited to a role is withheld too.
     static func withheldPackages(for workspace: Workspace?) -> [PluginPackage] {
         guard let workspace else { return [] }
         let packages = enabledDefinitions(for: workspace)
@@ -153,10 +154,12 @@ enum CapabilityRuntimeResourceMatcher {
     }
 
     /// Those of `packages` every policy lets run. `enabledPackages` applies one
-    /// only under a pack policy, so it can still hold a blocked plugin.
+    /// only under a pack policy, so it can still hold a blocked plugin. Read as
+    /// the check before a launch does (`AgentRuntimeLaunchPreflight`): as a
+    /// workspace user, not an admin.
     static func runnablePackageIDs(_ packages: [PluginPackage], in workspace: Workspace?) -> Set<String> {
         guard let workspace else { return [] }
-        let context = CapabilityCatalogPolicyContext.currentUser(workspace: workspace, approvalRecords: loadedApprovalRecords())
+        let context = CapabilityCatalogPolicyContext.workspaceUser(workspace: workspace, approvalRecords: loadedApprovalRecords())
         return Set(packages.filter { CapabilityCatalogPolicy.decision(for: $0, context: context).canRun }.map(\.id))
     }
 

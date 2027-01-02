@@ -711,14 +711,35 @@ enum CapabilityRuntimeIntegrityService {
         // Asking for one of its skills is asking for the package, unless a skill
         // the launch may use has that name.
         let usable = Set(usableSkills.map { normalizedName($0.name) })
-        let skillNames = package.skills.map { normalizedName($0.name) }.filter { !usable.contains($0) }
+        let skills = package.skills.map(\.name).filter { !usable.contains(normalizedName($0)) }
+        let raw = turn.isEmpty ? "\(task.title)\n\(task.goal)" : contextText
+        if skills.contains(where: { isWrittenAsAName($0, in: raw) }) { return true }
         // A one-word tag ("review") is ordinary wording; "google-drive" is a name.
         let names = [normalizedName(package.name)]
-            + (package.tags.map(normalizedName) + skillNames).filter { $0.contains(" ") }
+            + (package.tags + skills).map(normalizedName).filter { $0.contains(" ") }
         return names.contains { name in
             guard !name.isEmpty else { return false }
             return isWrittenWithoutSpaces(name) ? text.contains(name) : " \(text) ".contains(" \(name) ")
         }
+    }
+
+    /// A one-word skill name may be ordinary wording ("please review this"), so
+    /// it counts only with its own capital and not where a sentence starts:
+    /// "use Checklist".
+    private static func isWrittenAsAName(_ name: String, in text: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name.first?.isUppercase == true else { return false }
+        var start = text.startIndex
+        while let found = text.range(of: name, range: start..<text.endIndex) {
+            start = found.upperBound
+            let before = text[..<found.lowerBound]
+            if let next = text[found.upperBound...].first, next.isLetter || next.isNumber { continue }
+            guard before.last?.isLetter != true, before.last?.isNumber != true,
+                  let previous = before.last(where: { $0.isNewline || !$0.isWhitespace }),
+                  !previous.isNewline, !".!?:;".contains(previous) else { continue }
+            return true
+        }
+        return false
     }
 
     /// Words in any script, apart by one space. `normalizedSearchText` keeps

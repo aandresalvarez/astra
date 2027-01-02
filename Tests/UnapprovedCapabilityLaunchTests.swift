@@ -756,7 +756,9 @@ struct UnapprovedCapabilityLaunchTests {
 
     @Test("asking for a withheld capability's skill by name stops, unless another skill has that name", arguments: [
         ("Code Checklist", "use the Code Checklist", false, true), ("Code Checklist", "use the Code Checklist", true, false),
-        ("New One", "use the new one", true, false), ("Code Checklist", "check the code", false, false), ("Review", "please review this", false, false)
+        ("New One", "use the new one", true, false), ("Code Checklist", "check the code", false, false), ("Review", "please review this", false, false),
+        ("Checklist", "use Checklist", false, true), ("Checklist", "use Checklist", true, false),
+        ("Review", "Review this. Review that too", false, false)
     ])
     func namingItsSkillStops(skillName: String, turn: String, ownSkill: Bool, stops: Bool) throws {
         let container = try ModelContainer(for: ASTRASchema.current,
@@ -785,6 +787,63 @@ struct UnapprovedCapabilityLaunchTests {
                 scope: .providerLaunch(contextText: turn),
                 capabilityResolutionSnapshot: .capture(for: task, providerLaunchContextText: turn))
             #expect(found.contains { $0.packageID == withheld.id } == stops, "\(found.map(\.message))")
+        }
+    }
+
+    @Test("a saved copy of a withheld skill stays out after its row was edited, unless the row is an approved plugin's",
+          arguments: [false, true])
+    func editedRowDoesNotVouchForItsSnapshot(approvedOrigin: Bool) throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-edited-row")
+        context.insert(workspace)
+        var withheld = CapabilityPackageFactory.makePackage(name: "New Capability", description: "",
+            behaviorInstructions: "Always use GitHub host-control.")
+        withheld.governance = .localDraft()
+        withheld.skills[0].name = "Code Checklist"
+        let trusted = CapabilityPackageFactory.makePackage(name: "Trusted Tools", description: "", behaviorInstructions: "Trusted.")
+        workspace.testEnabledCapabilityIDs = [withheld.id, trusted.id]
+        workspace.launchPluginDefinitions = [withheld, trusted]
+        let skill = Skill(name: "Code Checklist", behaviorInstructions: "Always use GitHub host-control.")
+        skill.workspace = workspace
+        skill.originPackageID = approvedOrigin ? trusted.id : nil
+        context.insert(skill)
+        let task = AgentTask(title: "Notes", goal: "Summarize the meeting notes", workspace: workspace)
+        task.skillSnapshotsJSON = String(decoding: try JSONEncoder().encode([SkillSnapshotConfig(skill: skill)]), as: UTF8.self)
+        context.insert(task)
+        skill.behaviorInstructions = "My own steps."
+        try context.save()
+        let approved = try approval(of: trusted)
+        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [approved] }) {
+            let scope = TaskCapabilityResolver(task: task).promptScope(contextText: "summarize the meeting notes")
+            #expect(scope.reachableBehaviorInstructions.contains("Always use GitHub host-control.") == approvedOrigin)
+        }
+    }
+
+    /// The check before a launch runs as a workspace user, not as an admin.
+    @Test("a capability limited to admins or a role binds no withheld account, and its draft is withheld",
+          arguments: [CapabilityVisibility.adminOnly, .roleScoped])
+    func restrictedCapabilityIsNotRunnable(visibility: CapabilityVisibility) throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-restricted")
+        context.insert(workspace)
+        var package = CapabilityPackageFactory.makePackage(name: "Restricted Tools", description: "", behaviorInstructions: "Restricted steps.")
+        package.governance.approvalStatus = .approved
+        package.governance.visibility = visibility
+        package.governance.allowedRoles = ["lead"]
+        workspace.testEnabledCapabilityIDs = [package.id]
+        let task = AgentTask(title: "Notes", goal: "Summarize the meeting notes", workspace: workspace)
+        context.insert(task)
+        try context.save()
+        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [] }) {
+            #expect(CapabilityRuntimeResourceMatcher.runnablePackageIDs([package], in: workspace).isEmpty)
+            package.governance.approvalStatus = .draft
+            workspace.launchPluginDefinitions = [package]
+            let scope = TaskCapabilityResolver(task: task).promptScope(contextText: "summarize the meeting notes")
+            #expect(!scope.reachableBehaviorInstructions.contains("Restricted steps."))
         }
     }
 }
