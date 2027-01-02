@@ -60,7 +60,7 @@ struct WorkspaceAppTestPanelView: View {
         HStack(spacing: 12) {
             Image(systemName: "checkmark.seal")
                 .font(Stanford.ui(18, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Test app")
@@ -68,12 +68,12 @@ struct WorkspaceAppTestPanelView: View {
                     .foregroundStyle(.primary)
                 Text("\(manifest.app.name) · sandbox, nothing is saved")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(1)
             }
             Spacer()
             Button("Done", action: onDismiss)
-                .buttonStyle(.bordered)
+                .formButton()
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -86,7 +86,7 @@ struct WorkspaceAppTestPanelView: View {
             Button(action: { selfCheckReport = WorkspaceAppSelfCheck.autoExercise(manifest: manifest) }) {
                 Label("Run self-check", systemImage: "play.fill")
             }
-            .buttonStyle(.borderedProminent)
+            .formButton(.primary)
             .controlSize(.small)
             if let selfCheckReport {
                 reportView(selfCheckReport)
@@ -100,12 +100,11 @@ struct WorkspaceAppTestPanelView: View {
         sectionCard(title: "Describe a test", subtitle: "Plain English → ASTRA writes an executable check and runs it for real.") {
             HStack(spacing: 8) {
                 TextField("e.g. after adding one item, the list shows 1 record", text: $scenario)
-                    .textFieldStyle(.roundedBorder)
+                    .formField()
                 Button(action: runScenario) {
                     Label("Generate & run", systemImage: "wand.and.stars")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .formButton()
                 .disabled(scenario.trimmingCharacters(in: .whitespaces).isEmpty || isGeneratingScenario)
             }
             if isGeneratingScenario {
@@ -113,7 +112,7 @@ struct WorkspaceAppTestPanelView: View {
                     ProgressView().controlSize(.small)
                     Text("Writing and running the check…")
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
             }
             if let scenarioResult {
@@ -124,7 +123,7 @@ struct WorkspaceAppTestPanelView: View {
                     }
                     .buttonStyle(.plain)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                 }
             }
         }
@@ -137,12 +136,12 @@ struct WorkspaceAppTestPanelView: View {
             if checks.isEmpty {
                 Text("No saved checks yet — generate one above and save it.")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             } else {
                 Button(action: { checksReport = WorkspaceAppSelfCheck.runChecks(checks, manifest: manifest) }) {
                     Label("Run all checks", systemImage: "play.fill")
                 }
-                .buttonStyle(.borderedProminent)
+                .formButton(.primary)
                 .controlSize(.small)
                 ForEach(checks) { check in
                     HStack(spacing: 8) {
@@ -155,7 +154,7 @@ struct WorkspaceAppTestPanelView: View {
                             Image(systemName: "trash").font(Stanford.caption(11))
                         }
                         .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                     }
                 }
                 if let checksReport {
@@ -218,7 +217,7 @@ struct WorkspaceAppTestPanelView: View {
                     .foregroundStyle(.primary)
                 Text(result.detail)
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(3)
             }
             Spacer(minLength: 0)
@@ -226,9 +225,8 @@ struct WorkspaceAppTestPanelView: View {
                 Button(action: { fix(result) }) {
                     Label("Fix", systemImage: "wrench.and.screwdriver")
                 }
-                .buttonStyle(.bordered)
+                .formButton()
                 .controlSize(.mini)
-                .font(Stanford.caption(11))
                 .help("Send this failure back to App Studio to repair the app")
             }
         }
@@ -266,7 +264,7 @@ struct WorkspaceAppTestPanelView: View {
                     .foregroundStyle(.primary)
                 Text(subtitle)
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
             content()
         }
@@ -276,7 +274,7 @@ struct WorkspaceAppTestPanelView: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
     }
 }

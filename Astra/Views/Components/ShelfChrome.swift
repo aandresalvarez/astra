@@ -3,9 +3,9 @@ import SwiftUI
 /// One chrome system for every page of the shelf (documents, queries, web pages).
 ///
 /// Surfaces: the shelf paints its background once. Toolbars and tab strips sit
-/// on it with no fill of their own, separated by `Divider()`. Documents,
-/// editors, and results use `contentSurface`; cards inside them use
-/// `raisedSurface`.
+/// on it with no fill of their own, separated by `Divider()`. So do documents:
+/// the color of their tab goes on into them. Results use `contentSurface`;
+/// cards inside them use `raisedSurface`.
 /// Interaction fills come from Stanford's fill scale and borders from its
 /// stroke scale, so a control reads the same in every shelf.
 enum ShelfChrome {
@@ -39,12 +39,12 @@ private struct ShelfToolbarButtonBody: View {
         let shape = RoundedRectangle(cornerRadius: ShelfChrome.controlRadius, style: .continuous)
         configuration.label
             .font(Stanford.ui(13, weight: .semibold))
-            .foregroundStyle((isActive ? Stanford.lagunita : Color.primary).opacity(configuration.isPressed ? 0.55 : (isActive ? 1 : 0.82)))
+            .foregroundStyle((isActive ? Stanford.workspaceAccent : Color.primary).opacity(configuration.isPressed ? 0.55 : (isActive ? 1 : 0.82)))
             .lineLimit(1)
             .padding(.horizontal, 6)
             .frame(minWidth: ShelfChrome.controlSize, minHeight: ShelfChrome.controlSize)
             .background(shape.fill(fill))
-            .overlay(shape.stroke(isActive ? Stanford.lagunita.opacity(Stanford.strokeActive) : .clear, lineWidth: 1))
+            .overlay(shape.stroke(isActive ? Stanford.workspaceAccent.opacity(Stanford.strokeActive) : .clear, lineWidth: 1))
             .contentShape(shape)
             .opacity(isEnabled ? 1 : ShelfChrome.disabledOpacity)
             .onHover { isHovered = isEnabled && $0 }
@@ -52,7 +52,7 @@ private struct ShelfToolbarButtonBody: View {
 
     private var fill: Color {
         if isActive {
-            return Stanford.lagunita.opacity(configuration.isPressed ? Stanford.fillTintPressed : Stanford.fillTint)
+            return Stanford.workspaceAccent.opacity(configuration.isPressed ? Stanford.fillTintPressed : Stanford.fillTint)
         }
         if configuration.isPressed { return Color.primary.opacity(Stanford.fillPressed) }
         return isHovered ? Color.primary.opacity(Stanford.fillSoft) : .clear
@@ -60,7 +60,7 @@ private struct ShelfToolbarButtonBody: View {
 }
 
 /// Soft text button for shelf bars and workflow cards; `isPrimary` is the one
-/// accent-filled action in a bar.
+/// Stanford.workspaceAccent-filled action in a bar.
 struct ShelfSoftButtonStyle: ButtonStyle {
     var isPrimary = false
     @Environment(\.isEnabled) private var isEnabled
@@ -69,20 +69,21 @@ struct ShelfSoftButtonStyle: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: ShelfChrome.controlRadius, style: .continuous)
         configuration.label
             .font(Stanford.ui(12, weight: .semibold))
-            .foregroundStyle(isPrimary ? Color.white : Color.primary.opacity(isEnabled ? 0.82 : 0.45))
+            .foregroundStyle(isPrimary ? Stanford.workspaceTileText : Stanford.black)
             .lineLimit(1)
             .padding(.horizontal, 10)
             .frame(minHeight: 30)
             .background(shape.fill(fill(isPressed: configuration.isPressed)))
+            .overlay { if !isPrimary { shape.strokeBorder(Color.primary.opacity(Stanford.strokeActive)) } }
             .contentShape(shape)
             .opacity(isEnabled ? 1 : ShelfChrome.disabledOpacity)
     }
 
     private func fill(isPressed: Bool) -> Color {
         if isPrimary {
-            return Stanford.lagunita.opacity(isPressed ? 0.82 : 1)
+            return Stanford.workspaceAccent.opacity(isPressed ? 0.82 : 1)
         }
-        return Color.primary.opacity(isPressed ? Stanford.fillPressed : Stanford.fillSoft)
+        return isPressed ? Color.primary.opacity(Stanford.fillPressed) : .clear
     }
 }
 
@@ -103,7 +104,7 @@ struct ShelfTabStrip<Content: View>: View {
 }
 
 /// One open document in a `ShelfTabStrip`. The selected one has the content
-/// surface and a lagunita underline.
+/// surface and an accent underline.
 struct ShelfDocumentTab: View {
     let title: String
     let systemImage: String
@@ -139,7 +140,7 @@ struct ShelfDocumentTab: View {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(Stanford.ui(10, weight: .semibold))
-                    .foregroundStyle(isSelected ? Stanford.black.opacity(0.75) : Stanford.coolGrey.opacity(0.7))
+                    .foregroundStyle(isSelected ? Stanford.black.opacity(0.75) : Stanford.textTertiary)
                     .frame(width: 18, height: 18)
                     .contentShape(Circle())
             }
@@ -153,7 +154,7 @@ struct ShelfDocumentTab: View {
         .clipShape(RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(isSelected ? Stanford.lagunita : Color.clear)
+                .fill(isSelected ? Stanford.interactive : Color.clear)
                 .frame(height: 2)
         }
     }

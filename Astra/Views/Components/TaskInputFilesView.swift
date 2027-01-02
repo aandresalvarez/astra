@@ -21,7 +21,7 @@ struct TaskInputFilesView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Attached to this chat")
                     .font(Stanford.caption(11).weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .padding(.horizontal, 12)
                     .padding(.top, 10)
                     .padding(.bottom, 4)
@@ -49,7 +49,7 @@ struct TaskInputFilesView: View {
                 HStack(spacing: 9) {
                     Image(systemName: isMissing ? "exclamationmark.triangle.fill" : (item?.isDirectory == true ? "folder" : Formatters.fileIcon(for: path)))
                         .font(Stanford.ui(13))
-                        .foregroundStyle(isMissing ? Stanford.poppy : Stanford.lagunita)
+                        .foregroundStyle(isMissing ? Stanford.poppy : Stanford.workspaceAccent)
                         .frame(width: 18)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(name)
@@ -59,7 +59,7 @@ struct TaskInputFilesView: View {
                             .truncationMode(.middle)
                         Text(isMissing ? "Missing file" : path)
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -73,7 +73,7 @@ struct TaskInputFilesView: View {
             Button { remove(path, wasMissing: isMissing) } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(Stanford.ui(11))
-                    .foregroundStyle(Stanford.coolGrey.opacity(0.72))
+                    .foregroundStyle(Stanford.textTertiary)
             }
             .buttonStyle(.plain)
             .help("Remove this file from future chat context")

@@ -40,7 +40,7 @@ struct ConfigureSelectionList<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: FormLayout.groupSpacing) {
                 content
             }
             .padding(16)
@@ -63,11 +63,11 @@ struct ConfigureSelectionSection<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(title)
-                .font(Stanford.caption(10).weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
+                .font(Stanford.ui(15, weight: .semibold))
+                .foregroundStyle(Stanford.black)
+                .accessibilityAddTraits(.isHeader)
 
             LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
                 content
@@ -86,18 +86,11 @@ struct ConfigureSelectionCard<Content: View>: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-
         HStack(spacing: 12) {
             content
         }
-        .padding(.horizontal, 11)
+        .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(shape.fill(Color.primary.opacity(0.018)))
-        .overlay {
-            shape.stroke(Stanford.borderSubtle, lineWidth: 1)
-        }
-        .clipShape(shape)
+        .pageCardSurface()
     }
 }

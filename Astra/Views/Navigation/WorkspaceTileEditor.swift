@@ -51,7 +51,7 @@ struct WorkspaceTileControl: View {
         .overlay {
             RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
                 .strokeBorder(
-                    isTyping ? Stanford.focusRing : Stanford.borderRest,
+                    isTyping ? Stanford.focusRing : Stanford.workspaceBorder,
                     lineWidth: isTyping ? Stanford.strokeFocusWidth : 1
                 )
         }
@@ -172,7 +172,7 @@ struct WorkspaceTileSheet: View {
         // A row that was deleted under the sheet cannot be read.
         let isLive = workspace.isLive
         name = isLive ? workspace.name : ""
-        automaticColor = isLive ? WorkspaceIdentity.automaticColor(for: workspace.id) : .teal
+        automaticColor = isLive ? WorkspaceIdentity.automaticColor(for: workspace.id) : .green
         neighbors = WorkspaceTileNeighbors(others, except: workspace)
         _choice = State(initialValue: isLive ? WorkspaceTileChoice(workspace) : WorkspaceTileChoice())
     }
@@ -183,7 +183,7 @@ struct WorkspaceTileSheet: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(WorkspaceTileWords.title)
-                    .font(Stanford.heading(22))
+                    .font(Stanford.pageTitle(22))
                     .foregroundStyle(Stanford.black)
                     .accessibilityAddTraits(.isHeader)
                 Text(name)
@@ -200,14 +200,12 @@ struct WorkspaceTileSheet: View {
                     Button("Use automatic") { choice.useAutomatic(color: automaticColor) }
                         .buttonStyle(.plain)
                         .font(Stanford.ui(13, weight: .semibold))
-                        .foregroundStyle(Stanford.interactive)
+                        .foregroundStyle(Stanford.workspaceAccent)
                 }
                 Spacer(minLength: 0)
-                Button("Cancel", action: onClose)
-                    .buttonStyle(StanfordButtonStyle(isPrimary: false))
+                CapabilityQuietButton("Cancel", style: .bordered, action: onClose)
                     .keyboardShortcut(.cancelAction)
-                Button("Save", action: save)
-                    .buttonStyle(StanfordButtonStyle())
+                CapabilityPrimaryButton("Save", action: save)
                     .keyboardShortcut(.defaultAction)
             }
         }

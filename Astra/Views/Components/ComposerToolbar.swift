@@ -140,7 +140,8 @@ struct ComposerToolbar: View {
 
     var submitIcon: String = "arrow.up.circle.fill"
     var submitTitle: String?          // nil = icon-only send button
-    var submitColor: Color = Stanford.lagunita
+    /// Nil takes the accent of the window.
+    var submitColor: Color?
     var showSecurityGate: Bool = false
     var showPermissionControls: Bool = false
 
@@ -163,6 +164,13 @@ struct ComposerToolbar: View {
     @State private var modelSelectorCatalogStore = ModelSelectorCatalogStore()
     @State private var sensitiveDataSwitchPrompt = RuntimeSensitiveDataSwitchPrompt()
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var submitFill: Color { submitColor ?? Stanford.workspaceAccent }
+    /// The accent is light in dark mode, where white on it is hard to read.
+    private var submitGlyph: Color { colorScheme == .dark ? .black : .white }
+    /// The model chip is a soft capsule.
+    private static let modelChipRadius: CGFloat = 16
 
     var body: some View {
         // Debug-level: this body runs on every composer keystroke. Lines above
@@ -193,24 +201,7 @@ struct ComposerToolbar: View {
             if let consultationMode, workspace != nil {
                 let consultation = ComposerConsultationMenuPresentation(
                     isConsult: consultationMode.wrappedValue, availability: consultationAvailability)
-                Menu {
-                    // Toggles, not a Picker: a menu disables a toggle item,
-                    // and an unavailable Consult must not be choosable.
-                    Toggle("Work", isOn: Binding(get: { !consultationMode.wrappedValue },
-                        set: { if $0 { consultationMode.wrappedValue = false } }))
-                    Toggle("Consult", isOn: Binding(get: { consultationMode.wrappedValue },
-                        set: { if $0 { consultationMode.wrappedValue = true } }))
-                        .disabled(consultation.consultChoiceDisabled)
-                    if let note = consultation.menuNote {
-                        Divider()
-                        Text(note)
-                    }
-                } label: {
-                    Label(consultation.title, systemImage: consultation.systemImage)
-                        .font(Stanford.ui(13))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                consultationMenu(consultationMode, consultation)
                 .disabled(isRunning || consultationModeDisabled || isPlanMode)
                 .help(consultation.help)
                 .accessibilityLabel("Workspace access")
@@ -255,10 +246,45 @@ struct ComposerToolbar: View {
         }
     }
 
+    // MARK: - Work / Consult
+
+    private func consultationMenu(
+        _ consultationMode: Binding<Bool>, _ consultation: ComposerConsultationMenuPresentation
+    ) -> some View {
+        AppMenu(name: "Workspace access", startsAtCurrent: true) {
+            // Toggles, not a Picker: a menu disables a toggle item,
+            // and an unavailable Consult must not be choosable.
+            Toggle(isOn: Binding(get: { !consultationMode.wrappedValue },
+                set: { if $0 { consultationMode.wrappedValue = false } })) { consultationChoice("Work", "hammer") }
+            Toggle(isOn: Binding(get: { consultationMode.wrappedValue },
+                set: { if $0 { consultationMode.wrappedValue = true } })) { consultationChoice("Consult", "text.bubble") }
+                .disabled(consultation.consultChoiceDisabled)
+            if let note = consultation.menuNote {
+                MenuDivider()
+                MenuNote(note)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: consultation.systemImage)
+                Text(consultation.title)
+                Image(systemName: "chevron.down").font(Stanford.ui(9))
+            }
+            .font(Stanford.ui(13))
+            .foregroundStyle(Stanford.workspaceAccent)
+        }
+        .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
+        .fixedSize()
+    }
+
+    private func consultationChoice(_ title: String, _ systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+    }
+
     // MARK: - Plus Menu
 
     private var plusMenu: some View {
-        Menu {
+        AppMenu(name: "Composer actions") {
             Button {
                 onAttachFile()
             } label: {
@@ -272,7 +298,7 @@ struct ComposerToolbar: View {
             }
 
             if showPermissionControls {
-                Divider()
+                MenuDivider()
 
                 Toggle(isOn: $isPlanMode) {
                     Label(isPlanMode ? "Goal mode on" : "Goal mode off", systemImage: "target")
@@ -284,22 +310,20 @@ struct ComposerToolbar: View {
                 }
 
                 if useAgentTeam {
-                    Menu {
+                    MenuGroup("Team size: \(teamSize)", systemImage: "number") {
                         ForEach(2...5, id: \.self) { size in
                             Button("\(size) teammates") { teamSize = size }
                         }
-                    } label: {
-                        Label("Team size: \(teamSize)", systemImage: "number")
                     }
                 }
             }
 
-            Divider()
+            MenuDivider()
             let taskCapabilities = composerMenuCapabilities
             if !taskCapabilities.isEmpty || onManageSkills != nil {
-                Menu {
+                MenuGroup(capabilitiesMenuTitle, systemImage: skills.isEmpty ? "puzzlepiece" : "puzzlepiece.fill") {
                     if taskCapabilities.isEmpty {
-                        Label("No task capabilities available", systemImage: "puzzlepiece")
+                        MenuFact("No task capabilities available", systemImage: "puzzlepiece")
                     }
 
                     ForEach(taskCapabilities) { skill in
@@ -309,45 +333,32 @@ struct ComposerToolbar: View {
                         let item = ComposerToolbarPresentation.skillMenuItem(skill, selected: skills, workspace: workspace)
                         let isPluginSkill = item.isPluginOwned
                         let isEnabled = item.isEnabled
-                        Button {
-                            onToggleSkill?(skill, !isEnabled)
-                        } label: {
-                            HStack {
-                                Text(skill.name)
-                                if isEnabled { Image(systemName: "checkmark") }
-                            }
-                        }
+                        MenuChoice(skill.name, isCurrent: isEnabled) { onToggleSkill?(skill, !isEnabled) }
                         .disabled(isPluginSkill)
                         .help(isPluginSkill ? "On while its plugin is on in this workspace" : "")
                     }
 
                     if onManageSkills != nil {
-                        Divider()
+                        MenuDivider()
                         Button {
                             onManageSkills?()
                         } label: {
                             Label("Manage capabilities\u{2026}", systemImage: "gearshape")
                         }
                     }
-                } label: {
-                    Label(capabilitiesMenuTitle, systemImage: skills.isEmpty ? "puzzlepiece" : "puzzlepiece.fill")
                 }
             }
 
             if !sshConnections.isEmpty {
-                Divider()
-                Menu {
+                MenuDivider()
+                MenuGroup(remoteMachinesTitle, systemImage: "point.3.connected.trianglepath.dotted") {
                     ForEach(sshConnections) { conn in
                         let isOk = conn.lastTestResult == true
-                        Label {
-                            Text("\(conn.displayLabel) - \(conn.host)")
-                        } icon: {
-                            Image(systemName: isOk ? "circle.fill" : "circle")
-                                .foregroundStyle(isOk ? Stanford.paloAltoGreen : Stanford.coolGrey)
-                        }
+                        MenuFact(
+                            "\(conn.displayLabel) - \(conn.host)", systemImage: isOk ? "circle.fill" : "circle",
+                            iconColor: isOk ? Stanford.paloAltoGreen : Stanford.coolGrey
+                        )
                     }
-                } label: {
-                    Label(remoteMachinesTitle, systemImage: "point.3.connected.trianglepath.dotted")
                 }
             }
         } label: {
@@ -412,7 +423,7 @@ struct ComposerToolbar: View {
 
     private func providerModelPill(compact: Bool) -> some View {
         let shape = RoundedRectangle(
-            cornerRadius: ComposerToolbarPresentation.chipCornerRadius,
+            cornerRadius: Self.modelChipRadius,
             style: .continuous
         )
 
@@ -432,7 +443,7 @@ struct ComposerToolbar: View {
         }
         .buttonStyle(.plain)
         .popover(isPresented: $isModelSelectorPresented, arrowEdge: .top) {
-            modelSelectorPopover
+            modelSelectorPopover.menuSurface()
         }
         .padding(.horizontal, compact ? 9 : ComposerToolbarPresentation.chipHorizontalPadding)
         .padding(.vertical, ComposerToolbarPresentation.chipVerticalPadding)
@@ -591,41 +602,29 @@ struct ComposerToolbar: View {
 
     @ViewBuilder
     private var budgetMenus: some View {
-        Menu {
+        AppMenu(name: "Budget", startsAtCurrent: true) {
             ForEach(TaskExecutionDefaults.budgetPresets, id: \.self) { preset in
-                Button {
+                MenuChoice(RuntimeBudgetPresentation.compactLabel(for: preset), isCurrent: budget == preset) {
                     onBudgetChange?(preset)
-                } label: {
-                    HStack {
-                        Text(RuntimeBudgetPresentation.compactLabel(for: preset))
-                        if budget == preset {
-                            Image(systemName: "checkmark")
-                        }
-                    }
                 }
                 .disabled(onBudgetChange == nil)
             }
         } label: {
-            Text("Budget: \(RuntimeBudgetPresentation.compactLabel(for: budget))")
+            MenuFieldLabel("Budget: \(RuntimeBudgetPresentation.compactLabel(for: budget))")
         }
+        .menuFieldStyle()
 
-        Menu {
+        AppMenu(name: "Enforcement", startsAtCurrent: true) {
             ForEach(BudgetEnforcementMode.allCases) { mode in
-                Button {
+                MenuChoice(mode.label, isCurrent: budgetEnforcementMode == mode) {
                     budgetEnforcementModeRaw = mode.rawValue
-                } label: {
-                    HStack {
-                        Text(mode.label)
-                        if budgetEnforcementMode == mode {
-                            Image(systemName: "checkmark")
-                        }
-                    }
                 }
                 .help(mode.helpText)
             }
         } label: {
-            Text("Enforcement: \(budgetEnforcementSummary)")
+            MenuFieldLabel("Enforcement: \(budgetEnforcementSummary)")
         }
+        .menuFieldStyle()
     }
 
     private func runtimeBlockedReason(for runtime: AgentRuntimeID) -> String? {
@@ -647,12 +646,12 @@ struct ComposerToolbar: View {
         default:
             // The chip is a control: it opens the provider and model selector,
             // so it wears the interactive accent. Grey read as disabled.
-            return Stanford.lagunita
+            return Stanford.workspaceAccent
         }
     }
 
     private var runtimePillBackground: Color {
-        Color.clear
+        Color.primary.opacity(Stanford.fillSoft)
     }
 
     private var runtimePillStroke: Color {
@@ -660,7 +659,7 @@ struct ComposerToolbar: View {
         case .some(.failed), .some(.budgetExceeded), .some(.pendingUser):
             return runtimePillColor.opacity(Stanford.strokeActive)
         default:
-            return (isRunning ? Stanford.lagunita : Color.primary).opacity(Stanford.strokeRest)
+            return .clear
         }
     }
 
@@ -724,21 +723,12 @@ struct ComposerToolbar: View {
     }
 
     private func permissionModeButton(compact: Bool) -> some View {
-        Menu {
+        AppMenu(name: "Agent Policy", startsAtCurrent: true) {
             ForEach(AgentPolicyLevel.primaryCases) { level in
-                Button {
-                    setPolicyLevel(level)
-                } label: {
-                    HStack {
-                        Label(level.menuTitle, systemImage: level.symbolName)
-                        if currentPolicyLevel.userFacingLevel == level {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
+                policyChoice(level)
             }
 
-            Divider()
+            MenuDivider()
 
             Button {
                 isPolicySheetPresented = true
@@ -746,28 +736,42 @@ struct ComposerToolbar: View {
                 Label("Policy details...", systemImage: "checkmark.shield")
             }
         } label: {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    Image(systemName: currentPolicyLevel.userFacingLevel.symbolName)
-                        .font(Stanford.ui(ComposerToolbarPresentation.permissionIconSize))
-                    Text(ComposerToolbarPresentation.permissionModeLabel(for: currentPolicyLevel))
-                        .font(Stanford.chatMeta(ComposerToolbarPresentation.permissionFontSize))
-                        .fixedSize(horizontal: true, vertical: false)
-                    Image(systemName: "chevron.down")
-                        .font(Stanford.ui(9))
-                }
-            }
-            .foregroundStyle(policyColor(currentPolicyLevel.userFacingLevel))
-            .padding(.horizontal, compact ? 8 : ComposerToolbarPresentation.permissionHorizontalPadding)
-            .padding(.vertical, ComposerToolbarPresentation.chipVerticalPadding)
+            permissionModeLabel(compact: compact)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+        .buttonStyle(.plain)
         .help(ComposerToolbarPresentation.permissionModeHelp(for: currentPolicyLevel))
         .accessibilityIdentifier("SecurityGate")
         .accessibilityLabel("Agent Policy")
         .accessibilityValue(ComposerToolbarPresentation.permissionModeLabel(for: currentPolicyLevel))
+    }
+
+    /// "Ask — asks before changes": the name, and what it means under it.
+    private func policyChoice(_ level: AgentPolicyLevel) -> some View {
+        let words = level.menuTitle.components(separatedBy: " — ")
+        return MenuChoice(
+            words[0], detail: words.count > 1 ? words[1].prefix(1).uppercased() + words[1].dropFirst() : nil,
+            systemImage: level.symbolName, isCurrent: currentPolicyLevel.userFacingLevel == level
+        ) { setPolicyLevel(level) }
+    }
+
+    private func permissionModeLabel(compact: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                Image(systemName: currentPolicyLevel.userFacingLevel.symbolName)
+                    .font(Stanford.ui(ComposerToolbarPresentation.permissionIconSize))
+                Text(ComposerToolbarPresentation.permissionModeLabel(for: currentPolicyLevel))
+                    .font(Stanford.chatMeta(ComposerToolbarPresentation.permissionFontSize))
+                    .fixedSize(horizontal: true, vertical: false)
+                Image(systemName: "chevron.down")
+                    .font(Stanford.ui(9))
+            }
+        }
+        .foregroundStyle(policyColor(currentPolicyLevel.userFacingLevel))
+        .padding(.horizontal, compact ? 8 : ComposerToolbarPresentation.permissionHorizontalPadding)
+        .padding(.vertical, ComposerToolbarPresentation.chipVerticalPadding)
     }
 
     private var currentPolicyLevel: AgentPolicyLevel {
@@ -784,9 +788,9 @@ struct ComposerToolbar: View {
         switch level {
         case .locked: Stanford.cardinalRed
         case .review: Stanford.paloAltoGreen
-        case .build: Stanford.lagunita
+        case .build: Stanford.interactive
         case .network: Stanford.sky
-        case .autonomous: Stanford.lagunita
+        case .autonomous: Stanford.interactive
         case .custom: Stanford.plum
         }
     }
@@ -839,18 +843,18 @@ struct ComposerToolbar: View {
             } label: {
                 Image(systemName: submitSymbolName)
                     .font(Stanford.ui(ComposerToolbarPresentation.submitIconSize, weight: .semibold))
-                    .foregroundStyle(canSubmit ? .white : Color.primary.opacity(0.38))
+                    .foregroundStyle(canSubmit ? submitGlyph : Color.primary.opacity(0.38))
                     .frame(
                         width: ComposerToolbarPresentation.submitButtonSize,
                         height: ComposerToolbarPresentation.submitButtonSize
                     )
                     .background(
                         Circle()
-                            .fill(canSubmit ? submitColor : Color.primary.opacity(0.065))
+                            .fill(canSubmit ? submitFill : Color.primary.opacity(0.065))
                     )
                     .overlay(
                         Circle()
-                            .stroke(canSubmit ? submitColor.opacity(0) : Stanford.borderRest, lineWidth: 1)
+                            .stroke(canSubmit ? submitFill.opacity(0) : Stanford.borderRest, lineWidth: 1)
                     )
             }
             .buttonStyle(.plain)
@@ -865,18 +869,18 @@ struct ComposerToolbar: View {
             } label: {
                 Image(systemName: submitSymbolName)
                     .font(Stanford.ui(ComposerToolbarPresentation.submitIconSize, weight: .semibold))
-                    .foregroundStyle(canSubmit ? .white : Color.primary.opacity(0.38))
+                    .foregroundStyle(canSubmit ? submitGlyph : Color.primary.opacity(0.38))
                     .frame(
                         width: ComposerToolbarPresentation.submitButtonSize,
                         height: ComposerToolbarPresentation.submitButtonSize
                     )
                     .background(
                         Circle()
-                            .fill(canSubmit ? submitColor : Color.primary.opacity(0.065))
+                            .fill(canSubmit ? submitFill : Color.primary.opacity(0.065))
                     )
                     .overlay(
                         Circle()
-                            .stroke(canSubmit ? submitColor.opacity(0) : Stanford.borderRest, lineWidth: 1)
+                            .stroke(canSubmit ? submitFill.opacity(0) : Stanford.borderRest, lineWidth: 1)
                     )
             }
             .buttonStyle(.plain)
@@ -1252,7 +1256,10 @@ private struct ComposerAddButtonStyle: ButtonStyle {
                 height: ComposerToolbarPresentation.addButtonFrameSize
             )
             .overlay(
-                shape.stroke(isHovered ? Color.primary.opacity(Stanford.strokeActive) : Stanford.borderRest, lineWidth: 1)
+                shape.stroke(
+                    isHovered ? Color.primary.opacity(Stanford.strokeActive) : .clear,
+                    lineWidth: 1
+                )
             )
             .contentShape(shape)
             .animation(.easeInOut(duration: 0.15), value: isHovered)

@@ -91,13 +91,13 @@ struct RoutineAdvancedPart: View {
         if isArchived {
             RoutineValueText(RoutinePageText.tokenLimit(current))
         } else {
-            Picker(RoutinePageText.tokens, selection: Binding(
-                get: { current }, set: { tokens in save { try editor.setTokenBudget(tokens, of: routine) } }
-            )) {
-                ForEach(Self.budgets(with: current), id: \.self) { Text(RoutinePageText.tokenLimit($0)).tag($0) }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
+            MenuField(
+                RoutinePageText.tokens,
+                selection: Binding(
+                    get: { current }, set: { tokens in save { try editor.setTokenBudget(tokens, of: routine) } }
+                ),
+                values: Self.budgets(with: current), name: { RoutinePageText.tokenLimit($0) }
+            )
             .fixedSize()
         }
     }
@@ -122,7 +122,7 @@ private struct RoutineFolderRows: View {
 
     var body: some View {
         CapabilityFormRow(RoutinePageText.folders, detail: RoutinePageText.foldersDetail, valueWidth: nil) {
-            if !isArchived { WorkspaceSectionAddButton(title: "Add folder", action: add).controlSize(.regular) }
+            if !isArchived { WorkspaceSectionAddButton(title: "Add folder", action: add) }
         }
         ForEach(paths, id: \.self) { path in
             HStack(spacing: 12) {

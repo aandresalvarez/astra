@@ -28,7 +28,7 @@ struct AllCapabilitiesHeader: View, Equatable {
                 path(crumbs)
             } else {
                 Text(AllCapabilitiesCrumb.rootTitle)
-                    .font(Stanford.heading(18))
+                    .font(Stanford.ui(20, weight: .bold))
                     .foregroundStyle(Stanford.black)
                     .fixedSize()
                     .allowsHitTesting(false)
@@ -51,10 +51,7 @@ struct AllCapabilitiesHeader: View, Equatable {
         .padding(.trailing, 14)
         .frame(height: WorkspacePageLayout.headerHeight)
         .background { WorkspaceShellDragArea() }
-        .background(Stanford.cardBackground, ignoresSafeAreaEdges: .top)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Stanford.separator).frame(height: 1)
-        }
+        .workspaceFrameRow()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("All capabilities header")
     }
@@ -202,13 +199,16 @@ private struct AllCapabilitiesAddMenu: View {
     let onChoose: (AllCapabilitiesAddition) -> Void
 
     var body: some View {
-        Menu("Add") {
+        AppMenu(name: "Add") {
             Button(AllCapabilitiesAddition.create.title) { onChoose(.create) }
             Button(AllCapabilitiesAddition.server.title) { onChoose(.server) }
             Button(AllCapabilitiesAddition.file.title) { onChoose(.file) }
-            Divider()
+            MenuDivider()
             Button(AllCapabilitiesAddition.source.title) { onChoose(.source) }
+        } label: {
+            MenuFieldLabel("Add", size: 13, symbolName: "chevron.down")
         }
+        .menuFieldStyle()
         .fixedSize()
         .disabled(!canAdd)
         .help(canAdd ? "Create a capability, or bring one in" : "Add a workspace first")

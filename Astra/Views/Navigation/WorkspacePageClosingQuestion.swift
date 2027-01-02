@@ -77,8 +77,8 @@ struct WorkspacePageClosingQuestion: View {
         }
         .padding(14)
         .frame(width: WorkspaceShelfClosingSpot.width, alignment: .leading)
-        .background { shape.fill(Stanford.cardBackground).shadow(color: .black.opacity(0.22), radius: 16, y: 6) }
-        .overlay { shape.strokeBorder(Stanford.borderRest) }
+        .background { shape.fill(Stanford.menuBackground).shadow(color: .black.opacity(0.22), radius: 16, y: 6) }
+        .overlay { shape.strokeBorder(Stanford.workspaceBorder) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(.isModal)

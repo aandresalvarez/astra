@@ -11,7 +11,7 @@ struct GitHubDeviceCodeView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("GitHub device code")
                 .font(Stanford.caption(11).weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .textCase(.uppercase)
             HStack(spacing: 8) {
                 Text(code)
@@ -23,12 +23,12 @@ struct GitHubDeviceCodeView: View {
                     NSPasteboard.general.setString(code, forType: .string)
                     copied = true
                 }
-                .buttonStyle(.bordered)
+                .formButton()
                 Link("Open GitHub", destination: GitHubCLIAuthenticationRefresher.deviceAuthorizationURL)
             }
             Text("Enter this code on the GitHub page. ASTRA will continue automatically after approval.")
                 .font(Stanford.caption(11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .onChange(of: code) {
@@ -66,7 +66,7 @@ struct GitHubRepositoryAccessRepairButton: View {
                         coordinator.start(workingDirectory: workingDirectory)
                     }
                 }
-                .buttonStyle(.borderless)
+                .formButton(.verb)
             }
         }
         .font(Stanford.caption(11).weight(.semibold))

@@ -82,32 +82,33 @@ struct WorkspaceAppPackageLibraryView: View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: "books.vertical")
                 .font(Stanford.ui(20, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
             VStack(alignment: .leading, spacing: 2) {
-                Text("App Library").font(Stanford.heading(20)).foregroundStyle(.primary)
-                Text(workspace.name).font(Stanford.caption(12)).foregroundStyle(.secondary)
+                Text("App Library").font(Stanford.pageTitle(20)).foregroundStyle(.primary)
+                Text(workspace.name).font(Stanford.caption(12)).foregroundStyle(Stanford.textSecondary)
             }
             Spacer()
             if !statusMessage.isEmpty {
-                Text(statusMessage).font(Stanford.caption(12)).foregroundStyle(.secondary)
+                Text(statusMessage).font(Stanford.caption(12)).foregroundStyle(Stanford.textSecondary)
             }
-            Button("Done", action: onCancel).buttonStyle(.borderedProminent)
+            Button("Done", action: onCancel).formButton(.primary)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 16)
+        .overlay(alignment: .bottom) { Rectangle().fill(Stanford.separator).frame(height: 1) }
     }
 
     private var folderRow: some View {
         HStack(spacing: 8) {
-            Image(systemName: "folder").foregroundStyle(.secondary)
+            Image(systemName: "folder").foregroundStyle(Stanford.textSecondary)
             Text(libraryPath.isEmpty ? "No shared folder chosen" : libraryPath)
                 .font(Stanford.caption(12))
-                .foregroundStyle(libraryPath.isEmpty ? .secondary : .primary)
+                .foregroundStyle(libraryPath.isEmpty ? Stanford.textSecondary : .primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer()
             Button("Choose folder…") { pickerPresented = true }
-                .buttonStyle(.bordered)
+                .formButton()
                 .controlSize(.small)
         }
     }
@@ -115,7 +116,7 @@ struct WorkspaceAppPackageLibraryView: View {
     private var loadingState: some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text("Reading packages…").font(Stanford.caption(12)).foregroundStyle(.secondary)
+            Text("Reading packages…").font(Stanford.caption(12)).foregroundStyle(Stanford.textSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8)
@@ -130,7 +131,7 @@ struct WorkspaceAppPackageLibraryView: View {
                 .foregroundStyle(.primary)
             Text("Apps are shared as .astra-app packages. Choose a folder your team syncs to discover them here.")
                 .font(Stanford.caption(11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8)
@@ -144,12 +145,12 @@ struct WorkspaceAppPackageLibraryView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 if let version = entry.version {
-                    Text("v\(version)").font(Stanford.caption(11)).foregroundStyle(.secondary)
+                    Text("v\(version)").font(Stanford.caption(11)).foregroundStyle(Stanford.textSecondary)
                 }
                 Spacer()
                 Text(installStateLabel(entry.installState))
                     .font(Stanford.caption(10).weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
             if let first = entry.blockerMessages.first {
                 Text(first).font(Stanford.caption(11)).foregroundStyle(Stanford.statusWarn).lineLimit(2)
@@ -157,7 +158,7 @@ struct WorkspaceAppPackageLibraryView: View {
             HStack {
                 Spacer()
                 Button("Review & install") { selection = LibrarySelection(url: entry.packageURL) }
-                    .buttonStyle(.bordered)
+                    .formButton()
                     .controlSize(.small)
             }
         }
@@ -166,7 +167,7 @@ struct WorkspaceAppPackageLibraryView: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
     }
 

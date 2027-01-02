@@ -1,5 +1,6 @@
 import AppKit
 import SwiftData
+import SwiftUI
 import ASTRAModels
 
 /// Text that would be lost if the app quit, a window closed or a workspace went
@@ -141,7 +142,7 @@ struct WorkspaceUnsavedWork {
         modelContext: ModelContext?, windows: [NSWindow]? = nil,
         ask: @MainActor (WorkspaceUnsavedWork) -> Answer = WorkspaceUnsavedWork.ask
     ) -> Bool {
-        mayLose(typedIn: windows ?? NSApp?.windows ?? [], ask: ask) {
+        mayLose(typedIn: windows ?? NSApp?.windows ?? [], ask: ask, report: WorkspaceUnsavedWork.report) {
             var work = WorkspaceWindowText(
                 documents: ShelfMarkdownSession.inUse, routines: RoutinePagesState.inUse,
                 capabilities: CapabilityPagesState.inUse
@@ -152,14 +153,19 @@ struct WorkspaceUnsavedWork {
     }
 
     /// The text of a Context page is not in the question: it is still there when
-    /// a window opens again.
+    /// a window opens again. Both alerts stand over the window that closes, which
+    /// can be behind another one.
     static func allowsClosing(
         _ window: NSWindow?, with text: WorkspaceWindowText, modelContext: ModelContext?,
-        ask: @MainActor (WorkspaceUnsavedWork) -> Answer = WorkspaceUnsavedWork.ask
+        ask: @MainActor (WorkspaceUnsavedWork, NSWindow?) -> Answer = { WorkspaceUnsavedWork.ask($0, over: $1) },
+        report: @MainActor (Failure, NSWindow?) -> Void = { WorkspaceUnsavedWork.report($0, over: $1) }
     ) -> Bool {
         // A window that is gone can keep its text for a while, and quitting
         // would ask about it again.
-        mayLose(typedIn: window.map { [$0] } ?? [], ask: ask, onDiscard: text.discard) {
+        mayLose(
+            typedIn: window.map { [$0] } ?? [], ask: { ask($0, window) }, report: { report($0, window) },
+            onDiscard: text.discard
+        ) {
             text.unsavedWork(modelContext: modelContext)
         }
     }
@@ -168,40 +174,33 @@ struct WorkspaceUnsavedWork {
     /// typed in them.
     private static func mayLose(
         typedIn windows: [NSWindow], ask: @MainActor (WorkspaceUnsavedWork) -> Answer,
-        onDiscard: @MainActor () -> Void = {}, _ work: @MainActor () -> WorkspaceUnsavedWork
+        report: @MainActor (Failure) -> Void, onDiscard: @MainActor () -> Void = {}, _ work: @MainActor () -> WorkspaceUnsavedWork
     ) -> Bool {
         let returnCursor = WorkspaceFieldEditing.end(in: windows)
-        let goesOn = work().mayGoOn(ask: ask, onDiscard: onDiscard)
+        let goesOn = work().mayGoOn(ask: ask, report: report, onDiscard: onDiscard)
         if !goesOn { returnCursor() }
         return goesOn
     }
 
     // MARK: - Alerts
 
-    static func ask(_ work: WorkspaceUnsavedWork) -> Answer {
-        let alert = NSAlert()
-        alert.messageText = work.question
-        alert.informativeText = work.detail
-        alert.addButton(withTitle: work.items.count == 1 ? "Save" : "Save all")
-        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-        let discard = alert.addButton(withTitle: "Don’t save")
-        discard.hasDestructiveAction = true
-        discard.keyEquivalent = "d"
-        discard.keyEquivalentModifierMask = .command
+    static func ask(_ work: WorkspaceUnsavedWork) -> Answer { ask(work, over: NSApp.mainWindow) }
+
+    static func ask(_ work: WorkspaceUnsavedWork, over window: NSWindow?) -> Answer {
+        var answer = Answer.cancel
         // A restart of the Mac asks an app that is behind the others.
         NSApp.activate(ignoringOtherApps: true)
-        return switch alert.runModal() {
-        case .alertFirstButtonReturn: .save
-        case .alertThirdButtonReturn: .discard
-        default: .cancel
-        }
+        AppAlert(work.question, work.detail) {
+            AppAlertButton(work.items.count == 1 ? "Save" : "Save all") { answer = .save }
+            AppAlertButton("Don’t save", role: .destructive, shortcut: KeyboardShortcut("d")) { answer = .discard }
+            AppAlertButton.cancel
+        }.runModal(over: window)
+        return answer
     }
 
-    static func report(_ failure: Failure) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = failure.title
-        alert.informativeText = failure.reason
-        alert.runModal()
+    static func report(_ failure: Failure) { report(failure, over: NSApp.mainWindow) }
+
+    static func report(_ failure: Failure, over window: NSWindow?) {
+        AppAlert(failure.title, failure.reason).runModal(over: window)
     }
 }

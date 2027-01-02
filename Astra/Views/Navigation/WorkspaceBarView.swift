@@ -38,8 +38,9 @@ struct WorkspaceBarView<Footer: View>: View {
             WorkspaceBarDivider()
             footer()
         }
-        .frame(width: isNarrow ? WorkspaceBarLayout.narrowWidth : nil)
-        .frame(maxHeight: .infinity, alignment: .top)
+        // As wide as the column, which can be wider than asked for: the
+        // selected row has to reach the sheet.
+        .frame(minWidth: isNarrow ? WorkspaceBarLayout.narrowWidth : nil, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .workspaceBarSurface(contentScheme: contentScheme)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Workspaces")
@@ -59,8 +60,8 @@ struct WorkspaceBarView<Footer: View>: View {
                 .padding(.top, 2)
             HStack {
                 Text("Workspaces")
-                    .font(Stanford.ui(14, weight: .semibold))
-                    .foregroundStyle(Stanford.readingText)
+                    .font(Stanford.ui(14, weight: .bold))
+                    .foregroundStyle(Stanford.workspaceFrameText)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 addMenu
@@ -69,7 +70,6 @@ struct WorkspaceBarView<Footer: View>: View {
             .padding(.trailing, WorkspaceBarLayout.rowTrailingPadding)
             .frame(height: 34)
             .padding(.top, 10)
-            .padding(.bottom, 2)
         }
     }
 
@@ -106,13 +106,15 @@ struct WorkspaceBarView<Footer: View>: View {
     }
 
     private var addMenu: some View {
-        WorkspaceBarAddMenu(sortMode: sortMode, canSort: list.inUseCount > 1, actions: actions)
+        WorkspaceBarAddMenu(
+            sortMode: sortMode, canSort: list.inUseCount > 1, isNarrow: isNarrow, actions: actions
+        )
     }
 
     private var emptyNote: some View {
         Text(WorkspaceAvailabilityPresentation.sidebarEmptyPlaceholder)
             .font(Stanford.ui(13))
-            .foregroundStyle(Stanford.textSecondary)
+            .foregroundStyle(Stanford.workspaceFrameSecondaryText)
             .padding(.horizontal, WorkspaceBarLayout.leadingInset + WorkspaceBarLayout.rowLeadingPadding)
             .padding(.vertical, 8)
             .opacity(isNarrow ? 0 : 1)
@@ -129,6 +131,8 @@ struct WorkspaceBarView<Footer: View>: View {
                         row(entry).id(entry.id)
                     }
                 }
+                // Room for the inner curves of the first and the last row.
+                .padding(.top, WorkspaceFrameLayout.jointRadius)
                 .padding(.bottom, 12)
             }
             .scrollIndicators(.hidden)
@@ -248,11 +252,11 @@ private struct WorkspaceBarSearchRow: View {
                 Image(systemName: "magnifyingglass")
                     .font(Stanford.ui(13, weight: .medium))
                     .frame(width: 22)
-                Text("Search").font(Stanford.ui(15))
+                Text("Search").font(Stanford.ui(15, weight: .medium))
                 Spacer(minLength: 0)
-                Text("⌘F").font(Stanford.ui(12)).foregroundStyle(Stanford.textSecondary)
+                Text("⌘F").font(Stanford.ui(12)).foregroundStyle(Stanford.workspaceFrameSecondaryText)
             }
-            .foregroundStyle(Stanford.readingText)
+            .foregroundStyle(Stanford.workspaceFrameText)
             .padding(.leading, WorkspaceBarLayout.rowLeadingPadding)
             .padding(.trailing, WorkspaceBarLayout.rowTrailingPadding)
             .frame(height: Stanford.sidebarWorkspaceRowHeight)
@@ -303,7 +307,7 @@ private struct WorkspaceBarOthersRow: View {
             // cuts them.
             Text(others.isOpen ? "Fewer" : "\(others.hiddenCount) more")
                 .font(Stanford.ui(12))
-                .foregroundStyle(Stanford.textSecondary)
+                .foregroundStyle(Stanford.workspaceFrameSecondaryText)
                 .fixedSize()
                 .overlay(alignment: .topTrailing) {
                     WorkspaceBarTileMark(activity: others.hiddenActivity, isSelected: false)
@@ -357,11 +361,11 @@ private struct WorkspaceBarDisclosureLabel<Trailing: View>: View {
             Image(systemName: "chevron.right")
                 .font(Stanford.ui(10, weight: .semibold))
                 .rotationEffect(.degrees(isOpen ? 90 : 0))
-            Text(title).font(Stanford.ui(13)).lineLimit(1)
+            Text(title).font(Stanford.ui(13, weight: .semibold)).lineLimit(1)
             Spacer(minLength: 4)
             trailing()
         }
-        .foregroundStyle(Stanford.textSecondary)
+        .foregroundStyle(Stanford.workspaceFrameText)
         .padding(.leading, WorkspaceBarLayout.rowLeadingPadding)
         .padding(.trailing, WorkspaceBarLayout.rowTrailingPadding)
         .frame(height: Stanford.sidebarWorkspaceRowHeight)

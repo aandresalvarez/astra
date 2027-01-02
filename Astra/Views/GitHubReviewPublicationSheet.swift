@@ -12,10 +12,10 @@ struct GitHubReviewPublicationSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Review GitHub comments")
-                    .font(Stanford.heading(20).weight(.semibold))
+                    .font(Stanford.pageTitle(20))
                 Text("ASTRA will post this exact review after you approve it. A changed file or PR head requires a new review.")
                     .font(Stanford.body(13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
 
             ScrollView {
@@ -54,9 +54,10 @@ struct GitHubReviewPublicationSheet: View {
             HStack {
                 Text("\(proposal.payload.comments.count) inline comments · 1 GitHub review")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 Spacer()
                 Button("Cancel", action: onCancel)
+                    .formButton()
                     .disabled(isPublishing)
                 Button {
                     publish()
@@ -67,8 +68,7 @@ struct GitHubReviewPublicationSheet: View {
                         Label("Post review", systemImage: "paperplane.fill")
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Stanford.paloAltoGreen)
+                .formButton(.primary)
                 .disabled(isPublishing)
                 .accessibilityIdentifier("PostReviewedGitHubReviewButton")
             }
@@ -81,7 +81,7 @@ struct GitHubReviewPublicationSheet: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(Stanford.caption(12).weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Text(value)
                 .font(monospaced ? .system(size: 12, design: .monospaced) : Stanford.body(13))
                 .textSelection(.enabled)

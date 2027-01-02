@@ -186,7 +186,7 @@ private struct WorkspaceContextPageContent: View {
                 page
             }
         }
-        .background(Stanford.cardBackground)
+        .background(Stanford.workspaceContent)
         .onAppear { draft.savedTextChanged(to: instructions) }
         .onChange(of: instructions) { _, saved in draft.savedTextChanged(to: saved) }
     }
@@ -422,7 +422,7 @@ struct WorkspaceContextButtonStyle: ButtonStyle {
             .frame(height: 30)
             .foregroundStyle(textColor)
             .background(fill, in: shape)
-            .overlay { if !isPrimary { shape.strokeBorder(Stanford.borderRest) } }
+            .overlay { if !isPrimary { shape.strokeBorder(Stanford.workspaceBorder) } }
             .contentShape(shape)
             .opacity(configuration.isPressed ? 0.8 : 1)
     }
@@ -434,6 +434,6 @@ struct WorkspaceContextButtonStyle: ButtonStyle {
 
     private var fill: Color {
         guard isPrimary else { return Stanford.cardBackground }
-        return isEnabled ? Stanford.interactive : Color.primary.opacity(Stanford.fillSoft)
+        return isEnabled ? Stanford.workspaceAccent : Color.primary.opacity(Stanford.fillSoft)
     }
 }

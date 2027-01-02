@@ -78,7 +78,7 @@ struct WorkspaceComposerPage: View {
             unsentDraft: WorkspaceComposerDraftSlot(store: drafts, ownerID: workspaceID)
         )
         .id(session.composerIdentity(in: workspaceID))
-        .background(Stanford.panelBackground)
+        .background(Stanford.workspaceContent)
         .onChange(of: sectionRequest) { session.pageRequested() }
         .onChange(of: workspaceID) { session.workspaceChanged() }
     }

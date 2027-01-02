@@ -28,7 +28,6 @@ enum WorkspaceGitPanelPresentation {
 /// truncating at narrow widths.
 private enum RepoPopover {
     static let width: CGFloat = 280
-    static let rowVerticalPadding: CGFloat = 6
     static let listMaxHeight: CGFloat = 200
 }
 
@@ -43,7 +42,7 @@ struct RepositoryPickerPopoverView: View {
             HStack {
                 Text("Active repository")
                     .font(Stanford.caption(10).weight(.bold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 Spacer()
             }
             .padding(.horizontal, 12)
@@ -55,7 +54,7 @@ struct RepositoryPickerPopoverView: View {
             if !viewModel.canChangeActiveCodePath {
                 Label(viewModel.activeCodePathChangeBlockedMessage, systemImage: "lock")
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(3)
                     .padding(12)
                 Divider()
@@ -66,7 +65,7 @@ struct RepositoryPickerPopoverView: View {
                     if viewModel.repositories.isEmpty {
                         Text("No configured path contains a git repository.")
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .padding(12)
                     } else {
                         ForEach(viewModel.repositories) { repo in
@@ -90,20 +89,20 @@ struct RepositoryPickerPopoverView: View {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "folder")
                     .font(Stanford.ui(11))
-                    .foregroundStyle(isActive ? Stanford.lagunita : .secondary)
+                    .foregroundStyle(isActive ? Stanford.workspaceAccent : Stanford.textSecondary)
                     .frame(width: 16)
                     .padding(.top, 1)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(repo.name)
-                        .font(Stanford.body(12.5).weight(isActive ? .semibold : .regular))
+                        .font(Stanford.menuFont.weight(isActive ? .semibold : .regular))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
 
                     Text(repo.subtitle.isEmpty ? WorkspacePathPresentation.abbreviatePath(repo.path) : repo.subtitle)
                         .font(Stanford.caption(10))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -113,16 +112,12 @@ struct RepositoryPickerPopoverView: View {
                 if isActive {
                     Image(systemName: "checkmark")
                         .font(Stanford.ui(10, weight: .bold))
-                        .foregroundStyle(Stanford.lagunita)
+                        .foregroundStyle(Stanford.workspaceAccent)
                         .padding(.top, 2)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, RepoPopover.rowVerticalPadding)
-            .background(Color.primary.opacity(isActive ? 0.04 : 0))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MenuRowButtonStyle(isCurrent: isActive))
         .disabled(!viewModel.canChangeActiveCodePath)
         .help(repo.path)
     }
@@ -157,7 +152,7 @@ struct BranchPickerPopoverView: View {
                         Text("Back")
                             .font(Stanford.caption(11))
                     }
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.workspaceAccent)
                 }
                 .buttonStyle(.plain)
 
@@ -168,25 +163,15 @@ struct BranchPickerPopoverView: View {
             }
 
             TextField("Branch name…", text: $viewModel.newBranchName)
-                .textFieldStyle(.roundedBorder)
-                .font(Stanford.body(12))
-                .controlSize(.small)
+                .formField()
 
             Button {
                 viewModel.createAndCheckoutBranch()
                 showingCreateForm = false
             } label: {
-                Text("Create & Checkout")
-                    .font(Stanford.ui(12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(viewModel.newBranchName.isEmpty ? Stanford.sandstone : Stanford.lagunita)
-                    )
+                Text("Create & Checkout").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(CapabilityButtonStyle(look: .primary))
             .disabled(viewModel.newBranchName.isEmpty)
         }
         .padding(12)
@@ -197,20 +182,13 @@ struct BranchPickerPopoverView: View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .font(Stanford.ui(11))
                 TextField("Search branches", text: $searchText)
                     .textFieldStyle(.plain)
                     .font(Stanford.ui(12))
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color.primary.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: 5))
-            .padding(.horizontal, 8)
-            .padding(.top, 8)
-
-            Divider().padding(.top, 2)
+            .menuSearchField()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
@@ -221,7 +199,7 @@ struct BranchPickerPopoverView: View {
                     if filtered.isEmpty {
                         Text("No branches found")
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                     } else {
@@ -233,10 +211,10 @@ struct BranchPickerPopoverView: View {
                                 HStack(spacing: 8) {
                                     Image(systemName: "arrow.triangle.branch")
                                         .font(Stanford.ui(11))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Stanford.textSecondary)
 
                                     Text(branch)
-                                        .font(Stanford.body(12.5).weight(branch == viewModel.currentBranch ? .semibold : .regular))
+                                        .font(Stanford.menuFont.weight(branch == viewModel.currentBranch ? .semibold : .regular))
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
@@ -246,15 +224,11 @@ struct BranchPickerPopoverView: View {
                                     if branch == viewModel.currentBranch {
                                         Image(systemName: "checkmark")
                                             .font(Stanford.ui(10, weight: .bold))
-                                            .foregroundStyle(Stanford.lagunita)
+                                            .foregroundStyle(Stanford.workspaceAccent)
                                     }
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, RepoPopover.rowVerticalPadding)
-                                .background(Color.primary.opacity(branch == viewModel.currentBranch ? 0.04 : 0))
-                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(MenuRowButtonStyle(isCurrent: branch == viewModel.currentBranch))
                         }
                     }
                 }
@@ -272,7 +246,7 @@ struct BranchPickerPopoverView: View {
                     Text("Create and checkout branch…")
                         .font(Stanford.caption(11.5).weight(.medium))
                 }
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.workspaceAccent)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
@@ -302,7 +276,7 @@ struct WorktreeLocationPopoverView: View {
             HStack {
                 Text("Working location")
                     .font(Stanford.caption(10).weight(.bold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 Spacer()
             }
             .padding(.horizontal, 12)
@@ -314,7 +288,7 @@ struct WorktreeLocationPopoverView: View {
             if !viewModel.canChangeActiveCodePath {
                 Label(viewModel.activeCodePathChangeBlockedMessage, systemImage: "lock")
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(3)
                     .padding(12)
                 Divider()
@@ -358,7 +332,7 @@ struct WorktreeLocationPopoverView: View {
                     Text("Manage worktrees…")
                         .font(Stanford.caption(11.5).weight(.medium))
                 }
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.workspaceAccent)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -380,11 +354,11 @@ struct WorktreeLocationPopoverView: View {
             HStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(Stanford.ui(11))
-                    .foregroundStyle(isActive ? Stanford.lagunita : .secondary)
+                    .foregroundStyle(isActive ? Stanford.workspaceAccent : Stanford.textSecondary)
                     .frame(width: 16)
 
                 Text(title)
-                    .font(Stanford.body(12.5))
+                    .font(Stanford.menuFont)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -394,15 +368,11 @@ struct WorktreeLocationPopoverView: View {
                 if isActive {
                     Image(systemName: "checkmark")
                         .font(Stanford.ui(10, weight: .bold))
-                        .foregroundStyle(Stanford.lagunita)
+                        .foregroundStyle(Stanford.workspaceAccent)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, RepoPopover.rowVerticalPadding)
-            .background(Color.primary.opacity(isActive ? 0.04 : 0))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MenuRowButtonStyle(isCurrent: isActive))
         .disabled(!viewModel.canChangeActiveCodePath)
     }
 }

@@ -139,7 +139,7 @@ struct AllTasksRowView: View, Equatable {
         .background { AllTasksCardPart(isFirst: isFirst, isLast: isLast) }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
-        .contextMenu { menu }
+        .appContextMenu { menu }
     }
 
     @ViewBuilder
@@ -279,7 +279,7 @@ struct AllTasksCardPart: View {
         let shape = RoundedRectangle(cornerRadius: Stanford.radiusLarge, style: .continuous)
         shape
             .fill(Stanford.cardBackground)
-            .overlay { shape.strokeBorder(Stanford.borderSubtle) }
+            .overlay { shape.strokeBorder(Stanford.workspaceBorder) }
             .padding(.top, isFirst ? 0 : -Self.overlap)
             .padding(.bottom, isLast ? 0 : -Self.overlap)
             .clipped()

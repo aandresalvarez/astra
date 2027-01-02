@@ -28,14 +28,14 @@ struct PluginSourcesSection: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Sources")
                 .font(Stanford.ui(12, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .padding(.top, 10)
             HStack(spacing: 8) {
                 TextField("Git URL, owner/repo or a folder path", text: $location)
-                    .textFieldStyle(.roundedBorder)
+                    .formField()
                     .onSubmit(addSource)
                 Button("Add source", action: addSource)
-                    .controlSize(.small)
+                    .formButton()
                     .disabled(location.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             if let problem = coordinator.listProblem ?? errorMessage {
@@ -65,12 +65,12 @@ struct PluginSourcesSection: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Image(systemName: listing.source.kind == .git ? "arrow.triangle.branch" : "folder")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(listing.source.shownName).font(Stanford.ui(13, weight: .semibold))
                     Text(listing.source.shownLocation)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -80,18 +80,18 @@ struct PluginSourcesSection: View {
                 } else if confirmingRemoval == listing.source.id {
                     Text("Remove this source? Installed plugins stay.")
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
-                    Button("Cancel") { confirmingRemoval = nil }.controlSize(.small)
-                    Button("Remove", role: .destructive) { remove(listing.source) }.controlSize(.small)
+                        .foregroundStyle(Stanford.textSecondary)
+                    Button("Cancel") { confirmingRemoval = nil }.formButton().controlSize(.small)
+                    Button("Remove", role: .destructive) { remove(listing.source) }.formButton(.destructive).controlSize(.small)
                 } else {
                     if listing.source.kind == .git {
-                        Button("Fetch") { refresh(listing.source) }.controlSize(.small)
+                        Button("Fetch") { refresh(listing.source) }.formButton().controlSize(.small)
                     }
-                    Button("Remove") { confirmingRemoval = listing.source.id }.controlSize(.small)
+                    Button("Remove") { confirmingRemoval = listing.source.id }.formButton().controlSize(.small)
                 }
             }
             if let problem = listing.problem {
-                Text(problem).font(Stanford.caption(12)).foregroundStyle(.secondary)
+                Text(problem).font(Stanford.caption(12)).foregroundStyle(Stanford.textSecondary)
             }
             ForEach(listing.plugins) { plugin in
                 offeredRow(plugin, listings: coordinator.listings)
@@ -110,20 +110,20 @@ struct PluginSourcesSection: View {
                     .font(Stanford.ui(13))
                 Text(plugin.problem ?? subtitle(plugin))
                     .font(Stanford.caption(11))
-                    .foregroundStyle(plugin.problem == nil ? Color.secondary : Stanford.statusError)
+                    .foregroundStyle(plugin.problem == nil ? Stanford.textSecondary : Stanford.statusError)
                     .lineLimit(2)
             }
             Spacer()
             if plugin.canAdd {
                 switch (existing, update) {
                 case (nil, _):
-                    Button("Review") { review(plugin) }.controlSize(.small)
+                    Button("Review") { review(plugin) }.formButton().controlSize(.small)
                 case (_, .newer?):
-                    Button("Review update") { review(plugin) }.controlSize(.small)
+                    Button("Review update") { review(plugin) }.formButton().controlSize(.small)
                 case (_, .changed?):
-                    Button("Changed: review") { review(plugin) }.controlSize(.small)
+                    Button("Changed: review") { review(plugin) }.formButton().controlSize(.small)
                 default:
-                    Text("Installed").font(Stanford.caption(11)).foregroundStyle(.secondary)
+                    Text("Installed").font(Stanford.caption(11)).foregroundStyle(Stanford.textSecondary)
                 }
             }
         }

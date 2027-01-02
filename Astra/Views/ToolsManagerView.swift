@@ -22,67 +22,37 @@ struct LocalToolEditorView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: FormLayout.groupSpacing) {
                 // Identity
-                GroupBox("Identity") {
+                FormGroup("Identity") {
                     VStack(alignment: .leading, spacing: 10) {
                         TextField("Name", text: $tool.name)
-                            .textFieldStyle(.roundedBorder)
+                            .formField()
                             .focused($isNameFocused)
                         TextField("Description", text: $tool.toolDescription)
-                            .textFieldStyle(.roundedBorder)
+                            .formField()
 
                         // Type picker
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Type")
-                                .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
-                            HStack(spacing: 8) {
-                                ForEach(typeOptions, id: \.0) { type, label, icon in
-                                    Button {
-                                        tool.toolType = type
-                                        tool.icon = icon
-                                        tool.updatedAt = Date()
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            Image(systemName: icon)
-                                                .font(Stanford.ui(13))
-                                            Text(label)
-                                                .font(Stanford.body(14))
-                                        }
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(tool.toolType == type ? Stanford.lagunita.opacity(0.15) : Stanford.fog)
-                                        .foregroundStyle(tool.toolType == type ? Stanford.lagunita : Stanford.coolGrey)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 8)
-                                                .stroke(tool.toolType == type ? Stanford.lagunita : Color.clear, lineWidth: 1)
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
+                        FormFieldRow("Type") {
+                            FormChoice("Type", selection: typeSelection, values: typeOptions.map(\.0)) { type in
+                                typeOptions.first { $0.0 == type }?.1 ?? type
                             }
                         }
                     }
-                    .padding(.vertical, 4)
                 }
 
                 // Command
-                GroupBox("Command") {
+                FormGroup("Command") {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(commandHint)
-                            .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .formDetail()
 
                         TextField(commandPlaceholder, text: $tool.command)
-                            .textFieldStyle(.roundedBorder)
-                            .font(Stanford.ui(14, design: .monospaced))
+                            .formField(isCode: true)
 
                         if tool.toolType != "mcp" {
                             TextField("Default arguments (optional)", text: $tool.arguments)
-                                .textFieldStyle(.roundedBorder)
-                                .font(Stanford.ui(14, design: .monospaced))
+                                .formField(isCode: true)
                         }
 
                         // Browse button for scripts
@@ -91,16 +61,15 @@ struct LocalToolEditorView: View {
                                 browseScript()
                             } label: {
                                 Label("Browse...", systemImage: "folder")
-                                    .font(Stanford.body(14))
                             }
+                            .formButton()
                         }
                     }
-                    .padding(.vertical, 4)
                 }
 
                 // Preview
                 if !tool.command.isEmpty {
-                    GroupBox("Preview") {
+                    FormGroup("Preview") {
                         HStack {
                             Image(systemName: "terminal")
                                 .font(Stanford.ui(13))
@@ -110,13 +79,12 @@ struct LocalToolEditorView: View {
                                 .foregroundStyle(Stanford.black)
                             Spacer()
                         }
-                        .padding(.vertical, 4)
                     }
                 }
 
                 // Sharing
                 if workspace != nil || tool.isGlobal {
-                    GroupBox("Sharing") {
+                    FormGroup("Sharing") {
                         if tool.isGlobal {
                             VStack(alignment: .leading, spacing: 10) {
                                 Toggle(isOn: Binding(
@@ -139,24 +107,19 @@ struct LocalToolEditorView: View {
                                             .font(Stanford.body(14))
                                         Text("The shared tool stays installed for other workspaces.")
                                             .font(Stanford.caption(12))
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(Stanford.textSecondary)
                                     }
                                 }
+                                .formCheckbox()
                                 .disabled(workspace == nil)
 
-                                Divider()
-
-                                HStack {
-                                    Spacer()
-                                    Button {
-                                        duplicateForWorkspace()
-                                    } label: {
-                                        Label("Duplicate for this workspace", systemImage: "doc.on.doc")
-                                            .font(Stanford.body(13))
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .disabled(workspace == nil)
+                                Button {
+                                    duplicateForWorkspace()
+                                } label: {
+                                    Label("Duplicate for this workspace", systemImage: "doc.on.doc")
                                 }
+                                .formButton()
+                                .disabled(workspace == nil)
                             }
                         } else {
                             Toggle(isOn: Binding(
@@ -173,9 +136,10 @@ struct LocalToolEditorView: View {
                                         .font(Stanford.body(14))
                                     Text("Enable this tool in any workspace's plug-ins panel")
                                         .font(Stanford.caption(12))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Stanford.textSecondary)
                                 }
                             }
+                            .formCheckbox()
                         }
                     }
                 }
@@ -189,34 +153,30 @@ struct LocalToolEditorView: View {
                     } label: {
                         Label("Delete Tool", systemImage: "trash")
                     }
+                    .formButton(.destructive)
                 }
             }
             .padding()
         }
-        .confirmationDialog(
-            "Delete Tool",
-            isPresented: Binding(
-                get: { pendingToolDeletion != nil },
-                set: { presented in if !presented { pendingToolDeletion = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingToolDeletion
-        ) { deletion in
-            Button("Delete", role: .destructive) {
-                deletion.perform()
-                pendingToolDeletion = nil
+        .appAlert(item: $pendingToolDeletion) { deletion in
+            AppAlert("Delete Tool", "Delete \u{201C}\(deletion.name)\u{201D}? This can't be undone.") {
+                AppAlertButton("Delete", role: .destructive) { deletion.perform() }
+                AppAlertButton.cancel
             }
-            Button("Cancel", role: .cancel) {
-                pendingToolDeletion = nil
-            }
-        } message: { deletion in
-            Text("Delete \u{201C}\(deletion.name)\u{201D}? This can't be undone.")
         }
         .onAppear { if tool.name == "New Tool" { isNameFocused = true } }
         .onDisappear {
             tool.updatedAt = Date()
             WorkspacePersistenceCoordinator.flushPendingExport(workspace: workspace ?? tool.workspace, modelContext: modelContext)
         }
+    }
+
+    private var typeSelection: Binding<String> {
+        Binding(get: { tool.toolType }, set: { type in
+            tool.toolType = type
+            tool.icon = typeOptions.first { $0.0 == type }?.2 ?? tool.icon
+            tool.updatedAt = Date()
+        })
     }
 
     private var commandHint: String {

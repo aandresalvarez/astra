@@ -10,7 +10,7 @@ struct WorkspaceInstructionToolbar: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Menu {
+            AppMenu(name: "Heading") {
                 Button("Heading 1") { controller.applyHeading(level: 1) }
                 Button("Heading 2") { controller.applyHeading(level: 2) }
                 Button("Heading 3") { controller.applyHeading(level: 3) }

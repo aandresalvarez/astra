@@ -203,25 +203,23 @@ struct ConnectorEditorView: View {
 
     private var editor: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: FormLayout.groupSpacing) {
                 // Identity
-                GroupBox("Identity") {
+                FormGroup("Identity") {
                     VStack(alignment: .leading, spacing: 10) {
                         TextField("Name", text: $connector.name)
-                            .textFieldStyle(.roundedBorder)
+                            .formField()
                             .focused($isNameFocused)
                         TextField("Description", text: $connector.connectorDescription)
-                            .textFieldStyle(.roundedBorder)
+                            .formField()
 
                         HStack(spacing: 12) {
                             // A plugin's account keeps its component's service.
-                            Picker("Type", selection: Binding(
+                            LabeledMenuField("Type", selection: Binding(
                                 get: { connector.serviceType },
                                 set: { WorkspaceCapabilityActivation.changeService(of: connector, to: $0) }
-                            )) {
-                                ForEach(["jira", "github", "slack", "database", "rest_api", "confluence", "redcap", "stanford_outlook_mail", "custom"], id: \.self) { t in
-                                    Text(Self.serviceLabel(t)).tag(t)
-                                }
+                            ), values: ["jira", "github", "slack", "database", "rest_api", "confluence", "redcap", "stanford_outlook_mail", "custom"]) {
+                                Self.serviceLabel($0)
                             }
                             .frame(width: 200)
                             .disabled(!WorkspaceCapabilityActivation.canChangeService(of: connector))
@@ -230,34 +228,24 @@ struct ConnectorEditorView: View {
                                     ? "Outlook sign-in keeps this account's type fixed. Create another account for a different service."
                                     : "A plugin uses this account for this service, so its type can't change.")
 
-                            Picker("Auth", selection: $connector.authMethod) {
-                                ForEach(Self.authMethods(for: connector.serviceType), id: \.self) { a in
-                                    Text(a.replacingOccurrences(of: "_", with: " ").capitalized).tag(a)
-                                }
-                            }
+                            LabeledMenuField(
+                                "Auth", selection: $connector.authMethod, values: Self.authMethods(for: connector.serviceType)
+                            ) { $0.replacingOccurrences(of: "_", with: " ").capitalized }
                             .frame(width: 180)
                         }
 
                         TextField("Base URL", text: $connector.baseURL)
-                            .textFieldStyle(.roundedBorder)
-                            .font(Stanford.ui(14, design: .monospaced))
+                            .formField(isCode: true)
                     }
-                    .padding(.vertical, 4)
                 }
 
                 // Test Connection — placed prominently after Identity
-                GroupBox {
+                FormGroup("Connectivity") {
                     HStack(spacing: 10) {
-                        Picker("", selection: Binding(
+                        MenuField("Method", selection: Binding(
                             get: { connector.testHTTPMethod.isEmpty ? "GET" : connector.testHTTPMethod },
                             set: { connector.testHTTPMethod = $0; connector.updatedAt = Date() }
-                        )) {
-                            Text("GET").tag("GET")
-                            Text("POST").tag("POST")
-                            Text("HEAD").tag("HEAD")
-                            Text("PUT").tag("PUT")
-                        }
-                        .labelsHidden()
+                        ), values: ["GET", "POST", "HEAD", "PUT"]) { $0 }
                         .fixedSize()
                         .font(Stanford.ui(12, design: .monospaced))
 
@@ -285,18 +273,11 @@ struct ConnectorEditorView: View {
                             }
                         } label: {
                             HStack(spacing: 5) {
-                                if isTesting {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                } else {
-                                    Image(systemName: "bolt.horizontal.circle")
-                                        .font(Stanford.ui(14))
-                                }
+                                if isTesting { ProgressView().controlSize(.small) }
                                 Text(isTesting ? "Testing..." : "Test Connection")
-                                    .font(Stanford.body(14))
-                                    .fontWeight(.medium)
                             }
                         }
+                        .formButton(.primary)
                         .disabled(
                             isTesting ||
                             connector.baseURL.isEmpty ||
@@ -304,8 +285,6 @@ struct ConnectorEditorView: View {
                                 ? !connector.hasOutlookAuthorization
                                 : (connector.authMethod != "none" && connector.credentialKeys.isEmpty))
                         )
-                        .buttonStyle(.borderedProminent)
-                        .tint(Stanford.paloAltoGreen)
 
                         if let result = testResult {
                             HStack(spacing: 5) {
@@ -321,14 +300,11 @@ struct ConnectorEditorView: View {
                                  ? "Verify credentials and connectivity"
                                  : "Missing Keychain value: \(missingCredentialKeys.joined(separator: ", "))")
                                 .font(Stanford.caption(13))
-                                .foregroundStyle(missingCredentialKeys.isEmpty ? Color.secondary : Stanford.poppy)
+                                .foregroundStyle(missingCredentialKeys.isEmpty ? Stanford.textSecondary : Stanford.poppy)
                         }
 
                         Spacer()
                     }
-                    .padding(.vertical, 4)
-                } label: {
-                    Label("Connectivity", systemImage: "network")
                 }
 
                 if connector.isStanfordOutlookMail {
@@ -336,11 +312,10 @@ struct ConnectorEditorView: View {
                 }
 
                 // Configuration (non-secret)
-                GroupBox {
+                FormGroup("Configuration") {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Non-secret parameters visible in the UI. Used for scoping (projects, repos, channels).")
-                            .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .formDetail()
 
                         ForEach(Array(connector.configKeys.enumerated()), id: \.offset) { idx, key in
                             if idx < connector.configValues.count {
@@ -383,18 +358,18 @@ struct ConnectorEditorView: View {
                                                 }
                                                 .padding(.horizontal, 8)
                                                 .padding(.vertical, 4)
-                                                .background(Stanford.lagunita.opacity(0.1))
-                                                .foregroundStyle(Stanford.lagunita)
+                                                .background(Stanford.interactive.opacity(0.1))
+                                                .foregroundStyle(Stanford.interactive)
                                                 .clipShape(Capsule())
                                             }
                                         }
 
                                         HStack(spacing: 6) {
                                             TextField("Add item", text: $newListItem)
-                                                .textFieldStyle(.roundedBorder)
-                                                .font(Stanford.ui(13, design: .monospaced))
+                                                .formField(isCode: true)
                                                 .onSubmit { addListItem(at: idx) }
                                             Button("Add") { addListItem(at: idx) }
+                                                .formButton()
                                                 .disabled(newListItem.trimmingCharacters(in: .whitespaces).isEmpty)
                                         }
                                     } else {
@@ -409,8 +384,7 @@ struct ConnectorEditorView: View {
                                                 connector.updatedAt = Date()
                                             }
                                         ))
-                                        .textFieldStyle(.roundedBorder)
-                                        .font(Stanford.ui(13, design: .monospaced))
+                                        .formField(isCode: true)
                                     }
 
                                     HStack {
@@ -441,32 +415,36 @@ struct ConnectorEditorView: View {
 
                         HStack(spacing: 6) {
                             TextField("KEY", text: $newConfigKey)
-                                .textFieldStyle(.roundedBorder)
-                                .font(Stanford.ui(13, design: .monospaced))
+                                .formField(isCode: true)
                                 .frame(width: 140)
                             TextField("value", text: $newConfigValue)
-                                .textFieldStyle(.roundedBorder)
-                                .font(Stanford.ui(13, design: .monospaced))
+                                .formField(isCode: true)
                                 .onSubmit { addConfig() }
                             Button("Add parameter") { addConfig() }
+                                .formButton()
                                 .disabled(newConfigKey.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                     }
-                    .padding(.vertical, 4)
-                } label: {
-                    Label("Configuration", systemImage: "slider.horizontal.3")
                 }
 
                 // Secrets (credentials — stored in Keychain)
-                GroupBox {
+                FormGroup("Secrets", detail: connector.credentialKeys.isEmpty ? "" : "\(connector.credentialKeys.count)") {
+                    Button {
+                        showSecrets.toggle()
+                    } label: {
+                        Image(systemName: showSecrets ? "eye.slash" : "eye")
+                            .font(Stanford.ui(12))
+                            .foregroundStyle(Stanford.coolGrey)
+                    }
+                    .buttonStyle(.plain)
+                } content: {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 4) {
                             Image(systemName: "lock.shield")
                                 .font(Stanford.ui(11))
                                 .foregroundStyle(Stanford.paloAltoGreen)
                             Text("Stored securely in macOS Keychain. Never shown in prompts or logs.")
-                                .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
+                                .formDetail()
                         }
                         if let credentialOperationError {
                             Label(credentialOperationError, systemImage: "exclamationmark.triangle.fill")
@@ -475,16 +453,16 @@ struct ConnectorEditorView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             if let credentialRecoveryID {
                                 Button("Finish recovery") { finishCredentialRecovery(credentialRecoveryID) }
-                                    .buttonStyle(.bordered)
+                                    .formButton()
                                     .controlSize(.small)
                             }
                         }
                         if credentialJournalRecoveryAvailable {
                             Text("Recover credential editing to continue. Existing secrets will be kept.")
                                 .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
                             Button("Recover credential editing") { recoverCredentialJournal() }
-                                .buttonStyle(.bordered)
+                                .formButton()
                                 .controlSize(.small)
                         }
                         if let credentialSaveError {
@@ -540,7 +518,7 @@ struct ConnectorEditorView: View {
                                                     ?? (idx < connector.credentialValues.count ? connector.credentialValues[idx] : "")
                                                 Text(value.isEmpty ? "(empty)" : value)
                                                     .font(Stanford.ui(13, design: .monospaced))
-                                                    .foregroundStyle(value.isEmpty ? .tertiary : .secondary)
+                                                    .foregroundStyle(value.isEmpty ? Stanford.textTertiary : Stanford.textSecondary)
                                                     .lineLimit(1)
                                             } else if inKeychain, SecretEntryPresentation.isIdentifierKey(key),
                                                       let identity = KeychainService.load(key: key, connector: connector),
@@ -549,14 +527,14 @@ struct ConnectorEditorView: View {
                                                 // typo is visible after saving, not only while typing.
                                                 Text(identity)
                                                     .font(Stanford.ui(13, design: .monospaced))
-                                                    .foregroundStyle(.secondary)
+                                                    .foregroundStyle(Stanford.textSecondary)
                                                     .lineLimit(1)
                                                     .truncationMode(.middle)
                                             } else {
                                                 HStack(spacing: 4) {
                                                     Text(String(repeating: "\u{2022}", count: 12))
                                                         .font(Stanford.ui(13))
-                                                        .foregroundStyle(.secondary)
+                                                        .foregroundStyle(Stanford.textSecondary)
                                                     // P2: the header carries the count for stored secrets;
                                                     // only flag the exceptional row that still needs a value.
                                                     if !inKeychain {
@@ -572,14 +550,14 @@ struct ConnectorEditorView: View {
 
                                             if editingCredentialKey == key {
                                                 SecretEntryField("value", text: $replacementCredentialValue)
-                                                    .font(Stanford.ui(12, design: .monospaced))
+                                                    .font(Stanford.mono(12))
                                                     .frame(maxWidth: 260)
                                                     .onSubmit { saveCredentialReplacement(for: key) }
 
                                                 Button("Save") {
                                                     saveCredentialReplacement(for: key)
                                                 }
-                                                .font(Stanford.caption(12))
+                                                .formButton()
                                                 .disabled(replacementCredentialValue.isEmpty)
 
                                                 Button("Cancel") {
@@ -595,8 +573,7 @@ struct ConnectorEditorView: View {
                                                     credentialSaveError = nil
                                                     pendingCredentialSaveContext = nil
                                                 }
-                                                .font(Stanford.caption(12))
-                                                .buttonStyle(.bordered)
+                                                .formButton()
                                                 .controlSize(.small)
 
                                                 Button {
@@ -623,13 +600,13 @@ struct ConnectorEditorView: View {
                             if isAddingCredential {
                                 HStack(spacing: 6) {
                                     TextField("KEY", text: $newCredKey)
-                                        .textFieldStyle(.roundedBorder)
-                                        .font(Stanford.ui(13, design: .monospaced))
+                                        .formField(isCode: true)
                                         .frame(width: 140)
                                     SecretEntryField("value", text: $newCredValue)
-                                        .font(Stanford.ui(13, design: .monospaced))
+                                        .font(Stanford.mono(12))
                                         .onSubmit { addCredential() }
                                     Button("Store secret") { addCredential() }
+                                        .formButton()
                                         .disabled(newCredKey.trimmingCharacters(in: .whitespaces).isEmpty || newCredValue.isEmpty)
                                     Button("Cancel") {
                                         cancelCredentialEntry()
@@ -644,41 +621,16 @@ struct ConnectorEditorView: View {
                                     pendingCredentialSaveContext = nil
                                 } label: {
                                     Label("New secret", systemImage: "plus.circle")
-                                        .font(Stanford.body(13))
                                 }
-                                .buttonStyle(.bordered)
+                                .formButton()
                                 .controlSize(.small)
                             }
                         }
                     }
-                    .padding(.vertical, 4)
-                } label: {
-                    HStack {
-                        Label("Secrets", systemImage: "key")
-                        Spacer()
-                        if !connector.credentialKeys.isEmpty {
-                            HStack(spacing: 4) {
-                                Image(systemName: "lock.shield.fill")
-                                    .font(Stanford.ui(10))
-                                    .foregroundStyle(Stanford.paloAltoGreen)
-                                Text("\(connector.credentialKeys.count)")
-                                    .font(Stanford.caption(12))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Button {
-                            showSecrets.toggle()
-                        } label: {
-                            Image(systemName: showSecrets ? "eye.slash" : "eye")
-                                .font(Stanford.ui(12))
-                                .foregroundStyle(Stanford.coolGrey)
-                        }
-                        .buttonStyle(.plain)
-                    }
                 }
 
                 // Sharing
-                GroupBox("Sharing") {
+                FormGroup("Sharing") {
                     if connector.isGlobal {
                         VStack(alignment: .leading, spacing: 10) {
                             Toggle(isOn: Binding(
@@ -701,18 +653,18 @@ struct ConnectorEditorView: View {
                                         .font(Stanford.body(14))
                                     Text("The shared connector stays installed for other workspaces.")
                                         .font(Stanford.caption(12))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Stanford.textSecondary)
                                 }
                             }
+                            .formCheckbox()
                             .disabled(workspace == nil)
 
                             Button {
                                 duplicateForWorkspace()
                             } label: {
                                 Label("Duplicate for this workspace", systemImage: "doc.on.doc")
-                                    .font(Stanford.body(13))
                             }
-                            .buttonStyle(.bordered)
+                            .formButton()
                             .disabled(workspace == nil)
                         }
                     } else {
@@ -730,21 +682,18 @@ struct ConnectorEditorView: View {
                                     .font(Stanford.body(14))
                                 Text("Enable this connector in any workspace's plug-ins panel")
                                     .font(Stanford.caption(12))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Stanford.textSecondary)
                             }
                         }
+                        .formCheckbox()
                     }
                 }
 
                 // Notes
-                GroupBox("Notes") {
+                FormGroup("Notes") {
                     TextEditor(text: $connector.notes)
-                        .font(Stanford.ui(14))
                         .frame(minHeight: 40, maxHeight: 80)
-                        .scrollContentBackground(.hidden)
-                        .padding(4)
-                        .background(Stanford.cardBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .formEditor()
                 }
 
                 // Delete
@@ -762,6 +711,7 @@ struct ConnectorEditorView: View {
                     } label: {
                         Label("Delete Connector", systemImage: "trash")
                     }
+                    .formButton(.destructive)
                 }
             }
             .padding()
@@ -803,24 +753,11 @@ struct ConnectorEditorView: View {
             // skill) is in their mirrors too.
             PluginStateMirrors.exportAfterSave(workspace: workspace ?? connector.workspace, accounts: [connector], modelContext: modelContext)
         }
-        .confirmationDialog(
-            pendingDeletion?.title ?? "",
-            isPresented: Binding(
-                get: { pendingDeletion != nil },
-                set: { presented in if !presented { pendingDeletion = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingDeletion
-        ) { deletion in
-            Button(deletion.confirmTitle, role: .destructive) {
-                deletion.perform()
-                pendingDeletion = nil
+        .appAlert(item: $pendingDeletion) { deletion in
+            AppAlert(deletion.title, deletion.message) {
+                AppAlertButton(deletion.confirmTitle, role: .destructive) { deletion.perform() }
+                AppAlertButton.cancel
             }
-            Button("Cancel", role: .cancel) {
-                pendingDeletion = nil
-            }
-        } message: { deletion in
-            Text(deletion.message)
         }
     }
 
@@ -829,25 +766,21 @@ struct ConnectorEditorView: View {
     }
 
     private var outlookMailOAuthSection: some View {
-        GroupBox {
+        FormGroup("Stanford Microsoft 365") {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Each account/domain is configured as a separate connector instance. Sign-in opens Microsoft device login, where Stanford or SHC handles Duo.")
-                    .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .formDetail()
                     .fixedSize(horizontal: false, vertical: true)
 
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("Email address", text: configBinding(StanfordOutlookMail.emailKey))
-                        .textFieldStyle(.roundedBorder)
-                        .font(Stanford.ui(13, design: .monospaced))
+                        .formField(isCode: true)
 
                     TextField("Tenant domain (stanford.edu or stanfordhealthcare.org)", text: configBinding(StanfordOutlookMail.tenantDomainKey))
-                    .textFieldStyle(.roundedBorder)
-                    .font(Stanford.ui(13, design: .monospaced))
+                    .formField(isCode: true)
 
                     TextField("Microsoft Entra client ID", text: configBinding(StanfordOutlookMail.clientIDKey))
-                        .textFieldStyle(.roundedBorder)
-                        .font(Stanford.ui(13, design: .monospaced))
+                        .formField(isCode: true)
                 }
 
                 HStack(spacing: 8) {
@@ -861,7 +794,7 @@ struct ConnectorEditorView: View {
                     if !connector.outlookDisplayName.isEmpty {
                         Text(connector.outlookDisplayName)
                             .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                     }
 
                     Spacer()
@@ -872,7 +805,7 @@ struct ConnectorEditorView: View {
                         HStack {
                             Text("Code")
                                 .font(Stanford.caption(11))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
                             Text(oauthDeviceCode.userCode)
                                 .font(Stanford.mono(16).weight(.semibold))
                                 .textSelection(.enabled)
@@ -880,23 +813,24 @@ struct ConnectorEditorView: View {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(oauthDeviceCode.userCode, forType: .string)
                             }
+                            .formButton()
                             .controlSize(.small)
                         }
 
                         Text(oauthDeviceCode.message)
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(10)
-                    .background(Stanford.lagunita.opacity(0.06))
+                    .background(Stanford.interactive.opacity(0.06))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
 
                 if !oauthStatus.isEmpty {
                     Text(oauthStatus)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -914,15 +848,15 @@ struct ConnectorEditorView: View {
                             Label(connector.hasStoredOutlookAuthorization ? "Reconnect" : "Connect", systemImage: "person.crop.circle.badge.checkmark")
                         }
                     }
+                    .formButton(.primary)
                     .disabled(isOAuthSigningIn || connector.outlookClientID.isEmpty)
-                    .buttonStyle(.borderedProminent)
-                    .tint(Stanford.lagunita)
 
                     Button {
                         Task { await testOutlookConnection() }
                     } label: {
                         Label("Test", systemImage: "bolt.horizontal.circle")
                     }
+                    .formButton()
                     .disabled(!connector.hasOutlookAuthorization || isTesting)
 
                     Button {
@@ -934,6 +868,7 @@ struct ConnectorEditorView: View {
                     } label: {
                         Label(isOAuthSigningIn ? "Cancel" : "Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
                     }
+                    .formButton()
                     .disabled(!connector.hasStoredOutlookAuthorization && !isOAuthSigningIn)
 
                     Spacer()
@@ -943,12 +878,10 @@ struct ConnectorEditorView: View {
                     } label: {
                         Label("Add Account", systemImage: "plus.circle")
                     }
+                    .formButton()
                     .disabled(workspace == nil)
                 }
             }
-            .padding(.vertical, 4)
-        } label: {
-            Label("Stanford Microsoft 365", systemImage: "envelope.badge.shield.half.filled")
         }
     }
 
@@ -1187,7 +1120,7 @@ struct ConnectorEditorView: View {
     private var keychainAccessWaitLabel: some View {
         Label("Waiting for macOS to allow Keychain access…", systemImage: "key")
             .font(Stanford.caption(12))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Stanford.textSecondary)
     }
 
     private func storeCredential(_ value: String, key: String) -> ConnectorCredentialSaveOutcome? {
@@ -1346,10 +1279,9 @@ struct ConnectorEditorView: View {
                 retryPendingCredentialSave(for: presentation)
             } label: {
                 Label(presentation.actionTitle, systemImage: presentation.actionSystemImage)
-                    .font(Stanford.caption(12).weight(.semibold))
                     .lineLimit(1)
             }
-            .buttonStyle(.bordered)
+            .formButton()
             .controlSize(.small)
         }
     }

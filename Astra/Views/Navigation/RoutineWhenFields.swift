@@ -60,29 +60,25 @@ struct RoutineWhenFields: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            choice("How often", value: every) {
-                ForEach(RoutineTiming.Every.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
+            MenuField("How often", selection: every, values: RoutineTiming.Every.allCases, name: \.title).fixedSize()
             switch timing.every {
             case .day:
                 EmptyView()
             case .week:
-                choice("Day", value: $timing.weekday) {
-                    ForEach(RoutineTiming.weekdays, id: \.number) { Text($0.name).tag($0.number) }
+                MenuField("Day", selection: $timing.weekday, values: RoutineTiming.weekdays.map(\.number)) { number in
+                    RoutineTiming.weekdays.first { $0.number == number }?.name ?? ""
                 }
+                .fixedSize()
             case .hours:
-                choice("Time between runs", value: $timing.interval) {
-                    ForEach(timing.intervalChoices, id: \.self) { Text(RoutineWords.interval($0)).tag($0) }
-                }
+                MenuField(
+                    "Time between runs", selection: $timing.interval, values: timing.intervalChoices, name: RoutineWords.interval
+                )
+                .fixedSize()
             case .once:
-                DatePicker("Day", selection: day, in: firstDay..., displayedComponents: .date)
-                    .labelsHidden()
-                    .fixedSize()
+                FormDateField("Day", .day, selection: day, from: firstDay)
             }
             if timing.every != .hours {
-                DatePicker("Time", selection: clock, displayedComponents: .hourAndMinute)
-                    .labelsHidden()
-                    .fixedSize()
+                FormDateField("Time", .time, selection: clock)
             }
         }
     }
@@ -113,14 +109,5 @@ struct RoutineWhenFields: View {
                 if new != timing { timing = new }
             }
         )
-    }
-
-    private func choice<Value: Hashable, Choices: View>(
-        _ title: String, value: Binding<Value>, @ViewBuilder choices: () -> Choices
-    ) -> some View {
-        Picker(title, selection: value, content: choices)
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .fixedSize()
     }
 }

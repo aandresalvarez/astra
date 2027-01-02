@@ -71,39 +71,36 @@ struct AgentPolicySheet: View {
         VStack(spacing: 0) {
             header
 
-            Form {
-                Section("Mode") {
-                    Picker("Policy", selection: policySelectionBinding) {
-                        ForEach(AgentPolicyLevel.primaryCases) { level in
-                            Label(level.displayName, systemImage: level.symbolName)
-                                .tag(level.rawValue)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+            FormBody {
+                FormGroup("Mode") {
+                    FormChoice(
+                        "Policy", selection: policySelectionBinding, values: AgentPolicyLevel.primaryCases.map(\.rawValue),
+                        name: Self.levelName
+                    )
 
                     Text(selectedLevel.shortDescription)
-                        .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .formDetail()
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if selectedLevel == .custom {
                     customRulesSection
                 }
 
-                Section("Effective Rules") {
+                FormGroup("Effective Rules") {
                     policyListRow("Auto-approved", values: policy.allowedTools, color: Stanford.paloAltoGreen)
                     policyListRow("Ask before running", values: policy.askFirstTools + policy.askFirstShellPatterns, color: Stanford.poppy)
                     policyListRow("Blocked", values: policy.deniedTools + policy.deniedShellPatterns + policy.deniedURLPatterns, color: Stanford.cardinalRed)
                 }
 
-                Section("Run Scope") {
+                FormGroup("Run Scope") {
                     factRow("Workspace", value: workspacePath)
                     factRow("Additional paths", value: additionalPaths.isEmpty ? "None" : "\(additionalPaths.count) configured")
                     factRow("Network", value: networkSummary)
                     factRow("Credentials", value: credentialLabels.isEmpty ? "None injected by policy preview" : credentialLabels.joined(separator: ", "))
                 }
 
-                Section("Provider Preview") {
+                FormGroup("Provider Preview") {
                     factRow("Runtime", value: runtime.displayName)
                     factRow("Permission mode", value: render.permissionMode.rawValue)
                     askCoverageRow
@@ -112,8 +109,7 @@ struct AgentPolicySheet: View {
                     factRow("Broad provider permissions", value: render.usesBroadProviderPermissions ? "Yes" : "No")
                     policyListRow("Provider arguments", values: render.cliArgumentsSummary, color: Stanford.coolGrey)
                     Text(render.settingsSummary)
-                        .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .formDetail()
                         .textSelection(.enabled)
                     if !render.generatedConfigPreview.isEmpty {
                         Text(render.generatedConfigPreview)
@@ -124,9 +120,10 @@ struct AgentPolicySheet: View {
                     }
                 }
 
-                Section("Diagnostics") {
+                FormGroup("Diagnostics") {
                     if render.diagnostics.isEmpty {
                         Label("No provider policy conflicts detected for this preview.", systemImage: "checkmark.seal")
+                            .font(Stanford.ui(13))
                             .foregroundStyle(Stanford.paloAltoGreen)
                     } else {
                         ForEach(render.diagnostics) { diagnostic in
@@ -135,19 +132,15 @@ struct AgentPolicySheet: View {
                     }
                 }
 
-                Section("Defaults") {
-                    Picker("Global default", selection: globalDefaultBinding) {
-                        ForEach(AgentPolicyLevel.primaryCases) { level in
-                            Text(level.displayName).tag(level.rawValue)
-                        }
-                    }
+                FormGroup("Defaults") {
+                    defaultLevelField(
+                        "Global default", selection: globalDefaultBinding, values: AgentPolicyLevel.primaryCases.map(\.rawValue)
+                    )
 
-                    Picker("Workspace default", selection: $workspaceDefaultLevelRaw) {
-                        Text("Use global default").tag("")
-                        ForEach(AgentPolicyLevel.primaryCases) { level in
-                            Text(level.displayName).tag(level.rawValue)
-                        }
-                    }
+                    defaultLevelField(
+                        "Workspace default", selection: $workspaceDefaultLevelRaw,
+                        values: [""] + AgentPolicyLevel.primaryCases.map(\.rawValue)
+                    )
                     .disabled(workspace == nil)
                     .onChange(of: workspaceDefaultLevelRaw) {
                         let level = workspaceDefaultLevelRaw.isEmpty
@@ -164,14 +157,16 @@ struct AgentPolicySheet: View {
                     } label: {
                         Label("Reset policy defaults to Ask", systemImage: "arrow.counterclockwise")
                     }
+                    .formButton()
                 }
 
-                Section("Advanced") {
+                FormGroup("Advanced") {
                     Button {
                         resetProviderSettingsToGeneratedDefaults()
                     } label: {
                         Label("Reset provider settings to generated config", systemImage: "arrow.triangle.2.circlepath")
                     }
+                    .formButton()
                     .disabled(runtime != .claudeCode)
 
                     Button {
@@ -179,48 +174,44 @@ struct AgentPolicySheet: View {
                     } label: {
                         Label("Open provider policy documentation", systemImage: "book")
                     }
+                    .formButton()
 
                     Text("Provider settings are rendered from ASTRA policy for each run. User-owned provider files are preserved; unsupported or broader provider behavior appears as diagnostics before execution.")
-                        .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .formDetail()
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .formStyle(.grouped)
 
             Divider()
 
             HStack {
                 Spacer()
                 Button("Done") { dismiss() }
+                    .formButton(.primary)
                     .keyboardShortcut(.defaultAction)
             }
-            .padding()
+            .padding(.horizontal, FormLayout.padding)
+            .padding(.vertical)
         }
         .frame(width: 660, height: 720)
+        .formBackground()
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Image(systemName: selectedLevel.symbolName)
-                .font(Stanford.ui(22, weight: .semibold))
-                .foregroundStyle(policyColor(selectedLevel))
-                .frame(width: 34, height: 34)
-                .background(policyColor(selectedLevel).opacity(0.12))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Policy")
-                    .font(Stanford.heading(20))
-                Text("\(selectedLevel.displayName) for \(runtime.displayName) · \(model)")
-                    .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            Spacer()
+    private func defaultLevelField(_ title: String, selection: Binding<String>, values: [String]) -> some View {
+        FormFieldRow(title) {
+            MenuField(title, selection: selection, values: values, name: Self.levelName)
+                .frame(width: 220)
         }
-        .padding()
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        let detail = "\(selectedLevel.displayName) for \(runtime.displayName) · \(model)"
+        FormTitle(title: "Policy", detail: detail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding([.horizontal, .top], FormLayout.padding)
+            .padding(.bottom, 18)
+        Divider()
     }
 
     private var selectedLevel: AgentPolicyLevel {
@@ -251,7 +242,7 @@ struct AgentPolicySheet: View {
     }
 
     private var customRulesSection: some View {
-        Section("Custom Rules") {
+        FormGroup("Custom Rules") {
             customRulesIntro
             customPresetControls
 
@@ -259,10 +250,10 @@ struct AgentPolicySheet: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("Tool Rules")
-                    .font(Stanford.caption(12).weight(.semibold))
+                    .formName()
                 Text("Auto runs without pausing, Ask creates an approval gate, and Block stops the action.")
-                    .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .formDetail()
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             ForEach(configurableTools, id: \.self) { tool in
@@ -273,10 +264,10 @@ struct AgentPolicySheet: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("Shell and Network Patterns")
-                    .font(Stanford.caption(12).weight(.semibold))
+                    .formName()
                 Text("Add one pattern per line. Shell patterns use `executable:arguments`; network patterns can use URL or host wildcards.")
-                    .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .formDetail()
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             customPatternField(
@@ -314,11 +305,11 @@ struct AgentPolicySheet: View {
 
     private var customRulesIntro: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(customPolicyScopeTitle, systemImage: "slider.horizontal.3")
-                .font(Stanford.caption(12).weight(.semibold))
+            Text(customPolicyScopeTitle)
+            .formName()
             Text("Rendered into the provider command/config and ASTRA's runtime guard for every run that uses Custom.")
-                .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .formDetail()
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 customRuleCountPill("Auto", count: policy.allowedTools.count + policy.allowedShellPatterns.count + policy.allowedURLPatterns.count, color: Stanford.paloAltoGreen)
                 customRuleCountPill("Ask", count: policy.askFirstTools.count + policy.askFirstShellPatterns.count, color: Stanford.poppy)
@@ -330,7 +321,7 @@ struct AgentPolicySheet: View {
 
     private var customPresetControls: some View {
         HStack(spacing: 8) {
-            Menu {
+            AppMenu(name: "Presets") {
                 Button("Ask") {
                     applyPresetToCustom(.review)
                 }
@@ -344,14 +335,17 @@ struct AgentPolicySheet: View {
                     applyPresetToCustom(.network)
                 }
             } label: {
-                Label("Start from preset", systemImage: "square.stack.3d.up")
+                FormMenuLabel("Start from preset")
             }
+            .menuFieldStyle()
+            .fixedSize(horizontal: true, vertical: false)
 
             Button {
                 resetCustomPolicy()
             } label: {
                 Label("Reset", systemImage: "arrow.counterclockwise")
             }
+            .formButton()
 
             if workspace != nil {
                 Button {
@@ -359,11 +353,13 @@ struct AgentPolicySheet: View {
                 } label: {
                     Label("Use global", systemImage: "arrow.down.doc")
                 }
+                .formButton()
                 Button {
                     AgentPolicyDefaults.setCustomPolicy(customPolicyDraft, for: nil)
                 } label: {
                     Label("Save globally", systemImage: "arrow.up.doc")
                 }
+                .formButton()
             }
 
             Spacer()
@@ -506,23 +502,25 @@ struct AgentPolicySheet: View {
         onPolicyLevelChange?(level)
     }
 
+    private static func levelName(_ rawValue: String) -> String {
+        rawValue.isEmpty ? "Use global default" : AgentPolicyLevel.primaryCases.first { $0.rawValue == rawValue }?.displayName ?? rawValue
+    }
+
     private func customToolRow(_ tool: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: toolIcon(tool))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .frame(width: 16)
 
             Text(tool)
-                .font(Stanford.caption(12).monospaced())
+                .font(Stanford.mono(12))
                 .frame(minWidth: 100, alignment: .leading)
 
-            Picker(tool, selection: customToolDispositionBinding(for: tool)) {
-                ForEach(CustomToolDisposition.allCases) { disposition in
-                    Text(disposition.displayName).tag(disposition)
-                }
-            }
+            FormChoice(
+                tool, selection: customToolDispositionBinding(for: tool), values: CustomToolDisposition.allCases,
+                name: \.displayName
+            )
             .labelsHidden()
-            .pickerStyle(.segmented)
             .frame(width: 240)
 
             Spacer()
@@ -541,16 +539,14 @@ struct AgentPolicySheet: View {
             // `Text` live-locks SwiftUI's layout engine. Keep `.top`. See MarkdownTextView in TaskMainView.
             HStack(alignment: .top, spacing: 8) {
                 Text(title)
-                    .font(Stanford.caption(12).weight(.semibold))
+                    .formName()
                 Text(help)
-                    .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .formDetail()
                     .lineLimit(1)
             }
-            TextField(placeholder, text: text, axis: .vertical)
-                .font(Stanford.mono(11))
-                .lineLimit(2...4)
-                .textFieldStyle(.roundedBorder)
+            FormTextField(
+                title, prompt: placeholder, text: text, isCode: true, lines: 2...4
+            )
         }
         .padding(.vertical, 3)
     }
@@ -561,12 +557,12 @@ struct AgentPolicySheet: View {
                 .fill(color)
                 .frame(width: 6, height: 6)
             Text("\(title) \(count)")
-                .font(Stanford.caption(11).weight(.semibold))
+                .font(Stanford.caption(12).weight(.semibold))
         }
-        .foregroundStyle(color)
+        .foregroundStyle(Stanford.black)
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(color.opacity(0.10))
+        .background(Color.primary.opacity(Stanford.fillSoft))
         .clipShape(Capsule())
     }
 
@@ -678,23 +674,23 @@ struct AgentPolicySheet: View {
     @ViewBuilder
     private func policyListRow(_ title: String, values: [String], color: Color) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(title, systemImage: "circle.fill")
-                .font(Stanford.caption(12).weight(.semibold))
-                .foregroundStyle(color)
+            HStack(spacing: 7) {
+                Circle().fill(color).frame(width: 7, height: 7).accessibilityHidden(true)
+                Text(title).formName()
+            }
 
             if values.isEmpty {
                 Text("None")
-                    .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .formDetail()
             } else {
                 FlowLayout(spacing: 6) {
                     ForEach(values, id: \.self) { value in
                         Text(value)
-                            .font(Stanford.caption(11).monospaced())
-                            .foregroundStyle(color)
+                            .font(Stanford.mono(12))
+                            .foregroundStyle(Stanford.black)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(color.opacity(0.10))
+                            .background(Color.primary.opacity(Stanford.fillSoft))
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                 }
@@ -731,29 +727,32 @@ struct AgentPolicySheet: View {
                 .frame(width: 16)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Ask coverage: \(badge.label)")
-                    .font(Stanford.caption(12).weight(.semibold))
+                    .formName()
                 Text(badge.detail)
-                    .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .formDetail()
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, 2)
     }
 
+    @ViewBuilder
     private func factRow(_ title: String, value: String) -> some View {
         // `.top`, not `.firstTextBaseline`: `value` is selectable, and a
         // baseline-aligned HStack querying a hosted SelectionOverlay's baseline
         // live-locks the SwiftUI layout engine. See MarkdownTextView's list-item
         // case in TaskMainView for the full root-cause writeup.
-        HStack(alignment: .top) {
+        HStack(alignment: .top, spacing: 12) {
             Text(title)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 12)
+                .foregroundStyle(Stanford.textSecondary)
+                .frame(width: 180, alignment: .leading)
             Text(value)
-                .multilineTextAlignment(.trailing)
+                .foregroundStyle(Stanford.black)
                 .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(Stanford.caption(12))
+        .font(Stanford.ui(13))
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func diagnosticRow(_ diagnostic: PolicyDiagnostic) -> some View {
@@ -764,14 +763,13 @@ struct AgentPolicySheet: View {
                 .frame(width: 16)
             VStack(alignment: .leading, spacing: 2) {
                 Text(diagnostic.title)
-                    .font(Stanford.caption(12).weight(.semibold))
-                    .foregroundStyle(color)
+                    .font(Stanford.ui(13, weight: .semibold))
+                    .foregroundStyle(Stanford.black)
                 Text(diagnostic.message)
-                    .font(Stanford.caption(12))
+                    .font(Stanford.ui(13))
                 if let remediation = diagnostic.remediation {
                     Text(remediation)
-                        .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .formDetail()
                 }
             }
         }
@@ -829,9 +827,9 @@ struct AgentPolicySheet: View {
         switch level {
         case .locked: Stanford.cardinalRed
         case .review: Stanford.paloAltoGreen
-        case .build: Stanford.lagunita
+        case .build: Stanford.interactive
         case .network: Stanford.sky
-        case .autonomous: Stanford.lagunita
+        case .autonomous: Stanford.interactive
         case .custom: Stanford.plum
         }
     }

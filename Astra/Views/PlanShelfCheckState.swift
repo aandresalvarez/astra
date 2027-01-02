@@ -73,7 +73,7 @@ enum PlanShelfCheckState: Equatable {
 
     var color: Color {
         switch self {
-        case .notRun: .secondary
+        case .notRun: Stanford.textSecondary
         case .passed: Stanford.paloAltoGreen
         case .failed: Stanford.failed
         case .couldNotRun, .inconclusive: Stanford.poppy

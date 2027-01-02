@@ -41,7 +41,7 @@ struct AllTasksHeader: View, Equatable {
     var body: some View {
         HStack(spacing: 12) {
             Text("All tasks")
-                .font(Stanford.heading(18))
+                .font(Stanford.ui(20, weight: .bold))
                 .foregroundStyle(Stanford.black)
                 .fixedSize()
                 .allowsHitTesting(false)
@@ -59,10 +59,7 @@ struct AllTasksHeader: View, Equatable {
         .padding(.trailing, 14)
         .frame(height: WorkspacePageLayout.headerHeight)
         .background { WorkspaceShellDragArea() }
-        .background(Stanford.cardBackground, ignoresSafeAreaEdges: .top)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Stanford.separator).frame(height: 1)
-        }
+        .workspaceFrameRow()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("All tasks header")
     }
@@ -170,11 +167,11 @@ private struct AllTasksNewTaskButton: View {
                 Text("New task").font(Stanford.ui(13, weight: .semibold))
                 Image(systemName: "chevron.down").font(Stanford.ui(10, weight: .bold))
             }
-            .foregroundStyle(Stanford.workspaceTileText)
+            .foregroundStyle(Stanford.black)
             .padding(.horizontal, 11)
             .frame(height: 30)
             .background(
-                Stanford.interactive,
+                Color.primary.opacity(Stanford.fillTintPressed),
                 in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
             )
             .contentShape(Rectangle())
@@ -194,6 +191,7 @@ private struct AllTasksNewTaskButton: View {
                 },
                 onClose: { isOpen = false }
             )
+            .menuSurface()
         }
     }
 
@@ -249,9 +247,8 @@ private struct AllTasksPopoverButtonStyle: ButtonStyle {
 /// The workspaces, starred ones first. Arrows move, Return opens, Escape and a
 /// click outside close it.
 struct AllTasksWorkspaceList: View {
-    static let rowHeight: CGFloat = 36
     /// Ten rows; the rest scrolls.
-    static let maximumListHeight: CGFloat = 360
+    static let maximumListHeight: CGFloat = MenuLayout.rowHeight * 10
 
     let choices: [AllTasksWorkspaceChoice]
     let onChoose: (UUID) -> Void
@@ -261,13 +258,7 @@ struct AllTasksWorkspaceList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("New task in")
-                .font(Stanford.ui(12, weight: .semibold))
-                .foregroundStyle(Stanford.textSecondary)
-                .padding(.horizontal, 10)
-                .padding(.top, 8)
-                .padding(.bottom, 4)
-                .accessibilityAddTraits(.isHeader)
+            MenuHeader("New task in")
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
@@ -279,11 +270,11 @@ struct AllTasksWorkspaceList: View {
                         }
                     }
                 }
-                .frame(height: min(CGFloat(choices.count) * Self.rowHeight, Self.maximumListHeight))
+                .frame(height: min(CGFloat(choices.count) * MenuLayout.rowHeight, Self.maximumListHeight))
                 .onChange(of: selection) { if let selection { proxy.scrollTo(selection) } }
             }
         }
-        .padding(6)
+        .padding(MenuLayout.padding)
         .frame(width: 300)
         .focusable()
         .focusEffectDisabled()
@@ -335,29 +326,21 @@ private struct AllTasksWorkspaceListRow: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 10) {
+            HStack(spacing: MenuLayout.iconSpacing) {
                 WorkspaceTile(look: choice.tile)
                 Text(choice.name)
-                    .font(Stanford.ui(14))
+                    .font(Stanford.menuFont)
                     .foregroundStyle(Stanford.black)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .frame(height: AllTasksWorkspaceList.rowHeight)
-            .background(fill, in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
-            .contentShape(Rectangle())
+            .menuRow(isSelected: isSelected, isHovered: isHovered)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .help(choice.name)
         .accessibilityLabel(choice.name)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private var fill: Color {
-        if isSelected { return Stanford.selectionFill }
-        return isHovered ? Color.primary.opacity(0.04) : .clear
     }
 }

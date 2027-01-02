@@ -71,7 +71,7 @@ struct ShelfQueryPanelView: View {
         HStack(spacing: 10) {
             Image(systemName: "cylinder.split.1x2")
                 .font(Stanford.ui(15, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 24, height: 24)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -83,7 +83,7 @@ struct ShelfQueryPanelView: View {
                 if !session.displayPath.isEmpty {
                     Text(session.displayPath)
                         .font(Stanford.caption(10))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -107,16 +107,11 @@ struct ShelfQueryPanelView: View {
     }
 
     private var workflowConnectionMenu: some View {
-        Menu {
+        AppMenu(name: "Database connection", startsAtCurrent: true) {
             ForEach(connections) { connection in
-                Button {
-                    session.selectedConnectionID = connection.id
-                } label: {
-                    Label(
-                        connection.displayName,
-                        systemImage: selectedConnection.id == connection.id ? "checkmark" : "cylinder"
-                    )
-                }
+                MenuChoice(
+                    connection.displayName, systemImage: "cylinder", isCurrent: selectedConnection.id == connection.id
+                ) { session.selectedConnectionID = connection.id }
             }
         } label: {
             QueryWorkflowFieldLabel(
@@ -132,16 +127,11 @@ struct ShelfQueryPanelView: View {
     }
 
     private var workflowDialectMenu: some View {
-        Menu {
+        AppMenu(name: "SQL dialect", startsAtCurrent: true) {
             ForEach(SQLDialect.allCases.filter { $0 != .unknown }) { dialect in
-                Button {
-                    session.selectedDialect = dialect
-                } label: {
-                    Label(
-                        dialect.displayName,
-                        systemImage: session.selectedDialect == dialect ? "checkmark" : "text.badge.checkmark"
-                    )
-                }
+                MenuChoice(
+                    dialect.displayName, systemImage: "text.badge.checkmark", isCurrent: session.selectedDialect == dialect
+                ) { session.selectedDialect = dialect }
             }
         } label: {
             QueryWorkflowFieldLabel(
@@ -156,15 +146,26 @@ struct ShelfQueryPanelView: View {
         .help("SQL dialect")
     }
 
+    /// The rows of the app's menu exist, and answer their keys, only while it is open.
+    @ViewBuilder
+    private var saveShortcut: some View {
+        Button("Save SQL file") { session.saveSelectedDocument() }
+            .keyboardShortcut("s", modifiers: .command)
+            .disabled(!session.canSaveSelectedDocument)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     private var moreMenu: some View {
-        Menu {
+        AppMenu(name: "Query options") {
             Button {
                 session.newScratchQuery(sql: "-- Write SQL here\n", title: "Untitled Query")
             } label: {
                 Label("New query", systemImage: "plus")
             }
 
-            Divider()
+            MenuDivider()
 
             Button {
                 session.saveSelectedDocument()
@@ -172,7 +173,7 @@ struct ShelfQueryPanelView: View {
                 Label("Save SQL file", systemImage: "square.and.arrow.down")
             }
             .disabled(!session.canSaveSelectedDocument)
-            .keyboardShortcut("s", modifiers: .command)
+            .menuShortcut("s")
 
             Button {
                 session.copySQLToPasteboard()
@@ -188,7 +189,7 @@ struct ShelfQueryPanelView: View {
             }
             .disabled(!hasRunnableSQL || session.isRunning)
 
-            Divider()
+            MenuDivider()
 
             Button {
                 selectedTab = .brief
@@ -222,6 +223,7 @@ struct ShelfQueryPanelView: View {
         .menuIndicator(.hidden)
         .buttonStyle(ShelfToolbarButtonStyle())
         .fixedSize()
+        .background { saveShortcut }
         .help("Query actions")
     }
 
@@ -290,7 +292,7 @@ struct ShelfQueryPanelView: View {
                 Text(session.classification.displayName)
                     .foregroundStyle(classificationColor)
                 Text(setupWorkflowSubtitle)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(1)
             }
             .font(Stanford.caption(11))
@@ -326,7 +328,7 @@ struct ShelfQueryPanelView: View {
                 .foregroundStyle(.primary)
             Text(actionWorkflowSubtitle)
                 .font(Stanford.caption(11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(2)
         }
         .layoutPriority(1)
@@ -374,7 +376,7 @@ struct ShelfQueryPanelView: View {
         HStack(spacing: 6) {
             Text("Rows")
                 .font(Stanford.ui(10, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             TextField("Rows", value: $session.rowLimit, format: .number)
                 .textFieldStyle(.plain)
                 .font(Stanford.ui(11, weight: .semibold, design: .monospaced))
@@ -460,12 +462,7 @@ struct ShelfQueryPanelView: View {
     }
 
     private var resultTabs: some View {
-        Picker("", selection: $selectedTab) {
-            ForEach(QueryShelfTab.allCases) { tab in
-                Label(tab.title, systemImage: tab.systemImage).tag(tab)
-            }
-        }
-        .pickerStyle(.segmented)
+        FormChoice("Results", selection: $selectedTab, values: QueryShelfTab.allCases) { $0.title }
         .controlSize(.small)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -514,6 +511,7 @@ struct ShelfQueryPanelView: View {
                 } label: {
                     Label("Retry", systemImage: "arrow.clockwise")
                 }
+                .formButton()
                 .disabled(!canAskModel)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -528,6 +526,7 @@ struct ShelfQueryPanelView: View {
                 } label: {
                     Label("Generate Brief", systemImage: "sparkles")
                 }
+                .formButton()
                 .disabled(!canAskModel)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -632,16 +631,16 @@ struct ShelfQueryPanelView: View {
                         .font(Stanford.ui(12, weight: .semibold))
                     Text(entry.connectionName)
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                     Spacer()
                     Text(entry.createdAt, style: .time)
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
                 Text(entry.sql)
                     .font(Stanford.ui(11, design: .monospaced))
                     .lineLimit(3)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 if let error = entry.errorMessage {
                     Text(error)
                         .font(Stanford.caption(11))
@@ -669,6 +668,7 @@ struct ShelfQueryPanelView: View {
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
+                .formButton()
                 .controlSize(.small)
                 .disabled(!canLoadSchema || session.isLoadingSchema)
             }
@@ -826,7 +826,7 @@ struct ShelfQueryPanelView: View {
                             .lineLimit(1)
                         Text(table.fullName.replacingOccurrences(of: ":", with: "."))
                             .font(Stanford.caption(10))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -836,12 +836,14 @@ struct ShelfQueryPanelView: View {
                     } label: {
                         Label("Insert Table", systemImage: "plus.square.on.square")
                     }
+                    .formButton()
                     .controlSize(.small)
                     Button {
                         Task { await session.loadTableSchema(table, connection: selectedConnection) }
                     } label: {
                         Label(table.columns.isEmpty ? "Load Columns" : "Reload", systemImage: "arrow.down.doc")
                     }
+                    .formButton()
                     .controlSize(.small)
                     .disabled(!canLoadSchema || session.isLoadingSchema)
                 }
@@ -862,6 +864,7 @@ struct ShelfQueryPanelView: View {
                         } label: {
                             Label("Retry", systemImage: "arrow.clockwise")
                         }
+                        .formButton()
                         .disabled(!canLoadSchema || session.isLoadingSchema)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -876,13 +879,14 @@ struct ShelfQueryPanelView: View {
                     HStack {
                         Text("\(table.columns.count) \(table.columns.count == 1 ? "column" : "columns")")
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                         Spacer()
                         Button {
                             session.insertColumns(table.columns)
                         } label: {
                             Label("Insert Columns", systemImage: "text.insert")
                         }
+                        .formButton()
                         .controlSize(.small)
                     }
                     .padding(.horizontal, 14)
@@ -906,14 +910,14 @@ struct ShelfQueryPanelView: View {
                             Spacer()
                             Text(column.type)
                                 .font(Stanford.caption(11))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
                             if let mode = column.mode {
                                 Text(mode)
                                     .font(Stanford.caption(10))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Stanford.textSecondary)
                             }
                         }
-                        .contextMenu {
+                        .appContextMenu {
                             Button("Insert Column") {
                                 session.insertColumns([column])
                             }
@@ -1065,17 +1069,6 @@ private enum QueryShelfTab: String, CaseIterable, Identifiable {
         case .schema: "Schema"
         }
     }
-
-    var systemImage: String {
-        switch self {
-        case .brief: "sparkles"
-        case .results: "tablecells"
-        case .chart: "chart.bar.xaxis"
-        case .explain: "doc.text.magnifyingglass"
-        case .history: "clock.arrow.circlepath"
-        case .schema: "list.bullet.rectangle"
-        }
-    }
 }
 
 private struct QueryBriefView: View {
@@ -1089,7 +1082,7 @@ private struct QueryBriefView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Label("AI Brief", systemImage: "sparkles")
                             .font(Stanford.ui(13, weight: .semibold))
-                            .foregroundStyle(Stanford.lagunita)
+                            .foregroundStyle(Stanford.interactive)
                         Text(brief.goal)
                             .font(Stanford.ui(15, weight: .semibold))
                             .foregroundStyle(.primary)
@@ -1172,12 +1165,12 @@ private struct QueryBriefChip: View {
             Image(systemName: systemImage)
         }
         .font(Stanford.ui(11, weight: .medium))
-        .foregroundStyle(Stanford.lagunita)
+        .foregroundStyle(Stanford.interactive)
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: ShelfChrome.controlRadius, style: .continuous)
-                .fill(Stanford.lagunita.opacity(Stanford.fillTint))
+                .fill(Stanford.interactive.opacity(Stanford.fillTint))
         )
         .textSelection(.enabled)
     }
@@ -1198,7 +1191,7 @@ private struct QueryBriefSection: View {
                     ForEach(values, id: \.self) { value in
                         Text(value)
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 10)
@@ -1230,7 +1223,7 @@ private struct QueryBriefChecksView: View {
                             .frame(width: 16)
                         Text(check.label)
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .textSelection(.enabled)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1280,6 +1273,7 @@ private struct QueryValidationTrailView: View {
                     } label: {
                         Label("Restore Original", systemImage: "arrow.uturn.backward")
                     }
+                    .formButton()
                     .controlSize(.small)
                 }
             }
@@ -1297,7 +1291,7 @@ private struct QueryValidationTrailView: View {
                                 .foregroundStyle(.primary)
                             Text(step.detail)
                                 .font(Stanford.caption(11))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
                                 .textSelection(.enabled)
                         }
                     }
@@ -1345,7 +1339,7 @@ private struct QueryResultExplanationView: View {
             HStack(spacing: 10) {
                 Label("AI result explanation", systemImage: "sparkles")
                     .font(Stanford.ui(12, weight: .semibold))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                 Spacer()
                 Button {
                     onGenerate()
@@ -1357,6 +1351,7 @@ private struct QueryResultExplanationView: View {
                         Label(explanation == nil ? "Explain Result" : "Refresh", systemImage: "sparkles")
                     }
                 }
+                .formButton()
                 .controlSize(.small)
                 .disabled(isLoading)
             }
@@ -1388,7 +1383,7 @@ private struct QueryResultExplanationView: View {
                     if !explanation.summary.isEmpty {
                         Text(explanation.summary)
                             .font(Stanford.ui(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .textSelection(.enabled)
                     }
                 }
@@ -1437,6 +1432,7 @@ private struct QuerySafetyGateView: View {
                     } label: {
                         Label("Approve Gate", systemImage: "lock.open.trianglebadge.exclamationmark")
                     }
+                    .formButton()
                     .controlSize(.small)
                 }
             }
@@ -1476,7 +1472,7 @@ private struct QuerySafetyGateView: View {
                             .frame(width: 16)
                         Text(check.label)
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .textSelection(.enabled)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1590,8 +1586,8 @@ private struct QueryResultGrid: View {
                     Label("Explain", systemImage: "sparkles")
                 }
             }
+            .formButton()
             .controlSize(.small)
-            .buttonStyle(.bordered)
             .disabled(isExplainingResult)
             .help("Explain the returned preview with AI")
 
@@ -1600,8 +1596,8 @@ private struct QueryResultGrid: View {
             } label: {
                 Label("Copy CSV", systemImage: "tablecells.badge.ellipsis")
             }
+            .formButton()
             .controlSize(.small)
-            .buttonStyle(.bordered)
             .disabled(result.rows.isEmpty)
             .help("Copy preview rows as CSV")
         }
@@ -1666,7 +1662,7 @@ private struct QueryResultMetric: View {
                 .font(Stanford.ui(11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.primary)
             Text(label)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
         }
         .lineLimit(1)
         .padding(.horizontal, 8)
@@ -1688,7 +1684,7 @@ private struct QueryResultHeader: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 9)
                 .frame(width: QueryResultGridLayout.rowNumberWidth, alignment: .trailing)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
 
             ForEach(Array(columns.enumerated()), id: \.offset) { index, column in
                 Text(column.name)
@@ -1724,7 +1720,7 @@ private struct QueryResultRow: View {
         HStack(alignment: .top, spacing: 0) {
             Text(rowNumber.formatted())
                 .font(Stanford.ui(11, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
                 .frame(width: QueryResultGridLayout.rowNumberWidth, alignment: .topTrailing)
@@ -1757,7 +1753,7 @@ private struct QueryResultCell: View {
             .padding(.vertical, value.isLikelyStructuredValue ? 9 : 10)
             .frame(width: width, alignment: .topLeading)
             .frame(minHeight: QueryResultGridLayout.rowMinHeight, alignment: .topLeading)
-            .contextMenu {
+            .appContextMenu {
                 Button("Copy Value") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(value, forType: .string)
@@ -1771,7 +1767,7 @@ private struct QueryResultCell: View {
         if value.isEmpty {
             Text("NULL")
                 .font(Stanford.ui(10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(1)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
@@ -1821,9 +1817,9 @@ private struct QueryResultEmptyRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "tablecells")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Text("Query returned no preview rows.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
         }
         .font(Stanford.caption(11))
         .frame(width: width)
@@ -1917,7 +1913,7 @@ private struct QueryBarPreview: View {
                     HStack(spacing: 10) {
                         Text(label)
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .lineLimit(1)
                             .frame(width: 120, alignment: .leading)
                         GeometryReader { proxy in
@@ -1946,14 +1942,14 @@ private struct QueryFactRow: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: systemImage)
                 .font(Stanford.ui(12, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(Stanford.ui(12, weight: .semibold))
                 Text(value)
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .textSelection(.enabled)
             }
         }
@@ -1968,7 +1964,7 @@ private struct QueryWorkflowFieldLabel: View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title)
                 .font(Stanford.ui(9, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Text(value)
                 .font(Stanford.ui(11, weight: .semibold))
                 .foregroundStyle(.primary)

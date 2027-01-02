@@ -18,7 +18,7 @@ struct WorkspaceArchivedHome: View {
     var body: some View {
         page
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Stanford.panelBackground)
+            .background(Stanford.workspaceContent)
             // The queries of a page are for one workspace.
             .id(workspace.persistentModelID)
     }
@@ -74,7 +74,7 @@ struct WorkspaceArchivedDraft: View {
                 }
                 WorkspaceArchivedTaskFooter(task: task)
             }
-            .background(Stanford.panelBackground)
+            .background(Stanford.workspaceContent)
         } else {
             Color.clear
         }

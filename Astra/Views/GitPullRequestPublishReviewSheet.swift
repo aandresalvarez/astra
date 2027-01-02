@@ -82,10 +82,10 @@ struct GitPullRequestPublishReviewSheet: View {
                     .foregroundStyle(Stanford.poppy)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Review draft pull request")
-                        .font(Stanford.heading(20).weight(.semibold))
+                        .font(Stanford.pageTitle(20))
                     Text("This approval applies only to proposal \(proposal.proposalID.prefix(12)). Any repository change requires a new review.")
                         .font(Stanford.body(13))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
             }
 
@@ -98,7 +98,7 @@ struct GitPullRequestPublishReviewSheet: View {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Files (\(proposal.selectedPaths.count))")
                             .font(Stanford.caption(12).weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                         ForEach(proposal.selectedPaths, id: \.self) { path in
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Image(systemName: "doc")
@@ -133,11 +133,12 @@ struct GitPullRequestPublishReviewSheet: View {
             HStack {
                 Label("Draft pull request", systemImage: "doc.badge.ellipsis")
                     .font(Stanford.caption(12).weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 Spacer()
                 Button("Cancel") {
                     onCancel()
                 }
+                .formButton()
                 .disabled(isPublishing)
 
                 Button {
@@ -150,8 +151,7 @@ struct GitPullRequestPublishReviewSheet: View {
                         Label("Publish draft PR", systemImage: "arrow.up.doc.fill")
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Stanford.paloAltoGreen)
+                .formButton(.primary)
                 .disabled(isPublishing)
                 .accessibilityIdentifier("PublishReviewedDraftPullRequestButton")
             }
@@ -164,7 +164,7 @@ struct GitPullRequestPublishReviewSheet: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(Stanford.caption(12).weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Text(value)
                 .font(monospaced ? .system(size: 12, design: .monospaced) : Stanford.body(13))
                 .textSelection(.enabled)

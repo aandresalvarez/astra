@@ -864,8 +864,8 @@ struct ShelfMarkdownSessionTests {
 
         let keywordColor = try #require(attributed.attribute(.foregroundColor, at: keywordRange.location, effectiveRange: nil) as? NSColor)
         let numberColor = try #require(attributed.attribute(.foregroundColor, at: numberRange.location, effectiveRange: nil) as? NSColor)
-        #expect(keywordColor.isEqual(NSColor.systemGreen))
-        #expect(numberColor.isEqual(NSColor.systemGreen))
+        #expect(keywordColor.isEqual(Stanford.codeStringNSColor))
+        #expect(numberColor.isEqual(Stanford.codeStringNSColor))
     }
 
     @Test("Files shelf syntax highlighting keeps comment strings in comment color")
@@ -887,9 +887,9 @@ struct ShelfMarkdownSessionTests {
         let lineCommentColor = try #require(attributed.attribute(.foregroundColor, at: lineCommentStringRange.location, effectiveRange: nil) as? NSColor)
         let blockCommentColor = try #require(attributed.attribute(.foregroundColor, at: blockCommentStringRange.location, effectiveRange: nil) as? NSColor)
 
-        #expect(urlColor.isEqual(NSColor.systemGreen))
-        #expect(lineCommentColor.isEqual(NSColor.secondaryLabelColor))
-        #expect(blockCommentColor.isEqual(NSColor.secondaryLabelColor))
+        #expect(urlColor.isEqual(Stanford.codeStringNSColor))
+        #expect(lineCommentColor.isEqual(Stanford.codeCommentNSColor))
+        #expect(blockCommentColor.isEqual(Stanford.codeCommentNSColor))
     }
 
     @Test("Files shelf syntax highlighting skips large files")

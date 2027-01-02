@@ -51,8 +51,7 @@ struct WorkspaceBarFooter: View {
                 onShowConfigure: onShowConfigure,
                 dismiss: { isMenuShown = false }
             )
-            // A popover is a window of its own with the background of the app.
-            .environment(\.colorScheme, contentScheme)
+            .menuSurface()
         }
     }
 
@@ -70,9 +69,9 @@ struct WorkspaceBarFooter: View {
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up")
                     .font(Stanford.ui(10, weight: .semibold))
-                    .foregroundStyle(Stanford.textSecondary)
+                    .foregroundStyle(Stanford.workspaceFrameSecondaryText)
             }
-            .foregroundStyle(Stanford.readingText)
+            .foregroundStyle(Stanford.workspaceFrameText)
             .padding(.leading, WorkspaceBarLayout.leadingInset + WorkspaceBarLayout.rowLeadingPadding)
             .padding(.trailing, WorkspaceBarLayout.rowTrailingPadding)
             .frame(maxWidth: .infinity)
@@ -88,7 +87,7 @@ struct WorkspaceBarFooter: View {
                     .font(Stanford.ui(13, weight: .semibold))
                     .foregroundStyle(Stanford.workspaceTileText)
                     .frame(width: 28, height: 28)
-                    .background(Circle().fill(Stanford.interactive))
+                    .background(Circle().fill(Stanford.workspaceAccent))
             }
             .buttonStyle(.plain)
             .help(appUpdateController.statusMessage ?? "Install the available ASTRA update")
@@ -110,7 +109,7 @@ struct WorkspaceBarAppMenu: View {
     @EnvironmentObject private var appSettings: AppSettingsSnapshotStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AppAccessMenuPresentation.drawerRowSpacing) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(AppAccessDestination.allCases) { destination in
                 row(destination.title, symbolName: destination.systemImageName, help: destination.helpText) {
                     open(destination)
@@ -130,7 +129,7 @@ struct WorkspaceBarAppMenu: View {
             }
             .accessibilityIdentifier("AppAccessMenuItem.appearanceToggle")
         }
-        .padding(AppAccessMenuPresentation.drawerPadding)
+        .padding(MenuLayout.padding)
         .frame(width: 260)
     }
 
@@ -193,10 +192,6 @@ private struct WorkspaceBarAppMenuRow: View {
         if let action {
             Button(action: action) { label }
                 .buttonStyle(.plain)
-                .background(
-                    Color.primary.opacity(isHovered ? Stanford.fillSoft : 0),
-                    in: RoundedRectangle(cornerRadius: Stanford.radiusSmall, style: .continuous)
-                )
                 .onHover { isHovered = $0 }
                 .accessibilityLabel(title)
                 .accessibilityValue(detail ?? "")
@@ -206,29 +201,25 @@ private struct WorkspaceBarAppMenuRow: View {
     }
 
     private var label: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: MenuLayout.iconSpacing) {
             ZStack {
                 if isBusy {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: symbolName)
-                        .font(Stanford.ui(13, weight: .medium))
+                        .font(Stanford.menuIconFont)
                         .foregroundStyle(Stanford.textSecondary)
                 }
             }
-            .frame(width: 18)
+            .frame(width: MenuLayout.iconWidth)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(Stanford.ui(13, weight: .medium)).foregroundStyle(.primary)
+                Text(title).font(Stanford.menuFont).foregroundStyle(Stanford.black)
                 if let detail {
-                    Text(detail).font(Stanford.caption(11)).foregroundStyle(Stanford.textSecondary).lineLimit(2)
+                    Text(detail).font(Stanford.menuDetailFont).foregroundStyle(Stanford.textSecondary).lineLimit(2)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
-        .frame(minHeight: detail == nil
-            ? AppAccessMenuPresentation.drawerRowHeight
-            : AppAccessMenuPresentation.updateCheckRowHeight)
-        .contentShape(Rectangle())
+        .menuRow(isHovered: isHovered, height: detail == nil ? MenuLayout.rowHeight : MenuLayout.detailRowHeight)
     }
 }

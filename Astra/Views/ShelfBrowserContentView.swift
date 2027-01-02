@@ -23,7 +23,7 @@ struct ShelfBrowserContentView<Empty: View>: View {
             if session.isLoading && !session.isUsingControlledBrowser {
                 ProgressView(value: max(0.05, min(session.estimatedProgress, 1)))
                     .progressViewStyle(.linear)
-                    .tint(Stanford.lagunita)
+                    .tint(Stanford.workspaceAccent)
                     .frame(height: 2)
                     .frame(maxWidth: .infinity, alignment: .top)
                     .zIndex(1)
@@ -43,7 +43,7 @@ struct ShelfBrowserContentView<Empty: View>: View {
     private var embeddedBrowser: some View {
         if !session.hasDisplayablePage && !session.isLoading {
             ZStack {
-                Stanford.panelBackground
+                Stanford.workspaceShelfBackground
                 empty()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -76,7 +76,7 @@ struct ShelfBrowserContentView<Empty: View>: View {
                     .font(Stanford.caption(12).weight(.semibold))
                 Text("Use Controlled mode for reliable clicks, shortcuts, and canvas editing.")
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(2)
             }
 

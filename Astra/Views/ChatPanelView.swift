@@ -345,10 +345,6 @@ struct ChatPanelView: View {
         isPlanModeActive ? "arrow.up" : "bolt.fill"
     }
 
-    private var submitButtonColor: Color {
-        Stanford.lagunita
-    }
-
     private var resolvedWorkspace: String {
         workspace?.primaryPath ?? FileManager.default.currentDirectoryPath
     }
@@ -637,7 +633,7 @@ struct ChatPanelView: View {
                 .frame(width: 76, height: 76)
 
             Text(newTaskPrompt)
-                .font(Stanford.heading(28))
+                .font(Stanford.pageTitle(28))
                 .foregroundStyle(Stanford.black)
                 .multilineTextAlignment(.center)
                 .lineSpacing(4)
@@ -672,7 +668,7 @@ struct ChatPanelView: View {
     private func messageBubble(_ msg: ChatMessage) -> some View {
         if msg.role == "user" {
             ChatTranscriptUserBubble(text: msg.content, timestamp: msg.timestamp, style: .workspace)
-                .contextMenu {
+                .appContextMenu {
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(msg.content, forType: .string)
@@ -734,10 +730,10 @@ struct ChatPanelView: View {
 
                     Text(msg.timestamp, style: .time)
                         .font(Stanford.chatMeta())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Stanford.textTertiary)
                 }
             }
-            .contextMenu {
+            .appContextMenu {
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(msg.content, forType: .string)
@@ -761,14 +757,14 @@ struct ChatPanelView: View {
                     .lineLimit(1)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(Stanford.lagunita)
+            .foregroundStyle(Stanford.interactive)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(Stanford.lagunita.opacity(0.08))
+            .background(Stanford.interactive.opacity(0.08))
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(Stanford.lagunita.opacity(Stanford.strokeActive), lineWidth: 1)
+                    .stroke(Stanford.interactive.opacity(Stanford.strokeActive), lineWidth: 1)
             )
             .help(help)
             .accessibilityLabel(title)
@@ -800,10 +796,10 @@ struct ChatPanelView: View {
         HStack(spacing: 12) {
             Label(goalModeStatusTitle, systemImage: "target")
                 .font(Stanford.caption(13).weight(.semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(Stanford.lagunita.opacity(0.08))
+                .background(Stanford.interactive.opacity(0.08))
                 .clipShape(Capsule())
                 .help("Goal Mode keeps exploration separate from approved execution.")
 
@@ -823,10 +819,10 @@ struct ChatPanelView: View {
                         .font(Stanford.body(15))
                         .fontWeight(.medium)
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Stanford.workspaceTileText)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
-                .background(Stanford.lagunita)
+                .background(Stanford.interactive)
                 .clipShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -1102,7 +1098,6 @@ struct ChatPanelView: View {
                     consultationMode: consultationModeBinding, consultationTask: composerDraft,
                     submitIcon: submitButtonIcon,
                     submitTitle: submitButtonTitle,
-                    submitColor: submitButtonColor,
                     showSecurityGate: true,
                     showPermissionControls: true,
                     sshConnections: sshConnections
@@ -1112,7 +1107,7 @@ struct ChatPanelView: View {
             .clipShape(RoundedRectangle(cornerRadius: 18))
             .overlay(
                 RoundedRectangle(cornerRadius: 18)
-                    .stroke(isDragOver || isComposerFocused ? Stanford.lagunita.opacity(Stanford.strokeFocus) : Stanford.borderRest, lineWidth: isDragOver || isComposerFocused ? Stanford.strokeFocusWidth : 1)
+                    .stroke(isDragOver || isComposerFocused ? Stanford.workspaceAccent.opacity(Stanford.strokeFocus) : Stanford.workspaceBorder, lineWidth: isDragOver || isComposerFocused ? Stanford.strokeFocusWidth : 1)
             )
             .overlay(alignment: slashMenuOpensDown ? .bottomLeading : .topLeading) {
                 if showSlashMenu && !slashOptions.isEmpty {
@@ -1762,7 +1757,7 @@ struct ChatPanelView: View {
         HStack(spacing: 4) {
             Image(systemName: Formatters.fileIcon(for: file))
                 .font(Stanford.ui(11))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
             Text(ComposerAttachments.displayName(for: file))
                 .font(Stanford.caption(12))
                 .foregroundStyle(Stanford.black)
@@ -1780,7 +1775,7 @@ struct ChatPanelView: View {
         .padding(.vertical, 4)
         .background(Stanford.fog)
         .clipShape(Capsule())
-        .overlay(Capsule().stroke(Stanford.borderSubtle, lineWidth: 1))
+        .overlay(Capsule().stroke(Stanford.borderRest, lineWidth: 1))
     }
 
     @discardableResult
@@ -2431,10 +2426,10 @@ private struct ApprovedPlanReadyCard: View {
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Plan ready")
-                        .font(Stanford.heading(20))
+                        .font(Stanford.pageTitle(20))
                     Text("The approved plan can still be refined on the Shelf before running it.")
                         .font(Stanford.caption(14))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -2446,7 +2441,7 @@ private struct ApprovedPlanReadyCard: View {
                     .font(Stanford.body(16).weight(.semibold))
                 Text("\(plan.steps.count) planned \(plan.steps.count == 1 ? "step" : "steps")")
                     .font(Stanford.caption(13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
             .padding(.leading, 40)
 
@@ -2475,7 +2470,7 @@ private struct ApprovedPlanReadyCard: View {
                         Text(isHistoryExpanded ? "Hide planning discussion" : "Show planning discussion")
                             .font(Stanford.caption(13).weight(.semibold))
                     }
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                 }
                 .buttonStyle(.plain)
 
@@ -2489,7 +2484,7 @@ private struct ApprovedPlanReadyCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Stanford.lagunita.opacity(Stanford.strokeActive), lineWidth: 1)
+                .stroke(Stanford.interactive.opacity(Stanford.strokeActive), lineWidth: 1)
         )
     }
 }
@@ -2503,15 +2498,15 @@ private struct DraftPlanPreviewCard: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "list.bullet.clipboard")
                     .font(Stanford.ui(20, weight: .semibold))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                     .frame(width: 26)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Draft plan")
-                        .font(Stanford.heading(19))
+                        .font(Stanford.pageTitle(19))
                     Text("Review the proposed steps. Use the action bar below to approve, regenerate, or keep discussing.")
                         .font(Stanford.caption(13))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -2527,10 +2522,10 @@ private struct DraftPlanPreviewCard: View {
                         Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
                     }
                     .font(Stanford.caption(13).weight(.semibold))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 6)
-                    .background(Stanford.lagunita.opacity(0.08))
+                    .background(Stanford.interactive.opacity(0.08))
                     .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -2540,7 +2535,7 @@ private struct DraftPlanPreviewCard: View {
             if isCollapsed {
                 Text("\(plan.steps.count) planned \(plan.steps.count == 1 ? "step" : "steps") hidden")
                     .font(Stanford.caption(13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .padding(.leading, 36)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
@@ -2548,7 +2543,7 @@ private struct DraftPlanPreviewCard: View {
                         .font(Stanford.body(16).weight(.semibold))
                     Text(plan.goal)
                         .font(Stanford.caption(14))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -2557,7 +2552,7 @@ private struct DraftPlanPreviewCard: View {
                         HStack(alignment: .top, spacing: 10) {
                             Text("\(index + 1).")
                                 .font(Stanford.caption(13).weight(.semibold))
-                                .foregroundStyle(Stanford.lagunita)
+                                .foregroundStyle(Stanford.interactive)
                                 .frame(width: 22, alignment: .trailing)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(step.title)
@@ -2565,7 +2560,7 @@ private struct DraftPlanPreviewCard: View {
                                 if !step.detail.isEmpty {
                                     Text(step.detail)
                                         .font(Stanford.caption(13))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Stanford.textSecondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
@@ -2574,7 +2569,7 @@ private struct DraftPlanPreviewCard: View {
                     if plan.steps.count > 5 {
                         Text("+ \(plan.steps.count - 5) more steps")
                             .font(Stanford.caption(13))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .padding(.leading, 32)
                     }
                 }
@@ -2586,7 +2581,7 @@ private struct DraftPlanPreviewCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Stanford.lagunita.opacity(Stanford.strokeActive), lineWidth: 1)
+                .stroke(Stanford.interactive.opacity(Stanford.strokeActive), lineWidth: 1)
         )
     }
 }

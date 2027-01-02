@@ -18,7 +18,7 @@ struct FullResponseDisclosureView: View {
                     Text(isExpanded ? "Hide full response" : "Show full response")
                         .font(Stanford.chatMeta(12))
                 }
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

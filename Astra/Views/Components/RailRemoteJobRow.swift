@@ -29,7 +29,7 @@ struct RailRemoteJobRow: View {
             } label: {
                 HStack(spacing: 8) {
                     CapabilityLeadingIcon(systemImage: row.systemImage, brand: nil, pointSize: RailLayout.leadingIconFontSize)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .frame(width: TaskDetailsLayout.iconWidth)
                     // Labels share prefixes ("… attempt 2"): keep both ends.
                     Text(row.title)
@@ -40,13 +40,13 @@ struct RailRemoteJobRow: View {
                     if let status = row.value {
                         Text(status)
                             .font(Stanford.caption(RailLayout.rowValueFontSize))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(Stanford.ui(9, weight: .semibold))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Stanford.textTertiary)
                         .frame(width: 10)
                 }
                 .frame(maxWidth: .infinity, minHeight: RailLayout.rowHeight, alignment: .leading)
@@ -78,24 +78,26 @@ struct RailRemoteJobRow: View {
                 if let message = job.message { Text(message) }
                 if let error = job.lastObservation?.error { Text(error) }
                 Text("ASTRA keeps the workspace reserved: SSH job results cannot confirm that detached or external tools have stopped.")
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Stanford.textTertiary)
             }
             .font(Stanford.caption(RailLayout.rowValueFontSize))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Stanford.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
 
             Text(job.command)
                 .font(Stanford.mono(RailLayout.rowValueFontSize - 0.5))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Stanford.textTertiary)
                 .lineLimit(3)
                 .textSelection(.enabled)
 
             HStack(spacing: 8) {
                 Button("Read output", action: readOutput)
+                    .formButton()
                     .accessibilityLabel("Read output for \(row.title)")
                     .accessibilityIdentifier("RemoteJobOutput_\(job.jobID)")
                 if WorkspaceRailRemoteJobPresentation.canCancel(job) {
                     Button("Cancel job") { monitor.requestCancellation(task: task, jobID: job.jobID, context: modelContext) }
+                        .formButton()
                         .accessibilityLabel("Cancel \(row.title)")
                         .accessibilityIdentifier("RemoteJobCancel_\(job.jobID)")
                 }

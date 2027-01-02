@@ -71,7 +71,7 @@ struct TaskDetailsChangesGroup: View {
             }
             .buttonStyle(TaskDetailsRowButtonStyle())
             .popover(isPresented: $isChoosingRepository, arrowEdge: .leading) {
-                RepositoryPickerPopoverView(viewModel: git) { isChoosingRepository = false }
+                RepositoryPickerPopoverView(viewModel: git) { isChoosingRepository = false }.menuSurface()
             }
             .help(git.selectedRepositoryFullPath ?? name)
         }
@@ -86,7 +86,7 @@ struct TaskDetailsChangesGroup: View {
             Button { git.showBranchPickerPopover = true } label: { row }
                 .buttonStyle(TaskDetailsRowButtonStyle())
                 .popover(isPresented: $git.showBranchPickerPopover, arrowEdge: .leading) {
-                    BranchPickerPopoverView(viewModel: git)
+                    BranchPickerPopoverView(viewModel: git).menuSurface()
                 }
                 .help("\(changes.branch): switch branch")
         }
@@ -105,14 +105,14 @@ struct TaskDetailsChangesGroup: View {
                 Button { isChoosingCheckout = true } label: { row }
                     .buttonStyle(TaskDetailsRowButtonStyle())
                     .popover(isPresented: $isChoosingCheckout, arrowEdge: .leading) {
-                        WorktreeLocationPopoverView(viewModel: git) { isChoosingCheckout = false }
+                        WorktreeLocationPopoverView(viewModel: git) { isChoosingCheckout = false }.menuSurface()
                     }
                     .help(help)
             } else if isArchived {
                 row.help(help)
             } else {
-                row.help(help).contextMenu {
-                    Button("Manage Worktrees…") { git.isManagingWorktrees = true }
+                row.help(help).appContextMenu {
+                    Button("Manage Worktrees…", systemImage: "square.split.2x1") { git.isManagingWorktrees = true }
                 }
             }
         }
@@ -192,12 +192,12 @@ struct TaskDetailsChangesGroup: View {
         return Button { git.openExistingPullRequest() } label: {
             TaskDetailsRow(
                 symbolName: "arrow.triangle.pull", title: "Pull request", value: text,
-                valueColor: isFailing ? Stanford.statusError : Stanford.interactive
+                valueColor: isFailing ? Stanford.statusError : Stanford.workspaceAccent
             )
         }
         .buttonStyle(TaskDetailsRowButtonStyle())
-        .contextMenu {
-            Button("Copy Link") { git.copyPullRequestURL() }
+        .appContextMenu {
+            Button("Copy link", systemImage: "link") { git.copyPullRequestURL() }
         }
         .help("Open #\(pullRequest.number)\(pullRequest.title.isEmpty ? "" : ": \(pullRequest.title)") in the browser")
     }
@@ -292,10 +292,8 @@ struct TaskDetailsChangesGroup: View {
             }
         }
         .disabled(isWorking || !isPossible)
-        .contextMenu {
-            if action == .createPullRequest {
-                Button("Open GitHub Without a Draft") { git.openPullRequestURL(with: nil) }
-            }
+        .appContextMenu(isOn: action == .createPullRequest) {
+            Button("Open GitHub without a draft", systemImage: "arrow.up.right.square") { git.openPullRequestURL(with: nil) }
         }
         .help(unavailable ?? help(for: action))
         .padding(.top, 6)
@@ -319,7 +317,7 @@ struct TaskDetailsChangedFileRow: View {
     var body: some View {
         HStack(spacing: 4) {
             row
-            Menu { items } label: {
+            AppMenu(name: "Actions for \(file.displayPath)") { items } label: {
                 Image(systemName: "ellipsis")
                     .font(Stanford.ui(11, weight: .semibold))
                     .foregroundStyle(Stanford.textTertiary)
@@ -328,7 +326,7 @@ struct TaskDetailsChangedFileRow: View {
             }
             .workspaceFilesMenu(help: "Actions for \(file.displayPath)")
         }
-        .contextMenu { items }
+        .appContextMenu { items }
     }
 
     private var row: some View {
@@ -354,20 +352,20 @@ struct TaskDetailsChangedFileRow: View {
 
     @ViewBuilder
     private var items: some View {
-        Button("View Changes") { git.loadDiff(for: file) }
+        Button("View changes", systemImage: "plus.forwardslash.minus") { git.loadDiff(for: file) }
         if !isArchived {
-            Button(file.isStaged ? "Unstage" : "Stage") {
+            Button(file.isStaged ? "Unstage" : "Stage", systemImage: file.isStaged ? "minus.circle" : "plus.circle") {
                 if file.isStaged { git.unstage(file: file) } else { git.stage(file: file) }
             }
         }
-        Divider()
-        Button("Copy Path") {
+        MenuDivider()
+        Button("Copy path", systemImage: "doc.on.doc") {
             withPath { path in
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(path, forType: .string)
             }
         }
-        Button("Reveal in Finder") {
+        Button("Reveal in Finder", systemImage: "folder") {
             withPath { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: $0)]) }
         }
     }

@@ -37,6 +37,7 @@ extension ContentView {
                 .equatable()
             }
         }
+        .workspaceSheetFrame()
         .modifier(AllCapabilitiesAdding(
             state: capabilityPages,
             workspace: capabilityPages.origin.flatMap { workspaceInUse($0.id) } ?? home,

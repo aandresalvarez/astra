@@ -94,7 +94,7 @@ struct ComposerPresentationTests {
             range: controls.upperBound..<strip.endIndex
         ))
         #expect(menu.lowerBound < toggle.lowerBound)
-        #expect(strip.contains(".toggleStyle(.checkbox)"))
+        #expect(strip.contains(".formCheckbox()"))
         // One menu holds the repository (the shared code location) and the base.
         let repositorySection = try #require(strip.range(of: "Section(NewTaskWorktreeDockPresentation.repositorySectionTitle)"))
         let baseSection = try #require(strip.range(of: "Section(NewTaskWorktreeDockPresentation.baseSectionTitle)"))
@@ -109,7 +109,6 @@ struct ComposerPresentationTests {
         #expect(strip.contains("updateChoice { $0.base = value }"))
         #expect(strip.contains("NewTaskWorktreeComposerFlow.persistChoice(selection, on: draft, modelContext: modelContext)"))
         #expect(strip.contains("choiceProblem = error.localizedDescription"))
-        #expect(strip.contains(".pickerStyle(.inline)"))
         #expect(strip.contains(".menuStyle(.button)"))
         #expect(NewTaskWorktreeDockPresentation.toggleTitle == "Start in a new worktree")
     }
@@ -284,7 +283,7 @@ struct ComposerPresentationTests {
         #expect(ComposerToolbarPresentation.permissionModeHelp(for: .build) == AgentPolicyLevel.custom.shortDescription)
 
         let source = try sourceFile("Astra/Views/Components/ComposerToolbar.swift")
-        #expect(source.contains("Label(level.menuTitle, systemImage: level.symbolName)"))
+        #expect(source.contains("level.menuTitle.components(separatedBy: \" — \")"))
     }
 
     @Test("chat transcript bubbles are shared across chat surfaces")

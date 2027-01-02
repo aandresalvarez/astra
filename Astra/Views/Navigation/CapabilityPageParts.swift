@@ -53,7 +53,7 @@ struct CapabilityPageTitle<Trailing: View>: View {
             CapabilityLogoTile(mark, size: size)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(Stanford.heading(24))
+                    .font(Stanford.pageTitle(24))
                     .foregroundStyle(Stanford.black)
                     .accessibilityAddTraits(.isHeader)
                 Text(detail).font(Stanford.ui(15)).foregroundStyle(Stanford.textSecondary)
@@ -149,8 +149,9 @@ struct CapabilityWorkspacesPart: View {
         let shown = Self.shown(workspaces.count, showsAll: showsAll)
         CapabilityPart("Workspaces", detail: Self.detail(workspaces)) {
             CapabilityTurnOnMenu(workspaces: choices.filter { !on.contains($0.id) }, onChoose: turnOn) {
-                Text("Turn on in…")
+                MenuFieldLabel("Turn on in…", size: 13, symbolName: "chevron.down")
             }
+            .menuFieldStyle()
             .frame(height: 24)
         } content: {
             if workspaces.isEmpty {
@@ -187,7 +188,7 @@ struct CapabilityWorkspacesPart: View {
                 Button { showsAll = true } label: {
                     Text("Show all \(workspaces.count)")
                         .font(Stanford.ui(13, weight: .semibold))
-                        .foregroundStyle(Stanford.interactive)
+                        .foregroundStyle(Stanford.workspaceAccent)
                         .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
                         .contentShape(Rectangle())
                 }

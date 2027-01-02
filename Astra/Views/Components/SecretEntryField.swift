@@ -40,8 +40,8 @@ enum SecretEntryPresentation {
 /// a bare `SecureField`, so the behaviour cannot drift between screens;
 /// `SecretEntryFitnessTests` fails the build if one reappears.
 struct SecretEntryField: View {
-    /// `plain`: the screen draws the box, and the eye is inside of it.
-    enum Look { case bordered, plain }
+    /// The eye is inside of the box. `plain`: the screen draws the box.
+    enum Look { case boxed, plain }
 
     private let prompt: String
     private let look: Look
@@ -49,6 +49,9 @@ struct SecretEntryField: View {
     @Binding private var text: String
     @State private var isRevealed: Bool
     @FocusState private var isFocused: Bool
+    @Environment(\.controlSize) private var controlSize
+
+    private var height: CGFloat { controlSize == .small || controlSize == .mini ? 24 : 30 }
 
     /// `hidesValuesNotTyped`: a value that is already there when the field
     /// appears, or arrives while nobody is typing, came out of storage (a setup
@@ -59,7 +62,7 @@ struct SecretEntryField: View {
         text: Binding<String>,
         startsRevealed: Bool = SecretEntryPresentation.startsRevealed,
         hidesValuesNotTyped: Bool = true,
-        look: Look = .bordered
+        look: Look = .boxed
     ) {
         self.prompt = prompt
         self.look = look
@@ -69,9 +72,21 @@ struct SecretEntryField: View {
         self._isRevealed = State(initialValue: startsRevealed && !prefilled)
     }
 
+    @ViewBuilder
     var body: some View {
+        switch look {
+        case .boxed:
+            content
+                .modifier(CapabilityFieldBox(isFocused: isFocused, height: height))
+                .onTapGesture { isFocused = true }
+        case .plain: content
+        }
+    }
+
+    private var content: some View {
         HStack(spacing: 6) {
-            styledField
+            field
+                .textFieldStyle(.plain)
                 // A visible value is otherwise open to spelling correction and
                 // text replacement, which would silently rewrite a token or an
                 // address; `SecureField` never allowed either.
@@ -101,18 +116,8 @@ struct SecretEntryField: View {
         }
     }
 
-    /// Nil: the system writes the prompt in its own color.
-    private var styledPrompt: Text? {
-        look == .plain ? Text(prompt).foregroundStyle(Stanford.textTertiary) : nil
-    }
-
-    @ViewBuilder
-    private var styledField: some View {
-        switch look {
-        case .bordered: field.textFieldStyle(.roundedBorder)
-        case .plain: field.textFieldStyle(.plain)
-        }
-    }
+    /// With its own color: a prompt must not look like a value.
+    private var styledPrompt: Text { Text(prompt).foregroundStyle(Stanford.textTertiary) }
 
     @ViewBuilder
     private var field: some View {

@@ -88,16 +88,13 @@ struct AllTasksPage: View, Equatable {
         .overlay(alignment: .top) {
             if content != nil, items.isEmpty { emptyNote }
         }
-        .background(Stanford.canvasBackground)
+        .background(Stanford.workspaceContent)
         .modifier(TaskRenameAlert(renaming: renaming, onRename: model.refreshAllTasks))
-        .confirmationDialog(
-            "Delete \"\(taskToDelete.flatMap { $0.isLive ? $0.title : nil } ?? "task")\"?",
-            isPresented: Binding(get: { taskToDelete != nil }, set: { if !$0 { taskToDelete = nil } }),
-            titleVisibility: .visible,
-            presenting: taskToDelete
-        ) { task in
-            Button("Delete", role: .destructive) { if task.isLive { actions.deleteTask(task) } }
-            Button("Cancel", role: .cancel) {}
+        .appAlert(item: $taskToDelete) { task in
+            AppAlert("Delete \"\(task.isLive ? task.title : "task")\"?") {
+                AppAlertButton("Delete", role: .destructive) { if task.isLive { actions.deleteTask(task) } }
+                AppAlertButton.cancel
+            }
         }
         .onAppear { model.showAllTasks() }
         .onDisappear { model.hideAllTasks() }

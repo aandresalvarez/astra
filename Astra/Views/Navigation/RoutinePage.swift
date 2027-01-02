@@ -108,7 +108,7 @@ struct RoutineTitle<Trailing: View>: View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(name)
-                    .font(Stanford.heading(24))
+                    .font(Stanford.pageTitle(24))
                     .foregroundStyle(Stanford.black)
                     .accessibilityAddTraits(.isHeader)
                 Text(line)

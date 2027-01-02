@@ -112,7 +112,7 @@ private struct WorkspaceFilesTreeContent: View {
             places: places, refresh: refreshCount, taskStatus: task.flatMap { $0.isLive ? $0.status.rawValue : nil }
         )
         VStack(spacing: 0) {
-            WorkspaceFilesSearchField(text: $searchText, place: place, onSubmit: openBestHit)
+            WorkspaceFilesSearchField(text: $searchText, onSubmit: openBestHit)
                 .padding(place.padding)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -231,15 +231,10 @@ private struct WorkspaceFilesTreeContent: View {
     }
 
     private var taskOrder: some View {
-        Picker("Files of this task", selection: Binding(
+        FormChoice("Files of this task", selection: Binding(
             get: { state.listsTaskFilesByRequest }, set: { state.listsTaskFilesByRequest = $0 }
-        )) {
-            Text("By folder").tag(false)
-            Text("By request").tag(true)
-        }
-        .pickerStyle(.segmented)
+        ), values: [false, true]) { $0 ? "By request" : "By folder" }
         .controlSize(.small)
-        .labelsHidden()
         .fixedSize()
         .padding(.leading, WorkspaceFilesTreeLayout.iconWidth + 12)
         .padding(.vertical, 4)
@@ -363,13 +358,13 @@ private struct WorkspaceFilesTreeContent: View {
                 }
             }
             Spacer(minLength: 0)
-            Menu {
+            AppMenu(name: "Server and list options") {
                 if let onAddServer, !isArchived {
                     Button("Add server…", systemImage: "network", action: onAddServer)
-                    Divider()
+                    MenuDivider()
                 }
                 Button("Read the folders again", systemImage: "arrow.clockwise") { refreshCount += 1 }
-                Toggle("Show hidden files", isOn: $showsHiddenFiles)
+                Toggle("Show hidden files", systemImage: "eye", isOn: $showsHiddenFiles)
             } label: {
                 WorkspaceFilesMenuLabel()
             }

@@ -14,7 +14,6 @@ struct WorkspacePageToolbar: View {
     @State private var edit = ShelfBrowserAddressEditModel()
     @FocusState private var isAddressFocused: Bool
 
-    /// With the line under it, 45 points.
     static let height: CGFloat = 44
 
     /// Without "about:blank", which is no address for a person.
@@ -58,7 +57,7 @@ struct WorkspacePageToolbar: View {
         TextField("Address", text: $text, prompt: Text("Enter a URL"))
             .textFieldStyle(.plain)
             .labelsHidden()
-            .font(Stanford.ui(13))
+            .font(Stanford.ui(14))
             .foregroundStyle(Stanford.black)
             .focused($isAddressFocused)
             .onSubmit(load)
@@ -67,14 +66,15 @@ struct WorkspacePageToolbar: View {
             .frame(maxWidth: .infinity)
             .frame(height: 28)
             .background(
-                Color.primary.opacity(Stanford.fillSoft),
+                Stanford.cardBackground,
                 in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
             )
             .overlay {
-                if isAddressFocused {
-                    RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-                        .strokeBorder(Stanford.interactive, lineWidth: Stanford.strokeFocusWidth)
-                }
+                RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
+                    .strokeBorder(
+                        isAddressFocused ? Stanford.workspaceAccent : Stanford.workspaceBorder,
+                        lineWidth: isAddressFocused ? Stanford.strokeFocusWidth : 1
+                    )
             }
             .help(address.isEmpty ? "Enter a URL" : WorkspacePageAddress.help(for: address))
             .accessibilityLabel("Address")
@@ -130,7 +130,7 @@ private struct WorkspacePageMenu: View {
     @ObservedObject var page: ShelfBrowserSession
 
     var body: some View {
-        Menu {
+        AppMenu(name: "Browser options") {
             ShelfBrowserOpenOutsideButton(session: page)
             Button {
                 NSPasteboard.general.clearContents()
@@ -139,23 +139,24 @@ private struct WorkspacePageMenu: View {
                 Label("Copy address", systemImage: "doc.on.doc")
             }
             .disabled(!page.hasDisplayablePage)
-            Divider()
-            ShelfBrowserEnginePicker(session: page).pickerStyle(.inline)
-            Text(TaskPageWords.engine(page.engine))
+            MenuDivider()
+            ShelfBrowserEngineChoices(session: page)
+            MenuNote(TaskPageWords.engine(page.engine))
             if let issue = page.agentControlPermissionIssue {
-                Section(issue.title) {
+                MenuDivider()
+                MenuSection(issue.title) {
                     Button {
                         page.openAgentControlPrivacySettings()
                     } label: {
                         Label(issue.actionTitle, systemImage: "gearshape")
                     }
-                    Button("Check again") {
+                    Button("Check again", systemImage: "arrow.clockwise") {
                         page.enqueueOwnedOperation { await page.checkAgentControlPermissionAgain() }
                     }
                 }
             }
         } label: {
-            Image(systemName: "ellipsis")
+            Image(systemName: "ellipsis").foregroundStyle(Stanford.workspaceAccent)
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)

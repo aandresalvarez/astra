@@ -36,7 +36,7 @@ struct WorkspaceAppFormView: View {
                     .foregroundStyle(.primary)
                 Text("\(fields.count) fields")
                     .font(Stanford.caption(11).weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 Spacer()
             }
 
@@ -62,7 +62,7 @@ struct WorkspaceAppFormView: View {
             Button(action: submit) {
                 Label("Submit", systemImage: "paperplane")
             }
-            .buttonStyle(.borderedProminent)
+            .formButton(.primary)
             .disabled(isBlocked)
             .help(isBlocked ? "Resolve the review issues before submitting." : "Submit this record through the declared write mode")
         }
@@ -82,31 +82,29 @@ struct WorkspaceAppFormView: View {
             HStack(spacing: 4) {
                 Text(field.label)
                     .font(Stanford.caption(12).weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 if field.required {
-                    Text("*").foregroundStyle(.red)
+                    Text("*").foregroundStyle(Stanford.statusError)
                 }
             }
 
             switch field.fieldType {
             case "yesno":
                 Toggle("", isOn: boolBinding(field.name))
+                    .formCheckbox()
                     .labelsHidden()
                     .disabled(field.readOnly)
             case "choice":
-                Picker("", selection: textBinding(field.name)) {
-                    Text("—").tag("")
-                    ForEach(field.choices, id: \.value) { choice in
-                        Text(choice.label).tag(choice.value)
-                    }
+                MenuField(field.label, selection: textBinding(field.name), values: [""] + field.choices.map(\.value)) { value in
+                    value.isEmpty ? "—" : field.choices.first { $0.value == value }?.label ?? value
                 }
-                .labelsHidden()
                 .disabled(field.readOnly)
             case "multichoice":
                 // One toggle per option; the stored value is a comma-joined set.
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(field.choices, id: \.value) { choice in
                         Toggle(choice.label, isOn: multiChoiceBinding(field.name, option: choice.value))
+                            .formCheckbox()
                             .disabled(field.readOnly)
                             .font(Stanford.caption(12))
                     }
@@ -114,18 +112,18 @@ struct WorkspaceAppFormView: View {
             case "textarea":
                 TextEditor(text: textBinding(field.name))
                     .frame(minHeight: 60)
-                    .font(Stanford.ui(13))
+                    .formEditor()
                     .disabled(field.readOnly)
             default:  // text, number, date
                 TextField(field.fieldType == "date" ? "YYYY-MM-DD" : "", text: textBinding(field.name))
-                    .textFieldStyle(.roundedBorder)
+                    .formField()
                     .disabled(field.readOnly)
             }
 
             if field.readOnly, let reason = field.readOnlyReason {
                 Text(reason)
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
 
             if let error {

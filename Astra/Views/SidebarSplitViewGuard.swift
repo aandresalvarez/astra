@@ -29,6 +29,9 @@ enum SidebarColumnLayout {
 struct SidebarSplitViewGuard: NSViewRepresentable {
     let minimumExpandedWidth: CGFloat
     let isRevealInProgress: Bool
+    /// Lets the content draw over the divider, so that it can meet what is
+    /// selected in the bar.
+    var contentCoversDivider = false
     /// A width to give the column once, as soon as it is open.
     var widthRequest: SidebarColumnWidthRequest?
     let onReadableWidth: (CGFloat) -> Void
@@ -62,6 +65,7 @@ struct SidebarSplitViewGuard: NSViewRepresentable {
     }
 
     private func update(_ coordinator: Coordinator) {
+        coordinator.contentCoversDivider = contentCoversDivider
         coordinator.widthRequest = widthRequest
         coordinator.onWidthRequestHandled = onWidthRequestHandled
     }
@@ -84,6 +88,8 @@ struct SidebarSplitViewGuard: NSViewRepresentable {
         }
         var onReadableWidth: (CGFloat) -> Void
         var onCollapse: () -> Void
+        var contentCoversDivider = false
+        private weak var unclippedContent: NSView?
         var widthRequest: SidebarColumnWidthRequest?
         var onWidthRequestHandled: (SidebarColumnWidthRequest) -> Void = { _ in }
 
@@ -213,8 +219,24 @@ struct SidebarSplitViewGuard: NSViewRepresentable {
         /// color of the bar (see `SidebarColumnBacking`); a no-op once installed.
         private func paintSidebarColumn() {
             guard let sidebarSubview = observedSidebarSubview else { return }
+            clipContentColumn()
             if SidebarColumnBacking.install(in: sidebarSubview) {
                 AppLogger.info("sidebar_column_backing_installed", category: "UI")
+            }
+        }
+
+        /// AppKit clips each column. Only a clip that was taken away here is
+        /// given back.
+        private func clipContentColumn() {
+            let content = contentCoversDivider
+                ? observedSplitView?.arrangedSubviews.first { $0 !== observedSidebarSubview } : nil
+            if unclippedContent !== content {
+                unclippedContent?.clipsToBounds = true
+                unclippedContent = nil
+            }
+            if let content, content.clipsToBounds {
+                content.clipsToBounds = false
+                unclippedContent = content
             }
         }
 

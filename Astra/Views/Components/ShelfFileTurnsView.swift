@@ -46,7 +46,7 @@ struct ShelfFileTurnsView: View {
                     ProgressView().controlSize(.small)
                     Text("Reading turns…")
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
                 .padding(12)
             } else if visible.isEmpty {
@@ -61,7 +61,7 @@ struct ShelfFileTurnsView: View {
                 if visible.contains(where: \.listsNewFilesOnly) {
                     Text(ShelfFileTurnsPresentation.newFilesOnlyNote)
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Stanford.textTertiary)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
                 }
@@ -91,7 +91,7 @@ struct ShelfFileTurnsView: View {
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(Stanford.ui(9, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .frame(width: 12, height: 16)
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -101,7 +101,7 @@ struct ShelfFileTurnsView: View {
                             .lineLimit(1)
                         Text(ShelfFileTurnsPresentation.subtitle(for: turn))
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .lineLimit(1)
                     }
 
@@ -136,7 +136,7 @@ struct ShelfFileTurnsView: View {
                     } label: {
                         Text(ShelfFileTurnsPresentation.showAllTitle(for: turn))
                             .font(Stanford.caption(11).weight(.medium))
-                            .foregroundStyle(Stanford.lagunita)
+                            .foregroundStyle(Stanford.interactive)
                             .padding(.leading, 43)
                             .padding(.vertical, 6)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -167,7 +167,7 @@ struct ShelfFileTurnsView: View {
 
                 Text(name)
                     .font(Stanford.caption(12).weight(isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? Stanford.lagunita : .primary)
+                    .foregroundStyle(isSelected ? Stanford.interactive : .primary)
                     .strikethrough(entry.change == .removed)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -176,7 +176,7 @@ struct ShelfFileTurnsView: View {
                 if !folder.isEmpty {
                     Text(folder)
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Stanford.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.head)
                 }
@@ -185,19 +185,19 @@ struct ShelfFileTurnsView: View {
 
                 Text(ShelfFileTurnsPresentation.label(for: entry.change))
                     .font(Stanford.caption(10))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Stanford.textTertiary)
             }
             .padding(.leading, 10)
             .padding(.trailing, 10)
             .padding(.vertical, 5)
             .contentShape(Rectangle())
-            .background(isSelected ? Stanford.lagunita.opacity(Stanford.fillTint) : Color.clear)
+            .background(isSelected ? Stanford.interactive.opacity(Stanford.fillTint) : Color.clear)
             .opacity(entry.exists ? 1 : 0.55)
         }
         .buttonStyle(.plain)
         .disabled(!entry.exists)
         .help(ShelfFileTurnsPresentation.entryTooltip(for: entry))
-        .contextMenu {
+        .appContextMenu {
             // The same menu as a file row in Folders.
             if entry.exists {
                 Button {
@@ -238,14 +238,14 @@ struct ShelfFileTurnsView: View {
         VStack(spacing: 6) {
             Image(systemName: "clock.arrow.circlepath")
                 .font(Stanford.ui(18, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Text(searchText.isEmpty ? "No file changes yet" : "No matching files")
                 .font(Stanford.caption(12).weight(.semibold))
             Text(searchText.isEmpty
                 ? "Files each turn creates, edits, or removes appear here."
                 : "No turn changed a file with that name.")
                 .font(Stanford.caption(11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
@@ -340,7 +340,7 @@ enum ShelfFileTurnsPresentation {
         case .browser?: Stanford.sky
         case .query?: Stanford.paloAltoGreen
         case .files?: Stanford.lagunita
-        case nil: .secondary
+        case nil: Stanford.textSecondary
         }
     }
 

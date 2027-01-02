@@ -180,7 +180,7 @@ struct CapabilityNewNote: View {
             case .good:
                 Image(systemName: "checkmark.circle").foregroundStyle(Stanford.statusHealthy).accessibilityHidden(true)
             case .busy:
-                Image(systemName: "circle.dotted").foregroundStyle(Stanford.interactive).accessibilityHidden(true)
+                Image(systemName: "circle.dotted").foregroundStyle(Stanford.workspaceAccent).accessibilityHidden(true)
             case .attention:
                 Image(systemName: "exclamationmark.circle").foregroundStyle(Stanford.statusWarn).accessibilityHidden(true)
             case .none:

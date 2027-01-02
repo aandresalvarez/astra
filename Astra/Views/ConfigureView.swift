@@ -139,7 +139,7 @@ struct ConfigureView: View {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: selectedTab.icon)
                     .font(Stanford.ui(14, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .frame(width: 22, height: 22)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -148,24 +148,26 @@ struct ConfigureView: View {
                         .foregroundStyle(.primary)
                     Text(headerSubtitle)
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(1)
                 }
 
                 Spacer(minLength: 0)
 
                 Button("Done") { dismiss() }
+                    .formButton()
                     .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Stanford.canvasBackground)
+            .background(Stanford.panelBackground)
 
             Divider()
 
             configureContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .formBackground()
         .frame(minWidth: 1040, idealWidth: 1180, maxWidth: 1320, minHeight: 760, idealHeight: 880)
         .onAppear {
             reloadCapabilityPackages()
@@ -248,14 +250,14 @@ struct ConfigureView: View {
                         .foregroundStyle(.primary)
                     Text(tab.subtitle)
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
 
                 Spacer()
 
                 Text("\(count(for: tab)) active")
                     .font(Stanford.caption(11).weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(Color.primary.opacity(0.05))
@@ -263,7 +265,7 @@ struct ConfigureView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Stanford.canvasBackground)
+            .background(Stanford.panelBackground)
 
             Divider()
 
@@ -374,10 +376,10 @@ struct CapabilityCreationWizardView: View {
                 ConfigureCardIcon(systemName: "puzzlepiece.extension", color: ConfigureTab.capabilities.color)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("New Capability")
-                        .font(Stanford.heading(18))
+                        .font(Stanford.pageTitle(18))
                     Text(name)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
                 Spacer()
             }
@@ -385,18 +387,14 @@ struct CapabilityCreationWizardView: View {
 
             Divider()
 
-            Picker("", selection: $selectedStep) {
-                ForEach(Step.allCases, id: \.self) { step in
-                    Text(step.rawValue).tag(step)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(14)
+            FormChoice("Step", selection: $selectedStep, values: Step.allCases) { $0.rawValue }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
 
             Divider()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: FormLayout.groupSpacing) {
                     switch selectedStep {
                     case .tools:
                         selectableTools
@@ -419,18 +417,19 @@ struct CapabilityCreationWizardView: View {
 
             HStack {
                 Button("Cancel") { dismiss() }
+                    .formButton()
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Create") {
                     createCapability()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(ConfigureTab.capabilities.color)
+                .formButton(.primary)
                 .disabled(!canCreate)
                 .keyboardShortcut(.defaultAction)
             }
             .padding(18)
         }
+        .formBackground()
         .frame(width: 620, height: 620)
         .task {
             await resolveSourceExportDirectoryIfNeeded()
@@ -438,7 +437,7 @@ struct CapabilityCreationWizardView: View {
     }
 
     private var selectableTools: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: FormLayout.groupSpacing) {
             identityFields
             selectionSection(
                 title: "Local Tools",
@@ -455,7 +454,7 @@ struct CapabilityCreationWizardView: View {
     }
 
     private var selectableConnectors: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: FormLayout.groupSpacing) {
             selectionSection(
                 title: "Connectors",
                 empty: "No connectors available",
@@ -484,28 +483,24 @@ struct CapabilityCreationWizardView: View {
                     addMCPServerDraft()
                 } label: {
                     Label("Add MCP Server", systemImage: "plus")
-                        .font(Stanford.body(13))
                 }
-                .buttonStyle(.bordered)
+                .formButton()
             }
             if !mcpServerDrafts.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("MCP Servers")
-                        .font(Stanford.caption(12).weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
+                CapabilityPart("MCP Servers") {
                     ForEach(mcpServerDrafts) { draft in
+                        if draft.id != mcpServerDrafts.first?.id { SubtleDivider() }
                         HStack(spacing: 10) {
                             Image(systemName: "server.rack")
                                 .font(Stanford.ui(14))
-                                .foregroundStyle(ConfigureTab.capabilities.color)
+                                .foregroundStyle(Stanford.textSecondary)
                                 .frame(width: 24)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(mcpDraftDisplayName(draft))
                                     .font(Stanford.body(13).weight(.medium))
                                 Text(mcpDraftSubtitle(draft))
                                     .font(Stanford.caption(11))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Stanford.textSecondary)
                             }
                             Spacer()
                             Button {
@@ -516,40 +511,31 @@ struct CapabilityCreationWizardView: View {
                             .buttonStyle(.plain)
                             .foregroundStyle(Stanford.cardinalRed)
                         }
-                        .padding(10)
-                        .background(Stanford.fog)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .padding(.vertical, 10)
                     }
                 }
             }
         }
     }
     private var detectedCLISection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Detected CLI Tools")
-                    .font(Stanford.caption(12).weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-                Spacer()
-                Button {
-                    detectCLIs()
-                } label: {
-                    Label(isDetectingCLIs ? "Checking" : "Check CLIs", systemImage: "magnifyingglass")
-                        .font(Stanford.caption(12))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(isDetectingCLIs || availableCLICandidates.isEmpty)
+        CapabilityPart("Detected CLI Tools") {
+            Button {
+                detectCLIs()
+            } label: {
+                Label(isDetectingCLIs ? "Checking" : "Check CLIs", systemImage: "magnifyingglass")
             }
-
+            .formButton()
+            .controlSize(.small)
+            .disabled(isDetectingCLIs || availableCLICandidates.isEmpty)
+        } content: {
             if availableCLICandidates.isEmpty {
                 Text("Known CLI tools are already defined in this workspace or shared library.")
-                    .font(Stanford.caption(12))
-                    .foregroundStyle(.tertiary)
+                    .formDetail()
+                    .padding(.vertical, 14)
             } else {
-                VStack(spacing: 8) {
+                VStack(spacing: 0) {
                     ForEach(availableCLICandidates) { candidate in
+                        if candidate.id != availableCLICandidates.first?.id { SubtleDivider() }
                         let selected = selectedDetectedCLIIDs.contains(candidate.id)
                         let status = detectedCLIStatuses[candidate.id]
                         let unavailable = isMissing(status)
@@ -560,14 +546,14 @@ struct CapabilityCreationWizardView: View {
                             HStack(spacing: 10) {
                                 Image(systemName: "terminal")
                                     .font(Stanford.ui(14))
-                                    .foregroundStyle(ConfigureTab.tools.color)
+                                    .foregroundStyle(Stanford.textSecondary)
                                     .frame(width: 24)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(candidate.name)
                                         .font(Stanford.body(13).weight(.medium))
                                     Text(candidate.description)
                                         .font(Stanford.caption(11))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Stanford.textSecondary)
                                         .lineLimit(1)
                                 }
                                 Spacer()
@@ -575,14 +561,13 @@ struct CapabilityCreationWizardView: View {
                                     title: statusLabel(status),
                                     color: statusColor(status)
                                 )
-                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(selected ? ConfigureTab.tools.color : Color.secondary.opacity(0.45))
+                                FormCheckMark(isOn: selected)
                             }
-                            .padding(10)
-                            .background(Stanford.fog)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                         .disabled(unavailable)
                     }
                 }
@@ -591,45 +576,34 @@ struct CapabilityCreationWizardView: View {
     }
 
     private var connectorCreationSection: some View {
-        DisclosureGroup("Create Connector") {
+        DisclosureGroup {
             VStack(alignment: .leading, spacing: 10) {
                 TextField("Connector name", text: $draftConnectorName)
-                    .textFieldStyle(.roundedBorder)
+                    .formField()
                 TextField("Description", text: $draftConnectorDescription)
-                    .textFieldStyle(.roundedBorder)
+                    .formField()
 
                 HStack(spacing: 10) {
-                    Picker("Type", selection: $draftConnectorServiceType) {
-                        ForEach(connectorServiceOptions, id: \.0) { value, label in
-                            Text(label).tag(value)
-                        }
+                    LabeledMenuField("Type", selection: $draftConnectorServiceType, values: connectorServiceOptions.map(\.0)) { value in
+                        connectorServiceOptions.first { $0.0 == value }?.1 ?? value
                     }
-                    Picker("Auth", selection: $draftConnectorAuthMethod) {
-                        ForEach(connectorAuthOptions, id: \.0) { value, label in
-                            Text(label).tag(value)
-                        }
+                    LabeledMenuField("Auth", selection: $draftConnectorAuthMethod, values: connectorAuthOptions.map(\.0)) { value in
+                        connectorAuthOptions.first { $0.0 == value }?.1 ?? value
                     }
                 }
 
                 TextField("Base URL", text: $draftConnectorBaseURL)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Stanford.ui(13, design: .monospaced))
+                    .formField(isCode: true)
                 TextField("Credential keys, comma-separated", text: $draftConnectorCredentialKeys)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Stanford.ui(13, design: .monospaced))
+                    .formField(isCode: true)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Config values")
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                     TextEditor(text: $draftConnectorConfigLines)
-                        .font(Stanford.ui(13, design: .monospaced))
                         .frame(minHeight: 70)
-                        .scrollContentBackground(.hidden)
-                        .padding(6)
-                        .background(Stanford.cardBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Stanford.borderRest, lineWidth: 1))
+                        .formEditor(isCode: true)
                 }
 
                 HStack {
@@ -638,15 +612,18 @@ struct CapabilityCreationWizardView: View {
                         addDraftConnector()
                     } label: {
                         Label("Add Connector", systemImage: "plus")
-                            .font(Stanford.body(13))
                     }
-                    .buttonStyle(.bordered)
+                    .formButton()
                     .disabled(draftConnectorName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            .padding(.top, 8)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .pageCardSurface()
+        } label: {
+            Text("Create Connector").formName()
         }
-        .font(Stanford.body(13).weight(.medium))
+        .formDisclosure()
     }
 
     private var behaviorStep: some View {
@@ -655,54 +632,53 @@ struct CapabilityCreationWizardView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Allowed Tools")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 TextField("Read, Grep, Bash", text: $allowedTools)
-                    .textFieldStyle(.roundedBorder)
+                    .formField()
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Behavior Instructions")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 TextEditor(text: $behaviorInstructions)
-                    .font(Stanford.ui(13, design: .monospaced))
                     .frame(minHeight: 160)
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .background(Stanford.cardBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Stanford.borderRest, lineWidth: 1))
+                    .formEditor(isCode: true)
             }
         }
     }
 
     private var scopeStep: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Toggle("Install in app-local capability library", isOn: .constant(true))
-                .disabled(true)
-            Toggle("Enable in this workspace", isOn: $installEnabled)
-            Toggle("Save source JSON", isOn: Binding(
-                get: { sourceExportDirectoryState.saveToggleValue(saveSourceJSON: saveSourceJSON) },
-                set: { saveSourceJSON = $0 }
-            ))
-            .disabled(!sourceExportDirectoryState.canToggleSourceSaving)
-            HStack(spacing: 6) {
-                ConfigureCardChip(title: CapabilityLibrary.capabilitiesDirectory().lastPathComponent, color: ConfigureTab.capabilities.color)
-                ConfigureCardChip(title: workspace.name)
-                if let sourceExportDirectory {
-                    ConfigureCardChip(title: sourceExportDirectory.lastPathComponent, color: ConfigureTab.capabilities.color)
-                } else {
-                    ConfigureCardChip(
-                        title: sourceExportDirectoryState.chipTitle,
-                        color: sourceExportDirectoryState == .resolving ? Stanford.coolGrey : Stanford.poppy
-                    )
+        WorkspacePageCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle("Install in app-local capability library", isOn: .constant(true))
+                    .disabled(true)
+                Toggle("Enable in this workspace", isOn: $installEnabled)
+                Toggle("Save source JSON", isOn: Binding(
+                    get: { sourceExportDirectoryState.saveToggleValue(saveSourceJSON: saveSourceJSON) },
+                    set: { saveSourceJSON = $0 }
+                ))
+                .disabled(!sourceExportDirectoryState.canToggleSourceSaving)
+                HStack(spacing: 6) {
+                    ConfigureCardChip(title: CapabilityLibrary.capabilitiesDirectory().lastPathComponent, color: ConfigureTab.capabilities.color)
+                    ConfigureCardChip(title: workspace.name)
+                    if let sourceExportDirectory {
+                        ConfigureCardChip(title: sourceExportDirectory.lastPathComponent, color: ConfigureTab.capabilities.color)
+                    } else {
+                        ConfigureCardChip(
+                            title: sourceExportDirectoryState.chipTitle,
+                            color: sourceExportDirectoryState == .resolving ? Stanford.coolGrey : Stanford.poppy
+                        )
+                    }
                 }
             }
+            .formCheckbox()
+            .padding(.vertical, 14)
         }
     }
 
     private var validateStep: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            validationRow("Name", name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Missing" : "Ready")
+        WorkspacePageCard {
+            validationRow("Name", name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Missing" : "Ready", isFirst: true)
             validationRow("Tools", "\(selectedToolIDs.count + selectedDetectedCLIIDs.count) selected")
             if !selectedDetectedCLIIDs.isEmpty {
                 ForEach(availableCLICandidates.filter { selectedDetectedCLIIDs.contains($0.id) }) { candidate in
@@ -720,9 +696,9 @@ struct CapabilityCreationWizardView: View {
     private var identityFields: some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("Capability name", text: $name)
-                .textFieldStyle(.roundedBorder)
+                .formField()
             TextField("Description", text: $capabilityDescription)
-                .textFieldStyle(.roundedBorder)
+                .formField()
         }
     }
 
@@ -758,59 +734,54 @@ struct CapabilityCreationWizardView: View {
         subtitle: @escaping (Item) -> String,
         icon: @escaping (Item) -> String
     ) -> some View where Item.ID == UUID {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(Stanford.caption(12).weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
+        CapabilityPart(title) {
             if items.isEmpty {
                 Text(empty)
-                    .font(Stanford.caption(12))
-                    .foregroundStyle(.tertiary)
+                    .formDetail()
+                    .padding(.vertical, 14)
             } else {
-                VStack(spacing: 8) {
+                VStack(spacing: 0) {
                     ForEach(items) { item in
+                        if item.id != items.first?.id { SubtleDivider() }
                         Button { toggle(item) } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: icon(item))
                                     .font(Stanford.ui(14))
-                                    .foregroundStyle(ConfigureTab.capabilities.color)
+                                    .foregroundStyle(Stanford.textSecondary)
                                     .frame(width: 24)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(titleText(item))
                                         .font(Stanford.body(13).weight(.medium))
                                     Text(subtitle(item).isEmpty ? "No details" : subtitle(item))
                                         .font(Stanford.caption(11))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Stanford.textSecondary)
                                         .lineLimit(1)
                                 }
                                 Spacer()
-                                Image(systemName: isSelected(item) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(isSelected(item) ? ConfigureTab.capabilities.color : Color.secondary.opacity(0.45))
+                                FormCheckMark(isOn: isSelected(item))
                             }
-                            .padding(10)
-                            .background(Stanford.fog)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected(item) ? .isSelected : [])
                     }
                 }
             }
         }
     }
 
-    private func validationRow(_ title: String, _ value: String) -> some View {
+    @ViewBuilder
+    private func validationRow(_ title: String, _ value: String, isFirst: Bool = false) -> some View {
+        if !isFirst { SubtleDivider() }
         HStack {
             Text(title)
                 .font(Stanford.body(13).weight(.medium))
             Spacer()
             Text(value)
-                .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .formDetail()
         }
-        .padding(10)
-        .background(Stanford.fog)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(.vertical, 10)
     }
 
     private func createCapability() {
@@ -1125,10 +1096,10 @@ struct ConnectorsTabContent: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Connectors")
-                        .font(Stanford.heading(18))
+                        .font(Stanford.pageTitle(18))
                     Text("APIs & Services")
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
 
                 Spacer()
@@ -1139,18 +1110,18 @@ struct ConnectorsTabContent: View {
                             selectedConnector = nil
                         } label: {
                             Label("Back", systemImage: "chevron.left")
-                                .font(Stanford.body(13))
                         }
+                        .formButton()
                     } else {
                         Button { onManageCapabilities() } label: {
                             Label("Manage Capabilities", systemImage: "square.grid.2x2")
-                                .font(Stanford.body(13))
                         }
+                        .formButton()
 
                         Button { createConnector() } label: {
                             Label("New Connector", systemImage: "plus")
-                                .font(Stanford.body(13))
                         }
+                        .formButton()
                     }
                 }
             }
@@ -1170,6 +1141,7 @@ struct ConnectorsTabContent: View {
                                 duplicationRecoveryID = nil
                             } catch { self.duplicationError = error.localizedDescription }
                         }
+                        .formButton()
                     }
                 }
                 .padding(12)
@@ -1210,7 +1182,7 @@ struct ConnectorsTabContent: View {
                                                     Spacer(minLength: 0)
                                                     Image(systemName: "chevron.right")
                                                         .font(Stanford.ui(11, weight: .semibold))
-                                                        .foregroundStyle(.tertiary)
+                                                        .foregroundStyle(Stanford.textTertiary)
                                                 }
                                                 .contentShape(Rectangle())
                                             }
@@ -1220,11 +1192,10 @@ struct ConnectorsTabContent: View {
                                             Button(enabled ? "Disable" : "Enable") {
                                                 toggleGlobalConnector(connector)
                                             }
-                                            .font(Stanford.caption(12))
-                                            .buttonStyle(.bordered)
+                                            .formButton()
                                             .controlSize(.small)
 
-                                            Menu {
+                                            AppMenu(name: "More actions") {
                                                 Button("Duplicate to workspace") {
                                                     duplicateConnector(connector)
                                                 }
@@ -1232,6 +1203,7 @@ struct ConnectorsTabContent: View {
                                                 Image(systemName: "ellipsis.circle")
                                             }
                                             .menuStyle(.borderlessButton)
+                                            .buttonStyle(.plain)
                                             .frame(width: 22)
                                             .help("More actions")
                                         }
@@ -1263,7 +1235,7 @@ struct ConnectorsTabContent: View {
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
                         .font(Stanford.ui(11, weight: .semibold))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Stanford.textTertiary)
                 }
                 .contentShape(Rectangle())
             }
@@ -1278,7 +1250,7 @@ struct ConnectorsTabContent: View {
                 .font(Stanford.ui(36))
                 .foregroundStyle(ConfigureTab.connectors.color.opacity(0.5))
             Text("No Connectors Yet")
-                .font(Stanford.heading(18))
+                .font(Stanford.pageTitle(18))
                 .foregroundStyle(Stanford.black)
             Text("Connectors provide authentication and configuration for external services like Jira, GitHub, Slack, and databases.")
                 .font(Stanford.body(14))
@@ -1291,17 +1263,15 @@ struct ConnectorsTabContent: View {
                     createConnector()
                 } label: {
                     Label("Create Blank", systemImage: "plus")
-                        .font(Stanford.body(14))
                 }
+                .formButton()
 
                 Button {
                     onManageCapabilities()
                 } label: {
                     Label("Manage Capabilities", systemImage: "square.grid.2x2")
-                        .font(Stanford.body(14))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(ConfigureTab.connectors.color)
+                .formButton(.primary)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1327,7 +1297,7 @@ struct ConnectorsTabContent: View {
 
                     Text(subtitle)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .help(subtitle)
@@ -1434,10 +1404,10 @@ struct ToolsTabContent: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tools")
-                        .font(Stanford.heading(18))
+                        .font(Stanford.pageTitle(18))
                     Text("Scripts & MCP")
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
 
                 Spacer()
@@ -1447,13 +1417,13 @@ struct ToolsTabContent: View {
                         selectedTool = nil
                     } label: {
                         Label("Back", systemImage: "chevron.left")
-                            .font(Stanford.body(13))
                     }
+                    .formButton()
                 } else {
                     Button { createTool() } label: {
                         Label("New Tool", systemImage: "plus")
-                            .font(Stanford.body(13))
                     }
+                    .formButton()
                 }
             }
             .padding(.horizontal, 16)
@@ -1484,7 +1454,7 @@ struct ToolsTabContent: View {
                                                 Spacer(minLength: 0)
                                                 Image(systemName: "chevron.right")
                                                     .font(Stanford.ui(11, weight: .semibold))
-                                                    .foregroundStyle(.tertiary)
+                                                    .foregroundStyle(Stanford.textTertiary)
                                             }
                                             .contentShape(Rectangle())
                                         }
@@ -1509,7 +1479,7 @@ struct ToolsTabContent: View {
                                                     Spacer(minLength: 0)
                                                     Image(systemName: "chevron.right")
                                                         .font(Stanford.ui(11, weight: .semibold))
-                                                        .foregroundStyle(.tertiary)
+                                                        .foregroundStyle(Stanford.textTertiary)
                                                 }
                                                 .contentShape(Rectangle())
                                             }
@@ -1519,11 +1489,10 @@ struct ToolsTabContent: View {
                                             Button(enabled ? "Disable" : "Enable") {
                                                 toggleGlobalTool(tool)
                                             }
-                                            .font(Stanford.caption(12))
-                                            .buttonStyle(.bordered)
+                                            .formButton()
                                             .controlSize(.small)
 
-                                            Menu {
+                                            AppMenu(name: "More actions") {
                                                 Button("Duplicate to workspace") {
                                                     duplicateTool(tool)
                                                 }
@@ -1531,6 +1500,7 @@ struct ToolsTabContent: View {
                                                 Image(systemName: "ellipsis.circle")
                                             }
                                             .menuStyle(.borderlessButton)
+                                            .buttonStyle(.plain)
                                             .frame(width: 22)
                                             .help("More actions")
                                         }
@@ -1558,7 +1528,7 @@ struct ToolsTabContent: View {
                 .font(Stanford.ui(36))
                 .foregroundStyle(ConfigureTab.tools.color.opacity(0.5))
             Text("No Tools Yet")
-                .font(Stanford.heading(18))
+                .font(Stanford.pageTitle(18))
                 .foregroundStyle(Stanford.black)
             Text("Tools are local scripts, CLI commands, or MCP servers that extend your agent's capabilities. Define them here and attach them to skills.")
                 .font(Stanford.body(14))
@@ -1570,10 +1540,8 @@ struct ToolsTabContent: View {
                 createTool()
             } label: {
                 Label("Create Tool", systemImage: "plus")
-                    .font(Stanford.body(14))
             }
-            .buttonStyle(.borderedProminent)
-            .tint(ConfigureTab.tools.color)
+            .formButton(.primary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -1600,7 +1568,7 @@ struct ToolsTabContent: View {
 
                     Text(subtitle)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .help(subtitle)
@@ -1685,10 +1653,10 @@ struct TemplatesTabContent: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Templates")
-                        .font(Stanford.heading(18))
+                        .font(Stanford.pageTitle(18))
                     Text("Multi-Phase Workflows")
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
 
                 Spacer()
@@ -1698,13 +1666,13 @@ struct TemplatesTabContent: View {
                         selectedTemplate = nil
                     } label: {
                         Label("Back", systemImage: "chevron.left")
-                            .font(Stanford.body(13))
                     }
+                    .formButton()
                 } else {
                     Button { createTemplate() } label: {
                         Label("New Template", systemImage: "plus")
-                            .font(Stanford.body(13))
                     }
+                    .formButton()
                 }
             }
             .padding(.horizontal, 16)
@@ -1732,7 +1700,7 @@ struct TemplatesTabContent: View {
                                             Spacer(minLength: 0)
                                             Image(systemName: "chevron.right")
                                                 .font(Stanford.ui(11, weight: .semibold))
-                                                .foregroundStyle(.tertiary)
+                                                .foregroundStyle(Stanford.textTertiary)
                                         }
                                         .contentShape(Rectangle())
                                     }
@@ -1761,7 +1729,7 @@ struct TemplatesTabContent: View {
                 .font(Stanford.ui(36))
                 .foregroundStyle(ConfigureTab.templates.color.opacity(0.5))
             Text("No Templates Yet")
-                .font(Stanford.heading(18))
+                .font(Stanford.pageTitle(18))
                 .foregroundStyle(Stanford.black)
             Text("Templates define multi-phase workflows with before, main, and after agents. Each phase runs through the selected provider and can think, adapt, and troubleshoot.")
                 .font(Stanford.body(14))
@@ -1773,10 +1741,8 @@ struct TemplatesTabContent: View {
                 createTemplate()
             } label: {
                 Label("Create Template", systemImage: "plus")
-                    .font(Stanford.body(14))
             }
-            .buttonStyle(.borderedProminent)
-            .tint(ConfigureTab.templates.color)
+            .formButton(.primary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -1797,7 +1763,7 @@ struct TemplatesTabContent: View {
 
                     Text(subtitle)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1884,36 +1850,18 @@ struct TemplateEditorView: View {
         case before = "Before"
         case main = "Main"
         case after = "After"
-
-        var color: Color {
-            switch self {
-            case .before: return Stanford.interactive
-            case .main: return Stanford.paloAltoGreen
-            case .after: return Stanford.tools
-            }
-        }
-
-        var icon: String {
-            switch self {
-            case .before: return "arrow.right.circle"
-            case .main: return "play.circle.fill"
-            case .after: return "checkmark.circle"
-            }
-        }
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: FormLayout.groupSpacing) {
                 // Name & icon
                 HStack(spacing: 12) {
-                    Menu {
+                    AppMenu(name: "Icon", startsAtCurrent: true) {
                         ForEach(templateIcons, id: \.self) { icon in
-                            Button {
+                            MenuChoice(icon, systemImage: icon, isCurrent: template.icon == icon) {
                                 template.icon = icon
                                 template.updatedAt = Date()
-                            } label: {
-                                Label(icon, systemImage: icon)
                             }
                         }
                     } label: {
@@ -1928,72 +1876,33 @@ struct TemplateEditorView: View {
 
                     VStack(alignment: .leading, spacing: 4) {
                         TextField("Template Name", text: $template.name)
-                            .font(Stanford.heading(18))
+                            .font(Stanford.pageTitle(18))
                             .textFieldStyle(.plain)
                             .focused($isNameFocused)
                         TextField("Description", text: $template.templateDescription)
                             .font(Stanford.body(13))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .textFieldStyle(.plain)
                     }
                 }
 
-                Divider()
-
-                // Phase selector
-                HStack(spacing: 4) {
-                    ForEach(TemplatePhase.allCases, id: \.self) { phase in
-                        let isActive = phaseIsActive(phase)
-                        Button {
-                            selectedPhase = phase
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: phase.icon)
-                                    .font(Stanford.ui(13))
-                                Text(phase.rawValue)
-                                    .font(Stanford.body(13))
-                                    .fontWeight(.medium)
-                                if !isActive && phase != .main {
-                                    Text("off")
-                                        .font(Stanford.caption(10))
-                                        .foregroundStyle(.tertiary)
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(selectedPhase == phase ? phase.color.opacity(0.12) : .clear)
-                            .foregroundStyle(selectedPhase == phase ? phase.color : isActive ? Stanford.black : Stanford.coolGrey)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .stroke(selectedPhase == phase ? phase.color.opacity(Stanford.strokeActive) : .clear, lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
+                FormGroup("Phases") {
+                    FormChoice("Phase", selection: $selectedPhase, values: TemplatePhase.allCases) { phase in
+                        phaseIsActive(phase) ? phase.rawValue : "\(phase.rawValue) (off)"
                     }
-                    Spacer()
+                    phaseEditor(for: selectedPhase)
                 }
-
-                // Phase content
-                phaseEditor(for: selectedPhase)
-
-                Divider()
 
                 // Variables
                 variablesSection
-
-                Divider()
 
                 // Options
                 optionsSection
 
                 // Default skills
                 if !availableSkills.isEmpty {
-                    Divider()
                     defaultSkillsSection
                 }
-
-                Divider()
 
                 // Delete
                 HStack {
@@ -2002,8 +1911,8 @@ struct TemplateEditorView: View {
                         showDeleteConfirm = true
                     } label: {
                         Label("Delete Template", systemImage: "trash")
-                            .font(Stanford.body(13))
                     }
+                    .formButton(.destructive)
                 }
             }
             .padding()
@@ -2014,11 +1923,11 @@ struct TemplateEditorView: View {
             guard let workspace = template.workspace else { return }
             routineCatalog = await RoutineSkillCatalog.load(enabledPackIDs: WorkspaceCapabilityActivation.state(of: workspace).packIDs)
         }
-        .alert("Delete Template?", isPresented: $showDeleteConfirm) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { onDelete() }
-        } message: {
-            Text("This will permanently delete \"\(template.name)\". This cannot be undone.")
+        .appAlert(isPresented: $showDeleteConfirm) {
+            AppAlert("Delete Template?", "This will permanently delete \"\(template.name)\". This cannot be undone.") {
+                AppAlertButton.cancel
+                AppAlertButton("Delete", role: .destructive) { onDelete() }
+            }
         }
         .onDisappear {
             template.updatedAt = Date()
@@ -2040,6 +1949,7 @@ struct TemplateEditorView: View {
                         template.updatedAt = Date()
                     }
                 ))
+                .formCheckbox()
                 .font(Stanford.body(14))
 
                 if template.hasBeforePhase {
@@ -2061,6 +1971,7 @@ struct TemplateEditorView: View {
                         template.updatedAt = Date()
                     }
                 ))
+                .formCheckbox()
                 .font(Stanford.body(14))
 
                 if template.hasAfterPhase {
@@ -2076,20 +1987,13 @@ struct TemplateEditorView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(Stanford.body(13))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             TextEditor(text: text)
-                .font(Stanford.ui(13, design: .monospaced))
                 .frame(minHeight: 80, maxHeight: 160)
-                .padding(6)
-                .background(Stanford.fog.opacity(0.5))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(Stanford.borderRest, lineWidth: 1)
-                )
+                .formEditor(isCode: true)
             Text("Use {{variable}} placeholders. Available: " + template.variables.map { "{{\($0.name)}}" }.joined(separator: ", "))
                 .font(Stanford.caption(11))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Stanford.textTertiary)
         }
     }
 
@@ -2097,15 +2001,14 @@ struct TemplateEditorView: View {
         HStack {
             Text(label)
                 .font(Stanford.body(13))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Spacer()
             TextField("", value: value, format: .number)
-                .font(Stanford.body(13))
-                .textFieldStyle(.roundedBorder)
+                .formField()
                 .frame(width: 100)
             Text("tokens")
                 .font(Stanford.caption(12))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Stanford.textTertiary)
         }
     }
 
@@ -2113,11 +2016,10 @@ struct TemplateEditorView: View {
         HStack {
             Text(label)
                 .font(Stanford.body(13))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Spacer()
             TextField("default", text: value)
-                .font(Stanford.body(13))
-                .textFieldStyle(.roundedBorder)
+                .formField()
                 .frame(width: 200)
         }
     }
@@ -2125,29 +2027,24 @@ struct TemplateEditorView: View {
     // MARK: - Variables
 
     private var variablesSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Variables")
-                    .font(Stanford.body(15))
-                    .fontWeight(.medium)
-                Spacer()
-                Button {
-                    var vars = template.variables
-                    vars.append(TemplateVariable(name: "new_var", label: "New Variable"))
-                    template.variables = vars
-                    template.updatedAt = Date()
-                } label: {
-                    Label("Add", systemImage: "plus")
-                        .font(Stanford.body(12))
-                }
+        FormGroup("Variables") {
+            Button {
+                var vars = template.variables
+                vars.append(TemplateVariable(name: "new_var", label: "New Variable"))
+                template.variables = vars
+                template.updatedAt = Date()
+            } label: {
+                Label("Add", systemImage: "plus")
             }
-
+            .formButton()
+            .controlSize(.small)
+        } content: {
             if template.variables.isEmpty {
                 Text("No variables defined. Variables let users customize the template when creating tasks.")
-                    .font(Stanford.caption(12))
-                    .foregroundStyle(.tertiary)
+                    .formDetail()
             } else {
                 ForEach(Array(template.variables.enumerated()), id: \.element.id) { index, variable in
+                    if index > 0 { SubtleDivider() }
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 4) {
@@ -2166,11 +2063,11 @@ struct TemplateEditorView: View {
                             }
                             Text(variable.label)
                                 .font(Stanford.caption(11))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
                             if !variable.defaultValue.isEmpty {
                                 Text("Default: \(variable.defaultValue)")
                                     .font(Stanford.caption(11))
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(Stanford.textTertiary)
                             }
                         }
                         Spacer()
@@ -2182,15 +2079,12 @@ struct TemplateEditorView: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(Stanford.ui(15))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(Stanford.textTertiary)
                         }
                         .buttonStyle(.plain)
                         .help("Remove variable {{\(variable.name)}}")
                         .accessibilityLabel("Remove variable \(variable.name)")
                     }
-                    .padding(8)
-                    .background(Stanford.fog.opacity(0.5))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
                 }
             }
         }
@@ -2199,29 +2093,23 @@ struct TemplateEditorView: View {
     // MARK: - Options
 
     private var optionsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Context Passing")
-                .font(Stanford.body(15))
-                .fontWeight(.medium)
-
+        FormGroup("Context Passing") {
             Toggle("Pass Before output to Main agent", isOn: $template.passContextToMain)
+                .formCheckbox()
                 .font(Stanford.body(13))
                 .disabled(!template.hasBeforePhase)
 
             Toggle("Pass Main output to After agent", isOn: $template.passContextToAfter)
+                .formCheckbox()
                 .font(Stanford.body(13))
                 .disabled(!template.hasAfterPhase)
         }
     }
 
     private var defaultSkillsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Default Skills")
-                .font(Stanford.body(15))
-                .fontWeight(.medium)
+        FormGroup("Default Skills") {
             Text("Skills auto-attached to tasks created from this template")
-                .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .formDetail()
 
             ForEach(availableSkills) { skill in
                 Toggle(isOn: Binding(
@@ -2244,6 +2132,7 @@ struct TemplateEditorView: View {
                     Label(skill.name, systemImage: skill.icon)
                         .font(Stanford.body(13))
                 }
+                .formCheckbox()
             }
         }
     }

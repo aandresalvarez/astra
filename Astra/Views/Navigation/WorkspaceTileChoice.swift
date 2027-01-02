@@ -100,7 +100,7 @@ struct WorkspaceTileNeighbors: Equatable, Sendable {
     /// The color for a new workspace: the one that the fewest others have.
     var freshColor: WorkspaceTileColor {
         let used = Dictionary(grouping: all, by: \.look.color).mapValues(\.count)
-        return WorkspaceTileColor.automatic.min { used[$0, default: 0] < used[$1, default: 0] } ?? .teal
+        return WorkspaceTileColor.automatic.min { used[$0, default: 0] < used[$1, default: 0] } ?? .green
     }
 }
 

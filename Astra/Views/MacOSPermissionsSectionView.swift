@@ -282,9 +282,9 @@ struct MacOSPermissionsSectionView: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "checkmark.shield.fill")
                 .font(Stanford.ui(21, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 38, height: 38)
-                .background(Stanford.lagunita.opacity(0.12))
+                .background(Stanford.interactive.opacity(0.12))
                 .clipShape(RoundedRectangle(cornerRadius: 9))
 
             VStack(alignment: .leading, spacing: 3) {
@@ -440,7 +440,7 @@ struct MacOSPermissionsSectionView: View {
                 HStack(alignment: .top, spacing: 7) {
                     Text("\(index + 1)")
                         .font(Stanford.caption(10).weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Stanford.workspaceTileText)
                         .frame(width: 16, height: 16)
                         .background(tint)
                         .clipShape(Circle())

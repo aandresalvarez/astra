@@ -37,7 +37,7 @@ struct WorkspaceAppImportReviewView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: FormLayout.groupSpacing) {
                     if let review {
                         reviewBody(review)
                     } else if reviewRequest != nil {
@@ -73,41 +73,40 @@ struct WorkspaceAppImportReviewView: View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: "square.and.arrow.down.on.square")
                 .font(Stanford.ui(20, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Import App").font(Stanford.heading(20)).foregroundStyle(.primary)
-                Text(workspace.name).font(Stanford.caption(12)).foregroundStyle(.secondary)
+                Text("Import App").font(Stanford.pageTitle(20)).foregroundStyle(.primary)
+                Text(workspace.name).font(Stanford.caption(12)).foregroundStyle(Stanford.textSecondary)
             }
             Spacer()
             if !statusMessage.isEmpty {
-                Text(statusMessage).font(Stanford.caption(12)).foregroundStyle(.secondary)
+                Text(statusMessage).font(Stanford.caption(12)).foregroundStyle(Stanford.textSecondary)
             }
             Button("Cancel") { stopAccessing(); onCancel() }
-                .buttonStyle(.borderless)
+                .formButton()
                 .disabled(isInstalling)
             Button(action: install) { Label("Install", systemImage: "square.and.arrow.down") }
-                .buttonStyle(.borderedProminent)
+                .formButton(.primary)
                 .disabled(review?.canInstall != true || isInstalling)
                 .help(review?.canInstall == true ? "Install into \(workspace.name)" : "Resolve blockers and required dependencies first")
         }
         .padding(.horizontal, 24).padding(.vertical, 16)
-        .background(Color.primary.opacity(0.025))
         .overlay(alignment: .bottom) { Rectangle().fill(Stanford.separator).frame(height: 1) }
     }
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Choose a .astra-app package to review before installing it into this workspace.")
-                .font(Stanford.ui(14)).foregroundStyle(.secondary)
+                .font(Stanford.ui(14)).foregroundStyle(Stanford.textSecondary)
             Button(action: { pickerPresented = true }) { Label("Choose Package…", systemImage: "folder") }
-                .buttonStyle(.bordered)
+                .formButton()
         }
     }
 
     private var loadingState: some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text("Reviewing package…").font(Stanford.ui(14)).foregroundStyle(.secondary)
+            Text("Reviewing package…").font(Stanford.ui(14)).foregroundStyle(Stanford.textSecondary)
         }
         .accessibilityIdentifier("WorkspaceAppImportReviewView-loading")
     }
@@ -130,14 +129,15 @@ struct WorkspaceAppImportReviewView: View {
         }
 
         if review.report.issues.isEmpty {
-            WorkspaceAppDetailNotice(title: "Ready to install", message: "The package validated cleanly. It installs as a draft until you enable it.", systemImage: "checkmark.seal")
+            WorkspaceAppDetailNotice(title: "Ready to install", message: "The package validated cleanly. It installs as a draft until you enable it.", systemImage: "checkmark.seal", tone: Stanford.statusHealthy)
         } else {
             section("Validation — \(review.report.blockers.count) blockers, \(review.report.warnings.count) warnings") {
                 ForEach(Array(review.report.issues.enumerated()), id: \.offset) { _, issue in
                     WorkspaceAppDetailNotice(
                         title: issue.severity.rawValue.capitalized,
                         message: "\(issue.path): \(issue.message)",
-                        systemImage: issue.severity == .blocker ? "xmark.octagon" : "exclamationmark.triangle"
+                        systemImage: issue.severity == .blocker ? "xmark.octagon" : "exclamationmark.triangle",
+                        tone: issue.severity == .blocker ? Stanford.statusError : Stanford.statusWarn
                     )
                 }
             }
@@ -149,20 +149,20 @@ struct WorkspaceAppImportReviewView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: dep.isMapped ? "checkmark.circle" : (dep.isRequired ? "exclamationmark.triangle" : "circle"))
                             .font(Stanford.caption(12))
-                            .foregroundStyle(dep.isMapped ? Stanford.paloAltoGreen : (dep.isRequired ? Color.red : Color.secondary))
+                            .foregroundStyle(dep.isMapped ? Stanford.paloAltoGreen : (dep.isRequired ? Color.red : Stanford.textSecondary))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(dep.familyName).font(Stanford.caption(12).weight(.medium)).foregroundStyle(.primary)
-                            Text(dep.operationSummary).font(Stanford.caption(11)).foregroundStyle(.secondary)
+                            Text(dep.operationSummary).font(Stanford.caption(11)).foregroundStyle(Stanford.textSecondary)
                         }
                         Spacer()
-                        Text(dep.statusLabel).font(Stanford.caption(11)).foregroundStyle(.secondary)
+                        Text(dep.statusLabel).font(Stanford.caption(11)).foregroundStyle(Stanford.textSecondary)
                     }
                 }
             }
         }
 
         Button("Choose a different package…") { stopAccessing(); self.review = nil; pickerPresented = true }
-            .buttonStyle(.borderless)
+            .formButton(.verb)
             .disabled(isInstalling)
     }
 
@@ -242,20 +242,14 @@ struct WorkspaceAppImportReviewView: View {
 
     @ViewBuilder
     private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(Stanford.caption(13).weight(.semibold)).foregroundStyle(.primary)
-            content()
+        FormGroup(title) {
+            VStack(alignment: .leading, spacing: 8) { content() }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.025))
-        .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous).stroke(Stanford.borderRest, lineWidth: 1))
     }
 
     private func infoRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(label).font(Stanford.caption(12).weight(.medium)).foregroundStyle(.secondary).frame(width: 130, alignment: .leading)
+            Text(label).font(Stanford.caption(12).weight(.medium)).foregroundStyle(Stanford.textSecondary).frame(width: 130, alignment: .leading)
             Text(value).font(Stanford.caption(12)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
         }
     }

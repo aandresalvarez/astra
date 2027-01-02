@@ -53,16 +53,16 @@ struct CapabilityMCPInstallReviewSheet: View {
         HStack(spacing: 12) {
             Image(systemName: "server.rack")
                 .font(Stanford.ui(16, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 34, height: 34)
-                .background(Stanford.lagunita.opacity(0.1))
+                .background(Stanford.interactive.opacity(0.1))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 3) {
                 Text("Review MCP Install")
-                    .font(Stanford.heading(18))
+                    .font(Stanford.pageTitle(18))
                 Text(request.intent.installSource?.identifier ?? request.intent.rawInput)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(1)
             }
             Spacer()
@@ -78,7 +78,7 @@ struct CapabilityMCPInstallReviewSheet: View {
             if decision.blockers.isEmpty && decision.warnings.isEmpty {
                 Label("Ready for local draft review", systemImage: "checkmark.seal.fill")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
             }
             ForEach(decision.blockers, id: \.self) { blocker in
                 Label(blocker, systemImage: "xmark.octagon.fill")
@@ -112,11 +112,11 @@ struct CapabilityMCPInstallReviewSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Run setup, then paste the generated mcpServers JSON.", systemImage: "gearshape.2")
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             if let setupCommand = request.intent.setupCommand {
                 Text(([setupCommand.command] + setupCommand.arguments).joined(separator: " "))
                     .font(.system(size: 12, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .textSelection(.enabled)
             }
         }
@@ -131,14 +131,14 @@ struct CapabilityMCPInstallReviewSheet: View {
                 HStack(spacing: 10) {
                     Image(systemName: spec.transport == .stdio ? "terminal" : "network")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Stanford.lagunita)
+                        .foregroundStyle(Stanford.interactive)
                         .frame(width: 20)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(spec.displayName ?? spec.serverID)
                             .font(.system(size: 12, weight: .semibold))
                         Text(serverSummary(spec))
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .lineLimit(2)
                     }
                     Spacer()
@@ -158,6 +158,7 @@ struct CapabilityMCPInstallReviewSheet: View {
     private var footer: some View {
         HStack {
             Button("Cancel") { onCancel() }
+                .formButton()
                 .keyboardShortcut(.cancelAction)
             Spacer()
             Button {
@@ -165,8 +166,7 @@ struct CapabilityMCPInstallReviewSheet: View {
             } label: {
                 Label("Save Capability", systemImage: "square.and.arrow.down")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Stanford.lagunita)
+            .formButton(.primary)
             .disabled(!decision.canReview)
             .keyboardShortcut(.defaultAction)
         }

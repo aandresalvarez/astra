@@ -111,16 +111,10 @@ struct WorkspaceTileChoiceTests {
 
     @Test("The automatic color of an id never changes")
     func automaticColorIsStable() throws {
-        let known: [(String, Int)] = [
-            ("00000000-0000-0000-0000-000000000000", 0),
-            ("00000000-0000-0000-0000-000000000001", 1),
-            ("00000000-0000-0000-0000-000000000002", 2),
-            ("00000000-0000-0000-0000-000000000003", 3)
-        ]
-        #expect(WorkspaceTileColor.automatic == [.teal, .purple, .green, .blue])
-        for (text, place) in known {
+        // The green of the window: another color is always a person's choice.
+        for text in ["00000000-0000-0000-0000-000000000000", "00000000-0000-0000-0000-000000000003"] {
             let id = try #require(UUID(uuidString: text))
-            #expect(WorkspaceIdentity.automaticColor(for: id) == WorkspaceTileColor.automatic[place])
+            #expect(WorkspaceIdentity.automaticColor(for: id) == .green)
         }
     }
 
@@ -175,15 +169,13 @@ struct WorkspaceTileChoiceTests {
 
     // MARK: Neighbors
 
-    @Test("A new workspace gets the color that the fewest others have")
+    @Test("A new workspace gets the green of the window, whatever the others have")
     func freshColor() {
         func neighbors(_ colors: [WorkspaceTileColor]) -> WorkspaceTileNeighbors {
             WorkspaceTileNeighbors(colors.map { .init(name: "Example", look: .init(letters: "EX", color: $0)) })
         }
-        #expect(neighbors([]).freshColor == .teal)
-        #expect(neighbors([.teal]).freshColor == .purple)
-        #expect(neighbors([.teal, .purple, .green]).freshColor == .blue)
-        #expect(neighbors([.teal, .teal, .purple, .green, .blue]).freshColor == .purple)
+        #expect(neighbors([]).freshColor == .green)
+        #expect(neighbors([.green, .green, .purple]).freshColor == .green)
     }
 
     @Test("Archived workspaces and the one itself are no neighbors")

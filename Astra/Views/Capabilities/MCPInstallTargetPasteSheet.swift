@@ -17,17 +17,17 @@ struct MCPInstallTargetPasteSheet: View {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "server.rack")
                     .font(Stanford.ui(18, weight: .semibold))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                     .frame(width: 34, height: 34)
-                    .background(Stanford.lagunita.opacity(0.1))
+                    .background(Stanford.interactive.opacity(0.1))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(CapabilityCreationPresentation.pasteSheetTitle)
-                        .font(Stanford.heading(18))
+                        .font(Stanford.pageTitle(18))
                     Text(CapabilityCreationPresentation.pasteSheetSubtitle)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -40,23 +40,15 @@ struct MCPInstallTargetPasteSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Target")
                     .font(Stanford.ui(12, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
 
                 TextEditor(text: $targetText)
-                    .font(Stanford.ui(12, design: .monospaced))
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .background(Stanford.cardBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(Stanford.borderRest, lineWidth: 1)
-                    )
                     .frame(minHeight: CGFloat(CapabilityCreationPresentation.mcpPasteTextEditorMinimumHeight))
+                    .formEditor(isCode: true)
 
                 Text("Examples: npx -y @vendor/server@1.2.3, npm:@vendor/server@1.2.3, uvx mcp-server==1.2.3, docker run vendor/server:1.2.3, https://example.com/mcp")
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(18)
@@ -65,6 +57,7 @@ struct MCPInstallTargetPasteSheet: View {
 
             HStack {
                 Button("Cancel") { onCancel() }
+                    .formButton()
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button {
@@ -72,8 +65,7 @@ struct MCPInstallTargetPasteSheet: View {
                 } label: {
                     Label("Review", systemImage: "checklist")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Stanford.lagunita)
+                .formButton(.primary)
                 .disabled(!canReview)
                 .keyboardShortcut(.defaultAction)
             }

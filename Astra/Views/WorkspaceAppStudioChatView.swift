@@ -112,17 +112,17 @@ struct WorkspaceAppStudioChatView: View {
         HStack(spacing: 12) {
             Image(systemName: "slider.horizontal.3")
                 .font(Stanford.ui(20, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(commandPresentation.studioTitle)
-                    .font(Stanford.heading(20))
+                    .font(Stanford.ui(18, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Text(commandPresentation.studioSubtitle)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -131,36 +131,35 @@ struct WorkspaceAppStudioChatView: View {
             Toggle(isOn: $seedSampleData) {
                 Text(commandPresentation.seedSampleDataTitle).font(Stanford.caption(12)).lineLimit(1)
             }
-            .toggleStyle(.switch)
-            .controlSize(.small)
+            .formSwitch()
             .fixedSize()
             .help("Adds example rows when you publish this draft.")
 
-            Menu {
+            AppMenu(name: "Test or inspect") {
                 Button { isTesting = true } label: { Label("Test app…", systemImage: "checkmark.seal") }
                 Button { isInspecting = true } label: { Label("Inspect manifest…", systemImage: "doc.text.magnifyingglass") }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
             .menuStyle(.borderlessButton)
+            .buttonStyle(.plain)
             .fixedSize()
             .disabled(session.draft == nil)
             .help("Test the app, or inspect its manifest")
 
             Button(commandPresentation.closeDraftTitle, action: onCancel)
-                .buttonStyle(.borderless)
+                .formButton()
                 .help("Leave Studio. The draft stays in Apps until you publish or delete it.")
 
             Button(action: { onPublish(seedSampleData) }) {
                 Label(commandPresentation.publishTitle, systemImage: "paperplane")
             }
-            .buttonStyle(.borderedProminent)
+            .formButton(.primary)
             .disabled(!session.canPublish)
             .help(session.canPublish ? "Publish this app into \(workspace.name)" : "Describe an app and resolve any blockers first")
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
-        .background(Color.primary.opacity(0.025))
     }
 
     // MARK: - Conversation
@@ -198,19 +197,13 @@ struct WorkspaceAppStudioChatView: View {
         }
     }
 
+    /// Like a task: a bubble for the person, and plain text for ASTRA.
     private func bubble(_ message: StudioMessage) -> some View {
-        let isUser = message.role == .user
-        return ChatTranscriptCompactBubble(
+        ChatTranscriptCompactBubble(
             text: message.text,
-            role: isUser ? .user : .assistant,
-            foreground: isUser ? Color.white : Color.primary,
-            background: bubbleBackground(message)
+            role: message.role == .user ? .user : .assistant,
+            background: message.kind == .summary ? Stanford.interactive.opacity(0.08) : .clear
         )
-    }
-
-    private func bubbleBackground(_ message: StudioMessage) -> Color {
-        if message.role == .user { return Stanford.lagunita }
-        return message.kind == .summary ? Stanford.lagunita.opacity(0.08) : Color.primary.opacity(0.05)
     }
 
     private var generatingIndicator: some View {
@@ -218,7 +211,7 @@ struct WorkspaceAppStudioChatView: View {
             ProgressView().controlSize(.small)
             Text("Building your app…")
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Spacer(minLength: 40)
         }
     }
@@ -228,7 +221,7 @@ struct WorkspaceAppStudioChatView: View {
             ProgressView().controlSize(.small)
             Text("Checking your change in a sandbox…")
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Spacer(minLength: 40)
         }
     }
@@ -250,14 +243,7 @@ struct WorkspaceAppStudioChatView: View {
                 .focused($composerFocused)
                 .disabled(session.isGenerating)
                 .composerInput(focus: $composerFocused) { send(inputText) }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Color.primary.opacity(0.04))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Stanford.borderRest, lineWidth: 1)
-                )
+                .modifier(CapabilityFieldBox(isFocused: composerFocused, height: nil))
                 .accessibilityIdentifier("WorkspaceAppStudioComposerInput")
 
                 WorkspaceAppStudioModelPicker(
@@ -270,7 +256,7 @@ struct WorkspaceAppStudioChatView: View {
                 Button(action: { send(inputText) }) {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(Stanford.ui(22))
-                        .foregroundStyle(canSend ? Stanford.lagunita : Color.secondary)
+                        .foregroundStyle(canSend ? Stanford.interactive : Stanford.textSecondary)
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSend)
@@ -297,19 +283,17 @@ struct WorkspaceAppStudioChatView: View {
                                 choice.title,
                                 systemImage: choice.isSelected ? "checkmark.circle.fill" : choice.iconSystemName
                             )
-                            .font(Stanford.caption(12))
                             .lineLimit(1)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(CapabilityButtonStyle(look: .bordered))
                         .controlSize(.small)
                         .help(choice.subtitle)
                     }
                     ForEach(WorkspaceAppArchetype.allCases, id: \.self) { archetype in
                         Button(action: { send(archetype.exampleIntent) }) {
                             Label(archetype.displayName, systemImage: archetype.iconSystemName)
-                                .font(Stanford.caption(12))
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(CapabilityButtonStyle(look: .bordered))
                         .controlSize(.small)
                         .help(archetype.tagline)
                     }
@@ -324,9 +308,8 @@ struct WorkspaceAppStudioChatView: View {
                         ForEach(refinements) { refinement in
                             Button(action: { session.applyRefinement(refinement, workspace: workspace) }) {
                                 Label(refinement.label, systemImage: refinement.iconSystemName)
-                                    .font(Stanford.caption(12))
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(CapabilityButtonStyle(look: .bordered))
                             .controlSize(.small)
                         }
                     }

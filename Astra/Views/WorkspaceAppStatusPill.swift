@@ -11,7 +11,7 @@ struct WorkspaceAppStatusPill: View {
     var body: some View {
         Label(label, systemImage: systemImage)
             .font(Stanford.caption(11).weight(.semibold))
-            .foregroundStyle(isWarning ? Color.orange : Color.secondary)
+            .foregroundStyle(isWarning ? Stanford.statusWarn : Stanford.textSecondary)
             .lineLimit(1)
     }
 }

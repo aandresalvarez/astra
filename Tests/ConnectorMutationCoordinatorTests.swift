@@ -652,6 +652,42 @@ struct ConnectorMutationCoordinatorTests {
         #expect(!fixture.task.events.contains { $0.type == ConnectorMutationEventTypes.declined })
     }
 
+    /// The alert clears its message as it closes, in the turn of the answer. A
+    /// failure that was there by then went with it, and the row stayed pending
+    /// without a word.
+    @Test("A proposal that could not be retired says so, and can be tried again")
+    func failedQuarantineComesBack() async throws {
+        let fixture = try Fixture()
+        let pending = try fixture.stageProposal()
+        try fixture.recordStagedEvent(pending)
+        try FileManager.default.removeItem(atPath: pending.stagedPayloadPath)
+        var isStoreBroken = true
+        let state = TaskConnectorMutationReviewState { _ in
+            fixture.coordinator(durableEventSave: { _, _, _, _ in if isStoreBroken { throw FixtureSaveFailure() } })
+        }
+        state.prepare(task: fixture.task, modelContext: fixture.context)
+        let reason = try #require(state.preparationError)
+        var resolved = 0
+        func discard() async {
+            let work = state.quarantine(task: fixture.task, modelContext: fixture.context) { resolved += 1 }
+            state.preparationError = nil
+            await work?.value
+        }
+
+        await discard()
+        #expect(state.preparationError == FixtureSaveFailure.message)
+        #expect(state.unreadable != nil)
+        #expect(resolved == 0)
+
+        isStoreBroken = false
+        await discard()
+        #expect(state.preparationError == nil)
+        #expect(state.unreadable == nil)
+        #expect(resolved == 1)
+        let retired = try #require(fixture.task.events.last { $0.type == ConnectorMutationEventTypes.quarantined })
+        #expect(retired.payload.contains(reason.prefix(20)), "The record says why it could not be opened")
+    }
+
     /// Retiring one broken proposal must not retire a healthy sibling — the
     /// resolution is keyed by staged path for the same reason approval is.
     @Test("Quarantining one proposal leaves the others pending")

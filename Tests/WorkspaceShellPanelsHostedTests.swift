@@ -20,7 +20,8 @@ struct WorkspaceShellPanelsHostedTests {
         scene.request.wantsShelf = true
         #expect(await window.turn { scene.widths.last == WorkspaceSidePanelWidths(details: 264, shelf: 500) })
         scene.isWide = true
-        #expect(await window.turn { scene.shelfWidth == 1_400 })
+        // All of the sheet, which leaves the green edge of the window free.
+        #expect(await window.turn { scene.shelfWidth == 1_400 - WorkspaceFrameLayout.edge })
         // The page under a wide shelf stays as it was.
         #expect(scene.widths.last == WorkspaceSidePanelWidths(details: 264, shelf: 500))
         scene.isWide = false

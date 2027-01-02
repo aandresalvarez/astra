@@ -17,56 +17,45 @@ struct WorkspacePackSettingsSection: View {
     }
 
     var body: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 10) {
-                if presentation.rows.isEmpty {
-                    Text("No packs available.")
-                        .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
-                } else {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(presentation.rows.enumerated()), id: \.element.id) { index, row in
-                            if index > 0 {
-                                SubtleDivider()
-                            }
-                            WorkspacePackSettingsRow(
-                                row: row,
-                                isEnabled: Binding(
-                                    get: { isPackEnabled(row.id) },
-                                    set: { setPack(row.id, enabled: $0) }
-                                )
+        FormGroup(
+            "Packs", detail: hasLoadedPacks ? "\(presentation.enabledCount)/\(presentation.availableCount)" : ""
+        ) {
+            Button {
+                reloadPacks()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .formButton(.verb)
+            .help("Reload packs")
+        } content: {
+            if presentation.rows.isEmpty {
+                Text("No packs available.")
+                    .formDetail()
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(presentation.rows.enumerated()), id: \.element.id) { index, row in
+                        if index > 0 {
+                            SubtleDivider()
+                        }
+                        WorkspacePackSettingsRow(
+                            row: row,
+                            isEnabled: Binding(
+                                get: { isPackEnabled(row.id) },
+                                set: { setPack(row.id, enabled: $0) }
                             )
-                            .padding(.vertical, 8)
-                        }
-                    }
-                }
-
-                if !presentation.diagnostics.isEmpty {
-                    SubtleDivider()
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(presentation.diagnostics) { diagnostic in
-                            WorkspacePackDiagnosticRow(diagnostic: diagnostic)
-                        }
+                        )
+                        .padding(.vertical, 8)
                     }
                 }
             }
-            .padding(.vertical, 4)
-        } label: {
-            HStack(spacing: 8) {
-                Text("Packs")
-                if hasLoadedPacks {
-                    Text("\(presentation.enabledCount)/\(presentation.availableCount)")
-                        .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+
+            if !presentation.diagnostics.isEmpty {
+                SubtleDivider()
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(presentation.diagnostics) { diagnostic in
+                        WorkspacePackDiagnosticRow(diagnostic: diagnostic)
+                    }
                 }
-                Spacer()
-                Button {
-                    reloadPacks()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonStyle(.borderless)
-                .help("Reload packs")
             }
         }
         .task {
@@ -115,12 +104,10 @@ private struct WorkspacePackSettingsRow: View {
                         .font(Stanford.body(14).weight(.semibold))
                         .foregroundStyle(Stanford.black)
                     Text(metadataText)
-                        .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .formDetail()
                     if !row.description.isEmpty {
                         Text(row.description)
-                            .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .formDetail()
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -129,8 +116,7 @@ private struct WorkspacePackSettingsRow: View {
 
                 Toggle("Enable \(row.name)", isOn: $isEnabled)
                     .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
+                    .formSwitch()
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -160,13 +146,10 @@ private struct WorkspacePackFactRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(label)
-                .font(Stanford.caption(12).weight(.medium))
-                .foregroundStyle(Stanford.coolGrey)
+            Text(label).formDetail()
                 .frame(width: 78, alignment: .leading)
             Text(value)
-                .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .formDetail()
                 .lineLimit(2)
             Spacer(minLength: 0)
         }
@@ -187,8 +170,7 @@ private struct WorkspacePackDiagnosticRow: View {
                     .font(Stanford.caption(12).weight(.semibold))
                     .foregroundStyle(Stanford.black)
                 Text(diagnostic.detail)
-                    .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .formDetail()
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

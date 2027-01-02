@@ -83,13 +83,13 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
                     statusTitleCluster
                     Image(systemName: "chevron.down")
                         .font(Stanford.ui(9, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .popover(isPresented: $isExpanded, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                detailsPopover
+                detailsPopover.menuSurface()
             }
             .help("\(presentation.summary)\nClick to see the run details.")
             .accessibilityIdentifier("TaskDecisionDockDetailsToggle")
@@ -120,7 +120,7 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
             } else if let meta = presentation.compactMeta {
                 Text("· \(meta)")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -130,7 +130,7 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
     private var summaryText: some View {
         Text(presentation.summary)
             .font(Stanford.caption(12))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Stanford.textSecondary)
             .lineLimit(1)
             .truncationMode(.tail)
     }
@@ -193,7 +193,7 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(Stanford.ui(10, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
@@ -231,7 +231,7 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
                     } label: {
                         Label("Open Diagnostics", systemImage: "stethoscope")
                             .font(Stanford.caption(11).weight(.semibold))
-                            .foregroundStyle(Stanford.lagunita)
+                            .foregroundStyle(Stanford.workspaceAccent)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -255,7 +255,7 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(detail.title)
                     .font(Stanford.caption(11).weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 Text(detail.summary)
                     .font(detail.isMonospaced ? Stanford.caption(11).monospaced() : Stanford.caption(12))
                     .foregroundStyle(Stanford.black.opacity(0.78))
@@ -325,7 +325,8 @@ struct TaskDecisionDockView<ExtendedDetails: View>: View {
         if isQuiet(action) {
             return action.kind == .dismissCorrection ? Stanford.failed : Stanford.coolGrey
         }
-        return isPrimary ? .white : Stanford.black.opacity(0.84)
+        // The tones are light in dark mode, where white words do not read on them.
+        return isPrimary ? Stanford.workspaceTileText : Stanford.black.opacity(0.84)
     }
 
     private func buttonBackground(_ action: TaskDecisionDockAction, isPrimary: Bool) -> Color {

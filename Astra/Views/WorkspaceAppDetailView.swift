@@ -73,11 +73,13 @@ struct WorkspaceAppDetailView: View {
                     }
                     .frame(maxWidth: 980, alignment: .leading)
                     .padding(24)
+                    .frame(maxWidth: .infinity)
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Stanford.panelBackground)
+        // `minHeight`: a page that does not fit loses its end and not its header.
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+        .background(Stanford.workspaceContent)
         .accessibilityIdentifier("WorkspaceAppDetailView-\(presentation.logicalID)")
         .onAppear(perform: loadDataSnapshot)
         .onChange(of: workspace?.id) {
@@ -116,7 +118,7 @@ struct WorkspaceAppDetailView: View {
                 if !packageStatusMessage.isEmpty {
                     Text(packageStatusMessage)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 appSurfaceView
@@ -148,7 +150,7 @@ struct WorkspaceAppDetailView: View {
                     .font(Stanford.ui(13, weight: .semibold))
                 Spacer()
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Stanford.textSecondary)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -173,7 +175,7 @@ struct WorkspaceAppDetailView: View {
             .padding(.vertical, 14)
         }
         .frame(maxHeight: 260)
-        .background(Stanford.panelBackground)
+        .background(Stanford.workspaceContent)
         .overlay(Divider(), alignment: .top)
     }
 
@@ -181,7 +183,7 @@ struct WorkspaceAppDetailView: View {
         HStack(alignment: .center, spacing: 14) {
             Image(systemName: presentation.icon)
                 .font(Stanford.ui(20, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 32, height: 32)
 
             VStack(alignment: .leading, spacing: 4) {
@@ -192,7 +194,7 @@ struct WorkspaceAppDetailView: View {
 
                 Text(headerSubtitle)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(1)
                     .help(headerSubtitle)
             }
@@ -217,18 +219,18 @@ struct WorkspaceAppDetailView: View {
             Button(action: refreshDetail) {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }
-            .buttonStyle(.borderless)
+            .formButton()
             .help("Refresh app data")
 
             if !isWorkspaceArchived {
                 Button(action: { onOpenStudio(dataSnapshot.manifest) }) {
                     Label("Edit", systemImage: "slider.horizontal.3")
                 }
-                .buttonStyle(.borderless)
+                .formButton()
                 .help("Open in App Studio")
             }
 
-            Menu {
+            AppMenu(name: "More") {
                 if !isWorkspaceArchived {
                     Button(action: performDuplicate) {
                         Label("Save as a Copy", systemImage: "plus.square.on.square")
@@ -238,7 +240,7 @@ struct WorkspaceAppDetailView: View {
                     Label("Export ASTRA App Package", systemImage: "square.and.arrow.up")
                 }
                 if !isWorkspaceArchived {
-                    Divider()
+                    MenuDivider()
                     Button(role: .destructive) {
                         showDeleteConfirmation = true
                     } label: {
@@ -249,16 +251,16 @@ struct WorkspaceAppDetailView: View {
                 Label("More", systemImage: "ellipsis.circle")
             }
             .menuStyle(.borderlessButton)
+            .buttonStyle(.plain)
             .help(isWorkspaceArchived ? "Export this app" : "Export this app, or delete it from this workspace")
-            .confirmationDialog(
-                "Delete “\(presentation.name)”?",
-                isPresented: $showDeleteConfirmation,
-                titleVisibility: .visible
-            ) {
-                Button("Delete App", role: .destructive, action: performDelete)
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This permanently removes the app, its local data, and its run history from this workspace. This can't be undone.")
+            .appAlert(isPresented: $showDeleteConfirmation) {
+                AppAlert(
+                    "Delete “\(presentation.name)”?",
+                    "This permanently removes the app, its local data, and its run history from this workspace. This can't be undone."
+                ) {
+                    AppAlertButton("Delete App", role: .destructive, action: performDelete)
+                    AppAlertButton.cancel
+                }
             }
         }
         .padding(.horizontal, 24)
@@ -275,14 +277,14 @@ struct WorkspaceAppDetailView: View {
 
                 Text(presentation.permissionLabel)
                     .font(Stanford.caption(11).weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
 
                 Spacer()
             }
 
             Text(presentation.subtitle)
                 .font(Stanford.ui(13))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if isWorkspaceArchived {
@@ -290,14 +292,14 @@ struct WorkspaceAppDetailView: View {
             } else {
                 Text(presentation.surfaceSubtitle)
                     .font(Stanford.ui(13))
-                    .foregroundStyle(presentation.canRunLocalActions ? .secondary : Stanford.statusWarn)
+                    .foregroundStyle(presentation.canRunLocalActions ? Stanford.textSecondary : Stanford.statusWarn)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if !packageStatusMessage.isEmpty {
                 Text(packageStatusMessage)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -307,7 +309,7 @@ struct WorkspaceAppDetailView: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
     }
 
@@ -332,7 +334,7 @@ struct WorkspaceAppDetailView: View {
 
                     Text("\(dataSnapshot.dependencyBindings.count)")
                         .font(Stanford.caption(11).weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
 
                     Spacer()
                 }
@@ -361,7 +363,7 @@ struct WorkspaceAppDetailView: View {
 
                     Text("\(dataSnapshot.automationStates.count)")
                         .font(Stanford.caption(11).weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
 
                     Spacer()
                 }
@@ -393,16 +395,16 @@ struct WorkspaceAppDetailView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Label("Needs attention", systemImage: "clock.badge.exclamationmark")
                         .font(Stanford.ui(15, weight: .semibold))
-                        .foregroundStyle(Stanford.lagunita)
+                        .foregroundStyle(Stanford.interactive)
                     Text("\(attention.count)")
                         .font(Stanford.caption(11).weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                     Spacer()
                 }
 
                 Text("Workflow runs paused on an agent task or awaiting your approval.")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
 
                 ForEach(approvalWaitingRuns, id: \.id) { run in
                     VStack(alignment: .leading, spacing: 6) {
@@ -411,10 +413,10 @@ struct WorkspaceAppDetailView: View {
                             .foregroundStyle(.primary)
                         HStack(spacing: 8) {
                             Button("Approve") { resolveApproval(run, approved: true) }
-                                .buttonStyle(.borderedProminent)
+                                .formButton(.primary)
                                 .controlSize(.small)
                             Button("Reject") { resolveApproval(run, approved: false) }
-                                .buttonStyle(.bordered)
+                                .formButton()
                                 .controlSize(.small)
                         }
                     }
@@ -431,7 +433,7 @@ struct WorkspaceAppDetailView: View {
                 }
             }
             .padding(12)
-            .background(Stanford.lagunita.opacity(0.06))
+            .background(Stanford.interactive.opacity(0.06))
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
     }
@@ -546,13 +548,13 @@ struct WorkspaceAppDetailView: View {
                         .foregroundStyle(.primary)
                     Text("\(versionEntries.count)")
                         .font(Stanford.caption(11).weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                     Spacer()
                     if versionEntries.count >= 2, workspace != nil, !isWorkspaceArchived {
                         Button(action: revertToPreviousVersion) {
                             Label("Revert to previous", systemImage: "arrow.uturn.backward")
                         }
-                        .buttonStyle(.bordered)
+                        .formButton()
                         .controlSize(.small)
                     }
                 }
@@ -560,7 +562,7 @@ struct WorkspaceAppDetailView: View {
                 if !versionStatusMessage.isEmpty {
                     Text(versionStatusMessage)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
 
                 ForEach(versionEntries.sorted { $0.number > $1.number }, id: \.number) { entry in
@@ -571,15 +573,15 @@ struct WorkspaceAppDetailView: View {
                         if entry.number == app.latestVersionNumber {
                             Text("current")
                                 .font(Stanford.caption(10).weight(.semibold))
-                                .foregroundStyle(Stanford.lagunita)
+                                .foregroundStyle(Stanford.interactive)
                         }
                         Spacer()
                         Text(entry.validated ? "validated" : "unvalidated")
                             .font(Stanford.caption(10))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                         Text(String(entry.digest.prefix(8)))
                             .font(Stanford.caption(10))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                     }
                 }
             }
@@ -643,7 +645,7 @@ struct WorkspaceAppMarkdownCard: View {
 
             Text(attributedContent)
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineSpacing(3)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -653,7 +655,7 @@ struct WorkspaceAppMarkdownCard: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
     }
 
@@ -678,7 +680,7 @@ struct WorkspaceAppDiagramCard: View {
 
                 Text(diagram.kind)
                     .font(Stanford.caption(11).weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
 
                 Spacer()
             }
@@ -686,14 +688,14 @@ struct WorkspaceAppDiagramCard: View {
             if diagram.edges.isEmpty {
                 Text(diagram.emptyMessage)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             } else {
                 WorkspaceAppDiagramGraph(edges: diagram.edges)
             }
 
             Text(diagram.rawContent)
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(3)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -703,7 +705,7 @@ struct WorkspaceAppDiagramCard: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
     }
 }
@@ -715,7 +717,7 @@ struct WorkspaceAppMetricCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(metric.label)
                 .font(Stanford.caption(11).weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(1)
 
             Text(metric.value)
@@ -726,7 +728,7 @@ struct WorkspaceAppMetricCard: View {
 
             Text(metric.detail)
                 .font(Stanford.caption(11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(1)
         }
         .padding(14)
@@ -735,7 +737,7 @@ struct WorkspaceAppMetricCard: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
         .help("Storage-backed metric: \(metric.detail)")
     }
@@ -754,7 +756,7 @@ struct WorkspaceAppChartCard: View {
             if chart.bars.isEmpty {
                 Text(chart.emptyMessage)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             } else {
                 switch chart.kind {
                 case "line":
@@ -775,7 +777,7 @@ struct WorkspaceAppChartCard: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
     }
 }
@@ -804,20 +806,20 @@ struct WorkspaceAppRunHistoryRow: View {
 
                     Text(row.triggerLabel)
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(1)
 
                     Spacer(minLength: 8)
 
                     Text(row.timeLabel)
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(1)
                 }
 
                 Text(row.summary)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(2)
 
                 if let linkedLabel = row.linkedLabel {
@@ -827,7 +829,7 @@ struct WorkspaceAppRunHistoryRow: View {
                         } label: {
                             Label(linkedLabel, systemImage: "arrow.up.forward.app")
                                 .font(Stanford.caption(11))
-                                .foregroundStyle(Stanford.lagunita)
+                                .foregroundStyle(Stanford.interactive)
                                 .lineLimit(1)
                         }
                         .buttonStyle(.plain)
@@ -835,7 +837,7 @@ struct WorkspaceAppRunHistoryRow: View {
                     } else {
                         Label(linkedLabel, systemImage: "link")
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .lineLimit(1)
                     }
                 }
@@ -846,7 +848,7 @@ struct WorkspaceAppRunHistoryRow: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
     }
 
@@ -859,7 +861,7 @@ struct WorkspaceAppRunHistoryRow: View {
         case "Blocked":
             Stanford.poppy.opacity(0.92)
         default:
-            .secondary
+            Stanford.textSecondary
         }
     }
 }
@@ -871,7 +873,7 @@ struct WorkspaceAppChartBarRow: View {
         HStack(spacing: 10) {
             Text(bar.label)
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(1)
                 .frame(width: 110, alignment: .leading)
 
@@ -917,7 +919,7 @@ struct WorkspaceAppStorageRecordForm: View {
 
                 Text(table.name)
                     .font(Stanford.caption(11).weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
 
                 Spacer()
             }
@@ -925,7 +927,7 @@ struct WorkspaceAppStorageRecordForm: View {
             if fields.isEmpty {
                 Text("This table has no editable fields.")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             } else {
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 190, maximum: 260), spacing: 10, alignment: .top)],
@@ -937,7 +939,7 @@ struct WorkspaceAppStorageRecordForm: View {
                             HStack(spacing: 4) {
                                 Text(field.name)
                                     .font(Stanford.caption(11).weight(.semibold))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Stanford.textSecondary)
                                     .lineLimit(1)
                                 if field.isRequired {
                                     Text("required")
@@ -947,8 +949,7 @@ struct WorkspaceAppStorageRecordForm: View {
                             }
 
                             TextField(field.type, text: binding(for: field.name))
-                                .textFieldStyle(.roundedBorder)
-                                .font(Stanford.caption(12))
+                                .formField()
                         }
                     }
                 }
@@ -964,12 +965,12 @@ struct WorkspaceAppStorageRecordForm: View {
                 Spacer()
 
                 Button("Cancel", action: onCancel)
-                    .buttonStyle(.borderless)
+                    .formButton()
 
                 Button(action: onSubmit) {
                     Label("Save Record", systemImage: "plus.circle")
                 }
-                .buttonStyle(.borderedProminent)
+                .formButton(.primary)
             }
         }
         .padding(14)
@@ -977,7 +978,7 @@ struct WorkspaceAppStorageRecordForm: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
     }
 
@@ -1007,11 +1008,11 @@ struct WorkspaceAppActionButton: View {
 
                 Text(action.disabledReason ?? action.type)
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(action.isEnabled ? Stanford.lagunita : .secondary)
+            .foregroundStyle(action.isEnabled ? Stanford.interactive : Stanford.textSecondary)
             .padding(12)
             .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
             .background(Color.primary.opacity(action.isEnabled ? 0.025 : 0.015))
@@ -1034,7 +1035,7 @@ struct WorkspaceAppMetadataRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(label)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .frame(width: 84, alignment: .leading)
 
             Text(value)
@@ -1100,7 +1101,7 @@ struct WorkspaceAppDependencyBindingCard: View {
 
             Text(binding.contract)
                 .font(Stanford.caption(12).weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(1)
 
             Text(targetLabel)
@@ -1111,7 +1112,7 @@ struct WorkspaceAppDependencyBindingCard: View {
 
             Text(binding.operations.isEmpty ? "No operations declared" : binding.operations.joined(separator: ", "))
                 .font(Stanford.caption(11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1121,7 +1122,7 @@ struct WorkspaceAppDependencyBindingCard: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
         .help("\(binding.contract): \(targetLabel)")
     }
@@ -1157,7 +1158,7 @@ struct WorkspaceAppAutomationStateCard: View {
     private var statusColor: Color {
         switch automation.status {
         case .disabled:
-            .secondary
+            Stanford.textSecondary
         case .enabled:
             Stanford.statusHealthy
         case .blocked:
@@ -1193,7 +1194,7 @@ struct WorkspaceAppAutomationStateCard: View {
 
             Text(automation.automationType)
                 .font(Stanford.caption(12).weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(1)
 
             Text(actionLabel)
@@ -1204,14 +1205,14 @@ struct WorkspaceAppAutomationStateCard: View {
 
             Text(whenItRuns)
                 .font(Stanford.caption(11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 
             if automation.isEnabled, !isWorkspaceArchived, let nextRunAt = automation.nextRunAt {
                 Text("Next run \(nextRunAt.formatted(date: .abbreviated, time: .shortened))")
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(1)
             }
 
@@ -1221,7 +1222,7 @@ struct WorkspaceAppAutomationStateCard: View {
                 Button(automation.isEnabled ? "Disable" : "Enable") {
                     onSetEnabled(!automation.isEnabled)
                 }
-                .buttonStyle(.bordered)
+                .formButton()
                 .controlSize(.small)
                 .help(automation.isEnabled
                     ? "Stop this schedule from running."
@@ -1234,7 +1235,7 @@ struct WorkspaceAppAutomationStateCard: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
         .help("\(automation.automationType): \(statusLabel)")
     }
@@ -1249,6 +1250,7 @@ struct WorkspaceAppStorageTableView: View {
 
     @State private var expanded = false
     @State private var filterText = ""
+    @FocusState private var isFilterFocused: Bool
     @State private var sortColumn: String?
     @State private var sortAscending = true
     private let collapsedRowLimit = 5
@@ -1283,32 +1285,30 @@ struct WorkspaceAppStorageTableView: View {
 
                 Text(filterText.isEmpty ? "\(table.rowCount) rows" : "\(rows.count) of \(table.rowCount)")
                     .font(Stanford.caption(11).weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
 
                 Spacer()
 
                 if !table.rows.isEmpty {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
                             .font(Stanford.caption(10))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                         TextField("Filter", text: $filterText)
                             .textFieldStyle(.plain)
-                            .font(Stanford.caption(11))
-                            .frame(width: 110)
+                            .font(Stanford.ui(12))
+                            .focused($isFilterFocused)
+                            .frame(width: 130)
                         if !filterText.isEmpty {
                             Button { filterText = "" } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .font(Stanford.caption(10))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Stanford.textSecondary)
                             }
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(Color.primary.opacity(0.04))
-                    .clipShape(Capsule())
+                    .modifier(CapabilityFieldBox(isFocused: isFilterFocused, height: 26))
                 }
             }
 
@@ -1323,14 +1323,14 @@ struct WorkspaceAppStorageTableView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "tray")
                             .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                         Text("No records yet")
                             .font(Stanford.caption(12).weight(.medium))
                             .foregroundStyle(.primary)
                     }
                     Text("Use an Add action above to create the first record.")
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 8)
@@ -1346,7 +1346,7 @@ struct WorkspaceAppStorageTableView: View {
                     if rows.isEmpty {
                         Text("No rows match “\(filterText)”")
                             .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .padding(.vertical, 4)
                     } else {
                         let visibleRows = expanded ? rows : Array(rows.prefix(collapsedRowLimit))
@@ -1370,7 +1370,7 @@ struct WorkspaceAppStorageTableView: View {
                             }
                             .buttonStyle(.plain)
                             .font(Stanford.caption(11).weight(.medium))
-                            .foregroundStyle(Stanford.lagunita)
+                            .foregroundStyle(Stanford.interactive)
                             .padding(.top, 2)
                         }
                     }
@@ -1382,7 +1382,7 @@ struct WorkspaceAppStorageTableView: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
     }
 
@@ -1407,12 +1407,12 @@ struct WorkspaceAppStorageHeaderRow: View {
                     HStack(spacing: 3) {
                         Text(column)
                             .font(Stanford.caption(11).weight(.semibold))
-                            .foregroundStyle(sortColumn == column ? Stanford.lagunita : .secondary)
+                            .foregroundStyle(sortColumn == column ? Stanford.interactive : Stanford.textSecondary)
                             .lineLimit(1)
                         if sortColumn == column {
                             Image(systemName: ascending ? "chevron.up" : "chevron.down")
                                 .font(Stanford.caption(8).weight(.bold))
-                                .foregroundStyle(Stanford.lagunita)
+                                .foregroundStyle(Stanford.interactive)
                         }
                         Spacer(minLength: 0)
                     }
@@ -1426,7 +1426,7 @@ struct WorkspaceAppStorageHeaderRow: View {
             if hasActions {
                 Text("Actions")
                     .font(Stanford.caption(11).weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .frame(width: 96, alignment: .trailing)
                     .lineLimit(1)
             }
@@ -1496,12 +1496,13 @@ struct WorkspaceAppDetailNotice: View {
     let title: String
     let message: String
     let systemImage: String
+    var tone = Stanford.statusWarn
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: systemImage)
                 .font(Stanford.ui(12, weight: .semibold))
-                .foregroundStyle(Stanford.statusWarn)
+                .foregroundStyle(tone)
                 .frame(width: 16, height: 16)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -1510,12 +1511,12 @@ struct WorkspaceAppDetailNotice: View {
                     .foregroundStyle(.primary)
                 Text(message)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(10)
-        .background(Stanford.statusWarn.opacity(0.08))
+        .background(tone.opacity(0.08))
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
     }
 }

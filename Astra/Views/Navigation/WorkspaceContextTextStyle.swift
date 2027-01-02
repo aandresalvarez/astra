@@ -65,7 +65,7 @@ final class WorkspaceContextTextStyle {
             return NSMutableAttributedString(string: text, attributes: tableLine)
         case .fence(let marks):
             let line = NSMutableAttributedString(string: text, attributes: codeLine)
-            line.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: content)
+            line.addAttribute(.foregroundColor, value: Stanford.textSecondaryNSColor, range: content)
             line.addAttributes(Self.mark(shown: showsMarks), range: marks)
             return line
         case .text:
@@ -79,7 +79,7 @@ final class WorkspaceContextTextStyle {
     }
 
     private static func mark(shown: Bool) -> [NSAttributedString.Key: Any] {
-        shown ? [.foregroundColor: NSColor.tertiaryLabelColor] : [.workspaceContextHidden: true]
+        shown ? [.foregroundColor: Stanford.textTertiaryNSColor] : [.workspaceContextHidden: true]
     }
 
     private func style(
@@ -100,7 +100,7 @@ final class WorkspaceContextTextStyle {
         case .blockquoteMarker:
             line.addAttributes([
                 .paragraphStyle: quoteParagraph,
-                .foregroundColor: NSColor.secondaryLabelColor,
+                .foregroundColor: Stanford.textSecondaryNSColor,
                 .workspaceContextBlock: WorkspaceContextLayoutManager.Block.quote.rawValue
             ], range: whole)
             line.addAttributes(Self.mark(shown: showsMarks), range: range)
@@ -123,7 +123,7 @@ final class WorkspaceContextTextStyle {
             line.addAttribute(.obliqueness, value: 0.16, range: range)
         case .strikethrough:
             line.addAttributes([
-                .foregroundColor: NSColor.secondaryLabelColor,
+                .foregroundColor: Stanford.textSecondaryNSColor,
                 .strikethroughStyle: NSUnderlineStyle.single.rawValue
             ], range: range)
         case .linkLabel:
@@ -146,7 +146,7 @@ final class WorkspaceContextTextStyle {
         )
         line.addAttribute(
             .foregroundColor,
-            value: showsMarks ? NSColor.tertiaryLabelColor : NSColor.secondaryLabelColor,
+            value: showsMarks ? Stanford.textTertiaryNSColor : Stanford.textSecondaryNSColor,
             range: range
         )
         if isBullet, !showsMarks {

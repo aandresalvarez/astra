@@ -32,7 +32,7 @@ struct DiffsTabView: View {
                                 .font(Stanford.body(15))
                             Text(change.path)
                                 .font(Stanford.caption(11))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(Stanford.textTertiary)
                                 .lineLimit(1)
                         }
                     }
@@ -52,18 +52,18 @@ struct DiffsTabView: View {
                                 Spacer()
                                 Text(change.timestamp, style: .time)
                                     .font(Stanford.caption(12))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Stanford.textSecondary)
                             }
 
                             Text(change.path)
                                 .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
 
                             if change.kind == .write {
                                 if let content = change.content {
                                     Text("New file content:")
                                         .font(Stanford.caption(12))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Stanford.textSecondary)
                                     Text(content)
                                         .font(Stanford.ui(12, design: .monospaced))
                                         .textSelection(.enabled)

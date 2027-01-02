@@ -35,7 +35,7 @@ struct WorkspaceHeaderRow<TaskMenu: View, Trailing: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             slots
         }
-        .padding(.leading, model.openTask == nil && model.openRoutine == nil ? 16 : 10)
+        .padding(.leading, 10)
         .padding(.trailing, 14)
         .frame(height: WorkspacePageLayout.headerHeight)
         // Over the color and under the buttons: what is left of the row moves
@@ -43,11 +43,7 @@ struct WorkspaceHeaderRow<TaskMenu: View, Trailing: View>: View {
         .background { WorkspaceShellDragArea() }
         .background { if model.openTask == nil, model.openRoutine != nil { backToRoutines } }
         .backgroundPreferenceValue(WorkspaceHeaderPanel.Anchors.self, panels)
-        .background(Stanford.cardBackground, ignoresSafeAreaEdges: .top)
-        // Not a `Divider`: that one turns vertical when the row sits in an `HStack`.
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Stanford.separator).frame(height: 1)
-        }
+        .workspaceFrameRow()
         .onChange(of: PanelOwner(
             workspaceID: model.workspaceID, taskID: model.openTask?.id, routine: model.openRoutine.map { $0.id }
         )) {
@@ -55,12 +51,13 @@ struct WorkspaceHeaderRow<TaskMenu: View, Trailing: View>: View {
             openPanel = nil
             isRenamingTask = false
         }
-        .alert("Rename task", isPresented: $isRenamingTask) {
-            TextField("Task name", text: $taskNameDraft)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename", action: saveTaskName)
-        } message: {
-            Text("Enter a new name for this task.")
+        .appAlert(isPresented: $isRenamingTask) {
+            AppAlert(
+                "Rename task", "Enter a new name for this task.", field: .init(name: "Task name", text: $taskNameDraft)
+            ) {
+                AppAlertButton.cancel
+                AppAlertButton("Rename", action: saveTaskName)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Workspace header")
@@ -132,12 +129,13 @@ struct WorkspaceHeaderRow<TaskMenu: View, Trailing: View>: View {
                             },
                             onClose: { openPanel = nil }
                         )
+                        .menuSurface()
                     }
                     .position(x: proxy[anchor].midX, y: proxy[anchor].midY)
             }
             if let anchor = anchors[.tasks] {
                 hook(.tasks, at: proxy[anchor])
-                    .popover(isPresented: isPresented(.tasks), arrowEdge: .bottom) { taskPicker }
+                    .popover(isPresented: isPresented(.tasks), arrowEdge: .bottom) { taskPicker.menuSurface() }
                     .position(x: proxy[anchor].midX, y: proxy[anchor].midY)
             }
         }

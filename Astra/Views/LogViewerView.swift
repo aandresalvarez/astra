@@ -165,7 +165,7 @@ struct LogViewerView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Logs")
-                    .font(Stanford.heading(22))
+                    .font(Stanford.pageTitle(22))
                 Text("Live sanitized audit stream and diagnostics")
                     .font(Stanford.caption(12))
                     .foregroundStyle(.secondary)

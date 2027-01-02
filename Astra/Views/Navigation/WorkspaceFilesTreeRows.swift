@@ -15,7 +15,6 @@ enum WorkspaceFilesTreeLayout {
 /// "Find a file", over the tree.
 struct WorkspaceFilesSearchField: View {
     @Binding var text: String
-    let place: WorkspaceFilesTreePlace
     let onSubmit: () -> Void
 
     var body: some View {
@@ -44,9 +43,8 @@ struct WorkspaceFilesSearchField: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 30)
-        // On the grey of the page it is a white field; the shelf is white.
-        .background(place == .page ? AnyShapeStyle(Stanford.cardBackground)
-            : AnyShapeStyle(Color.primary.opacity(Stanford.fillSoft)), in: shape)
+        .background(Stanford.cardBackground, in: shape)
+        .overlay { shape.strokeBorder(Stanford.workspaceBorder) }
     }
 }
 
@@ -98,12 +96,12 @@ struct WorkspaceFilesFolderRow: View {
             .accessibilityAddTraits(.isButton)
 
             if let menu {
-                Menu { menu } label: { WorkspaceFilesMenuLabel() }
+                AppMenu(name: "Options for \(title)") { menu } label: { WorkspaceFilesMenuLabel() }
                     .workspaceFilesMenu(help: "Options for \(title)")
             }
         }
         .padding(.leading, 4)
-        .contextMenu { if let menu { menu } }
+        .appContextMenu(isOn: menu != nil) { if let menu { menu } }
     }
 }
 
@@ -123,7 +121,7 @@ struct WorkspaceFilesFolderMenu: View {
             WorkspaceFilesPasteboard.copy(folder.path)
         }
         if let onRemove {
-            Divider()
+            MenuDivider()
             Button("Remove folder…", systemImage: "trash", role: .destructive, action: onRemove)
         }
     }
@@ -160,7 +158,7 @@ struct WorkspaceFilesNodeRow: View {
         .accessibilityLabel(node.name)
         .accessibilityValue(node.isDirectory ? (row.isOpen ? "Open folder" : "Closed folder") : "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .contextMenu { WorkspaceFilesNodeMenu(node: node, onOpen: onOpen, onOpenGeneratedFile: onOpenGeneratedFile) }
+        .appContextMenu { WorkspaceFilesNodeMenu(node: node, onOpen: onOpen, onOpenGeneratedFile: onOpenGeneratedFile) }
     }
 
     private var symbolName: String {
@@ -296,7 +294,7 @@ struct WorkspaceFilesMenuLabel: View {
     var body: some View {
         Image(systemName: "ellipsis")
             .font(Stanford.ui(13, weight: .semibold))
-            .foregroundStyle(Stanford.interactive)
+            .foregroundStyle(Stanford.workspaceAccent)
             .frame(width: 24, height: 24)
             .contentShape(Rectangle())
     }

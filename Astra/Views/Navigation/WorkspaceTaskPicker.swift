@@ -56,7 +56,7 @@ struct WorkspaceTaskPicker: View {
                 text: Binding(get: { state.query }, set: { state.setQuery($0) })
             )
             .textFieldStyle(.plain)
-            .font(Stanford.ui(14))
+            .font(Stanford.menuFont)
             .focused($isSearchFocused)
             .onSubmit(openSelection)
             .onKeyPress(.downArrow) { move(by: 1) }
@@ -69,8 +69,8 @@ struct WorkspaceTaskPicker: View {
             .accessibilityLabel("Find a task")
             .accessibilityIdentifier("WorkspaceTaskPickerSearch")
         }
-        .padding(.horizontal, 14)
-        .frame(height: 40)
+        .padding(.horizontal, MenuLayout.contentInset)
+        .frame(height: MenuLayout.searchHeight)
     }
 
     private func move(by offset: Int) -> KeyPress.Result {
@@ -99,13 +99,7 @@ struct WorkspaceTaskPicker: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(state.sections) { section in
-                        Text(section.group.title)
-                            .font(Stanford.ui(12, weight: .semibold))
-                            .foregroundStyle(Stanford.textSecondary)
-                            .padding(.horizontal, 10)
-                            .padding(.top, 10)
-                            .padding(.bottom, 2)
-                            .accessibilityAddTraits(.isHeader)
+                        MenuHeader(section.group.title)
                         ForEach(section.entries) { entry in
                             WorkspaceTaskPickerRow(
                                 entry: entry,
@@ -116,13 +110,13 @@ struct WorkspaceTaskPicker: View {
                     }
                     if state.sections.isEmpty {
                         Text(state.searchText.isEmpty ? "No open tasks." : "No tasks match “\(state.searchText)”.")
-                            .font(Stanford.ui(14))
+                            .font(Stanford.menuFont)
                             .foregroundStyle(Stanford.textSecondary)
-                            .padding(10)
+                            .padding(MenuLayout.rowInset)
                     }
                 }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 6)
+                .padding(.horizontal, MenuLayout.padding)
+                .padding(.bottom, MenuLayout.padding)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: Self.listHeight)
@@ -141,17 +135,11 @@ struct WorkspaceTaskPicker: View {
         return Button(action: onShowBoard) {
             Text("Show the board")
                 .font(Stanford.ui(13, weight: .semibold))
-                .foregroundStyle(Stanford.interactive)
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-                .background(
-                    isSelected ? Stanford.selectionFill : .clear,
-                    in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-                )
-                .contentShape(Rectangle())
+                .foregroundStyle(Stanford.workspaceAccent)
+                .menuRow(isSelected: isSelected)
         }
         .buttonStyle(.plain)
-        .padding(6)
+        .padding(MenuLayout.padding)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -166,13 +154,13 @@ private struct WorkspaceTaskPickerRow: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 12) {
+            HStack(spacing: MenuLayout.iconSpacing) {
                 Image(systemName: entry.state.symbolName)
-                    .font(Stanford.ui(14))
+                    .font(Stanford.menuIconFont)
                     .foregroundStyle(entry.state.color)
-                    .frame(width: 18)
+                    .frame(width: MenuLayout.iconWidth)
                 Text(entry.title)
-                    .font(Stanford.ui(14, weight: entry.hasNewResult ? .semibold : .regular))
+                    .font(entry.hasNewResult ? Stanford.menuFont.weight(.semibold) : Stanford.menuFont)
                     .foregroundStyle(Stanford.black)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -184,15 +172,12 @@ private struct WorkspaceTaskPickerRow: View {
                 Spacer(minLength: 8)
                 if entry.hasNewResult { NewResultDot() }
                 Text(Formatters.relativeShort(entry.lastActivity))
-                    .font(Stanford.ui(13))
+                    .font(Stanford.menuDetailFont)
                     .monospacedDigit()
                     .foregroundStyle(Stanford.textSecondary)
                     .fixedSize()
             }
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(fill, in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
-            .contentShape(Rectangle())
+            .menuRow(isSelected: isSelected, isHovered: isHovered)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -202,11 +187,6 @@ private struct WorkspaceTaskPickerRow: View {
         .accessibilityValue(accessibilityValue)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, open)
-    }
-
-    private var fill: Color {
-        if isSelected { return Stanford.selectionFill }
-        return isHovered ? Color.primary.opacity(0.04) : .clear
     }
 
     private var accessibilityValue: String {

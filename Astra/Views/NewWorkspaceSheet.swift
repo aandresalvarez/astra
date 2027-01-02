@@ -31,46 +31,27 @@ struct NewWorkspaceSheet: View {
                         }
                     }
                 )
+                .padding(.horizontal, FormLayout.padding)
             }
             .scrollIndicators(.visible)
+            // The bar is at the edge of the sheet, beside the fields.
+            .padding(.horizontal, -FormLayout.padding)
             footer
         }
         .padding(24)
         .frame(width: 620)
         .frame(maxHeight: 760)
         .background(Stanford.panelBackground)
-        .alert("Create with unvalidated capabilities?", isPresented: $isShowingValidationWarning) {
-            Button("Continue Anyway") {
-                onCreate()
+        .appAlert(isPresented: $isShowingValidationWarning) {
+            AppAlert("Create with unvalidated capabilities?", validationWarnings.prefix(3).joined(separator: "\n")) {
+                AppAlertButton("Continue Anyway") { onCreate() }
+                AppAlertButton("Back", role: .cancel)
             }
-            Button("Back", role: .cancel) {}
-        } message: {
-            Text(validationWarnings.prefix(3).joined(separator: "\n"))
         }
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Stanford.lagunita.opacity(0.12))
-                Image(systemName: "folder.badge.plus")
-                    .font(Stanford.ui(20, weight: .semibold))
-                    .foregroundStyle(Stanford.lagunita)
-            }
-            .frame(width: 42, height: 42)
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text("New Workspace")
-                    .font(Stanford.heading(22))
-                    .foregroundStyle(Stanford.black)
-
-                Text(WorkspaceSetupFormMode.standard.presentation.headerSubtitle)
-                    .font(Stanford.body(14))
-                    .foregroundStyle(Stanford.coolGrey)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
+        FormTitle(title: "New Workspace", detail: WorkspaceSetupFormMode.standard.presentation.headerSubtitle)
     }
 
     private var canCreate: Bool {
@@ -79,15 +60,9 @@ struct NewWorkspaceSheet: View {
 
     private var footer: some View {
         HStack {
-            if let firstIssue = validationIssues.first {
-                Label(firstIssue, systemImage: "exclamationmark.triangle.fill")
-                    .font(Stanford.caption(11))
-                    .foregroundStyle(Stanford.poppy)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            } else if let firstWarning = validationWarnings.first {
-                Label(firstWarning, systemImage: "exclamationmark.triangle.fill")
-                    .font(Stanford.caption(11))
+            if let note = validationIssues.first ?? validationWarnings.first {
+                Label(note, systemImage: "exclamationmark.triangle.fill")
+                    .font(Stanford.ui(13))
                     .foregroundStyle(Stanford.poppy)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -96,14 +71,13 @@ struct NewWorkspaceSheet: View {
             Spacer()
 
             Button("Cancel", action: onCancel)
-                .buttonStyle(StanfordButtonStyle(isPrimary: false))
+                .formButton(.bordered)
                 .keyboardShortcut(.cancelAction)
 
             Button("Create", action: attemptCreate)
-                .buttonStyle(StanfordButtonStyle())
+                .formButton(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canCreate)
-                .opacity(canCreate ? 1 : 0.45)
         }
     }
 
@@ -125,13 +99,8 @@ extension WorkspaceSetupForm {
         // `.top` (not `.firstTextBaseline`): a baseline-aligned HStack that can hold selectable
         // `Text` live-locks SwiftUI's layout engine. Keep `.top`. See MarkdownTextView in TaskMainView.
         HStack(alignment: .top, spacing: 7) {
-            Image(systemName: "wand.and.stars")
-                .font(Stanford.ui(10, weight: .medium))
-                .foregroundStyle(Stanford.lagunita)
-                .frame(width: 14)
             Text(availableCapabilityShortcutText)
-                .font(Stanford.caption(11))
-                .foregroundStyle(Stanford.coolGrey)
+                .formDetail()
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer()
@@ -139,8 +108,8 @@ extension WorkspaceSetupForm {
                 selectAvailableCapabilities()
             }
             .font(Stanford.caption(11))
-            .buttonStyle(.borderless)
-            .tint(Stanford.lagunita)
+            .formButton(.verb)
+            .tint(Stanford.interactive)
             .disabled(!hasAvailableCapabilityDefaults)
         }
         .padding(.horizontal, 2)
@@ -151,63 +120,59 @@ extension WorkspaceSetupForm {
         let packageID = option.packageID
         let isSelected = packageID.map { draft.selectedCapabilityIDs.contains($0) } ?? false
 
-        return VStack(alignment: .leading, spacing: 9) {
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: option.icon)
                     .font(Stanford.ui(14, weight: .semibold))
-                    .foregroundStyle(isSelected ? Stanford.lagunita : Stanford.coolGrey)
+                    .foregroundStyle(isSelected ? Stanford.workspaceAccent : Stanford.coolGrey)
                     .frame(width: 24)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(option.title)
-                        .font(Stanford.body(13).weight(.medium))
+                        .font(Stanford.ui(15))
                         .foregroundStyle(Stanford.black)
                     Text(capabilityOutcomeSubtitle(for: option))
-                        .font(Stanford.caption(11))
-                        .foregroundStyle(Stanford.coolGrey)
+                        .formDetail()
                         .lineLimit(1)
                 }
 
                 Spacer()
 
                 if let packageID {
-                    Text(capabilityStatusText(for: packageID))
-                        .font(Stanford.caption(10).weight(.semibold))
-                        .foregroundStyle(capabilityStatusColor(for: packageID))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(capabilityStatusColor(for: packageID).opacity(0.1))
-                        .clipShape(Capsule())
+                    capabilityStatus(for: packageID)
 
                     Toggle("", isOn: capabilityBinding(for: packageID))
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .tint(Stanford.lagunita)
+                        .tint(Stanford.workspaceAccent)
                         .accessibilityLabel(option.title)
                 }
             }
 
             if let packageID, isSelected {
-                capabilitySetupFields(for: packageID)
-                if let issue = capabilityIssue(for: packageID) {
-                    capabilityInlineMessage(
-                        icon: "exclamationmark.triangle.fill",
-                        message: issue,
-                        tint: Stanford.poppy
-                    )
+                VStack(alignment: .leading, spacing: 12) {
+                    capabilitySetupFields(for: packageID)
+                    if let issue = capabilityIssue(for: packageID) {
+                        capabilityInlineMessage(
+                            icon: "exclamationmark.triangle.fill",
+                            message: issue,
+                            tint: Stanford.poppy
+                        )
+                    }
+                    capabilityValidationControls(for: packageID)
                 }
-                capabilityValidationControls(for: packageID)
+                .padding(.leading, 34)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 10)
-        .background(isSelected ? Stanford.lagunita.opacity(0.08) : Stanford.fog.opacity(0.45))
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(isSelected ? Stanford.lagunita.opacity(Stanford.strokeActive) : Stanford.borderSubtle, lineWidth: 1)
-        )
+        .padding(.vertical, 11)
+    }
+
+    private func capabilityStatus(for packageID: String) -> some View {
+        let color = capabilityStatusColor(for: packageID)
+        return Text(capabilityStatusText(for: packageID))
+                .font(Stanford.ui(13))
+                .foregroundStyle(color == Stanford.coolGrey ? Stanford.textSecondary : color)
     }
 
     @ViewBuilder
@@ -233,16 +198,14 @@ extension WorkspaceSetupForm {
                 )
 
                 HStack {
-                    Text("Project defaults")
-                        .font(Stanford.caption(10).weight(.semibold))
-                        .foregroundStyle(Stanford.coolGrey)
-                        .textCase(.uppercase)
+                    capabilityFieldName("Project defaults")
                     Spacer()
                     if hasVertexDefaults {
                         Button("Use Vertex Settings") {
                             applyCapabilityDefaults()
                         }
                         .font(Stanford.caption(11))
+                        .formButton(.verb)
                     }
                 }
                 capabilityTextField("GCP project", prompt: "my-gcp-project", text: $draft.capabilityConfiguration.gcpProject)
@@ -266,12 +229,11 @@ extension WorkspaceSetupForm {
                 .frame(width: 14)
                 .padding(.top, 1)
             Text(message)
-                .font(Stanford.caption(11))
-                .foregroundStyle(Stanford.coolGrey)
+                .formDetail()
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 0)
     }
 
     private func capabilityValidationControls(for packageID: String) -> some View {
@@ -285,19 +247,18 @@ extension WorkspaceSetupForm {
                     HStack(spacing: 6) {
                         if case .checking = state {
                             ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "checkmark.shield")
+                                .controlSize(.mini)
                         }
                         Text(state == .checking ? "Testing" : "Test Connection")
                     }
                 }
                 .font(Stanford.caption(11).weight(.semibold))
+                .formButton()
                 .disabled(blocked || state == .checking)
                 .help(blocked ? "Complete setup fields before testing this capability." : "Run the checks ASTRA uses before task execution.")
 
                 Text(capabilityValidationSummary(for: packageID))
-                    .font(Stanford.caption(11))
+                    .font(Stanford.ui(13))
                     .foregroundStyle(capabilityValidationColor(for: packageID))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -334,26 +295,19 @@ extension WorkspaceSetupForm {
     }
 
     private func capabilityTextField(_ label: String, prompt: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(Stanford.caption(10).weight(.semibold))
-                .foregroundStyle(Stanford.coolGrey)
-                .textCase(.uppercase)
-            TextField(prompt, text: text)
-                .textFieldStyle(.roundedBorder)
-                .font(Stanford.ui(12))
-        }
+        capabilityField(label) { FormTextField(label, prompt: prompt, text: text) }
     }
 
     private func capabilitySecretField(_ label: String, prompt: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(Stanford.caption(10).weight(.semibold))
-                .foregroundStyle(Stanford.coolGrey)
-                .textCase(.uppercase)
-            SecretEntryField(prompt, text: text)
-                .font(Stanford.ui(12))
-        }
+        capabilityField(label) { CapabilitySecretField(label, prompt: prompt, text: text) }
+    }
+
+    private func capabilityField(_ label: String, @ViewBuilder field: () -> some View) -> some View {
+        FormFieldRow(label, field: field)
+    }
+
+    private func capabilityFieldName(_ name: String) -> some View {
+        Text(name).formDetail()
     }
 
     var selectedCapabilitySummary: String {
@@ -748,8 +702,7 @@ extension WorkspaceSetupForm {
                         .font(Stanford.ui(12))
                         .foregroundStyle(capabilityPrerequisiteColor(for: packageID))
                     Text(capabilityPrerequisiteMessage(for: packageID, readyMessage: readyMessage))
-                        .font(Stanford.caption(11))
-                        .foregroundStyle(Stanford.coolGrey)
+                        .formDetail()
                     Spacer(minLength: 8)
                     if let (prerequisite, status) = firstBlockingPrerequisite(for: packageID), GitHubRepositoryAccessRepairButton.supports(prerequisite, status: status) {
                         GitHubRepositoryAccessRepairButton(workingDirectory: rootPath) {
@@ -757,7 +710,8 @@ extension WorkspaceSetupForm {
                         }
                     } else if let authorizationURL = capabilityAuthorizationURL(for: packageID) {
                         Link("Authorize", destination: authorizationURL)
-                            .font(Stanford.caption(11).weight(.semibold))
+                            .font(Stanford.ui(13, weight: .semibold))
+                            .tint(Stanford.workspaceAccent)
                     }
                     Button {
                         Task { await probeCapabilityPrerequisites(for: packageID, forceRefresh: true) }
@@ -766,11 +720,11 @@ extension WorkspaceSetupForm {
                             ProgressView()
                                 .controlSize(.small)
                         } else {
-                            Label("Re-check", systemImage: "arrow.clockwise")
-                                .labelStyle(.titleAndIcon)
+                            Text("Re-check")
                         }
                     }
                     .font(Stanford.caption(11))
+                    .formButton(.verb)
                     .disabled(isProbingCapability(packageID))
                 }
 
@@ -915,5 +869,58 @@ extension WorkspaceSetupForm {
 
     private func capabilityPrerequisiteColor(for packageID: String) -> Color {
         capabilityPrerequisitesReady(for: packageID) ? Stanford.paloAltoGreen : Stanford.poppy
+    }
+}
+
+/// The rows of the capabilities: one card with lines between them.
+struct SetupCapabilityRows<Row: View>: View {
+    @ViewBuilder let row: (OnboardingCapabilityOption) -> Row
+
+    var body: some View {
+        let options = OnboardingCapabilitySetup.configurableOptions
+        WorkspacePageCard {
+            ForEach(options) { option in
+                if option.id != options.first?.id { Divider() }
+                row(option)
+            }
+        }
+    }
+}
+
+struct SetupOptionalMark: View {
+    var body: some View {
+        Text("Optional").formDetail()
+    }
+}
+
+/// The box of the name.
+struct SetupFieldBox: ViewModifier {
+    let isFocused: Bool
+
+    func body(content: Content) -> some View {
+        content.modifier(CapabilityFieldBox(isFocused: isFocused, height: FormLayout.nameHeight))
+    }
+}
+
+/// The box of the guidance, with an example while it is empty.
+struct SetupEditorBox: ViewModifier {
+    let isFocused: Bool
+    let placeholder: String?
+
+    func body(content: Content) -> some View {
+        content
+            .frame(minHeight: 86)
+            .formEditorBox(isFocused: isFocused)
+            .overlay(alignment: .topLeading) {
+                if let placeholder {
+                    Text(placeholder)
+                        .font(Stanford.body(14))
+                        .foregroundStyle(Stanford.textTertiary)
+                        .padding(.horizontal, CapabilityFieldBox.inset)
+                        .padding(.vertical, CapabilityFieldBox.textInset)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
     }
 }
