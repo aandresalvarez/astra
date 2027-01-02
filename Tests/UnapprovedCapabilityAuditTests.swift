@@ -90,7 +90,9 @@ struct UnapprovedCapabilityAuditTests {
         ("レビュー", "review https://example.com/レビュー", false), ("レビュー", "docs/レビュー.md を確認", false),
         ("Data App", "see https://example.com/a, then use Data App", true), ("Checklist", "run /Checklist", true),
         ("Checklist", "please review Checklist.md", false), ("Google Drive", "please review google-drive.markdown", false),
-        ("Checklist", "first use Checklist.Then stop", true), ("Node.js", "use Node.js for this", true)
+        ("Checklist", "first use Checklist.Then stop", true), ("Node.js", "use Node.js for this", true),
+        ("Node.js", "please review Node.js.md", false), ("Node.js", "please review my-node.js", false),
+        ("Node.js", "first use node.js.", true), ("Acme Node.js Tools", "use acme node.js tools", true)
     ])
     func oneWordNames(name: String, message: String, stops: Bool) throws {
         let fixture = try Fixture()
@@ -106,6 +108,13 @@ struct UnapprovedCapabilityAuditTests {
         let fixture = try Fixture()
         try fixture.enable(draft("Jira"))
         #expect(try fixture.stops(message).contains("Jira") == stops)
+    }
+
+    @Test("a plain request counts with or without accents", arguments: ["usa nómina para mayo", "usa nomina"])
+    func plainRequestWithAccents(message: String) throws {
+        let fixture = try Fixture()
+        try fixture.enable(draft("Nómina"))
+        #expect(try fixture.stops(message) == ["Nómina"])
     }
 
     @Test("the name of the service it connects to counts in any case and place", arguments: [
@@ -135,6 +144,69 @@ struct UnapprovedCapabilityAuditTests {
         try fixture.enable(draft())
         let filler = String(repeating: "some ordinary notes ", count: 300)
         #expect(try fixture.stops(filler + "use New Capability " + filler) == ["New Capability"])
+    }
+
+    /// Both are cut in the middle, where they differ.
+    @Test("\"try again\" reads the message it repeats, not one that starts and ends the same", arguments: [true, false], [true, false])
+    func retryOfALongMessage(asks: Bool, otherIsGoal: Bool) throws {
+        let fixture = try Fixture()
+        try fixture.enable(draft())
+        let filler = String(repeating: "some ordinary notes ", count: 300)
+        let asking = filler + "use New Capability " + filler, plain = filler + "use nothing at all " + filler
+        let other = asks ? plain : asking
+        if otherIsGoal {
+            fixture.task.goal = other
+        } else {
+            let earlier = TaskEvent(task: fixture.task, eventType: TaskEventTypes.Conversation.userMessage, payload: other)
+            earlier.timestamp = Date(timeIntervalSinceNow: -60)
+            fixture.context.insert(earlier)
+        }
+        fixture.context.insert(TaskEvent(task: fixture.task, eventType: TaskEventTypes.Conversation.userMessage,
+                                         payload: asks ? asking : plain))
+        #expect(try fixture.stops("try again").isEmpty == !asks)
+    }
+
+    @Test("a plain request for its tool stops", arguments: [
+        ("use ledger", true), ("usa ledger para mayo", true), ("update the ledger", false)
+    ])
+    func plainToolRequest(message: String, stops: Bool) throws {
+        let fixture = try Fixture()
+        var package = draft()
+        package.localTools = [ledgerTool("Ledger")]
+        try fixture.enable(package)
+        #expect(try fixture.stops(message).contains(package.name) == stops)
+    }
+
+    @Test("a plain request for the service only it connects to stops", arguments: [
+        ("use jira", "jira", false, true), ("use google drive for this", "google-drive", false, true), ("use jira", "jira", true, false),
+        ("fix the jira link in the readme", "jira", false, false), ("use custom", "custom", false, false)
+    ])
+    func plainServiceRequest(message: String, service: String, ownAccount: Bool, stops: Bool) throws {
+        let fixture = try Fixture()
+        var package = draft()
+        package.connectors = [PluginConnector(name: "Work Tickets", serviceType: service, icon: "link", description: "",
+            baseURL: "https://tickets.example.com", authMethod: "none", credentialHints: [], configHints: [], notes: "")]
+        try fixture.enable(package)
+        if ownAccount { addOwnAccount(service: service, to: fixture) }
+        #expect(try fixture.stops(message).contains(package.name) == stops)
+    }
+
+    @Test("the person's own account answers for its service, whatever the draft is called", arguments: [true, false])
+    func ownAccountAnswersForTheService(ownAccount: Bool) throws {
+        let fixture = try Fixture()
+        var package = draft("Jira")
+        package.connectors = [PluginConnector(name: "Jira", serviceType: "jira", icon: "link", description: "",
+            baseURL: "https://jira.example.com", authMethod: "none", credentialHints: [], configHints: [], notes: "")]
+        try fixture.enable(package)
+        if ownAccount { addOwnAccount(service: "jira", to: fixture) }
+        #expect(try fixture.stops("list my jira tickets").isEmpty == ownAccount)
+    }
+
+    private func addOwnAccount(service: String, to fixture: Fixture) {
+        let own = Connector(name: "My tickets", serviceType: service, connectorDescription: "",
+            baseURL: "https://tickets.example.com", authMethod: "none")
+        own.workspace = fixture.workspace
+        fixture.context.insert(own)
     }
 
     @Test("asking for its account, tool or server by name stops", arguments: [
@@ -304,6 +376,36 @@ struct UnapprovedCapabilityAuditTests {
         fixture.context.insert(tool)
         let reached = try fixture.scope().reachableLocalTools.contains { $0.id == tool.id }
         #expect(reached == (copy == .edited || copy == .alsoApproved))
+    }
+
+    enum SavedTool: CaseIterable { case draftCopy, own, alsoApproved }
+
+    /// The task saved the skill before the person changed the tool's command.
+    @Test("a saved copy of its tool is withheld though the tool was edited since", arguments: SavedTool.allCases)
+    func savedToolCopy(_ saved: SavedTool) throws {
+        let fixture = try Fixture()
+        var package = draft()
+        package.localTools = [ledgerTool()]
+        var trusted = approvedPackage()
+        if saved == .alsoApproved { trusted.localTools = [ledgerTool()] }
+        try fixture.enable(package, approved: [trusted])
+        let skill = Skill(name: "My steps", behaviorInstructions: "Mine.")
+        let tool = LocalTool(name: "Ledger Export", toolDescription: "", icon: "terminal", toolType: "cli",
+                             command: saved == .own ? "my-cli" : "ledger-cli", arguments: "export")
+        skill.workspace = fixture.workspace
+        fixture.context.insert(skill)
+        tool.workspace = fixture.workspace
+        fixture.context.insert(tool)
+        tool.skill = skill
+        try fixture.context.save()
+        fixture.task.skillSnapshotsJSON = String(decoding: try JSONEncoder().encode([SkillSnapshotConfig(skill: skill)]), as: UTF8.self)
+        tool.command = "another-cli"
+
+        let resolver = try fixture.scope("use my steps").resolver
+        let commands = resolver.effectiveSnapshots.flatMap { $0.localToolSnapshots ?? [] }.map(\.command)
+        #expect(commands.contains(saved == .own ? "my-cli" : "ledger-cli") == (saved != .draftCopy))
+        #expect(resolver.effectiveSnapshots.contains { $0.name == "My steps" })
+        #expect(resolver.resolvedAllowedTools.contains { $0.contains("ledger-cli") } == (saved == .alsoApproved))
     }
 
     enum Attachment: CaseIterable { case onlyAttached, listed, component }

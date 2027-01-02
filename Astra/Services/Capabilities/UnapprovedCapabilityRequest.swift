@@ -15,7 +15,7 @@ struct UnapprovedCapabilityRequest {
     private let text: String
     private let words: String
     /// The same with file names left in, for a name that looks like one ("Node.js").
-    private let wordsWithFiles: String
+    private let textWithFiles: String
     private let inventory: TaskCapabilityPromptScope
     private let usableTools: [LocalTool]
     private let usableConnectors: [Connector]
@@ -26,10 +26,9 @@ struct UnapprovedCapabilityRequest {
          snapshot: TaskCapabilityResolutionSnapshot, submittedText: String) {
         self.workspace = workspace
         inventory = snapshot.fullInventory
-        let turn = Self.writtenTurn(snapshot.providerLaunchContextText, submittedText: submittedText, task: task)
-        let withFiles = Self.withoutPaths(Self.words(in: turn).isEmpty ? "\(task.title)\n\(task.goal)" : turn)
-        wordsWithFiles = Self.words(in: withFiles)
-        text = Self.withoutFileNames(withFiles)
+        let turn = Self.writtenTurn(snapshot, submittedText: submittedText, task: task)
+        textWithFiles = Self.withoutPaths(Self.words(in: turn).isEmpty ? "\(task.title)\n\(task.goal)" : turn)
+        text = Self.withoutFileNames(textWithFiles)
         words = Self.words(in: text)
 
         let enabled = Set(WorkspaceCapabilityActivation.state(of: workspace).capabilityIDs)
@@ -47,7 +46,7 @@ struct UnapprovedCapabilityRequest {
         }
         let names = runnable.flatMap { [$0.name] + $0.tags + $0.mcpServers.map(\.displayName) }
             + TaskCapabilityResolver(task: task).launchSkills.map(\.name)
-            + usableTools.map(\.name) + usableConnectors.map(\.name)
+            + usableTools.map(\.name) + usableConnectors.flatMap { [$0.name] + Self.service($0.serviceType) }
         usableNames = Set(names.map(Self.words(in:)))
     }
 
@@ -60,7 +59,7 @@ struct UnapprovedCapabilityRequest {
         }
 
         // "Jira" is no ordinary word in a capability that connects to Jira.
-        let services = Set(package.connectors.map { Self.words(in: $0.serviceType) })
+        let services = package.connectors.flatMap { Self.service($0.serviceType) }
         // A one-word tag ("review") is ordinary wording; "google-drive" is a name.
         let tags = package.tags.filter { Self.words(in: $0).contains(" ") }
         // A row may have been renamed since.
@@ -75,16 +74,26 @@ struct UnapprovedCapabilityRequest {
             + inventory.connectors.filter { isPackageRow($0.originPackageID, $0.id) })
             .filter { !$0.isDeleted && !usableAccountIDs.contains($0.id) }
             .flatMap { [$0.name, WorkspaceCapabilityActivation.alias(of: $0, in: workspace)] }
-        if ([package.name] + tags + skills + connectors + accounts + package.mcpServers.map(\.displayName)).contains(where: { isNamed($0, services: services) }) {
+        if ([package.name] + tags + skills + connectors + accounts + package.mcpServers.map(\.displayName))
+            .contains(where: { isNamed($0, services: Set(services.map(Self.words(in:)))) }) {
             return true
         }
+        // A service no name here tells of counts only in a plain request: "fix
+        // the GitHub link" needs no GitHub account.
+        if services.contains(where: { !isUsable($0) && isPlainlyRequested($0) }) { return true }
 
         // A tool's name is often an instruction ("Run tests"), so it counts only
         // as a name, however many words it has.
         let tools = package.localTools.filter { spec in
             !usableTools.contains { CapabilityRuntimeResourceMatcher.toolMatches(spec, tool: $0) }
         }.map(\.name) + inventory.localTools.filter { isPackageRow($0.originPackageID, $0.id) }.map(\.name)
-        return tools.contains { !isUsable($0) && (isWrittenAsAName($0) || Self.isDistinctive($0) && hasWords(of: $0)) }
+        return tools.contains { !isUsable($0) && (isWrittenAsAName($0) || isPlainlyRequested($0) || Self.isDistinctive($0) && hasWords(of: $0)) }
+    }
+
+    /// Empty for a connector to no service in particular.
+    private static func service(_ type: String) -> [String] {
+        let type = CapabilityRuntimeResourceMatcher.normalizedServiceType(type)
+        return type.isEmpty || type == "custom" ? [] : [type]
     }
 
     private func isUsable(_ name: String) -> Bool {
@@ -104,10 +113,12 @@ struct UnapprovedCapabilityRequest {
     /// "use jira", in any case. What follows must not go on with the phrase:
     /// "use review comments" is about the comments.
     private func isPlainlyRequested(_ name: String) -> Bool {
+        let words = Self.words(in: name).split(separator: " ")
+        guard !words.isEmpty else { return false }
         let request = #"(?<![\p{L}\p{N}])(use|using|usa|usar|usando|utiliza|utilizar|utilizando)\s+"#
-            + NSRegularExpression.escapedPattern(for: name)
+            + words.joined(separator: #"[^\p{L}\p{N}\n]+"#)
             + #"(?=\s*($|[.,;:!?\n])|\s+(to|for|on|and|now|please|para|en|y|ahora)(?![\p{L}\p{N}]))"#
-        return text.range(of: request, options: [.regularExpression, .caseInsensitive, .diacriticInsensitive]) != nil
+        return Self.folded(text(for: name)).range(of: request, options: .regularExpression) != nil
     }
 
     /// "REDCap", "google-drive" and "s3" are nobody's ordinary wording.
@@ -118,7 +129,7 @@ struct UnapprovedCapabilityRequest {
     }
 
     private func hasWords(of name: String) -> Bool {
-        let words = name.contains(".") ? wordsWithFiles : words
+        let words = name.contains(".") ? Self.words(in: text(for: name)) : words
         let name = Self.words(in: name)
         guard !name.isEmpty else { return false }
         return Self.isWrittenWithoutSpaces(name) ? words.contains(name) : " \(words) ".contains(" \(name) ")
@@ -129,6 +140,7 @@ struct UnapprovedCapabilityRequest {
     private func isWrittenAsAName(_ name: String) -> Bool {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard name.first?.isUppercase == true else { return false }
+        let text = text(for: name)
         var start = text.startIndex
         while let found = text.range(of: name, range: start..<text.endIndex) {
             start = found.upperBound
@@ -148,26 +160,34 @@ struct UnapprovedCapabilityRequest {
 
     /// The turn intent keeps a turn on one line, and cuts the middle out of a
     /// very long one. This gives each part (the turn, and the one "try again"
-    /// repeats) back as it was written, when that can be found.
-    private static func writtenTurn(_ activationText: String, submittedText: String, task: AgentTask) -> String {
-        func original(of part: String, in texts: [String]) -> String? {
-            texts.first { text in
-                let line = onOneLine(text)
-                return line == part
-                    || part.contains(" \u{2026} ") && line.count > part.count && line.hasPrefix(part.prefix(cutPrefix))
+    /// repeats) back as it was written. Long messages can differ only in the
+    /// middle, so a cut one is read from the message it was taken from, and
+    /// stays cut when that is not recorded.
+    private static func writtenTurn(_ snapshot: TaskCapabilityResolutionSnapshot, submittedText: String, task: AgentTask) -> String {
+        let messages = TaskHistoryRead.events(for: task, ofTypes: [
+            TaskEventTypes.Conversation.userMessage.rawValue, TaskPlanConversationEventTypes.userMessage
+        ])
+        let sources = messages.filter { snapshot.contextTextEventIDs.contains($0.id) }.map(\.payload)
+        return snapshot.providerLaunchContextText.components(separatedBy: "\n").enumerated().map { index, part in
+            if part.contains(" \u{2026} "), part.count > 2 * keptEnd {
+                // The first part is the turn itself, which may be the goal.
+                let texts = sources + (index == 0 ? [submittedText, task.goal] : [])
+                return texts.first { isCut(part, from: onOneLine($0)) } ?? original(of: part, in: texts) ?? part
             }
-        }
-        return activationText.components(separatedBy: "\n").map { part in
-            original(of: part, in: [submittedText, task.goal])
-                ?? original(of: part, in: TaskHistoryRead.events(for: task, ofTypes: [
-                    TaskEventTypes.Conversation.userMessage.rawValue, TaskPlanConversationEventTypes.userMessage
-                ]).map(\.payload))
-                ?? part
+            return original(of: part, in: [submittedText, task.goal]) ?? original(of: part, in: messages.map(\.payload)) ?? part
         }.joined(separator: "\n")
     }
 
-    /// Well inside the half of a cut turn that is kept.
-    private static let cutPrefix = 3_000
+    private static func original(of part: String, in texts: [String]) -> String? {
+        texts.first { onOneLine($0) == part }
+    }
+
+    private static func isCut(_ part: String, from line: String) -> Bool {
+        line.count > part.count && line.hasPrefix(part.prefix(keptEnd)) && line.hasSuffix(part.suffix(keptEnd))
+    }
+
+    /// Well inside each half of a cut turn that is kept.
+    private static let keptEnd = 3_000
 
     private static func onOneLine(_ text: String) -> String {
         text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
@@ -188,14 +208,38 @@ struct UnapprovedCapabilityRequest {
 
     /// Nor does a file: "Checklist.md". An extension is all in one case, unlike
     /// a sentence that starts without a space ("Checklist.Then").
-    private static func withoutFileNames(_ text: String) -> String {
-        text.replacingOccurrences(of: #"[\p{L}\p{N}_.\-]+\.([a-z][a-z0-9]*|[A-Z][A-Z0-9]*)(?![\p{L}\p{N}])"#,
-                                  with: " ", options: .regularExpression)
+    private static func withoutFileNames(_ text: String, except kept: Set<String> = []) -> String {
+        var result = "", rest = text.startIndex
+        for file in fileNames(in: text) where !kept.contains(text[file].lowercased()) {
+            result += text[rest..<file.lowerBound] + " "
+            rest = file.upperBound
+        }
+        return result + text[rest...]
+    }
+
+    private static func fileNames(in text: String) -> [Range<String.Index>] {
+        var found: [Range<String.Index>] = []
+        while let next = text.range(of: #"[\p{L}\p{N}_.\-]+\.([a-z][a-z0-9]*|[A-Z][A-Z0-9]*)(?![\p{L}\p{N}])"#,
+                                    options: .regularExpression, range: (found.last?.upperBound ?? text.startIndex)..<text.endIndex) {
+            found.append(next)
+        }
+        return found
+    }
+
+    /// The turn without file names, but for what looks like one in `name`:
+    /// "use Node.js" names it, "review Node.js.md" does not.
+    private func text(for name: String) -> String {
+        let kept = Self.fileNames(in: name).map { name[$0].lowercased() }
+        return kept.isEmpty ? text : Self.withoutFileNames(textWithFiles, except: Set(kept))
+    }
+
+    private static func folded(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 
     /// Words in any script, apart by one space.
     private static func words(in text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        folded(text)
             .split { !$0.isLetter && !$0.isNumber }
             .joined(separator: " ")
     }

@@ -17,6 +17,9 @@ public struct TaskTurnIntentSnapshot: Codable, Equatable, Sendable {
     public let attachmentPaths: [String]
     public let pinnedSkillIDs: [UUID]
     public let isReferential: Bool
+    /// The messages `acceptedTurn` and `inheritedTurn` were taken from, where
+    /// their full text is. Nil in a snapshot saved before this was recorded.
+    public let textEventIDs: [UUID]?
 
     public init(
         version: Int = TaskTurnIntentSnapshot.currentVersion,
@@ -27,7 +30,8 @@ public struct TaskTurnIntentSnapshot: Codable, Equatable, Sendable {
         activeObjective: String? = nil,
         attachmentPaths: [String] = [],
         pinnedSkillIDs: [UUID] = [],
-        isReferential: Bool = false
+        isReferential: Bool = false,
+        textEventIDs: [UUID]? = nil
     ) {
         self.version = version
         self.taskID = taskID
@@ -38,6 +42,7 @@ public struct TaskTurnIntentSnapshot: Codable, Equatable, Sendable {
         self.attachmentPaths = attachmentPaths
         self.pinnedSkillIDs = pinnedSkillIDs
         self.isReferential = isReferential
+        self.textEventIDs = textEventIDs
     }
 
     /// The only prose used for capability activation.

@@ -37,6 +37,8 @@ struct TaskCapabilityResolutionSnapshot {
     let providerLaunch: TaskCapabilityPromptScope
     let providerLaunchContextText: String
     let connectorCredentialExposurePolicy: ConnectorRuntimeProjection.CredentialExposurePolicy
+    /// The messages the context text was taken from (`TaskTurnIntentSnapshot.textEventIDs`).
+    let contextTextEventIDs: [UUID]
 
     static func capture(
         for task: AgentTask,
@@ -61,7 +63,8 @@ struct TaskCapabilityResolutionSnapshot {
             fullInventory: resolver.resolvedScope(.fullInventory),
             providerLaunch: resolver.activationScope(contextText: activationText),
             providerLaunchContextText: activationText,
-            connectorCredentialExposurePolicy: resolver.connectorCredentialExposurePolicy
+            connectorCredentialExposurePolicy: resolver.connectorCredentialExposurePolicy,
+            contextTextEventIDs: turnIntentSnapshot?.textEventIDs ?? []
         )
     }
 
@@ -85,7 +88,8 @@ struct TaskCapabilityResolutionSnapshot {
             fullInventory: fullInventory.reprojectingConnectorEnvironment(policy: policy, secretStore: secretStore),
             providerLaunch: providerLaunch.reprojectingConnectorEnvironment(policy: policy, secretStore: secretStore),
             providerLaunchContextText: providerLaunchContextText,
-            connectorCredentialExposurePolicy: policy
+            connectorCredentialExposurePolicy: policy,
+            contextTextEventIDs: contextTextEventIDs
         )
     }
 
@@ -131,6 +135,8 @@ struct TaskCapabilityResolver {
         /// The usable ones whose row records its plugin.
         var usableOriginSkillIDs = Set<String>()
         var usableToolIDs = Set<String>()
+        /// The usable ones an approved plugin has, by origin or as a component.
+        var approvedToolIDs = Set<String>()
         var usableConnectorIDs = Set<String>()
         /// Accounts a plugin that may run binds, whoever created them.
         var boundAccountIDs = Set<UUID>()
@@ -180,12 +186,17 @@ struct TaskCapabilityResolver {
         }
 
         /// A skill that stays can have a withheld package's tool or account
-        /// attached, and its snapshot would grant the tool's command.
+        /// attached, and its snapshot would grant the tool's command. The tool's
+        /// row may have been edited since, so what was saved is checked too.
         func trimmed(_ snapshot: SkillSnapshotConfig) -> SkillSnapshotConfig {
             guard !packageIDs.isEmpty else { return snapshot }
             var copy = snapshot
             copy.localToolIDs = copy.localToolIDs?.filter(usableToolIDs.contains)
-            copy.localToolSnapshots = copy.localToolSnapshots?.filter { $0.id.map(usableToolIDs.contains) ?? false }
+            copy.localToolSnapshots = copy.localToolSnapshots?.filter { tool in
+                guard let id = tool.id, usableToolIDs.contains(id) else { return false }
+                return approvedToolIDs.contains(id) || !toolCopyKeys.contains(CapabilityRuntimeResourceMatcher.copyKey(
+                    name: tool.name, type: tool.toolType, command: tool.command, arguments: tool.arguments))
+            }
             copy.connectorIDs = copy.connectorIDs?.filter(usableConnectorIDs.contains)
             copy.connectorSnapshots = copy.connectorSnapshots?.filter { $0.id.map(usableConnectorIDs.contains) ?? false }
             return copy
@@ -746,7 +757,11 @@ struct TaskCapabilityResolver {
         withheld.usableSkillIDs = Set(usable.map(\.id.uuidString))
         withheld.usableOriginSkillIDs = Set(usable.filter { CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: runnable) }.map(\.id.uuidString))
         withheld.usableSkillNames = Set(usable.map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) })
-        withheld.usableToolIDs = Set(tools.filter { !withheld.withholds($0) }.map(\.id.uuidString))
+        let usableTools = tools.filter { !withheld.withholds($0) }
+        withheld.usableToolIDs = Set(usableTools.map(\.id.uuidString))
+        withheld.approvedToolIDs = Set(usableTools.filter {
+            withheld.componentToolIDs.contains($0.id) || CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: runnable)
+        }.map(\.id.uuidString))
         withheld.usableConnectorIDs = Set(connectors.filter { !withheld.withholds($0) }.map(\.id.uuidString)
             + withheld.boundAccountIDs.map(\.uuidString))
         resolver.memo.withheld = withheld
