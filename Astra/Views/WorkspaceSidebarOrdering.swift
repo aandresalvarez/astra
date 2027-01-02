@@ -19,6 +19,14 @@ enum WorkspaceSidebarSortMode: String, CaseIterable, Identifiable {
         case .manual: "Manual"
         }
     }
+
+    var systemImage: String {
+        switch self {
+        case .name: "textformat"
+        case .recent: "clock"
+        case .manual: "line.3.horizontal"
+        }
+    }
 }
 
 /// Local presentation state. This deliberately does not live on `Workspace`:

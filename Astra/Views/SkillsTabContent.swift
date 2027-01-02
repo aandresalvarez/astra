@@ -42,11 +42,11 @@ struct SkillsTabContent: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Skills")
-                        .font(Stanford.heading(18))
+                        .font(Stanford.pageTitle(18))
 
                     Text("Intent & Behavior")
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
 
                 Spacer()
@@ -57,18 +57,18 @@ struct SkillsTabContent: View {
                             selectedSkill = nil
                         } label: {
                             Label("Back", systemImage: "chevron.left")
-                                .font(Stanford.body(13))
                         }
+                        .formButton()
                     } else {
                         Button { onManageCapabilities() } label: {
                             Label("Manage Capabilities", systemImage: "square.grid.2x2")
-                                .font(Stanford.body(13))
                         }
+                        .formButton()
 
                         Button { createSkill() } label: {
                             Label("New Skill", systemImage: "plus")
-                                .font(Stanford.body(13))
                         }
+                        .formButton()
                     }
                 }
             }
@@ -80,9 +80,10 @@ struct SkillsTabContent: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(retirementError)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Stanford.statusError)
                     if let retirementRecoveryID {
                         Button("Finish recovery") { finishRetirementRecovery(retirementRecoveryID) }
+                            .formButton()
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -110,7 +111,7 @@ struct SkillsTabContent: View {
                                                 Spacer(minLength: 0)
                                                 Image(systemName: "chevron.right")
                                                     .font(Stanford.ui(11, weight: .semibold))
-                                                    .foregroundStyle(.tertiary)
+                                                    .foregroundStyle(Stanford.textTertiary)
                                             }
                                             .contentShape(Rectangle())
                                         }
@@ -136,7 +137,7 @@ struct SkillsTabContent: View {
                                                     Spacer(minLength: 0)
                                                     Image(systemName: "chevron.right")
                                                         .font(Stanford.ui(11, weight: .semibold))
-                                                        .foregroundStyle(.tertiary)
+                                                        .foregroundStyle(Stanford.textTertiary)
                                                 }
                                                 .contentShape(Rectangle())
                                             }
@@ -146,8 +147,7 @@ struct SkillsTabContent: View {
                                             Button(enabled ? "Disable" : "Enable") {
                                                 toggleGlobalSkill(skill)
                                             }
-                                            .font(Stanford.caption(12))
-                                            .buttonStyle(.bordered)
+                                            .formButton()
                                             .controlSize(.small)
                                         }
                                     }
@@ -174,7 +174,7 @@ struct SkillsTabContent: View {
                 .font(Stanford.ui(36))
                 .foregroundStyle(ConfigureTab.skills.color.opacity(0.5))
             Text("No Skills Yet")
-                .font(Stanford.heading(18))
+                .font(Stanford.pageTitle(18))
                 .foregroundStyle(Stanford.black)
             Text("Skills define what your agent can do — which tools it can use, behavioral instructions, and attached connectors and tools.")
                 .font(Stanford.body(14))
@@ -187,17 +187,15 @@ struct SkillsTabContent: View {
                     createSkill()
                 } label: {
                     Label("Create Blank", systemImage: "plus")
-                        .font(Stanford.body(14))
                 }
+                .formButton()
 
                 Button {
                     onManageCapabilities()
                 } label: {
                     Label("Manage Capabilities", systemImage: "square.grid.2x2")
-                        .font(Stanford.body(14))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(ConfigureTab.skills.color)
+                .formButton(.primary)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -224,7 +222,7 @@ struct SkillsTabContent: View {
 
                     Text(subtitle)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .help(subtitle)

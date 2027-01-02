@@ -35,13 +35,9 @@ struct RoutineAnswersRow: View {
             if isArchived {
                 RoutineValueText(RoutinePageText.choice(answers, repeatsTask: repeatsTask))
             } else {
-                Picker("Answers go to", selection: $answers) {
-                    ForEach([RoutineAnswers.sameTask, .newTaskEachTime], id: \.self) {
-                        Text(RoutinePageText.choice($0, repeatsTask: repeatsTask)).tag($0)
-                    }
+                MenuField("Answers go to", selection: $answers, values: [.sameTask, .newTaskEachTime]) {
+                    RoutinePageText.choice($0, repeatsTask: repeatsTask)
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
                 .fixedSize()
             }
         }

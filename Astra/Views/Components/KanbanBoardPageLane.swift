@@ -26,6 +26,7 @@ struct KanbanPageLaneView: View {
 
     @State private var showsAllClosed = false
     @State private var isHovered = false
+    @State private var isMenuOpen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var category: KanbanCategory { lane.category }
@@ -132,7 +133,7 @@ struct KanbanPageLaneView: View {
     }
 
     private func columnMenu(_ onDeleteAll: @escaping () -> Void) -> some View {
-        Menu {
+        AppMenu(name: "More actions for closed tasks", isPresented: $isMenuOpen) {
             Button("Delete all closed tasks…", systemImage: "trash", role: .destructive, action: onDeleteAll)
         } label: {
             Image(systemName: "ellipsis")
@@ -142,9 +143,10 @@ struct KanbanPageLaneView: View {
                 .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .opacity(isHovered ? 1 : 0)
+        .opacity(isHovered || isMenuOpen ? 1 : 0)
         .help("More actions")
         .accessibilityLabel("More actions for closed tasks")
     }
@@ -161,10 +163,12 @@ private struct KanbanPageLaneSurface: View {
     var body: some View {
         let isTarget = drag.target == .category(category)
         let shape = RoundedRectangle(cornerRadius: Stanford.radiusLarge, style: .continuous)
+        // On the white sheet a column is its title and its cards. It shows its
+        // place while a card is over it.
         shape
-            .fill(isTarget ? Stanford.interactive.opacity(0.08) : Color.primary.opacity(0.03))
+            .fill(isTarget ? Stanford.workspaceAccent.opacity(0.08) : .clear)
             .overlay {
-                shape.strokeBorder(isTarget ? Stanford.interactive : .clear, lineWidth: Stanford.strokeFocusWidth)
+                shape.strokeBorder(isTarget ? Stanford.workspaceAccent : .clear, lineWidth: Stanford.strokeFocusWidth)
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isTarget)
     }

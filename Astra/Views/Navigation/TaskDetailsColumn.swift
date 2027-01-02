@@ -61,7 +61,7 @@ struct TaskDetailsColumn: View {
             }
         }
         .frame(width: Self.width)
-        .background(Stanford.canvasBackground)
+        .background(Stanford.workspaceContent)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Task details")
     }

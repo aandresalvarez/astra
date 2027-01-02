@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import Testing
 @testable import ASTRA
 
@@ -128,5 +130,23 @@ struct PromptContextPreviewPresentationTests {
         #expect(PromptContextPreviewPresentation.originalText(for: transcript) == "1.0k original")
         #expect(PromptContextPreviewPresentation.sourcePointerText(for: transcript) == "1 source")
         #expect(PromptContextPreviewPresentation.truncationLabel(for: transcript) == "Truncated")
+    }
+
+    @Test("A long line of the prompt does not open a window wider than the app")
+    @MainActor
+    func longLineKeepsTheWindow() {
+        let line = String(repeating: "a long line of a prompt ", count: 20)
+        let section = PromptAssemblySectionManifest(
+            kind: .currentGoal, tokenBudget: 2500, estimatedOriginalTokens: 120, estimatedIncludedTokens: 120,
+            originalCharacterCount: line.count, includedCharacterCount: line.count, isTruncated: false,
+            sourcePointers: [], includedTextPreview: line
+        )
+        let manifest = PromptAssemblyManifest(
+            mode: .followUp, prompt: line, sections: [section],
+            estimatedPromptTokens: 120, promptCharacterCount: line.count
+        )
+        let size = NSHostingView(rootView: PromptContextPreviewSheet(manifest: manifest)).fittingSize
+        #expect(size.width < 900)
+        #expect(size.height < 800)
     }
 }

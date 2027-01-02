@@ -143,9 +143,8 @@ struct PluginStateRecoverySection: View {
                 .fixedSize(horizontal: false, vertical: list.isForPages)
             Spacer()
             Button("Finish recovery") { if finish() { onChanged() } }
-                .buttonStyle(.borderless)
+                .formButton(.verb)
                 .controlSize(.small)
-                .tint(Stanford.lagunita)
         }
     }
 }

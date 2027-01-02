@@ -99,7 +99,7 @@ private struct NoticeBanner: View {
                 .foregroundStyle(Stanford.black)
             Spacer()
             Button(buttonTitle, action: buttonAction)
-                .font(Stanford.body(12))
+                .formButton()
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)

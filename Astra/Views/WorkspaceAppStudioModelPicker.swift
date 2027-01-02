@@ -31,32 +31,25 @@ struct WorkspaceAppStudioModelPicker: View {
     }
 
     var body: some View {
-        Menu {
+        AppMenu(name: "Provider and model", startsAtCurrent: true) {
             if runtimes.count > 1 {
-                Menu {
+                MenuGroup("Provider: \(runtime.displayName)", systemImage: "cpu") {
                     ForEach(runtimes) { option in
-                        Button {
+                        MenuChoice(option.displayName, isCurrent: option == runtime) {
                             runtimeID = option.rawValue
                             model = RuntimeModelAvailability.modelForRuntimeSwitch(
                                 currentModel: model,
                                 to: option,
                                 cache: cache
                             )
-                        } label: {
-                            HStack {
-                                Text(option.displayName)
-                                if option == runtime { Image(systemName: "checkmark") }
-                            }
                         }
                     }
-                } label: {
-                    Label("Provider: \(runtime.displayName)", systemImage: "cpu")
                 }
             }
 
             let candidates = RuntimeModelAvailability.models(for: runtime, cache: cache)
             if candidates.isEmpty {
-                Text("No models cached for \(runtime.displayName)")
+                MenuNote("No models cached for \(runtime.displayName)")
             }
             ForEach(candidates, id: \.self) { candidate in
                 Button { model = candidate } label: {
@@ -69,6 +62,7 @@ struct WorkspaceAppStudioModelPicker: View {
                 .lineLimit(1)
         }
         .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
         .controlSize(.small)
         .fixedSize()
         .help("Choose the provider and model App Studio uses to generate the app")

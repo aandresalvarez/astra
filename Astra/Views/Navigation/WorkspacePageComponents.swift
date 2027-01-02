@@ -56,7 +56,7 @@ struct WorkspacePageHeader<Action: View>: View {
 
     private var text: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(Stanford.heading(24)).foregroundStyle(Stanford.black)
+            Text(title).font(Stanford.pageTitle(24)).foregroundStyle(Stanford.black)
             if !detail.isEmpty {
                 Text(detail).font(Stanford.ui(15)).foregroundStyle(Stanford.textSecondary)
             }
@@ -74,15 +74,17 @@ struct WorkspacePageCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
             .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                Stanford.cardBackground,
-                in: RoundedRectangle(cornerRadius: Stanford.radiusLarge, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: Stanford.radiusLarge, style: .continuous)
-                    .strokeBorder(Stanford.borderSubtle)
-            }
+            .pageCardSurface()
+    }
+}
+
+extension View {
+    /// The surface of that card, for content with its own margins.
+    func pageCardSurface() -> some View {
+        let shape = RoundedRectangle(cornerRadius: Stanford.radiusLarge, style: .continuous)
+        return frame(maxWidth: .infinity, alignment: .leading)
+            .background(Stanford.cardBackground, in: shape)
+            .overlay { shape.strokeBorder(Stanford.workspaceBorder) }
     }
 }
 
@@ -100,6 +102,6 @@ struct WorkspacePageVerb: View {
         Button(title, action: action)
             .buttonStyle(.plain)
             .font(Stanford.ui(13, weight: .semibold))
-            .foregroundStyle(Stanford.interactive)
+            .foregroundStyle(Stanford.workspaceAccent)
     }
 }

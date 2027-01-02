@@ -94,7 +94,7 @@ struct WorkspaceShelfStartPage: View {
         .background(Stanford.cardBackground, in: RoundedRectangle(cornerRadius: Stanford.radiusLarge))
         .overlay {
             RoundedRectangle(cornerRadius: Stanford.radiusLarge)
-                .strokeBorder(isFieldFocused ? Stanford.interactive : Stanford.borderRest)
+                .strokeBorder(isFieldFocused ? Stanford.workspaceAccent : Stanford.workspaceBorder)
         }
     }
 
@@ -183,7 +183,7 @@ struct WorkspaceShelfStartPage: View {
         return VStack(alignment: .leading, spacing: 10) {
             Image(systemName: item.tileSymbolName)
                 .font(Stanford.ui(16))
-                .foregroundStyle(Stanford.interactive)
+                .foregroundStyle(Stanford.workspaceAccent)
                 .frame(height: 18)
                 .accessibilityHidden(true)
             Text(item.tileTitle)
@@ -193,7 +193,7 @@ struct WorkspaceShelfStartPage: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Stanford.cardBackground, in: shape)
-        .overlay { shape.strokeBorder(Stanford.borderRest) }
+        .overlay { shape.strokeBorder(Stanford.workspaceBorder) }
         .contentShape(shape)
     }
 

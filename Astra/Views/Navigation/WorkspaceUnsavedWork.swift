@@ -1,5 +1,6 @@
 import AppKit
 import SwiftData
+import SwiftUI
 import ASTRAModels
 
 /// Text that would be lost if the app quit, a window closed or a workspace went
@@ -178,30 +179,23 @@ struct WorkspaceUnsavedWork {
 
     // MARK: - Alerts
 
-    static func ask(_ work: WorkspaceUnsavedWork) -> Answer {
-        let alert = NSAlert()
-        alert.messageText = work.question
-        alert.informativeText = work.detail
-        alert.addButton(withTitle: work.items.count == 1 ? "Save" : "Save all")
-        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-        let discard = alert.addButton(withTitle: "Don’t save")
-        discard.hasDestructiveAction = true
-        discard.keyEquivalent = "d"
-        discard.keyEquivalentModifierMask = .command
+    static func ask(_ work: WorkspaceUnsavedWork) -> Answer { ask(work, over: NSApp.mainWindow) }
+
+    static func ask(_ work: WorkspaceUnsavedWork, over window: NSWindow?) -> Answer {
+        var answer = Answer.cancel
         // A restart of the Mac asks an app that is behind the others.
         NSApp.activate(ignoringOtherApps: true)
-        return switch alert.runModal() {
-        case .alertFirstButtonReturn: .save
-        case .alertThirdButtonReturn: .discard
-        default: .cancel
-        }
+        AppAlert(work.question, work.detail) {
+            AppAlertButton(work.items.count == 1 ? "Save" : "Save all") { answer = .save }
+            AppAlertButton("Don’t save", role: .destructive, shortcut: KeyboardShortcut("d")) { answer = .discard }
+            AppAlertButton.cancel
+        }.runModal(over: window)
+        return answer
     }
 
-    static func report(_ failure: Failure) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = failure.title
-        alert.informativeText = failure.reason
-        alert.runModal()
+    static func report(_ failure: Failure) { report(failure, over: NSApp.mainWindow) }
+
+    static func report(_ failure: Failure, over window: NSWindow?) {
+        AppAlert(failure.title, failure.reason).runModal(over: window)
     }
 }

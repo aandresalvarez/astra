@@ -106,6 +106,8 @@ enum PromptContextPreviewPresentation {
 }
 
 struct PromptContextPreviewSheet: View {
+    private static let rowInset: CGFloat = 12
+
     private let assembledManifest: PromptAssemblyManifest
     /// The launch appends a listing of this directory after assembly; the
     /// sheet reads it off the main actor so the preview shows it too.
@@ -137,7 +139,7 @@ struct PromptContextPreviewSheet: View {
             Divider()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: FormLayout.groupSpacing) {
                     summaryGrid
                     sectionsList
                     fullPromptDisclosure
@@ -149,7 +151,8 @@ struct PromptContextPreviewSheet: View {
 
             footer
         }
-        .frame(minWidth: 680, minHeight: 560)
+        // Without a width of its own, the window takes the longest line of the prompt.
+        .frame(minWidth: 680, idealWidth: 760, minHeight: 560, idealHeight: 640)
         .background(Stanford.panelBackground)
         .accessibilityIdentifier("ContextPreviewSheet")
         .task(id: orientationDirectory) {
@@ -162,16 +165,16 @@ struct PromptContextPreviewSheet: View {
         HStack(spacing: 12) {
             Image(systemName: "doc.text.magnifyingglass")
                 .font(Stanford.ui(21, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 28, height: 28)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Context Preview")
-                    .font(Stanford.heading(18))
+                    .font(Stanford.pageTitle(18))
                     .foregroundStyle(Stanford.black)
                 Text(summary.modeText)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
 
             Spacer()
@@ -180,17 +183,14 @@ struct PromptContextPreviewSheet: View {
                 copyPrompt()
             } label: {
                 Label(didCopyPrompt ? "Copied" : "Copy Prompt", systemImage: didCopyPrompt ? "checkmark" : "doc.on.doc")
-                    .labelStyle(.titleAndIcon)
             }
-            .buttonStyle(StanfordButtonStyle(isPrimary: false))
-            .controlSize(.small)
+            .formButton()
             .help("Copy the assembled prompt")
 
             Button("Done") {
                 dismiss()
             }
-            .buttonStyle(StanfordButtonStyle())
-            .controlSize(.small)
+            .formButton(.primary)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
@@ -209,12 +209,12 @@ struct PromptContextPreviewSheet: View {
         HStack(spacing: 8) {
             Image(systemName: icon)
                 .font(Stanford.ui(12, weight: .medium))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(Stanford.caption(10).weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 Text(value)
                     .font(Stanford.caption(12).weight(.semibold))
                     .foregroundStyle(Stanford.readingText)
@@ -222,48 +222,41 @@ struct PromptContextPreviewSheet: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.035))
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .pageCardSurface()
     }
 
     private var sectionsList: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text("Prompt Sections")
-                .font(Stanford.chatSection())
+                .font(Stanford.ui(15, weight: .semibold))
                 .foregroundStyle(Stanford.black)
+                .accessibilityAddTraits(.isHeader)
 
             VStack(spacing: 0) {
                 ForEach(Array(manifest.sections.enumerated()), id: \.offset) { index, section in
                     sectionDisclosure(section, index: index)
                     if index != manifest.sections.count - 1 {
                         Divider()
-                            .padding(.leading, 34)
+                            .padding(.leading, Self.rowInset + FormDisclosureStyle.labelInset)
                     }
                 }
             }
-            .background(Color.primary.opacity(0.02))
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(Stanford.borderRest, lineWidth: 1)
-            )
+            .pageCardSurface()
         }
     }
 
     private func sectionDisclosure(_ section: PromptAssemblySectionManifest, index: Int) -> some View {
         DisclosureGroup(isExpanded: expansionBinding(for: index)) {
             sectionDetails(section)
-                .padding(.leading, 27)
-                .padding(.trailing, 12)
-                .padding(.bottom, 12)
+                .padding(.leading, Self.rowInset + FormDisclosureStyle.labelInset)
+                .padding([.trailing, .bottom], Self.rowInset)
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: sectionIcon(for: section.kind))
                     .font(Stanford.ui(12, weight: .semibold))
-                    .foregroundStyle(section.isTruncated ? Stanford.poppy : Stanford.lagunita)
+                    .foregroundStyle(section.isTruncated ? Stanford.poppy : Stanford.interactive)
                     .frame(width: 18)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -272,7 +265,7 @@ struct PromptContextPreviewSheet: View {
                         .foregroundStyle(Stanford.black)
                     Text("\(PromptContextPreviewPresentation.budgetText(for: section)) tokens")
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
 
                 Spacer()
@@ -286,10 +279,8 @@ struct PromptContextPreviewSheet: View {
                     .clipShape(Capsule())
             }
             .padding(.vertical, 10)
-            .padding(.trailing, 12)
         }
-        .disclosureGroupStyle(.automatic)
-        .padding(.leading, 12)
+        .formDisclosure(rowInset: Self.rowInset)
     }
 
     private func sectionDetails(_ section: PromptAssemblySectionManifest) -> some View {
@@ -304,7 +295,7 @@ struct PromptContextPreviewSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Source Pointers")
                         .font(Stanford.caption(11).weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                     ForEach(Array(section.sourcePointers.enumerated()), id: \.offset) { _, pointer in
                         sourcePointerRow(pointer)
                     }
@@ -314,7 +305,7 @@ struct PromptContextPreviewSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Included Text")
                     .font(Stanford.caption(11).weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 Text(section.includedTextPreview)
                     .font(Stanford.chatRaw(11))
                     .foregroundStyle(Stanford.readingText)
@@ -332,7 +323,7 @@ struct PromptContextPreviewSheet: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(Stanford.caption(10).weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Text(value)
                 .font(Stanford.caption(12).weight(.semibold))
                 .foregroundStyle(Stanford.readingText)
@@ -345,10 +336,10 @@ struct PromptContextPreviewSheet: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(pointer.label)
                 .font(Stanford.caption(11).weight(.medium))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
             Text(pointer.target)
                 .font(Stanford.chatRaw(11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
@@ -367,7 +358,6 @@ struct PromptContextPreviewSheet: View {
                 .padding(10)
                 .background(Color.primary.opacity(0.035))
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .padding(.top, 6)
         } label: {
             HStack {
                 Label("Full Prompt", systemImage: "doc.plaintext")
@@ -376,16 +366,12 @@ struct PromptContextPreviewSheet: View {
                 Spacer()
                 Text(summary.characterText)
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
         }
-        .padding(12)
-        .background(Color.primary.opacity(0.02))
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(Stanford.borderRest, lineWidth: 1)
-        )
+        .formDisclosure()
+        .padding(Self.rowInset)
+        .pageCardSurface()
     }
 
     private var fullPromptPreview: String {
@@ -397,7 +383,7 @@ struct PromptContextPreviewSheet: View {
         HStack {
             Text("\(summary.tokenText) across \(summary.sectionText.lowercased())")
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Spacer()
             Text(summary.truncationText)
                 .font(Stanford.caption(12).weight(.medium))
@@ -456,16 +442,16 @@ struct PromptContextPreviewUnavailableSheet: View {
             HStack(spacing: 12) {
                 Image(systemName: "doc.text.magnifyingglass")
                     .font(Stanford.ui(21, weight: .semibold))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                     .frame(width: 28, height: 28)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Context Preview")
-                        .font(Stanford.heading(18))
+                        .font(Stanford.pageTitle(18))
                         .foregroundStyle(Stanford.black)
                     Text("No pending prompt")
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
 
                 Spacer()
@@ -473,8 +459,7 @@ struct PromptContextPreviewUnavailableSheet: View {
                 Button("Done") {
                     dismiss()
                 }
-                .buttonStyle(StanfordButtonStyle())
-                .controlSize(.small)
+                .formButton(.primary)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
@@ -487,7 +472,7 @@ struct PromptContextPreviewUnavailableSheet: View {
                     .foregroundStyle(Stanford.black)
                 Text(reason)
                     .font(Stanford.body(13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

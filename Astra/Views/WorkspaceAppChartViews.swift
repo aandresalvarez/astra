@@ -47,7 +47,7 @@ struct WorkspaceAppLineChart: View {
                 ForEach(points) { bar in
                     Text(bar.label)
                         .font(Stanford.caption(10))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
                 }
@@ -92,7 +92,7 @@ struct WorkspaceAppPieChart: View {
                             .frame(width: 8, height: 8)
                         Text(bar.label)
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         Text(bar.displayValue)

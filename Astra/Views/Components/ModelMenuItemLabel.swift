@@ -5,6 +5,7 @@ import SwiftUI
 struct ModelMenuItemLabel: View {
     let presentation: RuntimeModelMenuOptionPresentation
     let isSelected: Bool
+    @Environment(\.appMenu) private var menu
 
     init(presentation: RuntimeModelMenuOptionPresentation, isSelected: Bool) {
         self.presentation = presentation
@@ -17,19 +18,23 @@ struct ModelMenuItemLabel: View {
                 Text(presentation.title)
                 if let subtitle = presentation.subtitle {
                     Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(detailFont)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
                 if let detail = presentation.detail {
                     Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(detailFont)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
             }
             Spacer(minLength: 8)
             if isSelected {
-                Image(systemName: "checkmark")
+                if menu != nil { MenuCheckmark() } else { Image(systemName: "checkmark") }
             }
         }
+        // The menus of Settings are of macOS, which does not read it.
+        .padding(.vertical, 5)
     }
+
+    private var detailFont: Font { menu != nil ? Stanford.menuDetailFont : .caption }
 }

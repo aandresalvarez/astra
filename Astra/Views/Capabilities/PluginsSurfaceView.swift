@@ -126,16 +126,19 @@ struct PluginsSurfaceView: View {
                     .font(Stanford.ui(15, weight: .semibold))
                 Spacer()
                 TextField("Search: jira, gmail, bigquery", text: $query)
-                    .textFieldStyle(.roundedBorder)
+                    .formField()
                     .frame(maxWidth: 260)
-                Menu("New") {
+                AppMenu(name: "New") {
                     Button("Create a plugin…") { showCreateWizard = true }
                     Button("From an MCP server…") { showMCPPaste = true }
+                } label: {
+                    FormMenuLabel("New")
                 }
                 .menuStyle(.borderlessButton)
+                .buttonStyle(.plain)
                 .fixedSize()
                 Button("Import file…") { openImportPanel() }
-                    .controlSize(.small)
+                    .formButton()
             }
             if let errorMessage {
                 Text(errorMessage)
@@ -144,10 +147,11 @@ struct PluginsSurfaceView: View {
                 if let offer = credentialRecoveryOffer, offer.message == errorMessage {
                     HStack(spacing: 8) {
                         Button("Recover and add \(offer.package.name)") { recoverCredentialEditing(thenAdd: offer.package) }
+                            .formButton()
                             .controlSize(.small)
                         Text("Existing secrets will be kept.")
                             .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                     }
                 }
             }
@@ -171,7 +175,7 @@ struct PluginsSurfaceView: View {
                         if current.isEmpty && model.unusedAccounts.isEmpty {
                             Text(query.isEmpty ? "No plugins yet." : "Nothing matches \u{201C}\(query)\u{201D}.")
                                 .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
                                 .padding(.vertical, 8)
                         }
                         PluginSourcesSection(workspace: workspace, installed: catalog.packages) { result in
@@ -248,14 +252,15 @@ struct PluginsSurfaceView: View {
                 onImport: { importFile($0) }
             )
         }
-        .alert("\(stagedReview?.package.name ?? "") \(stagedReview?.package.version ?? "") is waiting for review", isPresented: Binding(
-            get: { stagedReview != nil }, set: { if !$0 { stagedReview = nil } }
-        ), presenting: stagedReview) { draft in
-            Button("Approve and update") { approveStaged(draft) }
-            Button("Discard", role: .destructive) { discardStaged(draft) }
-            Button("Later", role: .cancel) {}
-        } message: { _ in
-            Text("The approved version stays in use in every workspace until you approve this one.")
+        .appAlert(item: $stagedReview) { draft in
+            AppAlert(
+                "\(draft.package.name) \(draft.package.version) is waiting for review",
+                "The approved version stays in use in every workspace until you approve this one."
+            ) {
+                AppAlertButton("Approve and update") { approveStaged(draft) }
+                AppAlertButton("Discard", role: .destructive) { discardStaged(draft) }
+                AppAlertButton("Later", role: .cancel)
+            }
         }
         .sheet(isPresented: $showMCPPaste) {
             MCPInstallTargetPasteSheet(
@@ -298,7 +303,7 @@ struct PluginsSurfaceView: View {
         if !displays.isEmpty {
             Text(title)
                 .font(Stanford.ui(12, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .padding(.top, 10)
             ForEach(displays) { display in
                 if let row = rows[display.id] {
@@ -319,7 +324,7 @@ struct PluginsSurfaceView: View {
             if !hasActionNeeded {
                 Text("Action needed")
                     .font(Stanford.ui(12, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .padding(.top, 10)
             }
             ForEach(held) { item in
@@ -330,18 +335,17 @@ struct PluginsSurfaceView: View {
                         Text(item.name).font(Stanford.ui(14, weight: .semibold))
                         Text(item.subtitle)
                             .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
                     if item.canAdd, let package = catalog.packages.first(where: { $0.id == item.pluginID }) {
                         Button("Add") { add(package) }
-                            .buttonStyle(.bordered)
+                            .formButton()
                             .controlSize(.small)
-                            .tint(Stanford.lagunita)
                     }
                     Button("Discard", role: .destructive) { discardHeldImport(item.pluginID) }
-                        .buttonStyle(.bordered)
+                        .formButton(.destructive)
                         .controlSize(.small)
                 }
                 .padding(.vertical, 6)
@@ -378,7 +382,7 @@ struct PluginsSurfaceView: View {
                             Text(row.name).font(Stanford.ui(14, weight: .semibold))
                             Text(row.subtitle)
                                 .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 0)
@@ -388,18 +392,16 @@ struct PluginsSurfaceView: View {
                 .buttonStyle(.plain)
                 if row.verb == .add {
                     Button("Add") { add(pluginRow) }
-                        .buttonStyle(.bordered)
+                        .formButton()
                         .controlSize(.small)
-                        .tint(Stanford.lagunita)
                 } else if row.verb == .update {
                     Button("Update") { update(pluginRow) }
-                        .buttonStyle(.bordered)
+                        .formButton()
                         .controlSize(.small)
-                        .tint(Stanford.lagunita)
                 }
                 Image(systemName: expanded.contains(row.id) ? "chevron.down" : "chevron.right")
                     .font(Stanford.ui(11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
             if expanded.contains(row.id) {
                 PluginRowDetailsView(
@@ -443,70 +445,65 @@ struct PluginsSurfaceView: View {
         } == true
         return HStack(spacing: 8) {
             Text(component.name).font(Stanford.ui(13))
-            Text(kindLabel(component.kind)).font(Stanford.caption(11)).foregroundStyle(.secondary)
+            Text(kindLabel(component.kind)).font(Stanford.caption(11)).foregroundStyle(Stanford.textSecondary)
             Spacer()
             if let failing, GitHubRepositoryAccessRepairButton.supports(failing.prerequisite, status: statuses[failing.prerequisite.id]) {
                 GitHubRepositoryAccessRepairButton(workingDirectory: workspace.resolvedWorkingPath) { refreshStatuses() }
             } else if let failing, let repair = failing.repair {
                 if repairs.phase(for: repair, owner: "\(package.id)/\(component.id)") == .waiting {
-                    Text("Checking…").font(Stanford.caption(11)).foregroundStyle(.secondary)
+                    Text("Checking…").font(Stanford.caption(11)).foregroundStyle(Stanford.textSecondary)
                 } else {
                     // What the button runs is shown before it runs; a repair
                     // that runs nothing says what to do before Check.
                     let guidance = PluginsSurfacePresentation.repairGuidance(repair)
                     Text(guidance.text)
                         .font(guidance.isCommand ? .system(size: 11, design: .monospaced) : Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     Button(repair.verb) { repairs.start(repair, owner: "\(package.id)/\(component.id)") { refreshStatuses() } }
-                        .buttonStyle(.bordered)
+                        .formButton()
                         .controlSize(.small)
-                        .tint(Stanford.lagunita)
                     if let message = repairs.statusText(for: repair, owner: "\(package.id)/\(component.id)") {
-                        Text(message).font(Stanford.caption(11)).foregroundStyle(.secondary)
+                        Text(message).font(Stanford.caption(11)).foregroundStyle(Stanford.textSecondary)
                     }
                 }
             } else if let connector, packageState?.inactiveSharedConnectors.contains(where: { $0.id == connector.id }) == true {
                 // A shared account that is off here: turning it on is the step.
                 Button("Turn on") { activate(connector, for: package) }
-                    .buttonStyle(.bordered)
+                    .formButton()
                     .controlSize(.small)
-                    .tint(Stanford.lagunita)
             } else if let connector {
                 Button("Add key") { onEditElement(.connectors, connector.id) }
-                    .buttonStyle(.bordered)
+                    .formButton()
                     .controlSize(.small)
-                    .tint(Stanford.lagunita)
             } else if missing {
                 // Its account was deleted: adding again recreates it.
                 Button("Set up") { add(package) }
-                    .buttonStyle(.bordered)
+                    .formButton()
                     .controlSize(.small)
-                    .tint(Stanford.lagunita)
             } else if accountPending {
                 // Add routes through the install flow that signs in again.
                 switch PluginsSurfacePresentation.pendingAccountAction(for: package) {
                 case .reconnect:
                     Button("Reconnect") { add(package) }
-                        .buttonStyle(.bordered)
+                        .formButton()
                         .controlSize(.small)
-                        .tint(Stanford.lagunita)
                 case .unsupported(let reason):
                     Text(reason)
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else if failing != nil {
                 Text("Not working").font(Stanford.caption(11)).foregroundStyle(Stanford.statusError)
             } else if isEnabled, let checkID, statuses[checkID]?.isNotChecked == true {
                 // A check that is not a read-only status command never runs.
-                Text("Not checked").font(Stanford.caption(11)).foregroundStyle(.secondary)
+                Text("Not checked").font(Stanford.caption(11)).foregroundStyle(Stanford.textSecondary)
             } else if isEnabled, let checkID, case .unverified(_, let detail)? = statuses[checkID] {
                 Text("Not verified")
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Stanford.statusWarn)
                     .help(detail)
             } else if isEnabled, component.kind == .setup, isUsable(component, package: package) {
                 ConfiguredStatusDot()

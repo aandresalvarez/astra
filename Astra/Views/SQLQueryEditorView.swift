@@ -145,18 +145,18 @@ private enum SQLQueryHighlighting {
         case .word where SQLSyntaxTokenizer.isKeyword(token.text):
             return [
                 .font: keywordFont,
-                .foregroundColor: Stanford.interactiveNSColor
+                .foregroundColor: Stanford.codeKeywordNSColor
             ]
         case .stringLiteral:
-            return [.foregroundColor: NSColor.systemGreen]
+            return [.foregroundColor: Stanford.codeStringNSColor]
         case .quotedIdentifier:
-            return [.foregroundColor: NSColor.systemOrange]
+            return [.foregroundColor: Stanford.codeNumberNSColor]
         case .lineComment, .blockComment:
-            return [.foregroundColor: NSColor.secondaryLabelColor]
+            return [.foregroundColor: Stanford.codeCommentNSColor]
         case .number:
-            return [.foregroundColor: NSColor.systemPurple]
+            return [.foregroundColor: Stanford.codeLiteralNSColor]
         case .symbol:
-            return [.foregroundColor: NSColor.tertiaryLabelColor]
+            return [.foregroundColor: Stanford.textTertiaryNSColor]
         case .whitespace, .word:
             return [:]
         }

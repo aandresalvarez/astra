@@ -88,7 +88,7 @@ struct RoutineSwitch: View {
             .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.small)
-            .tint(Stanford.interactive)
+            .tint(Stanford.workspaceAccent)
             .help(RoutinePageText.switchHelp(isOn: routine.isEnabled))
             .id(state.failureCount)
     }

@@ -75,7 +75,7 @@ extension View {
             ) { reorder.drop($0, onto: workspace, move: move) }
             .overlay(alignment: .top) {
                 if reorder.isTarget(workspace) {
-                    Capsule().fill(Stanford.lagunita).frame(height: 2)
+                    Capsule().fill(Stanford.interactive).frame(height: 2)
                 }
             }
         } else {

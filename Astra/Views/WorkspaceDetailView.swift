@@ -11,10 +11,10 @@ struct WorkspaceDetailView: View {
     @State private var newPath = ""
     @State private var sshConnections: [SSHConnection] = []
     @State private var editingSSH: SSHConnection?
-    @State private var showSSHEditor = false
     @State private var exportMessage = ""
     @State private var folderRefusal: String?
     @State private var pendingRemoval: PendingRemoval?
+    @FocusState private var isWritingInstructions: Bool
 
     private let iconOptions = [
         "folder.fill", "doc.text.fill", "terminal.fill", "wrench.and.screwdriver.fill",
@@ -27,274 +27,198 @@ struct WorkspaceDetailView: View {
         if workspace.isLive { liveBody } else { Color.clear }
     }
 
+    private var pathCount: String {
+        let count = workspace.additionalPaths.count
+        guard count > 0 else { return "" }
+        return "\(count)"
+    }
+
     private var liveBody: some View {
         VStack(spacing: 0) {
-            // Header
-            HStack {
-                Text("Workspace Settings")
-                    .font(Stanford.ui(17, weight: .semibold))
-                    .foregroundStyle(Stanford.black)
-                Spacer()
-
-                Menu {
-                    Button("Export Config...") { exportConfig() }
-                    Button("Export to Workspace Folder") { autoExportConfig() }
-                    Button("Export Portable Package...") { exportPortablePackage() }
-                } label: {
-                    Label("Export", systemImage: "square.and.arrow.up")
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding()
+            header
 
             if !exportMessage.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(Stanford.paloAltoGreen)
                     Text(exportMessage)
-                        .font(Stanford.caption(13))
-                        .foregroundStyle(.secondary)
+                        .formDetail()
                     Spacer()
                 }
-                .padding(.horizontal)
-                .padding(.bottom, 4)
+                .padding(.horizontal, FormLayout.padding)
+                .padding(.bottom, 12)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
             Divider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    // Identity
-                    GroupBox("Identity") {
-                        VStack(alignment: .leading, spacing: 10) {
-                            TextField("Name", text: $workspace.name)
-                                .textFieldStyle(.roundedBorder)
-                                .font(Stanford.body(15))
+            FormBody {
+                // Identity
+                FormGroup("Identity") {
+                    FormFieldRow("Name") { FormTextField("Name", text: $workspace.name) }
+                }
 
+                // Instructions
+                FormGroup("General Instructions") {
+                    Text("Describe what this workspace is about. This context is included in every task prompt.")
+                        .formDetail()
+                        .fixedSize(horizontal: false, vertical: true)
+                    instructionsEditor
+                        .onChange(of: workspace.instructions) {
+                            workspace.updatedAt = Date()
                         }
-                        .padding(.vertical, 4)
-                    }
+                }
 
-                    // Instructions
-                    GroupBox("General Instructions") {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Describe what this workspace is about. This context is included in every task prompt.")
-                                .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
-                            TextEditor(text: $workspace.instructions)
-                                .font(Stanford.body(14))
-                                .frame(minHeight: 60, maxHeight: 120)
-                                .scrollContentBackground(.hidden)
-                                .padding(6)
-                                .background(Stanford.fog.opacity(0.5))
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                                .onChange(of: workspace.instructions) {
-                                    workspace.updatedAt = Date()
-                                }
-                        }
-                        .padding(.vertical, 4)
-                    }
+                WorkspacePackSettingsSection(workspace: workspace)
 
-                    WorkspacePackSettingsSection(workspace: workspace)
-
-                    // Primary Path
-                    GroupBox("Working Directory") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(workspace.primaryPath.isEmpty ? "No folder selected" : workspace.primaryPath)
-                                    .font(Stanford.ui(14, design: .monospaced))
-                                    .foregroundStyle(workspace.primaryPath.isEmpty ? Stanford.sandstone : Stanford.black)
-                                    .lineLimit(2)
-                                Spacer()
-                                Button("Browse") { browsePrimaryPath() }
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-
-                    // Additional Paths
-                    GroupBox {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Extra source folders, output directories, or related repos.")
-                                .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
-
-                            if !workspace.additionalPaths.isEmpty {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    ForEach(Array(workspace.additionalPaths.enumerated()), id: \.element) { index, path in
-                                        if index > 0 {
-                                            SubtleDivider()
-                                        }
-                                        HStack {
-                                            Image(systemName: "folder")
-                                                .font(Stanford.ui(12))
-                                                .foregroundStyle(Stanford.coolGrey)
-                                            Text(path)
-                                                .font(Stanford.ui(13, design: .monospaced))
-                                                .lineLimit(1)
-                                                .help(path)
-                                            Spacer()
-                                            Button {
-                                                pendingRemoval = PendingRemoval(
-                                                    title: "Remove Folder?",
-                                                    message: "“\(path)” will be unlinked from this workspace. The folder itself is not deleted from disk.",
-                                                    confirmTitle: "Remove Folder",
-                                                    perform: {
-                                                        workspace.additionalPaths.removeAll { $0 == path }
-                                                        workspace.updatedAt = Date()
-                                                    }
-                                                )
-                                            } label: {
-                                                Image(systemName: "trash")
-                                                    .font(Stanford.ui(12))
-                                                    .foregroundStyle(Stanford.coolGrey)
-                                            }
-                                            .buttonStyle(.plain)
-                                            .help("Remove folder")
-                                        }
-                                        .padding(.vertical, 6)
-                                    }
-                                }
-                            }
-
-                            Button(workspace.additionalPaths.isEmpty ? "Choose…" : "Add Folder…") { browseAdditionalPath() }
-                        }
-                        .padding(.vertical, 4)
-                    } label: {
-                        HStack {
-                            Text("Additional Paths")
-                            if !workspace.additionalPaths.isEmpty {
-                                Text("(\(workspace.additionalPaths.count))")
-                                    .font(Stanford.caption(12))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-
-                    // SSH Connections
-                    GroupBox {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Remote folders accessible via SSH for running tasks on remote servers.")
-                                .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
-
-                            if !sshConnections.isEmpty {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    ForEach(Array(sshConnections.enumerated()), id: \.element.id) { index, conn in
-                                        if index > 0 {
-                                            SubtleDivider()
-                                        }
-                                        sshRow(conn)
-                                    }
-                                }
-                            }
-
-                            Button(sshConnections.isEmpty ? "Connect…" : "Add SSH Connection…") {
-                                editingSSH = SSHConnection()
-                                showSSHEditor = true
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    } label: {
-                        HStack {
-                            Text("SSH Connections")
-                            if !sshConnections.isEmpty {
-                                Text(sshReachabilitySummary)
-                                    .font(Stanford.caption(12))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-
-                    // Skills
-                    GroupBox {
-                        VStack(alignment: .leading, spacing: 8) {
-                            if listedSkills.isEmpty {
-                                Text("No skills configured. Open Skills Manager to add some.")
-                                    .font(Stanford.caption(12))
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                FlowLayout(spacing: 6) {
-                                    ForEach(listedSkills) { skill in
-                                        Label(skill.name, systemImage: skill.icon)
-                                            .font(Stanford.caption(12))
-                                            .foregroundStyle(.secondary)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(Stanford.fog)
-                                            .clipShape(Capsule())
-                                    }
-                                }
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    } label: {
-                        HStack {
-                            Text("Skills")
-                            Spacer()
-                            Text("\(listedSkills.count)")
-                                .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    // Stats
-                    GroupBox("Stats") {
-                        VStack(spacing: 0) {
-                            statRow("Tasks", value: "\(workspace.tasks.count)")
-                            SubtleDivider()
-                            statRow("Tokens", value: Formatters.formatTokens(workspace.totalTokens))
-                            SubtleDivider()
-                            statRow("Cost", value: String(format: "$%.2f", workspace.totalCost))
-                        }
-                        .padding(.vertical, 4)
+                // Primary Path
+                FormGroup("Working Directory") {
+                    HStack {
+                        Text(workspace.primaryPath.isEmpty ? "No folder selected" : workspace.primaryPath)
+                            .font(Stanford.mono(12))
+                            .foregroundStyle(workspace.primaryPath.isEmpty ? Stanford.textTertiary : Stanford.black)
+                            .lineLimit(2)
+                        Spacer()
+                        Button("Browse") { browsePrimaryPath() }
+                            .formButton()
                     }
                 }
-                .padding()
-            }
-        }
-        .frame(width: 520, height: 700)
-        .workspaceFolderRefusalAlert($folderRefusal)
-        .confirmationDialog(
-            pendingRemoval?.title ?? "",
-            isPresented: Binding(
-                get: { pendingRemoval != nil },
-                set: { presented in if !presented { pendingRemoval = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingRemoval
-        ) { removal in
-            Button(removal.confirmTitle, role: .destructive) {
-                removal.perform()
-                pendingRemoval = nil
-            }
-            Button("Cancel", role: .cancel) {
-                pendingRemoval = nil
-            }
-        } message: { removal in
-            Text(removal.message)
-        }
-        .sheet(isPresented: $showSSHEditor) {
-            if let conn = editingSSH {
-                SSHConnectionEditorView(
-                    connection: conn,
-                    onSave: { updated in
-                        if let idx = sshConnections.firstIndex(where: { $0.id == updated.id }) {
-                            sshConnections[idx] = updated
-                        } else {
-                            sshConnections.append(updated)
+
+                // Additional Paths
+                FormGroup("Additional Paths", detail: pathCount) {
+                    Text("Extra source folders, output directories, or related repos.")
+                        .formDetail()
+
+                    if !workspace.additionalPaths.isEmpty {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(workspace.additionalPaths.enumerated()), id: \.element) { index, path in
+                                if index > 0 {
+                                    SubtleDivider()
+                                }
+                                HStack {
+                                    Image(systemName: "folder")
+                                        .font(Stanford.ui(12))
+                                        .foregroundStyle(Stanford.coolGrey)
+                                    Text(path)
+                                        .font(Stanford.mono(12))
+                                        .lineLimit(1)
+                                        .help(path)
+                                    Spacer()
+                                    Button {
+                                        pendingRemoval = PendingRemoval(
+                                            title: "Remove Folder?",
+                                            message: "“\(path)” will be unlinked from this workspace. The folder itself is not deleted from disk.",
+                                            confirmTitle: "Remove Folder",
+                                            perform: {
+                                                workspace.additionalPaths.removeAll { $0 == path }
+                                                workspace.updatedAt = Date()
+                                            }
+                                        )
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(Stanford.ui(12))
+                                            .foregroundStyle(Stanford.coolGrey)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Remove folder")
+                                }
+                                .padding(.vertical, 6)
+                            }
                         }
-                        saveSSHConnections()
-                        showSSHEditor = false
-                    },
-                    onCancel: { showSSHEditor = false }
-                )
+                    }
+
+                    Button(workspace.additionalPaths.isEmpty ? "Choose…" : "Add Folder…") { browseAdditionalPath() }
+                        .formButton()
+                }
+
+                // SSH Connections
+                FormGroup("SSH Connections", detail: sshConnections.isEmpty ? "" : sshReachabilitySummary) {
+                    Text("Remote folders accessible via SSH for running tasks on remote servers.")
+                        .formDetail()
+
+                    if !sshConnections.isEmpty {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(sshConnections.enumerated()), id: \.element.id) { index, conn in
+                                if index > 0 {
+                                    SubtleDivider()
+                                }
+                                sshRow(conn)
+                            }
+                        }
+                    }
+
+                    Button(sshConnections.isEmpty ? "Connect…" : "Add SSH Connection…") {
+                        editingSSH = SSHConnection()
+                    }
+                    .formButton()
+                }
+
+                // Skills
+                FormGroup("Skills") {
+                    Text("\(listedSkills.count)")
+                        .formDetail()
+                } content: {
+                    if listedSkills.isEmpty {
+                        Text("No skills configured. Open Skills Manager to add some.")
+                            .formDetail()
+                    } else {
+                        FlowLayout(spacing: 6) {
+                            ForEach(listedSkills) { skill in
+                                Label(skill.name, systemImage: skill.icon)
+                                    .formDetail()
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.primary.opacity(Stanford.fillSoft))
+                                    .clipShape(Capsule())
+                            }
+                        }
+                    }
+                }
+
+                // Stats
+                FormGroup("Stats") {
+                    VStack(spacing: 0) {
+                        statRow("Tasks", value: "\(workspace.tasks.count)")
+                        SubtleDivider()
+                        statRow("Tokens", value: Formatters.formatTokens(workspace.totalTokens))
+                        SubtleDivider()
+                        statRow("Cost", value: String(format: "$%.2f", workspace.totalCost))
+                    }
+                }
             }
+
+            Divider()
+            FormFooter {
+                Button("Done") { dismiss() }
+                    .formButton(.primary)
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .frame(width: FormLayout.width, height: 700)
+        .formBackground()
+        .workspaceFolderRefusalAlert($folderRefusal)
+        .appAlert(item: $pendingRemoval) { removal in
+            AppAlert(removal.title, removal.message) {
+                AppAlertButton(removal.confirmTitle, role: .destructive) { removal.perform() }
+                AppAlertButton.cancel
+            }
+        }
+        // By the connection: with a flag beside it, the first one opened an empty
+        // sheet that could not be closed.
+        .sheet(item: $editingSSH) { conn in
+            SSHConnectionEditorView(
+                connection: conn,
+                onSave: { updated in
+                    if let idx = sshConnections.firstIndex(where: { $0.id == updated.id }) {
+                        sshConnections[idx] = updated
+                    } else {
+                        sshConnections.append(updated)
+                    }
+                    saveSSHConnections()
+                    editingSSH = nil
+                },
+                onCancel: { editingSSH = nil }
+            )
         }
         .onAppear {
             sshConnections = SSHConnectionManager.load(workspacePath: workspace.primaryPath)
@@ -305,6 +229,39 @@ struct WorkspaceDetailView: View {
         .onDisappear {
             WorkspacePersistenceCoordinator.flushPendingExport(workspace: workspace, modelContext: modelContext)
         }
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        HStack(alignment: .top) {
+            FormTitle(title: "Workspace Settings", detail: workspace.name)
+            Spacer()
+            exportMenu.menuFieldStyle().fixedSize()
+        }
+        .padding(FormLayout.padding)
+        .padding(.bottom, -6)
+    }
+
+    private var exportMenu: some View {
+        AppMenu(name: "Export") {
+            Button("Export Config...") { exportConfig() }
+            Button("Export to Workspace Folder") { autoExportConfig() }
+            Button("Export Portable Package...") { exportPortablePackage() }
+        } label: {
+            FormMenuLabel("Export")
+        }
+    }
+
+    @ViewBuilder
+    private var instructionsEditor: some View {
+        let editor = TextEditor(text: $workspace.instructions)
+            .font(Stanford.body(14))
+            .frame(minHeight: 60, maxHeight: 120)
+            .scrollContentBackground(.hidden)
+        editor
+            .focused($isWritingInstructions)
+            .accessibilityLabel("General Instructions")
+            .formEditorBox(isFocused: isWritingInstructions)
     }
 
     /// The workspace's own skill rows, without the universal skills and the
@@ -331,12 +288,11 @@ struct WorkspaceDetailView: View {
         HStack(spacing: 8) {
             Button {
                 editingSSH = conn
-                showSSHEditor = true
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "network")
                         .font(Stanford.ui(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
 
                     VStack(alignment: .leading, spacing: 1) {
                         Text(conn.displayLabel)
@@ -344,7 +300,7 @@ struct WorkspaceDetailView: View {
                             .foregroundStyle(.primary)
                         Text("\(conn.sshTarget):\(conn.remotePath)")
                             .font(Stanford.ui(12, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .lineLimit(1)
                     }
                     .help("\(conn.sshTarget):\(conn.remotePath)")
@@ -391,7 +347,7 @@ struct WorkspaceDetailView: View {
         HStack {
             Text(label)
                 .font(Stanford.ui(13))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Spacer()
             Text(value)
                 .font(Stanford.ui(13, weight: .semibold))
@@ -437,7 +393,6 @@ struct WorkspaceDetailView: View {
             WorkspacePersistenceCoordinator.scheduleAutoExport(workspace: workspace, modelContext: modelContext)
         }
     }
-
 
     private func exportConfig() {
         let panel = NSSavePanel()
@@ -555,6 +510,8 @@ struct SSHConnectionEditorView: View {
     @State private var rawConfigText = ""
     @State private var configHosts: [SSHConnectionManager.SSHConfigHost] = []
     @State private var configFilePath = "~/.ssh/config"
+    @FocusState private var isWritingConfig: Bool
+    @FocusState private var isWritingPort: Bool
 
     var isValid: Bool {
         !connection.host.trimmingCharacters(in: .whitespaces).isEmpty &&
@@ -564,27 +521,17 @@ struct SSHConnectionEditorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("SSH Connection")
-                    .font(Stanford.heading(18))
-                    .foregroundStyle(Stanford.black)
-                Spacer()
-                Button("Cancel") { onCancel() }
-            }
-            .padding()
-
-            Divider()
+            FormTitle(title: "SSH Connection")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding([.horizontal, .top], FormLayout.padding)
+                .padding(.bottom, 8)
 
             // Mode picker
-            Picker("Mode", selection: $selectedTab) {
-                Text("Form").tag("form")
-                Text("Text Edit").tag("text")
-                Text("Import from Config").tag("import")
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal)
-            .padding(.vertical, 8)
+            FormChoice("Mode", selection: $selectedTab, values: ["form", "text", "import"], name: Self.tabName)
+                .labelsHidden()
+                .padding(.horizontal, sidePadding)
+                .padding(.vertical, 8)
+                .padding(.bottom, 8)
 
             Divider()
 
@@ -608,14 +555,12 @@ struct SSHConnectionEditorView: View {
                 } label: {
                     HStack(spacing: 6) {
                         if isTesting {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "antenna.radiowaves.left.and.right")
-                                .font(Stanford.ui(13))
+                            ProgressView().controlSize(.mini)
                         }
                         Text(isTesting ? "Testing..." : "Test")
                     }
                 }
+                .formButton()
                 .disabled(!isValid || isTesting)
 
                 if let success = testSuccess {
@@ -630,74 +575,95 @@ struct SSHConnectionEditorView: View {
 
                 if !testMessage.isEmpty {
                     Text(testMessage)
-                        .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .formDetail()
                         .lineLimit(1)
                 }
 
                 Spacer()
 
+                Button("Cancel") { onCancel() }
+                    .formButton()
+
                 Button("Save") {
                     onSave(connection)
                 }
+                .formButton(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!isValid)
             }
-            .padding()
+            .padding(.horizontal, sidePadding)
+            .padding(.vertical)
         }
-        .frame(width: 480, height: 520)
+        .frame(width: 560, height: 600)
+        .formBackground()
         .onAppear {
             rawConfigText = connectionToConfigText(connection)
+        }
+    }
+
+    private var sidePadding: CGFloat? { FormLayout.padding }
+
+    private static func tabName(_ tab: String) -> String {
+        switch tab {
+        case "form": "Form"
+        case "text": "Text Edit"
+        default: "Import from Config"
         }
     }
 
     // MARK: - Form Tab
 
     private var formTab: some View {
-        Form {
-            Section("Connection") {
-                TextField("Name", text: $connection.name, prompt: Text("e.g., dev-server"))
-                TextField("Host", text: $connection.host, prompt: Text("hostname or IP"))
-                TextField("User", text: $connection.user, prompt: Text("SSH username"))
-                HStack {
-                    Text("Port")
-                    Spacer()
+        appFormTab
+    }
+
+    private var appFormTab: some View {
+        FormBody {
+            FormGroup("Connection") {
+                FormFieldRow("Name") { FormTextField("Name", prompt: "e.g., dev-server", text: $connection.name) }
+                FormFieldRow("Host") { FormTextField("Host", prompt: "hostname or IP", text: $connection.host) }
+                FormFieldRow("User") { FormTextField("User", prompt: "SSH username", text: $connection.user) }
+                FormFieldRow("Port") {
                     TextField("Port", value: $connection.port, format: .number)
-                        .frame(width: 80)
-                        .multilineTextAlignment(.trailing)
+                        .textFieldStyle(.plain)
+                        .font(Stanford.ui(13))
+                        .focused($isWritingPort)
+                        .accessibilityLabel("Port")
+                        .modifier(CapabilityFieldBox(isFocused: isWritingPort))
+                        .frame(width: 90)
                 }
             }
-
-            Section("Remote Path") {
-                TextField("Path", text: $connection.remotePath, prompt: Text("e.g., ~/projects/myapp"))
+            FormGroup("Remote Path") {
+                FormFieldRow("Path") {
+                    FormTextField("Path", prompt: "e.g., ~/projects/myapp", text: $connection.remotePath)
+                }
             }
-
-            Section("Authentication") {
-                HStack {
-                    TextField("Key File", text: $connection.keyPath, prompt: Text("Default (~/.ssh/id_rsa)"))
+            FormGroup("Authentication") {
+                FormFieldRow("Key File") {
+                    FormTextField("Key File", prompt: "Default (~/.ssh/id_rsa)", text: $connection.keyPath)
                     Button("Browse") { browseKeyFile() }
+                        .formButton()
                 }
                 Text("Leave empty to use default SSH key.")
-                    .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .formDetail()
             }
-
             if !connection.configAlias.isEmpty {
-                Section("SSH Config") {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .foregroundStyle(Stanford.paloAltoGreen)
-                        Text("Uses SSH config alias: **\(connection.configAlias)**")
-                            .font(Stanford.body(14))
-                        Spacer()
-                    }
-                    Text("Connection will use your ~/.ssh/config settings including ProxyCommand.")
-                        .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
-                }
+                FormGroup("SSH Config") { configAliasNote }
             }
         }
-        .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private var configAliasNote: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark.seal.fill")
+                .foregroundStyle(Stanford.paloAltoGreen)
+            Text("Uses SSH config alias: **\(connection.configAlias)**")
+                .font(Stanford.body(14))
+            Spacer()
+        }
+        Text("Connection will use your ~/.ssh/config settings including ProxyCommand.")
+            .formDetail()
     }
 
     // MARK: - Text Edit Tab
@@ -705,23 +671,18 @@ struct SSHConnectionEditorView: View {
     private var textEditTab: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Paste or edit SSH config block directly:")
-                .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal)
-                .padding(.top, 8)
+                .formDetail()
+                .padding(.horizontal, sidePadding)
+                .padding(.top, 16)
 
-            TextEditor(text: $rawConfigText)
-                .font(Stanford.ui(14, design: .monospaced))
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .background(Stanford.fog.opacity(0.5))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .padding(.horizontal)
+            configEditor
+                .padding(.horizontal, sidePadding)
 
             HStack {
                 Button("Apply") {
                     applyConfigText()
                 }
+                .formButton()
                 .disabled(rawConfigText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                 if isValid {
@@ -729,16 +690,26 @@ struct SSHConnectionEditorView: View {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(Stanford.paloAltoGreen)
                         Text("Parsed: \(connection.sshTarget)")
-                            .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .formDetail()
                     }
                 }
 
                 Spacer()
             }
-            .padding(.horizontal)
+            .padding(.horizontal, sidePadding)
             .padding(.bottom, 8)
         }
+    }
+
+    @ViewBuilder
+    private var configEditor: some View {
+        let editor = TextEditor(text: $rawConfigText)
+            .font(Stanford.ui(12, design: .monospaced))
+            .scrollContentBackground(.hidden)
+        editor
+            .focused($isWritingConfig)
+            .accessibilityLabel("SSH config")
+            .formEditorBox(isFocused: isWritingConfig)
     }
 
     // MARK: - Import Tab
@@ -746,54 +717,66 @@ struct SSHConnectionEditorView: View {
     private var importTab: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                TextField("Config file", text: $configFilePath)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Stanford.ui(14, design: .monospaced))
+                FormTextField(
+                    "Config file", text: $configFilePath, isCode: true
+                )
                 Button("Browse") { browseConfigFile() }
+                    .formButton()
                 Button("Load") { loadConfigFile() }
+                    .formButton()
             }
-            .padding(.horizontal)
-            .padding(.top, 8)
+            .padding(.horizontal, sidePadding)
+            .padding(.top, 16)
 
             if configHosts.isEmpty {
                 VStack {
                     Spacer()
                     Text("Click Load to read hosts from your SSH config file.")
-                        .font(Stanford.caption(13))
-                        .foregroundStyle(.secondary)
+                        .formDetail()
                         .frame(maxWidth: .infinity)
                     Spacer()
                 }
             } else {
-                List(configHosts) { host in
-                    Button {
-                        selectConfigHost(host)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(host.name)
-                                    .font(Stanford.body(14))
-                                    .fontWeight(.medium)
-                                    .foregroundStyle(Stanford.black)
-                                Text("\(host.user.isEmpty ? "?" : host.user)@\(host.hostname)")
-                                    .font(Stanford.ui(12, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if !host.identityFile.isEmpty {
-                                Image(systemName: "key")
-                                    .font(Stanford.ui(11))
-                                    .foregroundStyle(Stanford.coolGrey)
-                            }
-                            Image(systemName: "arrow.right.circle")
-                                .foregroundStyle(Stanford.lagunita)
+                ScrollView {
+                    WorkspacePageCard {
+                        ForEach(configHosts) { host in
+                            if host.id != configHosts.first?.id { Divider() }
+                            configHostRow(host).padding(.vertical, 9)
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, FormLayout.padding)
+                    .padding(.bottom, 16)
                 }
             }
         }
+    }
+
+    private func configHostRow(_ host: SSHConnectionManager.SSHConfigHost) -> some View {
+        Button {
+            selectConfigHost(host)
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(host.name)
+                        .font(Stanford.body(14))
+                        .fontWeight(.medium)
+                        .foregroundStyle(Stanford.black)
+                    Text("\(host.user.isEmpty ? "?" : host.user)@\(host.hostname)")
+                        .font(Stanford.ui(12, design: .monospaced))
+                        .foregroundStyle(Stanford.textSecondary)
+                }
+                Spacer()
+                if !host.identityFile.isEmpty {
+                    Image(systemName: "key")
+                        .font(Stanford.ui(11))
+                        .foregroundStyle(Stanford.coolGrey)
+                }
+                Image(systemName: "arrow.right.circle")
+                    .foregroundStyle(Stanford.workspaceAccent)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Actions

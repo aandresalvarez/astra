@@ -20,6 +20,6 @@ struct TaskPageMark: View {
 
     static func color(_ state: TaskPageState, isOwn: Bool) -> Color {
         guard isOwn else { return Stanford.textSecondary }
-        return state == .signIn ? Stanford.poppy : Stanford.interactive
+        return state == .signIn ? Stanford.poppy : Stanford.workspaceAccent
     }
 }

@@ -95,7 +95,7 @@ struct TaskDetailsRoutineRow: View {
     private func routine(_ name: String) -> some View {
         HStack(spacing: TaskDetailsLayout.iconSpacing) {
             Image(systemName: "repeat")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .frame(width: TaskDetailsLayout.iconWidth)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).lineLimit(1)

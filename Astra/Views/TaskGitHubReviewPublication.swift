@@ -62,13 +62,6 @@ private struct TaskGitHubReviewPublicationModifier: ViewModifier {
                     onCancel: { state.proposal = nil }
                 )
             }
-            .alert("Couldn’t Prepare GitHub Review", isPresented: Binding(
-                get: { state.preparationError != nil },
-                set: { if !$0 { state.preparationError = nil } }
-            )) {
-                Button("OK", role: .cancel) { state.preparationError = nil }
-            } message: {
-                Text(state.preparationError ?? "The review could not be prepared.")
-            }
+            .appAlert(item: $state.preparationError) { AppAlert("Couldn’t Prepare GitHub Review", $0) }
     }
 }

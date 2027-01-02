@@ -12,10 +12,6 @@ enum AppAccessMenuPresentation {
     // Gear, not ellipsis: the menu holds app utilities (Settings, Logs, Usage,
     // updates), and a gear names that; an ellipsis promises only "more…".
     static let footerIconSystemName = "gearshape"
-    static let drawerPadding: CGFloat = 6
-    static let drawerRowHeight: CGFloat = 36
-    static let updateCheckRowHeight: CGFloat = 50
-    static let drawerRowSpacing: CGFloat = 2
 }
 
 struct AppAccessUpdateCheckPresentation: Equatable {

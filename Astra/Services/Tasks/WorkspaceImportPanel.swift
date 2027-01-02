@@ -42,18 +42,15 @@ enum WorkspaceDuplicateActionPrompt {
         name: String,
         existingTaskCount: Int
     ) -> TaskLifecycleCoordinator.DuplicateAction {
-        let alert = NSAlert()
-        alert.messageText = "Workspace \"\(name)\" already exists"
-        alert.informativeText = "The existing workspace has \(existingTaskCount) task(s). What would you like to do?"
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Replace")
-        alert.addButton(withTitle: "Keep Both")
-        alert.addButton(withTitle: "Skip")
-        let response = alert.runModal()
-        switch response {
-        case .alertFirstButtonReturn: return .replace
-        case .alertSecondButtonReturn: return .duplicate
-        default: return .skip
-        }
+        var answer = TaskLifecycleCoordinator.DuplicateAction.skip
+        AppAlert(
+            "Workspace \"\(name)\" already exists",
+            "The existing workspace has \(existingTaskCount) task(s). What would you like to do?"
+        ) {
+            AppAlertButton("Replace") { answer = .replace }
+            AppAlertButton("Keep Both") { answer = .duplicate }
+            AppAlertButton("Skip", role: .cancel)
+        }.runModal()
+        return answer
     }
 }

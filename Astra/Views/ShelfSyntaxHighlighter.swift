@@ -44,13 +44,13 @@ enum ShelfSyntaxHighlighter {
                 blockCommentPattern: #"/\*[\s\S]*?\*/"#
             )
         case .html:
-            apply(pattern: #"<!--[\s\S]*?-->"#, color: .secondaryLabelColor, to: attributed, options: [.dotMatchesLineSeparators])
-            apply(pattern: #"</?[A-Za-z][^>\s/]*"#, color: .systemBlue, to: attributed)
-            apply(pattern: #"\b[A-Za-z_:][-A-Za-z0-9_:.]*(?=\=)"#, color: .systemPurple, to: attributed)
+            apply(pattern: #"<!--[\s\S]*?-->"#, color: Stanford.codeCommentNSColor, to: attributed, options: [.dotMatchesLineSeparators])
+            apply(pattern: #"</?[A-Za-z][^>\s/]*"#, color: Stanford.codeKeywordNSColor, to: attributed)
+            apply(pattern: #"\b[A-Za-z_:][-A-Za-z0-9_:.]*(?=\=)"#, color: Stanford.codeLiteralNSColor, to: attributed)
             highlightStrings(in: attributed)
         case .css:
-            apply(pattern: #"#[0-9A-Fa-f]{3,8}\b"#, color: .systemPink, to: attributed)
-            apply(pattern: #"\b-?\d+(?:\.\d+)?(?:px|rem|em|vh|vw|%|s|ms)?\b"#, color: .systemOrange, to: attributed)
+            apply(pattern: #"#[0-9A-Fa-f]{3,8}\b"#, color: Stanford.codeValueNSColor, to: attributed)
+            apply(pattern: #"\b-?\d+(?:\.\d+)?(?:px|rem|em|vh|vw|%|s|ms)?\b"#, color: Stanford.codeNumberNSColor, to: attributed)
             highlightCode(
                 in: attributed,
                 text: text,
@@ -72,7 +72,7 @@ enum ShelfSyntaxHighlighter {
                 blockCommentPattern: nil
             )
         case .shell:
-            apply(pattern: #"\$[A-Za-z_][A-Za-z0-9_]*"#, color: .systemPurple, to: attributed)
+            apply(pattern: #"\$[A-Za-z_][A-Za-z0-9_]*"#, color: Stanford.codeLiteralNSColor, to: attributed)
             highlightCode(
                 in: attributed,
                 text: text,
@@ -98,17 +98,17 @@ enum ShelfSyntaxHighlighter {
                 blockCommentPattern: #"/\*[\s\S]*?\*/"#
             )
         case .yaml:
-            apply(pattern: "#[^\\n\\r]*", color: .secondaryLabelColor, to: attributed, options: [.anchorsMatchLines])
-            apply(pattern: #"^\s*[-A-Za-z0-9_.]+(?=\s*:)"#, color: .systemBlue, to: attributed, options: [.anchorsMatchLines])
-            apply(pattern: #"\b(true|false|null|yes|no|on|off)\b"#, color: .systemPurple, to: attributed, options: [.caseInsensitive])
-            apply(pattern: #"\b-?\d+(?:\.\d+)?\b"#, color: .systemOrange, to: attributed)
+            apply(pattern: "#[^\\n\\r]*", color: Stanford.codeCommentNSColor, to: attributed, options: [.anchorsMatchLines])
+            apply(pattern: #"^\s*[-A-Za-z0-9_.]+(?=\s*:)"#, color: Stanford.codeKeywordNSColor, to: attributed, options: [.anchorsMatchLines])
+            apply(pattern: #"\b(true|false|null|yes|no|on|off)\b"#, color: Stanford.codeLiteralNSColor, to: attributed, options: [.caseInsensitive])
+            apply(pattern: #"\b-?\d+(?:\.\d+)?\b"#, color: Stanford.codeNumberNSColor, to: attributed)
             highlightStrings(in: attributed)
         case .markdown:
-            apply(pattern: #"^#{1,6}\s+.*$"#, color: .systemBlue, to: attributed, options: [.anchorsMatchLines])
-            apply(pattern: #"`[^`\n]+`"#, color: .systemOrange, to: attributed)
-            apply(pattern: #"```[\s\S]*?```"#, color: .systemGreen, to: attributed, options: [.dotMatchesLineSeparators])
-            apply(pattern: #"\*\*[^*\n]+\*\*"#, color: .systemPurple, to: attributed)
-            apply(pattern: #"^\s*[-*+]\s+"#, color: .systemBlue, to: attributed, options: [.anchorsMatchLines])
+            apply(pattern: #"^#{1,6}\s+.*$"#, color: Stanford.codeKeywordNSColor, to: attributed, options: [.anchorsMatchLines])
+            apply(pattern: #"`[^`\n]+`"#, color: Stanford.codeNumberNSColor, to: attributed)
+            apply(pattern: #"```[\s\S]*?```"#, color: Stanford.codeStringNSColor, to: attributed, options: [.dotMatchesLineSeparators])
+            apply(pattern: #"\*\*[^*\n]+\*\*"#, color: Stanford.codeLiteralNSColor, to: attributed)
+            apply(pattern: #"^\s*[-*+]\s+"#, color: Stanford.codeKeywordNSColor, to: attributed, options: [.anchorsMatchLines])
         case .plaintext:
             break
         }
@@ -124,10 +124,10 @@ enum ShelfSyntaxHighlighter {
     }
 
     private static func highlightJSON(in attributed: NSMutableAttributedString, text: String) {
-        apply(pattern: #"\b-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b"#, color: .systemOrange, to: attributed)
-        apply(pattern: #"\b(true|false|null)\b"#, color: .systemPurple, to: attributed)
-        apply(pattern: #""(?:\\.|[^"\\])*""#, color: .systemGreen, to: attributed)
-        apply(pattern: #""(?:\\.|[^"\\])*"(?=\s*:)"#, color: .systemBlue, to: attributed)
+        apply(pattern: #"\b-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b"#, color: Stanford.codeNumberNSColor, to: attributed)
+        apply(pattern: #"\b(true|false|null)\b"#, color: Stanford.codeLiteralNSColor, to: attributed)
+        apply(pattern: #""(?:\\.|[^"\\])*""#, color: Stanford.codeStringNSColor, to: attributed)
+        apply(pattern: #""(?:\\.|[^"\\])*"(?=\s*:)"#, color: Stanford.codeKeywordNSColor, to: attributed)
     }
 
     private static func highlightCode(
@@ -137,13 +137,13 @@ enum ShelfSyntaxHighlighter {
         lineCommentPattern: String?,
         blockCommentPattern: String?
     ) {
-        apply(pattern: #"\b-?\d+(?:\.\d+)?\b"#, color: .systemOrange, to: attributed)
-        applyKeywords(keywords, color: .systemBlue, to: attributed)
+        apply(pattern: #"\b-?\d+(?:\.\d+)?\b"#, color: Stanford.codeNumberNSColor, to: attributed)
+        applyKeywords(keywords, color: Stanford.codeKeywordNSColor, to: attributed)
         let stringRanges = highlightStrings(in: attributed)
         if let blockCommentPattern {
             apply(
                 pattern: blockCommentPattern,
-                color: .secondaryLabelColor,
+                color: Stanford.codeCommentNSColor,
                 to: attributed,
                 options: [.dotMatchesLineSeparators],
                 excludingMatchStartsIn: stringRanges
@@ -152,7 +152,7 @@ enum ShelfSyntaxHighlighter {
         if let lineCommentPattern {
             apply(
                 pattern: lineCommentPattern,
-                color: .secondaryLabelColor,
+                color: Stanford.codeCommentNSColor,
                 to: attributed,
                 options: [.anchorsMatchLines],
                 excludingMatchStartsIn: stringRanges
@@ -163,8 +163,8 @@ enum ShelfSyntaxHighlighter {
     @discardableResult
     private static func highlightStrings(in attributed: NSMutableAttributedString) -> [NSRange] {
         var ranges: [NSRange] = []
-        ranges += apply(pattern: #""(?:\\.|[^"\\])*""#, color: .systemGreen, to: attributed)
-        ranges += apply(pattern: #"'(?:\\.|[^'\\])*'"#, color: .systemGreen, to: attributed)
+        ranges += apply(pattern: #""(?:\\.|[^"\\])*""#, color: Stanford.codeStringNSColor, to: attributed)
+        ranges += apply(pattern: #"'(?:\\.|[^'\\])*'"#, color: Stanford.codeStringNSColor, to: attributed)
         return ranges
     }
 

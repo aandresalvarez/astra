@@ -68,8 +68,8 @@ Required style sources:
   as appropriate.
 - Semantic colors: `Stanford.lagunita`, `Stanford.poppy`,
   `Stanford.paloAltoGreen`, `Stanford.failed`, `Stanford.coolGrey`,
-  `Stanford.black`, `Stanford.fog`, and system semantic styles such as
-  `.primary`, `.secondary`, and `.tertiary`.
+  `Stanford.black`, `Stanford.fog`, `.primary`, `Stanford.textSecondary`, and
+  `Stanford.textTertiary`.
 - Shape/radius tokens: `Stanford.radiusSmall`, `Stanford.radiusMedium`,
   `Stanford.railCompactCardCornerRadius`, and existing composer presentation
   constants.

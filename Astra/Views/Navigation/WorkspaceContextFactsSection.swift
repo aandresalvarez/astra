@@ -55,22 +55,13 @@ struct WorkspaceContextFactsSection: View {
                 }
             }
         }
-        .confirmationDialog(
-            "Remove this fact?",
-            isPresented: Binding(
-                get: { pendingRemoval != nil },
-                set: { isPresented in if !isPresented { pendingRemoval = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingRemoval
-        ) { removal in
-            Button("Remove", role: .destructive) {
-                saver.removeFact(removal.fact, at: removal.index, closing: draft)
-                pendingRemoval = nil
+        .appAlert(item: $pendingRemoval) { removal in
+            AppAlert("Remove this fact?", removal.message) {
+                AppAlertButton("Remove", role: .destructive) {
+                    saver.removeFact(removal.fact, at: removal.index, closing: draft)
+                }
+                AppAlertButton.cancel
             }
-            Button("Cancel", role: .cancel) { pendingRemoval = nil }
-        } message: { removal in
-            Text(removal.message)
         }
     }
 
@@ -96,7 +87,7 @@ struct WorkspaceContextFactsSection: View {
                 Spacer(minLength: 0)
                 Text("Edit")
                     .font(Stanford.ui(13, weight: .semibold))
-                    .foregroundStyle(Stanford.interactive)
+                    .foregroundStyle(Stanford.workspaceAccent)
                     .accessibilityHidden(true)
             }
             .padding(.vertical, 10)
@@ -146,7 +137,7 @@ private struct WorkspaceContextFactField: View {
             .overlay {
                 RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
                     .strokeBorder(
-                        isFocused ? Stanford.focusRing.opacity(Stanford.strokeFocus) : Stanford.borderRest,
+                        isFocused ? Stanford.focusRing.opacity(Stanford.strokeFocus) : Stanford.workspaceBorder,
                         lineWidth: Stanford.strokeFocusWidth
                     )
             }

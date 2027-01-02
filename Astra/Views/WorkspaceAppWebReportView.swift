@@ -186,7 +186,7 @@ struct WorkspaceAppWebReportCard: View {
             HStack(spacing: 6) {
                 Image(systemName: "doc.richtext")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                 Text(report.label)
                     .font(Stanford.ui(13, weight: .semibold))
                     .foregroundStyle(.primary)
@@ -201,7 +201,7 @@ struct WorkspaceAppWebReportCard: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
     }
 }

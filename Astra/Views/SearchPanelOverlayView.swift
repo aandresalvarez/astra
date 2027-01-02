@@ -168,6 +168,7 @@ struct SearchPanelOverlay: View {
             .modifier(SearchPanelSurface())
             .onExitCommand { dismissOnEscape() }
         }
+        .coversAppContextMenus()
         .transition(.opacity)
     }
 
@@ -175,7 +176,7 @@ struct SearchPanelOverlay: View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .font(Stanford.ui(15))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
 
             TextField(
                 "Search workspaces and tasks",

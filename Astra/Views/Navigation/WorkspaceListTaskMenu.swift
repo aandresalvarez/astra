@@ -47,7 +47,7 @@ struct WorkspaceListTaskMenuItems: View {
 
     var body: some View {
         if let task = task(), let menu = menu?.menu(for: task, rename: { rename(task) }) {
-            Divider()
+            MenuDivider()
             ForEach(menu.items.filter { !leavingOut.contains($0) }, id: \.self) { menu.button($0) }
         }
     }
@@ -84,18 +84,13 @@ struct TaskRenameAlert: ViewModifier {
 
     func body(content: Content) -> some View {
         @Bindable var renaming = renaming
-        content.alert(
-            "Rename task",
-            isPresented: Binding(get: { renaming.task != nil }, set: { if !$0 { renaming.task = nil } }),
-            presenting: renaming.task
-        ) { task in
-            TextField("Task name", text: $renaming.name)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") {
-                if TaskRenaming.rename(task, to: renaming.name, in: modelContext) { onRename() }
+        content.appAlert(item: $renaming.task) { task in
+            AppAlert("Rename task", "Enter a new name for this task.", field: .init(name: "Task name", text: $renaming.name)) {
+                AppAlertButton.cancel
+                AppAlertButton("Rename") {
+                    if TaskRenaming.rename(task, to: renaming.name, in: modelContext) { onRename() }
+                }
             }
-        } message: { _ in
-            Text("Enter a new name for this task.")
         }
     }
 }

@@ -47,7 +47,7 @@ struct WorkspaceSectionPicker: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(items) { item in row(item) }
         }
-        .padding(6)
+        .padding(MenuLayout.padding)
         .frame(width: 240)
         .focusable()
         .focusEffectDisabled()
@@ -81,31 +81,25 @@ struct WorkspaceSectionPicker: View {
     private func row(_ item: WorkspaceSectionPickerItem) -> some View {
         let isSelected = item.section == selection
         return Button { onOpen(item.section) } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: MenuLayout.iconSpacing) {
                 Image(systemName: item.section.symbolName)
-                    .font(Stanford.ui(14))
+                    .font(Stanford.menuIconFont)
                     .foregroundStyle(Stanford.textSecondary)
-                    .frame(width: 18)
+                    .frame(width: MenuLayout.iconWidth)
                 Text(item.title)
-                    .font(Stanford.ui(14))
+                    .font(Stanford.menuFont)
                     .foregroundStyle(Stanford.black)
                 Spacer(minLength: 8)
                 if item.isEdited { WorkspaceSectionEditedMark(showsWord: true) }
                 if let count = item.count {
                     Text("\(count)")
-                        .font(Stanford.ui(13))
+                        .font(Stanford.menuDetailFont)
                         .monospacedDigit()
                         .foregroundStyle(Stanford.textSecondary)
                 }
                 if item.isBroken { CapabilityRepairMarkView() }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(
-                isSelected ? Stanford.selectionFill : .clear,
-                in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-            )
-            .contentShape(Rectangle())
+            .menuRow(isSelected: isSelected)
         }
         .buttonStyle(.plain)
         .onHover { if $0 { selection = item.section } }

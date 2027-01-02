@@ -69,14 +69,14 @@ struct ConnectorMutationReviewSheet: View {
                 .foregroundStyle(Stanford.poppy)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Review before ASTRA sends this")
-                    .font(Stanford.heading(20).weight(.semibold))
+                    .font(Stanford.pageTitle(20))
                 // Says who holds the credential, because that is the reason this
                 // sheet exists rather than the agent just doing the write.
                 Text("The agent composed this but could not send it — the connector "
                     + "credential stays in ASTRA. This approval covers only payload "
                     + "\(proposal.requestDigest.prefix(12)); a changed payload needs a new review.")
                     .font(Stanford.body(13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -86,7 +86,7 @@ struct ConnectorMutationReviewSheet: View {
         VStack(alignment: .leading, spacing: 7) {
             Text("Request body (\(proposal.byteCount) bytes)")
                 .font(Stanford.caption(12).weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Text(proposal.requestBodyText)
                 .font(.system(size: 12, design: .monospaced))
                 .textSelection(.enabled)
@@ -102,18 +102,18 @@ struct ConnectorMutationReviewSheet: View {
                 systemImage: isSpent ? "checkmark.seal.fill" : "lock.fill"
             )
             .font(Stanford.caption(12).weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Stanford.textSecondary)
             Spacer()
 
             if isSpent {
                 Button("Close") { onCancel() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Stanford.paloAltoGreen)
+                    .formButton(.primary)
                     .accessibilityIdentifier("CloseSpentConnectorMutationButton")
             } else {
                 Button("Cancel") {
                     onCancel()
                 }
+                .formButton()
                 .disabled(isSending)
 
                 // Declining is a first-class outcome, not the absence of one. Cancel
@@ -121,6 +121,7 @@ struct ConnectorMutationReviewSheet: View {
                 Button("Don't send") {
                     decline()
                 }
+                .formButton()
                 .disabled(isSending)
                 .accessibilityIdentifier("DeclineConnectorMutationButton")
 
@@ -134,8 +135,7 @@ struct ConnectorMutationReviewSheet: View {
                         Label("Send with connector", systemImage: "paperplane.fill")
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Stanford.paloAltoGreen)
+                .formButton(.primary)
                 .disabled(isSending)
                 .accessibilityIdentifier("SendReviewedConnectorMutationButton")
             }
@@ -146,7 +146,7 @@ struct ConnectorMutationReviewSheet: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(Stanford.caption(12).weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Text(value)
                 .font(monospaced ? .system(size: 12, design: .monospaced) : Stanford.body(13))
                 .textSelection(.enabled)

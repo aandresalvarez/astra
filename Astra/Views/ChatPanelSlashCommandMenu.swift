@@ -10,7 +10,7 @@ struct ChatPanelSlashOption: Identifiable {
     var executesImmediately = true
 
     static let all: [ChatPanelSlashOption] = [
-        ChatPanelSlashOption(id: "skill", command: "/skill", icon: "puzzlepiece.extension", color: Stanford.lagunita,
+        ChatPanelSlashOption(id: "skill", command: "/skill", icon: "puzzlepiece.extension", color: Stanford.interactive,
                              title: "Create Skill", description: "Define agent behavior, allowed tools, and instructions"),
         ChatPanelSlashOption(id: "tool", command: "/tool", icon: "wrench.and.screwdriver", color: Stanford.plum,
                              title: "Create Tool", description: "Add a CLI command, script, or MCP tool"),
@@ -18,13 +18,13 @@ struct ChatPanelSlashOption: Identifiable {
                              title: "Create Connector", description: "Set up auth for Jira, GitHub, Slack, or APIs"),
         ChatPanelSlashOption(id: "template", command: "/template", icon: "rectangle.3.group", color: Stanford.poppy,
                              title: "Use Template", description: "Create a multi-phase task from a template"),
-        ChatPanelSlashOption(id: "app", command: "/app", icon: "square.grid.2x2", color: Stanford.lagunita,
+        ChatPanelSlashOption(id: "app", command: "/app", icon: "square.grid.2x2", color: Stanford.interactive,
                              title: "Open App Studio", description: "Design a governed local app with storage, views, and actions"),
-        ChatPanelSlashOption(id: "mcp", command: "/mcp", icon: "server.rack", color: Stanford.lagunita,
+        ChatPanelSlashOption(id: "mcp", command: "/mcp", icon: "server.rack", color: Stanford.interactive,
                              title: "Install MCP", description: "Review an MCP package, command, URL, or server JSON", executesImmediately: false),
         ChatPanelSlashOption(id: "schedule", command: "/routine", icon: "arrow.triangle.2.circlepath", color: Stanford.poppy,
                              title: "Create Routine", description: "Automate recurring work with instructions and capabilities"),
-        ChatPanelSlashOption(id: "remember", command: "/remember", icon: "text.badge.checkmark", color: Stanford.lagunita,
+        ChatPanelSlashOption(id: "remember", command: "/remember", icon: "text.badge.checkmark", color: Stanford.interactive,
                              title: "Add Memory", description: "Save a fact for the agent to remember in this workspace"),
         ChatPanelSlashOption(id: "recap", command: "/recap", icon: "doc.text", color: Stanford.paloAltoGreen,
                              title: "Recap Task", description: "Summarize this conversation so you can pause and resume later"),
@@ -137,7 +137,7 @@ struct ChatPanelSlashCommandMenu: View {
                     }
                     Text(option.description)
                         .font(Stanford.caption(SlashCommandMenuPresentation.descriptionFontSize))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(SlashCommandMenuPresentation.descriptionLineLimit)
                         .truncationMode(.tail)
                         .help(option.description)
@@ -146,7 +146,7 @@ struct ChatPanelSlashCommandMenu: View {
                 if index == selectedIndex {
                     Image(systemName: "return")
                         .font(Stanford.ui(SlashCommandMenuPresentation.returnIconSize))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Stanford.textTertiary)
                 }
             }
             .padding(.horizontal, SlashCommandMenuPresentation.horizontalPadding)
@@ -154,7 +154,7 @@ struct ChatPanelSlashCommandMenu: View {
             .background {
                 if index == selectedIndex {
                     RoundedRectangle(cornerRadius: SlashCommandMenuPresentation.rowCornerRadius, style: .continuous)
-                        .fill(Stanford.lagunita.opacity(SlashCommandMenuPresentation.selectedBackgroundOpacity))
+                        .fill(Stanford.interactive.opacity(SlashCommandMenuPresentation.selectedBackgroundOpacity))
                 }
             }
             .contentShape(Rectangle())

@@ -84,21 +84,26 @@ struct FeedbackReportView: View {
         .interactiveDismissDisabled(
             hasMeaningfulProgress || isPreparing || isExporting || report != nil || preview != nil || invalidatingPreview != nil
         )
-        .confirmationDialog("Keep this report as a draft?", isPresented: $showDismissChoices) {
-            Button("Keep Draft") { finishDismiss(keepingDraft: true) }
-                .accessibilityIdentifier(FeedbackReportAccessibilityID.keepDraft)
-            Button("Discard Report", role: .destructive) { finishDismiss(keepingDraft: false) }
-                .accessibilityIdentifier(FeedbackReportAccessibilityID.discard)
-            Button("Continue Editing", role: .cancel) {}
-        } message: {
-            Text("Keeping the draft preserves your description. Discarding is permanent.")
+        .appAlert(isPresented: $showDismissChoices) {
+            AppAlert("Keep this report as a draft?", "Keeping the draft preserves your description. Discarding is permanent.") {
+                AppAlertButton("Keep Draft", accessibilityID: FeedbackReportAccessibilityID.keepDraft) {
+                    finishDismiss(keepingDraft: true)
+                }
+                AppAlertButton("Discard Report", role: .destructive, accessibilityID: FeedbackReportAccessibilityID.discard) {
+                    finishDismiss(keepingDraft: false)
+                }
+                AppAlertButton("Continue Editing", role: .cancel)
+            }
         }
-        .confirmationDialog("Discard this prepared report?", isPresented: $showPreparedDiscardChoices) {
-            Button("Close Without Discarding") { onDismiss() }
-            Button("Discard Report", role: .destructive) { finishDismiss(keepingDraft: false) }
-            Button("Continue Reviewing", role: .cancel) {}
-        } message: {
-            Text("Discarding permanently removes the prepared report and its local evidence. Closing keeps it available for later.")
+        .appAlert(isPresented: $showPreparedDiscardChoices) {
+            AppAlert(
+                "Discard this prepared report?",
+                "Discarding permanently removes the prepared report and its local evidence. Closing keeps it available for later."
+            ) {
+                AppAlertButton("Close Without Discarding") { onDismiss() }
+                AppAlertButton("Discard Report", role: .destructive) { finishDismiss(keepingDraft: false) }
+                AppAlertButton("Continue Reviewing", role: .cancel)
+            }
         }
         .onChange(of: form) { _, _ in
             guard !isRestoring else { return }
@@ -208,17 +213,18 @@ struct FeedbackReportView: View {
         HStack(spacing: 12) {
             Image(systemName: "exclamationmark.bubble")
                 .font(Stanford.ui(18, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 36, height: 36)
-                .background(Stanford.lagunita.opacity(0.1))
+                .background(Stanford.interactive.opacity(0.1))
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text("Report a Problem").font(Stanford.heading(22))
+                Text("Report a Problem").font(Stanford.pageTitle(22))
                 Text("Review exactly what will be queued or exported from this Mac.")
-                    .font(Stanford.caption(12)).foregroundStyle(.secondary)
+                    .font(Stanford.caption(12)).foregroundStyle(Stanford.textSecondary)
             }
             Spacer()
             Button("Close") { requestDismiss() }
+                .formButton()
                 .keyboardShortcut(.cancelAction)
                 .disabled(isExporting)
                 .accessibilityIdentifier(FeedbackReportAccessibilityID.close)
@@ -233,7 +239,7 @@ struct FeedbackReportView: View {
                 Label {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(presentation.title).font(Stanford.body(14).weight(.semibold))
-                        Text(presentation.detail).font(Stanford.caption(12)).foregroundStyle(.secondary)
+                        Text(presentation.detail).font(Stanford.caption(12)).foregroundStyle(Stanford.textSecondary)
                     }
                 } icon: {
                     Image(systemName: presentation.symbol)
@@ -245,18 +251,20 @@ struct FeedbackReportView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Stanford.lagunita.opacity(0.06))
+        .background(Stanford.interactive.opacity(0.06))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityIdentifier(FeedbackReportAccessibilityID.status)
     }
 
     private var statementCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("What happened").font(Stanford.heading(16))
+            Text("What happened").font(Stanford.pageTitle(16))
             field("What were you trying to do?", text: $form.intendedOutcome, id: FeedbackReportAccessibilityID.intendedOutcome)
             field("What actually happened?", text: $form.actualResult, id: FeedbackReportAccessibilityID.actualResult)
             field("What did you expect?", text: $form.expectedResult, id: FeedbackReportAccessibilityID.expectedResult)
             Toggle("This blocked my work", isOn: $form.workBlocked)
+                .formCheckbox()
+                .font(Stanford.ui(13))
                 .accessibilityIdentifier(FeedbackReportAccessibilityID.workBlocked)
         }
     }
@@ -265,21 +273,17 @@ struct FeedbackReportView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(Stanford.caption(12).weight(.semibold))
             TextEditor(text: text)
-                .font(Stanford.body(13))
                 .frame(minHeight: 58)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(Stanford.cardBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .formEditor()
                 .accessibilityIdentifier(id)
         }
     }
 
     private var evidenceCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Evidence from \(evidenceWindowLabel)").font(Stanford.heading(16))
+            Text("Evidence from \(evidenceWindowLabel)").font(Stanford.pageTitle(16))
             Text("ASTRA includes every available evidence type, sanitizes it, and safely skips anything missing. You can review the exact files before sharing.")
-                .font(Stanford.caption(12)).foregroundStyle(.secondary)
+                .font(Stanford.caption(12)).foregroundStyle(Stanford.textSecondary)
             DisclosureGroup("Change included evidence", isExpanded: $showsEvidenceChoices) {
                 VStack(alignment: .leading, spacing: 10) {
                     Toggle("Application logs", isOn: $form.selections.includeApplicationLogs)
@@ -296,17 +300,20 @@ struct FeedbackReportView: View {
                         .accessibilityIdentifier(FeedbackReportAccessibilityID.macOSDiagnostics)
                     Text("Browser screenshots can contain visible page content. Uncheck any evidence you do not want to share.")
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
-                .padding(.top, 8)
+                .formCheckbox()
+                .padding(.leading, FormDisclosureStyle.labelInset)
             }
+            .formDisclosure()
+            .font(Stanford.ui(13))
         }
     }
 
     private func disclosureCard(_ preview: FeedbackReportPreparedPreview) -> some View {
         let presentation = FeedbackEvidencePreviewPresentation(preview: preview)
         return VStack(alignment: .leading, spacing: 12) {
-            Text("Exact disclosure preview").font(Stanford.heading(16))
+            Text("Exact disclosure preview").font(Stanford.pageTitle(16))
             Text("Manifest \(presentation.manifestSHA256) · \(presentation.totalByteCount) bytes")
                 .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
             ForEach(presentation.rows) { row in
@@ -334,10 +341,11 @@ struct FeedbackReportView: View {
             Text(preview == nil
                 ? "Review the sanitized evidence before sharing."
                 : "Export saves a ZIP you can email; it does not upload anything.")
-                .font(Stanford.caption(11)).foregroundStyle(.secondary)
+                .font(Stanford.caption(11)).foregroundStyle(Stanford.textSecondary)
             Spacer()
             if preview == nil {
                 Button(isPreparing ? "Preparing…" : "Review Evidence") { prepare() }
+                    .formButton()
                     .disabled(isPreparing || invalidatingPreview != nil || !form.hasRequiredStatement || !interactionPolicy.canPrepare)
                     .accessibilityIdentifier(FeedbackReportAccessibilityID.reviewEvidence)
             } else {
@@ -349,13 +357,14 @@ struct FeedbackReportView: View {
                         systemImage: "square.and.arrow.up"
                     )
                 }
+                .formButton()
                 .disabled(isPreparing || isExporting || invalidatingPreview != nil)
                 .accessibilityIdentifier(FeedbackReportAccessibilityID.manualExport)
 
                 if interactionPolicy.canQueue {
                     Button("Queue Report") { queue() }
+                        .formButton(.primary)
                         .disabled(isPreparing || isExporting || invalidatingPreview != nil)
-                        .buttonStyle(StanfordButtonStyle(isPrimary: true, color: Stanford.lagunita))
                         .accessibilityIdentifier(FeedbackReportAccessibilityID.queue)
                 }
             }

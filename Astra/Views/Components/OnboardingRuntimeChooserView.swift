@@ -50,9 +50,9 @@ struct OnboardingRuntimeChooserView: View {
                     Text("More runtimes (\(additionalRows.count))")
                         .font(Stanford.caption(11).weight(.semibold))
                         .foregroundStyle(Stanford.textSecondary)
-                        .padding(.horizontal, 18)
                         .padding(.vertical, 10)
                 }
+                .formDisclosure(rowInset: 18)
                 .accessibilityLabel("More runtimes, \(additionalRows.count)")
             }
 
@@ -203,8 +203,7 @@ struct OnboardingRuntimeChooserView: View {
 
     private func rowButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
-            .font(Stanford.body(12).weight(.medium))
-            .buttonStyle(.bordered)
+            .formButton()
             .controlSize(.small)
     }
 
@@ -249,8 +248,7 @@ struct OnboardingRuntimeChooserView: View {
                     .textSelection(.enabled)
             }
             Button("Open Runtime Settings") { openSettings() }
-                .font(Stanford.caption(11).weight(.medium))
-                .buttonStyle(.borderless)
+                .formButton(.verb)
                 .accessibilityHint("Opens Settings where runtime provider configuration can be changed")
         }
         .padding(.leading, 38)
@@ -283,11 +281,12 @@ struct OnboardingRuntimeChooserView: View {
                             .textSelection(.enabled)
                     }
                     .frame(maxHeight: 120)
-                    .padding(.top, 4)
                 } label: {
                     Text("Show install output")
                         .font(Stanford.caption(10).weight(.semibold))
                 }
+                .formDisclosure()
+                .controlSize(.small)
             }
         }
         .padding(.leading, 38)

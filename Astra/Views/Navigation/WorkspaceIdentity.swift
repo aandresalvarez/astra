@@ -52,9 +52,9 @@ enum WorkspaceIdentity {
 enum WorkspaceTileColor: String, CaseIterable, Identifiable, Sendable {
     case teal, purple, green, blue, gray
 
-    /// The ones that ASTRA gives by itself, in an order that must stay: the id
-    /// of a workspace picks one by its place. Gray is only for a person's choice.
-    static let automatic: [WorkspaceTileColor] = [.teal, .purple, .green, .blue]
+    /// The one that ASTRA gives by itself: the green of the window, so a tile
+    /// with another color is always one that a person chose.
+    static let automatic: [WorkspaceTileColor] = [.green]
 
     var id: Self { self }
 
@@ -72,7 +72,7 @@ enum WorkspaceTileColor: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .teal: Stanford.lagunita
         case .purple: Stanford.plum
-        case .green: Stanford.paloAltoGreen
+        case .green: Stanford.workspaceTileGreen
         case .blue: Stanford.workspaceTileBlue
         case .gray: Stanford.textSecondary
         }
@@ -102,16 +102,6 @@ struct WorkspaceTileLook: Hashable, Sendable {
             chosenLetters: workspace.tileLetters, chosenColor: workspace.tileColorName
         )
     }
-}
-
-extension Stanford {
-    /// `sky` one step darker in light mode: white letters need 4.5:1.
-    static let workspaceTileBlue = Color(light: 0x0072A6, dark: 0x5CB8E8)
-    static let workspaceTileText = Color(light: 0xFFFFFF, dark: 0x111111)
-    /// One dark teal for both modes, so the bar never reads as content.
-    static let workspaceBarBackground = Color(light: workspaceBarHex, dark: workspaceBarHex)
-    static let workspaceBarBackgroundNSColor = NSColor.stanford(light: workspaceBarHex, dark: workspaceBarHex)
-    private static let workspaceBarHex: UInt = 0x1B4650
 }
 
 struct WorkspaceTile: View {

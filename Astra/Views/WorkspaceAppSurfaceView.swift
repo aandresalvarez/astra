@@ -123,8 +123,8 @@ struct WorkspaceAppSurfaceView: View {
                 // never adds/removes one). This closes the eligibility-flip staleness hole — a page can't
                 // keep calling astra.* against an app that no longer grants that surface.
                 .id(bridgeEligible)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 600)
+                // It scrolls inside itself, so it takes the height there is.
+                .frame(maxWidth: .infinity, minHeight: 160, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .accessibilityIdentifier("WorkspaceAppHTMLSurface")
             } else {
@@ -208,7 +208,7 @@ struct WorkspaceAppSurfaceView: View {
 
                     Text("\(surfaceWidgetCount) widgets")
                         .font(Stanford.caption(11).weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
 
                     Spacer()
                 }
@@ -321,13 +321,13 @@ struct WorkspaceAppSurfaceView: View {
                 .foregroundStyle(Stanford.black)
             Text(pending.approvalPresentation.prompt)
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             nativeFormApprovalRecordPreview(pending.record)
             HStack(spacing: 8) {
                 Button(pending.approvalPresentation.confirmLabel) {
                     approveNativeFormSubmission(pending)
                 }
-                .buttonStyle(.borderedProminent)
+                .formButton(.primary)
                 .controlSize(.small)
 
                 Button("Cancel") {
@@ -353,7 +353,7 @@ struct WorkspaceAppSurfaceView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(key)
                         .font(Stanford.caption(11).weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                     Text(WorkspaceAppStorageRowActionPresentationBuilder.displayValue(record[key]))
                         .font(Stanford.caption(11))
                         .foregroundStyle(.primary)
@@ -391,7 +391,7 @@ struct WorkspaceAppSurfaceView: View {
 
                     Text("\(actions.count)")
                         .font(Stanford.caption(11).weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
 
                     Spacer()
                 }
@@ -428,7 +428,7 @@ struct WorkspaceAppSurfaceView: View {
                 if !actionStatusMessage.isEmpty {
                     Text(actionStatusMessage)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
             }
         }
@@ -445,7 +445,7 @@ struct WorkspaceAppSurfaceView: View {
                         .foregroundStyle(.primary)
                     Text("\(workflows.count)")
                         .font(Stanford.caption(11).weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                     Spacer()
                 }
                 ForEach(workflows, id: \.id) { workflow in
@@ -467,7 +467,7 @@ struct WorkspaceAppSurfaceView: View {
 
                     Text("\(history.rows.count)")
                         .font(Stanford.caption(11).weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
 
                     Spacer()
                 }
@@ -498,7 +498,7 @@ struct WorkspaceAppSurfaceView: View {
 
                     Text("\(snapshot.storageTables.count) tables")
                         .font(Stanford.caption(11).weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
 
                     Spacer()
                 }
@@ -589,20 +589,20 @@ struct WorkspaceAppSurfaceView: View {
             if !prompt.isEmpty {
                 Text(prompt)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
             HStack(spacing: 8) {
                 ForEach(decisions, id: \.self) { decision in
                     Button(decision) {
                         runGate(action, spec: spec, decision: decision)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .formButton(.primary)
                     .controlSize(.small)
                 }
                 Button("Cancel", action: clearGateForm)
                     .buttonStyle(.plain)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
         }
         .padding(12)

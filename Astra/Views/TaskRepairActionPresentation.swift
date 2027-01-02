@@ -147,21 +147,21 @@ private struct TaskRepairNoticeModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.alert(notice?.guidance.title ?? "Setup", isPresented: Binding(
+        content.appAlert(isPresented: Binding(
             get: { notice != nil }, set: { if !$0 { presentation.dismiss() } }
         )) {
-            if notice?.releasable.isEmpty == false {
-                Button("Continue") { presentation.confirmContinue() }
-                // Return must not continue: the safe answer is the default.
-                Button("Cancel", role: .cancel) { presentation.dismiss() }.keyboardShortcut(.defaultAction)
-            } else if notice?.holderTaskID != nil {
-                Button("Open Task") { presentation.openHolder() }
-                Button("OK", role: .cancel) { presentation.dismiss() }
-            } else {
-                Button("OK", role: .cancel) { presentation.dismiss() }
+            AppAlert(notice?.guidance.title ?? "Setup", notice?.guidance.detail ?? "") {
+                if notice?.releasable.isEmpty == false {
+                    AppAlertButton("Continue") { presentation.confirmContinue() }
+                    // Return must not continue: the safe answer is the default.
+                    AppAlertButton("Cancel", role: .cancel, isDefault: true)
+                } else if notice?.holderTaskID != nil {
+                    AppAlertButton("Open Task") { presentation.openHolder() }
+                    AppAlertButton.ok
+                } else {
+                    AppAlertButton.ok
+                }
             }
-        } message: {
-            Text(notice?.guidance.detail ?? "")
         }
         .onChange(of: taskID) { _, _ in presentation.cancel() }
         .onChange(of: runID) { _, _ in presentation.cancel() }

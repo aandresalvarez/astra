@@ -116,24 +116,21 @@ private struct TaskConnectorMutationReviewModifier: ViewModifier {
                     onCancel: { state.proposal = nil }
                 )
             }
-            .alert("Couldn’t Open This Proposal", isPresented: Binding(
-                get: { state.preparationError != nil },
-                set: { if !$0 { state.preparationError = nil } }
-            )) {
-                // Destructive, and not the default. Retiring the proposal is
-                // the only way out of this state, but it is still discarding
-                // something the agent composed — so the user leaves through it
-                // deliberately rather than by pressing return.
-                Button("Discard Proposal", role: .destructive) {
-                    state.quarantine(task: task, modelContext: modelContext, onResolved: onResolved)
-                }
-                Button("Keep Pending", role: .cancel) { state.preparationError = nil }
-            } message: {
-                Text(
-                    (state.preparationError ?? "The staged payload could not be read.")
-                        + "\n\nDiscarding stops ASTRA offering this proposal for review. "
+            .appAlert(item: $state.preparationError) { error in
+                AppAlert(
+                    "Couldn’t Open This Proposal",
+                    error + "\n\nDiscarding stops ASTRA offering this proposal for review. "
                         + "The staged file is left in the task folder."
-                )
+                ) {
+                    // Destructive, and not the default. Retiring the proposal is
+                    // the only way out of this state, but it is still discarding
+                    // something the agent composed — so the user leaves through it
+                    // deliberately rather than by pressing return.
+                    AppAlertButton("Discard Proposal", role: .destructive) {
+                        state.quarantine(task: task, modelContext: modelContext, onResolved: onResolved)
+                    }
+                    AppAlertButton("Keep Pending", role: .cancel)
+                }
             }
     }
 }

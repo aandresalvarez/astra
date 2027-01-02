@@ -12,6 +12,7 @@ struct WorkspaceShellDetail<Header: View & Equatable, Trailing: View, Content: V
 
     var body: some View {
         content()
+            .background { Stanford.workspaceContent }
             .padding(.top, WorkspacePageLayout.headerHeight)
             .overlayPreferenceValue(WorkspaceShellTaskControls.Key.self, alignment: .top) { controls in
                 header

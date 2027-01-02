@@ -91,22 +91,23 @@ struct PluginRowDetailsView<SetupRow: View>: View {
         return HStack(spacing: 8) {
             Text(key)
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .frame(width: 160, alignment: .leading)
             Group {
                 if Skill.isSecretEnvironmentKey(key) {
-                    SecretEntryField(key, text: binding)
+                    SecretEntryField(key, text: binding).font(Stanford.ui(12))
                 } else {
                     TextField(key, text: binding)
-                        .textFieldStyle(.roundedBorder)
+                        .formField()
                 }
             }
             .controlSize(.small)
             if let failure = settingDrafts.failures[draftKey] {
-                Text("Credential unavailable").font(.caption).foregroundStyle(.secondary).help(failure)
-                Button("Retry", action: loadDrafts).controlSize(.small)
+                Text("Credential unavailable").font(.caption).foregroundStyle(Stanford.textSecondary).help(failure)
+                Button("Retry", action: loadDrafts).formButton().controlSize(.small)
             }
             Button("Save") { save(key, of: skill, value: settingDrafts.values[draftKey] ?? "") }
+                .formButton()
                 .controlSize(.small)
                 .disabled(!settingDrafts.canSave(draftKey, in: row.activation))
         }
@@ -133,19 +134,21 @@ struct PluginRowDetailsView<SetupRow: View>: View {
                     if !account.baseURL.isEmpty {
                         Text(account.baseURL)
                             .font(Stanford.caption(11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .lineLimit(1)
                     }
                     if isDefault {
-                        Text("Default").font(Stanford.caption(11)).foregroundStyle(.secondary)
+                        Text("Default").font(Stanford.caption(11)).foregroundStyle(Stanford.textSecondary)
                     }
                     Spacer()
                     if !isDefault {
                         Button("Make default") { makeDefault(account, componentID: componentID) }
+                            .formButton()
                             .controlSize(.small)
                             .disabled(!row.canChangeAccountBindings)
                     }
                     Button("Edit") { onEditAccount(account.id) }
+                        .formButton()
                         .controlSize(.small)
                     Button("Delete", role: .destructive) {
                         do {
@@ -153,20 +156,20 @@ struct PluginRowDetailsView<SetupRow: View>: View {
                             onConfirm(.deleteAccount(packageID: row.package.id, scope: scope))
                         } catch { onError(error.localizedDescription) }
                     }
+                    .formButton(.destructive)
                     .controlSize(.small)
                 }
                 .padding(.leading, 12)
             }
             if row.activation?.isEnabled == true {
                 Button(accounts.isEmpty ? "Add account" : "Add another account") { addAccount(connector) }
-                    .buttonStyle(.bordered)
+                    .formButton()
                     .controlSize(.small)
-                    .tint(Stanford.lagunita)
                     .padding(.leading, 12)
                     .disabled(!row.canChangeAccountBindings)
                 if !row.canChangeAccountBindings {
                     Text("Update the plugin before changing its accounts.")
-                        .font(.caption).foregroundStyle(.secondary).padding(.leading, 12)
+                        .font(.caption).foregroundStyle(Stanford.textSecondary).padding(.leading, 12)
                 }
             }
         }
@@ -183,13 +186,16 @@ struct PluginRowDetailsView<SetupRow: View>: View {
         ) {
             HStack(spacing: 8) {
                 Text("Review").font(Stanford.ui(13))
-                Text(review.digestLabel).font(Stanford.caption(11)).foregroundStyle(.secondary)
+                Text(review.digestLabel).font(Stanford.caption(11)).foregroundStyle(Stanford.textSecondary)
                 Spacer()
                 Button("Approve") { onSetApproval(.approved) }
+                    .formButton()
                     .disabled(review.record?.status == .approved)
                 Button("Deprecate") { onSetApproval(.deprecated) }
+                    .formButton()
                     .disabled(review.record?.status == .deprecated)
                 Button("Block", role: .destructive) { onSetApproval(.blocked) }
+                    .formButton(.destructive)
                     .disabled(review.record?.status == .blocked)
             }
             .controlSize(.small)
@@ -203,18 +209,16 @@ struct PluginRowDetailsView<SetupRow: View>: View {
             if PluginsSurfacePresentation.showsTurnOff(row) {
                 // Turning off deletes nothing, so it asks nothing.
                 Toggle("On in this workspace", isOn: Binding(get: { true }, set: { if !$0 { onTurnOff() } }))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
+                    .formSwitch()
             } else if !PluginsSurfacePresentation.offersTurnOff(row.package) {
                 Text("Edit or delete this skill in Skills.")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
             if row.display.verb == .update {
                 Button("Update") { onUpdate() }
-                    .buttonStyle(.bordered)
+                    .formButton()
                     .controlSize(.small)
-                    .tint(Stanford.lagunita)
             }
             Spacer()
             // Remove reaches every workspace, so it is offered once the plugin
@@ -228,6 +232,7 @@ struct PluginRowDetailsView<SetupRow: View>: View {
                         onConfirm(.remove(source: PluginRemovalSource(row: row), scope: scope))
                     } catch { onError(error.localizedDescription) }
                 }
+                    .formButton(.destructive)
                     .controlSize(.small)
             }
         }
@@ -237,7 +242,7 @@ struct PluginRowDetailsView<SetupRow: View>: View {
     private func componentHeader(_ name: String, kind: String) -> some View {
         HStack(spacing: 8) {
             Text(name).font(Stanford.ui(13))
-            Text(kind).font(Stanford.caption(11)).foregroundStyle(.secondary)
+            Text(kind).font(Stanford.caption(11)).foregroundStyle(Stanford.textSecondary)
         }
     }
 

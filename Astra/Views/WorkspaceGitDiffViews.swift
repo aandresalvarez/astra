@@ -77,7 +77,7 @@ struct ChangedFileDiffSheet: View {
 
                 Text(subtitle)
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
 
             Spacer(minLength: 10)
@@ -94,7 +94,7 @@ struct ChangedFileDiffSheet: View {
             } label: {
                 Image(systemName: isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     .font(Stanford.ui(11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
@@ -104,7 +104,7 @@ struct ChangedFileDiffSheet: View {
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(Stanford.ui(11, weight: .bold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
@@ -122,7 +122,7 @@ struct ChangedFileDiffSheet: View {
                     .controlSize(.small)
                 Text("Loading diff...")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if diff.hasDiff {
@@ -163,13 +163,12 @@ struct ChangedFileDiffSheet: View {
                         HStack {
                             Text("Hunk")
                                 .font(Stanford.caption(11).weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
                             Spacer()
                             Button(hunkActionLabel) {
                                 onApplyHunk(hunk.patch)
                             }
-                            .font(Stanford.caption(11).weight(.semibold))
-                            .buttonStyle(.bordered)
+                            .formButton()
                             .controlSize(.small)
                         }
                         .frame(minWidth: max(0, availableWidth - 44), alignment: .leading)
@@ -181,7 +180,7 @@ struct ChangedFileDiffSheet: View {
                     .background(Stanford.panelBackground.opacity(0.78))
                     .overlay(
                         RoundedRectangle(cornerRadius: 7)
-                            .stroke(Stanford.borderSubtle, lineWidth: 1)
+                            .stroke(Stanford.borderRest, lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                 }
@@ -211,23 +210,20 @@ struct ChangedFileDiffSheet: View {
             Button(action: onCopyDiff) {
                 Label("Copy diff", systemImage: "doc.on.doc")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .formButton()
             .disabled(!canCopyDiff)
 
             Button(action: onOpenFile) {
                 Label("Open file", systemImage: "doc.text")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .formButton()
             .disabled(!canOpenFile)
 
             if !isArchived {
                 Button(action: onStageToggle) {
                     Label(stageLabel, systemImage: diff.file.isStaged ? "minus.circle" : "plus.circle")
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .formButton(.primary)
                 .disabled(diff.file.isConflict)
             }
         }
@@ -269,7 +265,7 @@ struct ChangedFileDiffSheet: View {
     }
 
     private var messageColor: Color {
-        diff.kind == .unavailable ? Stanford.statusWarn : .secondary
+        diff.kind == .unavailable ? Stanford.statusWarn : Stanford.textSecondary
     }
 }
 
@@ -398,15 +394,21 @@ private struct DiffLineRow: View {
         .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
+    /// Without the sign the line begins with, which has its own column.
     private var displayText: String {
-        line.text.isEmpty ? " " : line.text
+        let text = switch line.kind {
+        case .addition, .deletion: String(line.text.dropFirst())
+        case .context: line.text.hasPrefix(" ") ? String(line.text.dropFirst()) : line.text
+        case .hunkHeader, .fileHeader: line.text
+        }
+        return text.isEmpty ? " " : text
     }
 
     private var prefix: String {
         switch line.kind {
         case .addition: "+"
         case .deletion: "-"
-        case .hunkHeader: "@@"
+        case .hunkHeader: " "
         case .fileHeader: ">"
         case .context: " "
         }
@@ -417,7 +419,7 @@ private struct DiffLineRow: View {
         case .addition: Stanford.diffAdded
         case .deletion: Stanford.diffRemoved
         case .hunkHeader: Stanford.lagunita
-        case .fileHeader: .secondary
+        case .fileHeader: Stanford.textSecondary
         case .context: .primary.opacity(0.92)
         }
     }
@@ -428,7 +430,7 @@ private struct DiffLineRow: View {
         case .deletion: Stanford.diffRemoved
         case .hunkHeader: Stanford.lagunita
         case .fileHeader: Stanford.statusInfo
-        case .context: .secondary.opacity(0.55)
+        case .context: Stanford.textTertiary
         }
     }
 

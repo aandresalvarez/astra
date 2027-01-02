@@ -50,7 +50,7 @@ struct WorkspaceShelfView<Page: View>: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Stanford.canvasBackground)
+        .background(Stanford.workspaceShelfBackground)
         .overlayPreferenceValue(WorkspaceShelfClosingSpot.self) { spot in
             GeometryReader { proxy in
                 if let spot, case .pageInUse(let id) = asking?.question, let page = pages.page(id) {
@@ -65,16 +65,14 @@ struct WorkspaceShelfView<Page: View>: View {
                 }
             }
         }
-        .alert(
-            asking?.unsavedTitle ?? "",
-            isPresented: Binding(get: { asking?.question == .unsaved }, set: { if !$0 { asking = nil } }),
-            presenting: asking
-        ) { closing in
-            Button("Save") { saveAndClose(closing) }
-            Button("Don’t save", role: .destructive) { finish(closing) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("If you don’t save them, they are lost.")
+        .appAlert(item: Binding(
+            get: { asking?.question == .unsaved ? asking : nil }, set: { if $0 == nil { asking = nil } }
+        )) { closing in
+            AppAlert(closing.unsavedTitle, "If you don’t save them, they are lost.") {
+                AppAlertButton("Save") { saveAndClose(closing) }
+                AppAlertButton("Don’t save", role: .destructive) { finish(closing) }
+                AppAlertButton.cancel
+            }
         }
     }
 

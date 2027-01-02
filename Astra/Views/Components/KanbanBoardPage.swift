@@ -64,25 +64,20 @@ struct KanbanBoardPage: View {
             ) { _ in today = Date() }
             .onDisappear { note = nil }
             .modifier(TaskRenameAlert(renaming: renaming))
-            .confirmationDialog(
-                "Delete \"\(taskToDelete.flatMap { $0.isLive ? $0.title : nil } ?? "task")\"?",
-                isPresented: Binding(get: { taskToDelete != nil }, set: { if !$0 { taskToDelete = nil } }),
-                titleVisibility: .visible,
-                presenting: taskToDelete
-            ) { task in
-                Button("Delete", role: .destructive) { onDeleteTasks([task]) }
-                Button("Cancel", role: .cancel) {}
-            }
-            .confirmationDialog(
-                "Delete all closed tasks?",
-                isPresented: $asksToDeleteAllClosed,
-                titleVisibility: .visible
-            ) {
-                let closed = content[.done].tasks
-                Button("Delete \(closed.count) \(closed.count == 1 ? "task" : "tasks")", role: .destructive) {
-                    onDeleteTasks(closed)
+            .appAlert(item: $taskToDelete) { task in
+                AppAlert("Delete \"\(task.isLive ? task.title : "task")\"?") {
+                    AppAlertButton("Delete", role: .destructive) { onDeleteTasks([task]) }
+                    AppAlertButton.cancel
                 }
-                Button("Cancel", role: .cancel) {}
+            }
+            .appAlert(isPresented: $asksToDeleteAllClosed) {
+                let closed = content[.done].tasks
+                return AppAlert("Delete all closed tasks?") {
+                    AppAlertButton("Delete \(closed.count) \(closed.count == 1 ? "task" : "tasks")", role: .destructive) {
+                        onDeleteTasks(closed)
+                    }
+                    AppAlertButton.cancel
+                }
             }
     }
 

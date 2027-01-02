@@ -141,8 +141,8 @@ struct CapabilityTurnOnMenu<Label: View>: View {
 
     var body: some View {
         // The caller gives it its look.
-        Menu {
-            Section("Turn on in") {
+        AppMenu(name: "Turn on in") {
+            MenuSection("Turn on in") {
                 ForEach(workspaces) { workspace in
                     Button(workspace.name) { onChoose(workspace.id) }
                 }

@@ -14,6 +14,8 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
     let offers: WorkspaceHeaderOffers
     let relay: WorkspaceHeaderRelay
 
+    @Environment(\.workspaceBarContentScheme) private var contentScheme
+
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.model == rhs.model && lhs.openPanel == rhs.openPanel
             && lhs.offers == rhs.offers && lhs.relay === rhs.relay
@@ -37,24 +39,9 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
 
     private func sectionsRow(_ step: WorkspaceHeaderStep) -> some View {
         HStack(spacing: 0) {
-            HStack(spacing: 9) {
-                // Only names, not buttons: a click on them reaches the row
-                // behind, which moves the window.
-                WorkspaceTile(look: model.tile, size: 26)
-                    .allowsHitTesting(false)
-                if let width = step.workspaceNameWidth {
-                    name(model.workspaceName, font: Stanford.heading(18), minimumWidth: width)
-                        .foregroundStyle(Stanford.black)
-                        .accessibilityAddTraits(.isHeader)
-                        .allowsHitTesting(false)
-                }
-                if !offers.isDisjoint(with: .workspaceMenu) { workspaceMenu }
-            }
-            .help(model.workspaceName)
-            .layoutPriority(1)
-            Divider()
-                .frame(height: 20)
-                .padding(.horizontal, 10)
+            workspaceTitle(step)
+                .layoutPriority(1)
+                .padding(.trailing, WorkspaceHeaderLayout.nameToTabs)
             if step.showsTabs {
                 HStack(spacing: 0) {
                     ForEach(model.sections) { section in tab(section, step) }
@@ -69,58 +56,67 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
         }
     }
 
-    private var workspaceMenu: some View {
-        Menu {
-            if offers.contains(.restoreWorkspace) {
-                Button(WorkspaceArchiveWords.restore, systemImage: WorkspaceArchiveWords.restoreSymbol) {
-                    relay.actions.restoreWorkspace?()
-                }
-            }
-            if offers.contains(.openApps) {
-                Button(WorkspaceSection.apps.title, systemImage: WorkspaceSection.apps.symbolName) {
-                    relay.actions.openApps?()
-                }
-                Divider()
-            }
-            if offers.contains(.renameWorkspace) {
-                Button("Rename…", systemImage: "pencil") { relay.actions.renameWorkspace?() }
-            }
-            if offers.contains(.editWorkspaceDetails) {
-                Button("Edit details…", systemImage: "gearshape") { relay.actions.editWorkspaceDetails?() }
-            }
-            if offers.contains(.toggleWorkspaceStar) {
-                Button(
-                    model.isStarred ? "Unstar workspace" : "Star workspace",
-                    systemImage: model.isStarred ? "star.slash" : "star"
-                ) { relay.actions.toggleWorkspaceStar?() }
-            }
-            if offers.contains(.openWorkspaceFolder) {
-                Button(model.isArchived ? "Open in Finder" : "Open folder in Finder", systemImage: "folder") {
-                    relay.actions.openWorkspaceFolder?()
-                }
-            }
-            if offers.contains(.archiveWorkspace) {
-                Divider()
-                Button(WorkspaceArchiveWords.archiveWorkspace, systemImage: WorkspaceArchiveWords.archiveSymbol) {
-                    relay.actions.archiveWorkspace?()
-                }
-            }
-            if offers.contains(.deleteWorkspaceForever) {
-                Divider()
-                Button(
-                    WorkspaceArchiveWords.askToDeleteForever, systemImage: WorkspaceArchiveWords.deleteSymbol,
-                    role: .destructive
-                ) { relay.actions.deleteWorkspaceForever?() }
-            }
-        } label: {
-            Image(systemName: "ellipsis").font(Stanford.ui(13, weight: .semibold))
+    @ViewBuilder
+    private func workspaceTitle(_ step: WorkspaceHeaderStep) -> some View {
+        let title = name(
+            model.workspaceName, font: WorkspaceHeaderLayout.titleFont, minimumWidth: step.workspaceNameWidth ?? 0
+        )
+        .foregroundStyle(Stanford.black)
+        if offers.isDisjoint(with: .workspaceMenu) {
+            // Only a name, and not a button: a click on it reaches the row
+            // behind, which moves the window.
+            title
+                .padding(.horizontal, WorkspaceHeaderLayout.nameInset)
+                .accessibilityAddTraits(.isHeader)
+                .allowsHitTesting(false)
+        } else {
+            WorkspaceHeaderNameMenu(workspaceName: model.workspaceName) { workspaceMenuItems } name: { title }
         }
-        .menuStyle(.button)
-        .buttonStyle(.borderless)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Workspace options")
-        .accessibilityLabel("Workspace options")
+    }
+
+    @ViewBuilder
+    private var workspaceMenuItems: some View {
+        if offers.contains(.restoreWorkspace) {
+            Button(WorkspaceArchiveWords.restore, systemImage: WorkspaceArchiveWords.restoreSymbol) {
+                relay.actions.restoreWorkspace?()
+            }
+        }
+        if offers.contains(.openApps) {
+            Button(WorkspaceSection.apps.title, systemImage: WorkspaceSection.apps.symbolName) {
+                relay.actions.openApps?()
+            }
+            MenuDivider()
+        }
+        if offers.contains(.renameWorkspace) {
+            Button("Rename…", systemImage: "pencil") { relay.actions.renameWorkspace?() }
+        }
+        if offers.contains(.editWorkspaceDetails) {
+            Button("Edit details…", systemImage: "gearshape") { relay.actions.editWorkspaceDetails?() }
+        }
+        if offers.contains(.toggleWorkspaceStar) {
+            Button(
+                model.isStarred ? "Unstar workspace" : "Star workspace",
+                systemImage: model.isStarred ? "star.slash" : "star"
+            ) { relay.actions.toggleWorkspaceStar?() }
+        }
+        if offers.contains(.openWorkspaceFolder) {
+            Button(model.isArchived ? "Open in Finder" : "Open folder in Finder", systemImage: "folder") {
+                relay.actions.openWorkspaceFolder?()
+            }
+        }
+        if offers.contains(.archiveWorkspace) {
+            MenuDivider()
+            Button(WorkspaceArchiveWords.archiveWorkspace, systemImage: WorkspaceArchiveWords.archiveSymbol) {
+                relay.actions.archiveWorkspace?()
+            }
+        }
+        if offers.contains(.deleteWorkspaceForever) {
+            MenuDivider()
+            Button(
+                WorkspaceArchiveWords.askToDeleteForever, systemImage: WorkspaceArchiveWords.deleteSymbol,
+                role: .destructive
+            ) { relay.actions.deleteWorkspaceForever?() }
+        }
     }
 
     private func tab(_ section: WorkspaceSection, _ step: WorkspaceHeaderStep) -> some View {
@@ -129,30 +125,23 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
         let isEdited = model.editedSections.contains(section)
         let isBroken = model.brokenSections.contains(section)
         return Button { relay.actions.openSection(section) } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Text(section.title)
                     .font(Stanford.ui(14, weight: isSelected ? .semibold : .medium))
-                if step.showsCounts, let count {
-                    Text("\(count)")
-                        .font(Stanford.ui(12))
-                        .monospacedDigit()
-                        .foregroundStyle(isSelected ? Stanford.interactive : Stanford.textSecondary)
-                }
+                if step.showsCounts, let count { WorkspaceHeaderCount(count: count) }
                 if isEdited { WorkspaceSectionEditedMark(showsWord: step.showsCounts) }
                 if isBroken { CapabilityRepairMarkView() }
             }
             .fixedSize()
-            .foregroundStyle(isSelected ? Stanford.interactive : Stanford.textSecondary)
-            .padding(.horizontal, step.showsCounts ? 11 : 9)
+            .foregroundStyle(isSelected ? Stanford.black : Stanford.workspaceFrameSecondaryText)
+            .padding(.horizontal, step.showsCounts ? 13 : 10)
             .frame(height: WorkspacePageLayout.headerHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(isSelected ? Stanford.interactive : .clear)
-                .frame(height: 2)
-        }
+        .background { if isSelected { WorkspaceJoinedPageTab() } }
+        // The selected page is a piece of the sheet, and not of the frame.
+        .environment(\.colorScheme, isSelected ? contentScheme : .dark)
         .accessibilityLabel(section.title)
         .accessibilityValue(isBroken ? CapabilityRepairMarkView.help
             : isEdited ? WorkspaceSectionEditedMark.title : count.map { "\($0)" } ?? "")
@@ -164,6 +153,7 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
             isOpen: openPanel == .sections,
             help: "Go to another page",
             accessibilityLabel: "Page: \(model.selectedSection.title)",
+            alwaysShowsChevron: true,
             onPress: { relay.clicks.pressed(at: $0) },
             action: { relay.toggle(.sections) },
             label: {
@@ -175,6 +165,10 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
             }
         )
         .fixedSize()
+        .padding(.horizontal, 6)
+        .frame(height: WorkspacePageLayout.headerHeight)
+        .background { WorkspaceJoinedPageTab() }
+        .environment(\.colorScheme, contentScheme)
         .opensWorkspaceHeaderPanel(.sections)
     }
 
@@ -191,14 +185,12 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
                 onPress: { relay.clicks.pressed(at: $0) },
                 action: { relay.toggle(.tasks) },
                 label: {
-                    name(task.title, font: Stanford.heading(17), minimumWidth: step.taskTitleWidth)
+                    name(task.title, font: WorkspaceHeaderLayout.titleFont, minimumWidth: step.taskTitleWidth)
                         .foregroundStyle(Stanford.black)
                 }
             )
-            .contextMenu {
-                if offers.contains(.renameTask) {
-                    Button("Rename…", systemImage: "pencil") { relay.beginRenamingTask() }
-                }
+            .appContextMenu(isOn: offers.contains(.renameTask)) {
+                Button("Rename…", systemImage: "pencil") { relay.beginRenamingTask() }
             }
             .opensWorkspaceHeaderPanel(.tasks)
             .layoutPriority(2)
@@ -219,7 +211,7 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
                     WorkspaceHeaderButton(
                         title: TaskPresentationState.reopenTaskActionTitle,
                         systemImage: "arrow.uturn.backward",
-                        style: .bordered,
+                        style: .plain,
                         showsTitle: step.showsStateWords,
                         showsIconWithTitle: false,
                         help: "Reopen this task to continue working",
@@ -229,7 +221,7 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
                     WorkspaceHeaderButton(
                         title: TaskPresentationState.closeTaskActionTitle,
                         systemImage: "checkmark",
-                        style: .bordered,
+                        style: .plain,
                         showsTitle: step.showsStateWords,
                         showsIconWithTitle: false,
                         help: "Close this task. You can reopen it.",
@@ -237,8 +229,8 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
                     )
                 }
             }
-            if model.showsNewTask { newTaskButton(step) }
             if offers.contains(.toggleDetails) {
+                WorkspaceFrameRule()
                 WorkspaceHeaderButton(
                     title: "Details",
                     systemImage: "info.circle",
@@ -247,6 +239,10 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
                     help: model.isDetailsShown ? "Hide the task details" : "Show the task details",
                     action: { relay.actions.toggleDetails?() }
                 )
+            }
+            if model.showsNewTask {
+                WorkspaceFrameRule()
+                newTaskButton(step, isIconOnly: true)
             }
         }
     }
@@ -263,9 +259,9 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
             slash
             // Only a name: a click on it reaches the row behind, which moves
             // the window.
-            name(routine.title, font: Stanford.heading(17), minimumWidth: step.taskTitleWidth)
+            name(routine.title, font: WorkspaceHeaderLayout.titleFont, minimumWidth: step.taskTitleWidth)
                 .foregroundStyle(Stanford.black)
-                .padding(.horizontal, 7)
+                .padding(.horizontal, WorkspaceHeaderLayout.nameInset)
                 .accessibilityAddTraits(.isHeader)
                 .allowsHitTesting(false)
                 .layoutPriority(2)
@@ -275,7 +271,7 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
                     WorkspaceHeaderButton(
                         title: runNow.title,
                         systemImage: runNow.symbolName,
-                        style: .bordered,
+                        style: .plain,
                         showsTitle: step.showsButtonWords,
                         showsIconWithTitle: runNow != .running,
                         help: runNow.help,
@@ -295,13 +291,17 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
             isOpen: openPanel == .sections,
             help: "Go to another page of \(model.workspaceName)",
             accessibilityLabel: "Workspace: \(model.workspaceName)",
+            alwaysShowsChevron: true,
             onPress: { relay.clicks.pressed(at: $0) },
             action: { relay.toggle(.sections) },
             label: {
-                WorkspaceTile(look: model.tile, size: 26)
+                // The bar at the left has the tile already. Here it stands for
+                // the name where there is no room for it.
                 if let width = step.workspaceNameWidth {
                     name(model.workspaceName, font: Stanford.ui(14, weight: .medium), minimumWidth: width)
-                        .foregroundStyle(Stanford.textSecondary)
+                        .foregroundStyle(Stanford.workspaceFrameSecondaryText)
+                } else {
+                    WorkspaceTile(look: model.tile, size: 26)
                 }
             }
         )
@@ -312,17 +312,17 @@ struct WorkspaceHeaderFittedRow: View, Equatable {
     private var slash: some View {
         Text("/")
             .font(Stanford.ui(15))
-            .foregroundStyle(Stanford.textTertiary)
+            .foregroundStyle(Stanford.workspaceFrameSecondaryText)
             .fixedSize()
             .accessibilityHidden(true)
     }
 
-    private func newTaskButton(_ step: WorkspaceHeaderStep) -> some View {
+    private func newTaskButton(_ step: WorkspaceHeaderStep, isIconOnly: Bool = false) -> some View {
         WorkspaceHeaderButton(
             title: "New task",
             systemImage: "square.and.pencil",
-            style: .primary,
-            showsTitle: step.showsButtonWords,
+            style: isIconOnly ? .quiet(isOn: false) : .primary,
+            showsTitle: step.showsButtonWords && !isIconOnly,
             help: "New task in \(model.workspaceName) (⌘N)",
             action: { relay.actions.newTask() }
         )
@@ -379,7 +379,7 @@ struct WorkspaceHeaderOffers: OptionSet {
     static let deleteWorkspaceForever = WorkspaceHeaderOffers(rawValue: 1 << 10)
     static let runRoutine = WorkspaceHeaderOffers(rawValue: 1 << 11)
 
-    /// The "…" menu shows when it has anything to offer.
+    /// The name of the workspace is a menu when it has anything to offer.
     static let workspaceMenu: WorkspaceHeaderOffers = [
         .openApps, .renameWorkspace, .editWorkspaceDetails, .toggleWorkspaceStar, .openWorkspaceFolder,
         .archiveWorkspace, .restoreWorkspace, .deleteWorkspaceForever

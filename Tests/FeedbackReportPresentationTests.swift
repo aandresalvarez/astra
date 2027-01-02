@@ -1740,15 +1740,15 @@ struct FeedbackReportPresentationTests {
         #expect(task.contains("case .reportProblem:"))
         #expect(task.contains("reportCurrentFailure()"))
         #expect(!preparation.contains("func queue(reportID:"))
-        let crashAlertStart = try #require(integration.range(of: ".alert(\"ASTRA closed unexpectedly\""))
+        let crashAlertStart = try #require(integration.range(of: ".appAlert(isPresented: Binding(get: { offer != nil }"))
         let nextAlert = try #require(integration.range(
-            of: ".alert(\"Feedback unavailable\"",
+            of: ".appAlert(item: $errorMessage)",
             range: crashAlertStart.upperBound..<integration.endIndex
         ))
         let crashAlert = String(integration[crashAlertStart.lowerBound..<nextAlert.lowerBound])
         #expect(crashAlert.contains("set: { _ in }"))
-        #expect(crashAlert.contains("Button(\"Report a Problem\") { presentOffer() }"))
-        #expect(crashAlert.contains("Button(\"Not Now\", role: .cancel) { declineOffer() }"))
+        #expect(crashAlert.contains("AppAlertButton(\"Report a Problem\") { presentOffer() }"))
+        #expect(crashAlert.contains("AppAlertButton(\"Not Now\", role: .cancel) { declineOffer() }"))
         #expect(crashAlert.components(separatedBy: "declineOffer()").count - 1 == 1)
     }
 

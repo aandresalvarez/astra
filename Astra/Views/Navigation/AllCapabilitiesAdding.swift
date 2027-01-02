@@ -44,23 +44,20 @@ struct AllCapabilitiesAdding: ViewModifier {
                     CapabilityEditorSheet(request: request, workspace: workspace)
                 }
             }
-            .alert(
-                state.stagedReview.map { review in
-                    let name = CapabilityFileText.line(review.package.name, limit: CapabilityFileText.nameLimit)
-                    return "\(name) \(review.package.version) is waiting for review"
-                } ?? "",
-                isPresented: Binding(get: { state.stagedReview != nil }, set: { if !$0 { state.stagedReview = nil } }),
-                presenting: state.stagedReview
-            ) { draft in
-                Button("Approve and update") {
-                    work.onPage { try service.approveStaged(draft, modelContext: modelContext) }
+            .appAlert(item: $state.stagedReview) { draft in
+                let name = CapabilityFileText.line(draft.package.name, limit: CapabilityFileText.nameLimit)
+                return AppAlert(
+                    "\(name) \(draft.package.version) is waiting for review",
+                    "The approved version stays in use in every workspace until you approve this one."
+                ) {
+                    AppAlertButton("Approve and update") {
+                        work.onPage { try service.approveStaged(draft, modelContext: modelContext) }
+                    }
+                    AppAlertButton("Discard", role: .destructive) {
+                        work.onPage { try service.discardStaged(draft, modelContext: modelContext) }
+                    }
+                    AppAlertButton("Later", role: .cancel)
                 }
-                Button("Discard", role: .destructive) {
-                    work.onPage { try service.discardStaged(draft, modelContext: modelContext) }
-                }
-                Button("Later", role: .cancel) {}
-            } message: { _ in
-                Text("The approved version stays in use in every workspace until you approve this one.")
             }
     }
 
@@ -123,7 +120,7 @@ private struct AllCapabilitiesSources: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Add from a source")
-                    .font(Stanford.heading(18))
+                    .font(Stanford.pageTitle(18))
                     .foregroundStyle(Stanford.black)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()

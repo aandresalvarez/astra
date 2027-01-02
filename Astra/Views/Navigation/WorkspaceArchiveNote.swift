@@ -38,7 +38,7 @@ struct WorkspaceArchiveNote: View {
                 Button(WorkspaceArchiveWords.undo, action: model.undo)
                     .buttonStyle(.plain)
                     .font(Stanford.ui(13, weight: .semibold))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                     .fixedSize()
             }
         }

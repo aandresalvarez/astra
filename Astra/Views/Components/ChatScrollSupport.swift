@@ -143,11 +143,11 @@ struct ChatJumpToLatestButton: View {
                     .font(Stanford.chatSection())
                 if hasUnseenActivity {
                     Circle()
-                        .fill(Stanford.lagunita)
+                        .fill(Stanford.interactive)
                         .frame(width: 6, height: 6)
                 }
             }
-            .foregroundStyle(Stanford.lagunita)
+            .foregroundStyle(Stanford.interactive)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(Stanford.cardBackground)
@@ -155,7 +155,7 @@ struct ChatJumpToLatestButton: View {
             .overlay(
                 Capsule()
                     .stroke(
-                        Stanford.lagunita.opacity(hasUnseenActivity ? Stanford.strokeFocus : Stanford.strokeActive),
+                        Stanford.interactive.opacity(hasUnseenActivity ? Stanford.strokeFocus : Stanford.strokeActive),
                         lineWidth: 1
                     )
             )

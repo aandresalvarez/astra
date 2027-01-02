@@ -121,7 +121,7 @@ struct ConversationQuoteChip: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(Stanford.cardBackground, in: Capsule())
-                    .overlay(Capsule().stroke(Stanford.borderSubtle, lineWidth: 1))
+                    .overlay(Capsule().stroke(Stanford.borderRest, lineWidth: 1))
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)

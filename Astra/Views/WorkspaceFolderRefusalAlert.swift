@@ -13,20 +13,10 @@ extension View {
 
     /// Explains why a workspace is where it was before.
     func workspaceArchiveFailureAlert(_ failure: Binding<WorkspaceArchiveModel.Failure?>) -> some View {
-        dismissibleMessageAlert("\(failure.wrappedValue?.title ?? "")", message: Binding(
-            get: { failure.wrappedValue?.message },
-            set: { if $0 == nil { failure.wrappedValue = nil } }
-        ))
+        appAlert(item: failure) { AppAlert($0.title, $0.message) }
     }
 
-    private func dismissibleMessageAlert(_ title: LocalizedStringKey, message: Binding<String?>) -> some View {
-        alert(title, isPresented: Binding(
-            get: { message.wrappedValue != nil },
-            set: { if !$0 { message.wrappedValue = nil } }
-        )) {
-            Button("OK", role: .cancel) { message.wrappedValue = nil }
-        } message: {
-            Text(message.wrappedValue ?? "")
-        }
+    private func dismissibleMessageAlert(_ title: String, message: Binding<String?>) -> some View {
+        appAlert(item: message) { AppAlert(title, $0) }
     }
 }

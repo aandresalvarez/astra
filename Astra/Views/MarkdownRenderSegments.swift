@@ -168,7 +168,7 @@ extension MarkdownProseStyle {
             monospaced: { .monospacedSystemFont(ofSize: $0, weight: .regular) },
             text: Stanford.readingTextNSColor,
             marker: Stanford.listMarkerNSColor,
-            link: Stanford.lagunitaNSColor,
+            link: Stanford.interactiveNSColor,
             inlineCodeBackground: Stanford.inlineCodeBackgroundNSColor,
             bodyLineSpacing: Stanford.chatBodyLineSpacing,
             compactLineSpacing: Stanford.chatCompactLineSpacing

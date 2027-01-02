@@ -128,7 +128,7 @@ struct WorkspaceOverviewCardView: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: Stanford.radiusLarge, style: .continuous)
-                .strokeBorder(Stanford.interactive.opacity(isHovered ? Stanford.strokeActive : 0))
+                .strokeBorder(Stanford.workspaceAccent.opacity(isHovered ? Stanford.strokeActive : 0))
                 .allowsHitTesting(false)
         }
         .onHover { isHovered = $0 }
@@ -151,7 +151,7 @@ struct WorkspaceOverviewCardView: View {
             Spacer(minLength: 0)
             Text(card.verb)
                 .font(Stanford.ui(13, weight: .semibold))
-                .foregroundStyle(Stanford.interactive)
+                .foregroundStyle(Stanford.workspaceAccent)
         }
         .lineLimit(1)
     }

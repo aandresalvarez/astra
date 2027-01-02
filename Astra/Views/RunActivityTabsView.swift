@@ -19,7 +19,7 @@ struct RunActivityDetailSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 7) {
             Label(title, systemImage: systemImage)
                 .font(Stanford.chatMeta())
-                .foregroundStyle(Stanford.coolGrey.opacity(0.86))
+                .foregroundStyle(Stanford.textTertiary)
             content()
         }
         .padding(.vertical, 7)
@@ -40,7 +40,7 @@ struct RunActivityTabStrip: View {
                 Spacer(minLength: 0)
             }
 
-            Menu {
+            AppMenu(name: "Run activity view") {
                 ForEach(tabs) { descriptor in
                     Button {
                         onSelect(descriptor.tab)
@@ -58,12 +58,13 @@ struct RunActivityTabStrip: View {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(Stanford.ui(9))
                 }
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.workspaceAccent)
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: RunActivityLayout.tabMinimumHitHeight)
                 .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
+            .buttonStyle(.plain)
             .accessibilityLabel("Run activity view")
             .accessibilityValue(selectedTab.title)
         }
@@ -81,16 +82,16 @@ struct RunActivityTabStrip: View {
                     Text(count)
                         .font(Stanford.chatMeta(10))
                         .monospacedDigit()
-                        .foregroundStyle(isSelected ? Stanford.lagunita : Stanford.textTertiary)
+                        .foregroundStyle(isSelected ? Stanford.workspaceAccent : Stanford.textTertiary)
                 }
             }
-            .foregroundStyle(isSelected ? Stanford.lagunita : Stanford.textSecondary)
+            .foregroundStyle(isSelected ? Stanford.workspaceAccent : Stanford.textSecondary)
             .padding(.horizontal, 10)
             .frame(minHeight: RunActivityLayout.tabMinimumHitHeight)
             .contentShape(Rectangle())
             .overlay(alignment: .bottom) {
                 Rectangle()
-                    .fill(isSelected ? Stanford.lagunita : Color.clear)
+                    .fill(isSelected ? Stanford.workspaceAccent : Color.clear)
                     .frame(height: 2)
             }
         }
@@ -163,7 +164,7 @@ struct RunActivitySelectedTabView<ToolsContent: View, PolicyContent: View, LogsC
                     Image(systemName: "arrow.right")
                         .font(Stanford.ui(10))
                 }
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.workspaceAccent)
                 .frame(minHeight: RunActivityLayout.tabMinimumHitHeight)
                 .contentShape(Rectangle())
             }
@@ -276,7 +277,7 @@ struct RunActivityProgressTimelineView: View {
                 .frame(width: 18, height: 20)
             Text(phase.title)
                 .font(Stanford.chatSection(13))
-                .foregroundStyle(phase.status == .active ? Stanford.lagunita : Stanford.readingText)
+                .foregroundStyle(phase.status == .active ? Stanford.workspaceAccent : Stanford.readingText)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 12)
             Text(phaseStatusLabel(phase.status))
@@ -316,7 +317,7 @@ struct RunActivityProgressTimelineView: View {
                 }
                 .padding(.vertical, 7)
                 .padding(.horizontal, 7)
-                .background(isCurrent ? Stanford.lagunita.opacity(0.055) : Color.clear)
+                .background(isCurrent ? Stanford.workspaceAccent.opacity(0.055) : Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: Stanford.radiusSmall, style: .continuous))
             }
         }
@@ -334,7 +335,7 @@ struct RunActivityProgressTimelineView: View {
 
     private func timelineColor(_ message: TaskRunProgressMessage, isCurrent: Bool) -> Color {
         if message.origin == .observedFailure { return Stanford.poppy }
-        return isCurrent ? Stanford.lagunita : Stanford.textTertiary
+        return isCurrent ? Stanford.workspaceAccent : Stanford.textTertiary
     }
 
     /// An update is clamped to a few lines; a long one can be opened in place
@@ -366,7 +367,7 @@ struct RunActivityProgressTimelineView: View {
                 }
                 .font(Stanford.chatMeta(12))
                 .buttonStyle(.plain)
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.workspaceAccent)
                 .accessibilityHint(isExpanded ? "Collapses this update" : "Shows this update in full")
             }
         }
@@ -396,7 +397,7 @@ struct RunActivityProgressTimelineView: View {
                 }
                 .font(Stanford.chatMeta(12))
                 .buttonStyle(.plain)
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.workspaceAccent)
             }
             .padding(.vertical, 7)
         } else if presentation.totalMessageCount > RunActivityProgressTimelinePresentation.compactMessageLimit,
@@ -418,7 +419,7 @@ struct RunActivityProgressTimelineView: View {
                 .font(Stanford.chatMeta(12))
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Stanford.lagunita)
+        .foregroundStyle(Stanford.workspaceAccent)
     }
 
     private func phaseIcon(_ status: RunActivityProgressPhaseStatus) -> String {
@@ -432,7 +433,7 @@ struct RunActivityProgressTimelineView: View {
     private func phaseColor(_ status: RunActivityProgressPhaseStatus) -> Color {
         switch status {
         case .completed: Stanford.paloAltoGreen
-        case .active: Stanford.lagunita
+        case .active: Stanford.workspaceAccent
         case .upcoming: Stanford.textTertiary
         }
     }

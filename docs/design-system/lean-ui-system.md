@@ -56,6 +56,36 @@ there. Their facts are in `Astra/Views/Navigation/TaskDetailsFacts.swift` and
 `Astra/Views/WorkspaceRailSectionPresentation.swift`, and the tests of both pin
 the rules.
 
+## Colors And Menus
+
+- Every color has a name in `Astra/Views/StanfordTheme.swift`. A view never
+  mixes its own from a hex value; the colors of workspace navigation are in the
+  section of that name.
+- A list or panel that drops down from a button ends with `.menuSurface()`, and
+  its rows use `.menuRow(...)`. Measures and letters come from `MenuLayout` and
+  `Stanford.menuFont` in `Astra/Views/Components/MenuStyle.swift`.
+- A button that opens a menu is an `AppMenu`, a menu of the right button is
+  `.appContextMenu`, and a choice in a form is a `MenuField`. Their rows are
+  plain `Button`s and `Toggle`s, with the parts of `AppMenuParts.swift` between
+  them.
+- A question or a message that stops the window is `.appAlert`, and code that
+  must wait for the answer calls `AppAlert.runModal()`. Both are in
+  `Astra/Views/Components/AppAlert.swift`. The way out is at the left and what
+  Return presses at the right. Return never deletes anything by itself.
+- A form that opens over the window is made of the parts in
+  `Astra/Views/Components/AppForm.swift`: `FormGroup` for a name over a card,
+  `FormTextField`, `FormChoice` for a few values in sight, `FormDateField` for a
+  day or a time, and `.formButton`. A field has no `onSubmit`, which would keep
+  Return from the main button.
+- What covers the window, such as the search panel, ends with
+  `.coversAppContextMenus()`, so that a right click on it opens nothing below.
+- The system still draws the menu of selected text, the menu bar, and the
+  controls of Settings, Logs and Usage.
+
+`ThemeTests` checks the first two for workspace navigation. `AppMenuTests` and
+`AppAlertTests` check that no view of the new window has a menu or an alert of
+the system. `AppFormTests` checks the parts of a form and the three large ones.
+
 ## When To Use This System
 
 Use this system for:
@@ -388,7 +418,10 @@ Use existing Stanford typography helpers:
 - `Stanford.ui(...)` for interface text.
 - `Stanford.caption(...)` for supporting details.
 - `Stanford.mono(...)` for paths, commands, IDs, or code-like values.
-- `Stanford.heading(...)` for larger page-level headings, not compact rail rows.
+- `Stanford.pageTitle(...)` for the title of a page, a window or a sheet, not compact
+  rail rows.
+- `Stanford.heading(...)` only for the headings inside a document: an answer, a file,
+  the context of a workspace. It is the serif; the app's own titles are not.
 
 Do not add negative letter spacing. `Stanford.bodyTracking(for:)` intentionally
 returns `0`.
@@ -398,12 +431,15 @@ returns `0`.
 Default to semantic foreground styles:
 
 - `.primary` for row titles.
-- `.secondary` for subtitles and group labels.
-- `.tertiary` for helper text and quiet icon controls.
+- `Stanford.textSecondary` for subtitles and group labels.
+- `Stanford.textTertiary` for helper text and quiet icon controls.
+
+The system's `.secondary` and `.tertiary` are too pale on a white page; only the
+windows that keep the controls of macOS (Settings, Logs, Usage) use them.
 
 Use brand colors deliberately:
 
-- `Stanford.lagunita` for interactive accents — and only interactive things. If
+- `Stanford.interactive` for interactive accents — and only interactive things. If
   text is in the accent color, it must be tappable. Counts, status, and metadata
   are never accent-colored.
 - `Stanford.poppy` for warnings and needs-setup emphasis.

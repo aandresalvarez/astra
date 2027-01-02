@@ -38,8 +38,8 @@ struct RailContainerImageComposer: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 TextField(Self.prompt, text: $imageName)
-                    .font(Stanford.caption(12))
-                    .textFieldStyle(.roundedBorder)
+                    .formField()
+                    .controlSize(.small)
                     .disabled(isPreparing)
                     .focused($isFieldFocused)
                     .onSubmit(submit)
@@ -51,6 +51,7 @@ struct RailContainerImageComposer: View {
                         .accessibilityLabel("Getting the image ready")
                 } else {
                     Button("Use", action: submit)
+                        .formButton()
                         .controlSize(.small)
                         .disabled(trimmedName.isEmpty)
                         .help("Run this workspace's commands in this image")
@@ -59,7 +60,7 @@ struct RailContainerImageComposer: View {
                 Button(action: cancel) {
                     Image(systemName: "xmark")
                         .font(Stanford.ui(10, weight: .semibold))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Stanford.textTertiary)
                 }
                 .buttonStyle(.plain)
                 .help(isPreparing ? "Stop getting the image ready" : "Cancel")
@@ -68,7 +69,7 @@ struct RailContainerImageComposer: View {
 
             Text(hint)
                 .font(Stanford.caption(11))
-                .foregroundStyle(failure == nil ? Color.secondary : Stanford.errorRed)
+                .foregroundStyle(failure == nil ? Stanford.textSecondary : Stanford.errorRed)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }

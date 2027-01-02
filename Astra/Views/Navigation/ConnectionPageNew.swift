@@ -53,10 +53,9 @@ struct ConnectionPageNew: View {
         return CapabilityPart("Connection", detail: startsIn) {
             if entry.accountKinds.count > 1 {
                 CapabilityFormRow("Service", isFirst: true) {
-                    Picker("Service", selection: kindID) {
-                        ForEach(entry.accountKinds) { Text($0.name).tag($0.id) }
+                    MenuField("Service", selection: kindID, values: entry.accountKinds.map(\.id)) { id in
+                        entry.accountKinds.first { $0.id == id }?.name ?? ""
                     }
-                    .labelsHidden()
                     .fixedSize()
                 }
             }
@@ -85,10 +84,9 @@ struct ConnectionPageNew: View {
                 CapabilityFormRow("Use it in", detail: "Add a workspace first", valueWidth: nil) { EmptyView() }
             } else if state.origin == nil {
                 CapabilityFormRow("Use it in", detail: "You can turn it on in more workspaces later") {
-                    Picker("Use it in", selection: binding(\.workspace)) {
-                        ForEach(actions.workspaces) { Text($0.name).tag(Optional($0.id)) }
+                    MenuField("Use it in", selection: binding(\.workspace), values: actions.workspaces.map { $0.id }) { id in
+                        actions.workspaces.first { $0.id == id }?.name ?? "Choose a workspace"
                     }
-                    .labelsHidden()
                 }
             }
         }

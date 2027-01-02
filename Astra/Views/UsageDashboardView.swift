@@ -43,7 +43,7 @@ struct UsageDashboardContent<Row: View>: View {
         VStack(alignment: .leading, spacing: 20) {
             HStack {
                 Text("Usage Dashboard")
-                    .font(Stanford.heading(22))
+                    .font(Stanford.pageTitle(22))
                     .foregroundStyle(Stanford.black)
                 Spacer()
                 Picker("Period", selection: $timeFilter) {
@@ -52,6 +52,7 @@ struct UsageDashboardContent<Row: View>: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 .frame(width: 220)
             }
 
@@ -79,7 +80,7 @@ struct UsageDashboardContent<Row: View>: View {
             // Per-task breakdown
             if !summary.tasks.isEmpty {
                 Text("Per-Task Breakdown")
-                    .font(Stanford.heading(16))
+                    .font(Stanford.pageTitle(16))
                     .foregroundStyle(Stanford.black)
                     .padding(.top, 8)
 
@@ -162,10 +163,11 @@ struct StatCard: View {
     var body: some View {
         VStack(spacing: 8) {
             Image(systemName: icon)
-                .font(Stanford.heading(20))
+                .font(Stanford.ui(20, weight: .semibold))
                 .foregroundStyle(color)
+                .frame(height: Stanford.scaled(24))
             Text(value)
-                .font(Stanford.heading(18))
+                .font(Stanford.pageTitle(18))
                 .monospacedDigit()
             Text(title)
                 .font(Stanford.caption())

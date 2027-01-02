@@ -128,7 +128,7 @@ struct AgentGeneratedFilesListView: View {
                     .padding(.top, 2)
                 Text(TaskFileIndex.displayName(for: path, duplicateBasenames: listing.duplicateBasenames))
                     .font(Stanford.chatMeta(12))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -142,7 +142,7 @@ struct AgentGeneratedFilesListView: View {
         Button(action: action) {
             Text(title)
                 .font(Stanford.caption(12).weight(.medium))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
         }
         .buttonStyle(.plain)
     }

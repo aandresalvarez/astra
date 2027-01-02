@@ -21,7 +21,7 @@ struct StoreStartupBlockedView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Label(blocker.title, systemImage: "externaldrive.badge.exclamationmark")
-                    .font(Stanford.heading(24))
+                    .font(Stanford.pageTitle(24))
                     .foregroundStyle(Stanford.black)
 
                 Text(blocker.message)

@@ -46,6 +46,7 @@ struct ShelfDocumentViewer: View {
                         viewMode = .source
                         isEditing = true
                     }
+                    .formButton()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -53,7 +54,6 @@ struct ShelfDocumentViewer: View {
                     text: document.content,
                     signature: document.contentSignature
                 )
-                .background(ShelfChrome.contentSurface)
             }
         } else if effectiveViewMode == .preview, document.kind == .json {
             jsonPreviewBody
@@ -63,7 +63,6 @@ struct ShelfDocumentViewer: View {
                 isEditable: true,
                 wrapLines: wrapLines
             )
-            .background(ShelfChrome.contentSurface)
         } else {
             ShelfSyntaxHighlightedTextView(
                 text: document.content,
@@ -71,7 +70,6 @@ struct ShelfDocumentViewer: View {
                 wrapLines: wrapLines,
                 signature: document.contentSignature
             )
-            .background(ShelfChrome.contentSurface)
         }
     }
 
@@ -85,10 +83,12 @@ struct ShelfDocumentViewer: View {
                 Button(action: actions.retry) {
                     Label("Retry", systemImage: "arrow.clockwise")
                 }
+                .formButton()
 
                 Button(action: actions.openExternal) {
                     Label("Open External", systemImage: "arrow.up.forward.square")
                 }
+                .formButton()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -98,20 +98,16 @@ struct ShelfDocumentViewer: View {
     private var imagePreviewBody: some View {
         if let preview = document.imagePreview {
             GeometryReader { proxy in
-                ZStack {
-                    ShelfChrome.contentSurface
-
-                    ScrollView([.horizontal, .vertical]) {
-                        Image(nsImage: preview.image)
-                            .resizable()
-                            .interpolation(.medium)
-                            .scaledToFit()
-                            .frame(
-                                maxWidth: max(proxy.size.width - 48, 120),
-                                maxHeight: max(proxy.size.height - 48, 120)
-                            )
-                            .padding(24)
-                    }
+                ScrollView([.horizontal, .vertical]) {
+                    Image(nsImage: preview.image)
+                        .resizable()
+                        .interpolation(.medium)
+                        .scaledToFit()
+                        .frame(
+                            maxWidth: max(proxy.size.width - 48, 120),
+                            maxHeight: max(proxy.size.height - 48, 120)
+                        )
+                        .padding(24)
                 }
             }
         } else {
@@ -133,9 +129,9 @@ struct ShelfDocumentViewer: View {
                 Button("Open Source") {
                     viewMode = .source
                 }
+                .formButton()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(ShelfChrome.contentSurface)
         } else {
             ShelfSyntaxHighlightedTextView(
                 text: document.formattedJSONContent ?? document.content,
@@ -143,7 +139,6 @@ struct ShelfDocumentViewer: View {
                 wrapLines: wrapLines,
                 signature: "\(document.contentSignature)|pretty-json"
             )
-            .background(ShelfChrome.contentSurface)
         }
     }
 
@@ -156,7 +151,7 @@ struct ShelfDocumentViewer: View {
         VStack(spacing: 16) {
             Image(systemName: document.kind.systemImage)
                 .font(.system(size: 36, weight: .regular))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Stanford.textTertiary)
 
             VStack(spacing: 5) {
                 Text(title)
@@ -167,7 +162,7 @@ struct ShelfDocumentViewer: View {
 
                 Text(message)
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -187,10 +182,12 @@ struct ShelfDocumentViewer: View {
                 Button(action: actions.openExternal) {
                     Label("Open External", systemImage: "arrow.up.forward.square")
                 }
+                .formButton()
 
                 Button(action: actions.revealInFinder) {
                     Label("Reveal", systemImage: "folder")
                 }
+                .formButton()
 
                 Button {
                     NSPasteboard.general.clearContents()
@@ -198,19 +195,19 @@ struct ShelfDocumentViewer: View {
                 } label: {
                     Label("Copy Path", systemImage: "doc.on.doc")
                 }
+                .formButton()
             }
             .controlSize(.small)
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(ShelfChrome.contentSurface)
     }
 
     private var largeFileOverview: some View {
         VStack(spacing: 16) {
             Image(systemName: "doc.text.magnifyingglass")
                 .font(.system(size: 34, weight: .regular))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Stanford.textTertiary)
 
             VStack(spacing: 5) {
                 Text("Large file")
@@ -239,6 +236,7 @@ struct ShelfDocumentViewer: View {
                 } label: {
                     Label(document.kind == .json ? "Open Pretty Preview" : "Preview Anyway", systemImage: "doc.text")
                 }
+                .formButton()
 
                 Button {
                     actions.allowLargePreview()
@@ -247,22 +245,23 @@ struct ShelfDocumentViewer: View {
                 } label: {
                     Label("Open Source", systemImage: "doc.plaintext")
                 }
+                .formButton()
 
                 Button(action: actions.openExternal) {
                     Label("Open External", systemImage: "arrow.up.forward.square")
                 }
+                .formButton()
             }
             .controlSize(.small)
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(ShelfChrome.contentSurface)
     }
 
     private var documentTitle: some View {
         Text(document.title)
             .font(Stanford.caption(12).weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Stanford.textSecondary)
             .lineLimit(1)
             .truncationMode(.middle)
             .help(document.fileURL.path)
@@ -272,12 +271,12 @@ struct ShelfDocumentViewer: View {
         HStack(spacing: 8) {
             Image(systemName: systemImage)
                 .font(Stanford.ui(11, weight: .medium))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 15)
 
             Text(title)
                 .font(Stanford.caption(11).weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .frame(width: 76, alignment: .leading)
 
             Text(value.isEmpty ? "0 bytes" : value)

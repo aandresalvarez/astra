@@ -41,23 +41,23 @@ struct CapabilityImportReviewSheet: View {
                 CapabilityIconView(
                     presentation: iconPresentation,
                     size: 18,
-                    color: report.canInstall ? Stanford.lagunita : Stanford.poppy,
+                    color: report.canInstall ? Stanford.interactive : Stanford.poppy,
                     weight: .semibold
                 )
                     .frame(width: 34, height: 34)
-                    .background((report.canInstall ? Stanford.lagunita : Stanford.poppy).opacity(0.1))
+                    .background((report.canInstall ? Stanford.interactive : Stanford.poppy).opacity(0.1))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(package?.name ?? "Invalid Capability")
-                        .font(Stanford.heading(18))
+                        .font(Stanford.pageTitle(18))
                     Text(review.origin ?? review.sourceURL?.lastPathComponent ?? "Package JSON")
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                     if let digest = review.digest {
                         Text("Digest \(digest)")
                             .font(Stanford.ui(11, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .textSelection(.enabled)
                     }
                 }
@@ -76,12 +76,12 @@ struct CapabilityImportReviewSheet: View {
                     if let package {
                         Text(Self.worksOnSummary(package))
                             .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                     }
                     if !review.unsupported.isEmpty {
                         Text("Not brought over: " + review.unsupported.joined(separator: ", "))
                             .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                     }
                     importIssueSection(
                         title: "Blockers",
@@ -105,6 +105,7 @@ struct CapabilityImportReviewSheet: View {
 
             HStack {
                 Button("Cancel") { onCancel() }
+                    .formButton()
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button {
@@ -112,13 +113,13 @@ struct CapabilityImportReviewSheet: View {
                 } label: {
                     Label("Import Capability", systemImage: "square.and.arrow.down")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Stanford.lagunita)
+                .formButton(.primary)
                 .disabled(!report.canInstall)
                 .keyboardShortcut(.defaultAction)
             }
             .padding(18)
         }
+        .formBackground()
         .frame(width: 640, height: 560)
     }
 
@@ -147,7 +148,7 @@ struct CapabilityImportReviewSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(package.id)
                         .font(Stanford.ui(12, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                     Text(CapabilityImportPresentation.overviewDescription(
                         for: package,
                         contentSummary: importContentSummary(package)
@@ -164,12 +165,12 @@ struct CapabilityImportReviewSheet: View {
             if CapabilityImportPresentation.shouldShowContentSummary(for: package) {
                 Text(importContentSummary(package))
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
         }
-        .padding(12)
-        .background(Color.primary.opacity(0.025))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .pageCardSurface()
     }
 
     private func importIssueSection(
@@ -200,7 +201,7 @@ struct CapabilityImportReviewSheet: View {
             if issues.isEmpty {
                 Text(empty)
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(issues) { issue in
@@ -209,7 +210,7 @@ struct CapabilityImportReviewSheet: View {
                                 .font(Stanford.caption(11).weight(.semibold))
                             Text(issue.message)
                                 .font(Stanford.caption(10))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .padding(9)

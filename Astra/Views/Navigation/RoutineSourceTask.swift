@@ -29,7 +29,7 @@ struct RoutineConversationLine: View {
             if let task, task.isLive {
                 Text(RoutinePageText.knowsConversation).fixedSize()
                 Button { open(task) } label: {
-                    Text("“\(task.title)”.").foregroundStyle(Stanford.interactive).lineLimit(1)
+                    Text("“\(task.title)”.").foregroundStyle(Stanford.workspaceAccent).lineLimit(1)
                 }
                 .buttonStyle(.plain)
                 .help("Open the task")

@@ -142,7 +142,7 @@ struct ReasoningLevelStrip: View {
 
     private func fill(for index: Int) -> Color {
         if let shownIndex, index <= shownIndex {
-            return Stanford.lagunita
+            return Stanford.interactive
         }
         return Color.primary.opacity(index == hoverIndex ? 0.38 : 0.18)
     }

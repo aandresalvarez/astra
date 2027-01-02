@@ -48,7 +48,7 @@ struct WorkspaceArchiveSheet: View {
             if question.workspace.isLive { WorkspaceTile(workspace: question.workspace, size: 36) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(Stanford.heading(20))
+                    .font(Stanford.pageTitle(20))
                     .foregroundStyle(Stanford.black)
                     .accessibilityAddTraits(.isHeader)
                 Text(detail)
@@ -109,9 +109,6 @@ struct WorkspaceArchiveSheet: View {
 private struct WorkspaceDeleteForeverButton: View {
     let action: () -> Void
 
-    /// White words need a dark red in both modes.
-    private static let fill = Color(light: 0xB1040E, dark: 0xC5372F)
-
     var body: some View {
         Button(role: .destructive, action: action) {
             Text(WorkspaceArchiveWords.deleteForever)
@@ -119,7 +116,7 @@ private struct WorkspaceDeleteForeverButton: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
                 .frame(height: 30)
-                .background(Self.fill, in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
+                .background(Stanford.destructiveFill, in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -170,7 +167,7 @@ private struct WorkspaceArchiveBox: View {
         )
         .overlay {
             RoundedRectangle(cornerRadius: Stanford.radiusLarge, style: .continuous)
-                .strokeBorder(Stanford.borderRest)
+                .strokeBorder(Stanford.workspaceBorder)
         }
     }
 }

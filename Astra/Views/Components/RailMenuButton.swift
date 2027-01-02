@@ -23,13 +23,13 @@ struct RailMenuButton: View {
             HStack(spacing: 4) {
                 Text(title)
                     .font(Stanford.caption(WorkspaceRailSectionPresentation.Layout.rowValueFontSize))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if !items.isEmpty {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(Stanford.ui(9, weight: .semibold))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Stanford.textTertiary)
                 }
             }
             .contentShape(Rectangle())

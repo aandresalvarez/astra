@@ -375,13 +375,13 @@ struct OnboardingWizardView: View {
         // The first-run sheet cannot be dismissed; without this, AppKit
         // refuses every quit while it is up.
         .allowsApplicationTerminationWhileModal()
-        .alert("Continue with unvalidated capabilities?", isPresented: $isShowingWorkspaceValidationWarning) {
-            Button("Continue Anyway") {
-                createFirstWorkspaceAndAdvance()
+        .appAlert(isPresented: $isShowingWorkspaceValidationWarning) {
+            AppAlert(
+                "Continue with unvalidated capabilities?", workspaceValidationWarnings.prefix(3).joined(separator: "\n")
+            ) {
+                AppAlertButton("Continue Anyway") { createFirstWorkspaceAndAdvance() }
+                AppAlertButton("Back", role: .cancel)
             }
-            Button("Back", role: .cancel) {}
-        } message: {
-            Text(workspaceValidationWarnings.prefix(3).joined(separator: "\n"))
         }
         .workspaceCapabilityEnableFailureAlert($capabilityNotice)
         .workspaceCredentialRecoveryAlert($capabilityNotice, retry: createFirstWorkspaceAndAdvance)
@@ -414,7 +414,7 @@ struct OnboardingWizardView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text(heading)
-                        .font(Stanford.heading(28))
+                        .font(Stanford.pageTitle(28))
                         .foregroundStyle(Stanford.readingText)
                     Text(subtitle)
                         .font(Stanford.body(15))
@@ -449,7 +449,7 @@ struct OnboardingWizardView: View {
                 icon: "checkmark.shield.fill",
                 title: presentation.heading,
                 subtitle: presentation.subtitle,
-                tint: Stanford.lagunita
+                tint: Stanford.interactive
             )
 
             MacOSPermissionsSectionView(
@@ -458,6 +458,8 @@ struct OnboardingWizardView: View {
                 model: macOSPermissions,
                 showsHeader: false
             )
+            // Settings shows the same section with the controls of macOS.
+            .buttonStyle(CapabilityButtonStyle(look: .bordered))
         }
     }
 
@@ -469,7 +471,7 @@ struct OnboardingWizardView: View {
                 icon: "folder.badge.plus",
                 title: presentation.heading,
                 subtitle: presentation.subtitle,
-                tint: Stanford.lagunita
+                tint: Stanford.interactive
             )
 
             WorkspaceSetupForm(
@@ -549,7 +551,7 @@ struct OnboardingWizardView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(Stanford.heading(22))
+                    .font(Stanford.pageTitle(22))
                     .foregroundStyle(Stanford.black)
                 Text(subtitle)
                     .font(Stanford.body(14))

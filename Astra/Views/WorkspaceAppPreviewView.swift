@@ -66,6 +66,7 @@ struct WorkspaceAppPreviewView: View {
                 }
                 .frame(maxWidth: 980, alignment: .leading)
                 .padding(24)
+                .frame(maxWidth: .infinity)
             }
         }
     }
@@ -136,7 +137,7 @@ struct WorkspaceAppPreviewView: View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: "play.rectangle")
                 .font(Stanford.ui(18, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 28, height: 28)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -146,7 +147,7 @@ struct WorkspaceAppPreviewView: View {
                     .lineLimit(1)
                 Text(commandPresentation.previewSubtitle)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
 
             Spacer(minLength: 16)
@@ -154,7 +155,7 @@ struct WorkspaceAppPreviewView: View {
             Button(action: resetSampleData) {
                 Label(commandPresentation.previewResetSampleDataTitle, systemImage: "arrow.counterclockwise")
             }
-            .buttonStyle(.borderless)
+            .formButton(.verb)
             .help("Restore the preview's sample rows")
         }
         .padding(.horizontal, 24)
@@ -188,16 +189,16 @@ struct WorkspaceAppPreviewView: View {
         return HStack(alignment: .top, spacing: 8) {
             Image(systemName: "info.circle")
                 .font(Stanford.ui(13))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
             Text(bannerText)
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Stanford.lagunita.opacity(0.06))
+        .background(Stanford.interactive.opacity(0.06))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 

@@ -23,7 +23,7 @@ struct WorkspaceDocumentTab: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Stanford.cardBackground)
+        .background(Stanford.workspaceShelfBackground)
     }
 
     private var places: WorkspaceFilesPlaces {
@@ -189,22 +189,20 @@ struct WorkspaceDocumentPane: View {
         switch action {
         case .save:
             Button(action.title) { session.saveDocument(document.id) }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(CapabilityButtonStyle(look: .bordered))
                 // The page has its own key: the shelf beside it can have a
                 // button with this one too.
                 .keyboardShortcut(place == .shelf ? KeyboardShortcut("s") : nil)
                 .help("Save changes (⌘S)")
         case .done:
             Button(action.title) { mode.stopEditing(document.kind) }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(CapabilityButtonStyle(look: .bordered))
                 .help("Stop editing")
         }
     }
 
     private var optionsMenu: some View {
-        Menu {
+        AppMenu(name: "Options for \(document.title)") {
             Button("Read the file again", systemImage: "arrow.clockwise", action: reload)
                 .disabled(document.isDirty)
             if document.kind.isTextBacked {
@@ -214,7 +212,7 @@ struct WorkspaceDocumentPane: View {
                 .disabled(document.errorMessage != nil)
             }
             Button("Copy path", systemImage: "link") { WorkspaceFilesPasteboard.copy(document.fileURL.path) }
-            Divider()
+            MenuDivider()
             Button("Open in default app", systemImage: "arrow.up.right.square") {
                 session.openExternal(documentID: document.id)
             }
@@ -222,8 +220,8 @@ struct WorkspaceDocumentPane: View {
                 session.revealInFinder(documentID: document.id)
             }
             if document.kind.isTextBacked {
-                Divider()
-                Toggle("Wrap lines", isOn: $mode.wrapsLines)
+                MenuDivider()
+                Toggle("Wrap lines", systemImage: "text.word.spacing", isOn: $mode.wrapsLines)
             }
         } label: {
             WorkspaceFilesMenuLabel()

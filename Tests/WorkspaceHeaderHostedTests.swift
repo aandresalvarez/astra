@@ -45,6 +45,15 @@ struct WorkspaceHeaderHostedTests {
         }
     }
 
+    @Test("The count of a page is a circle, and gets wider with its digits")
+    func countShape() {
+        func size(_ count: Int) -> CGSize { NSHostingView(rootView: WorkspaceHeaderCount(count: count)).fittingSize }
+        #expect(size(1).width == size(1).height)
+        #expect(size(9) == size(1), "Another digit does not move the tabs")
+        #expect(size(1_234).width > size(1).width)
+        #expect(size(1_234).height == size(1).height)
+    }
+
     @Test("In the task list, typing searches, arrows move, Return opens and Escape closes")
     func taskListKeyboard() throws {
         let tasks = [("Report one", 3), ("Report two", 2), ("Notes", 1)].map { title, minute in

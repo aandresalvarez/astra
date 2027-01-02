@@ -67,7 +67,7 @@ struct CapabilitySwitchRow<Values: View, Details: View>: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .tint(Stanford.interactive)
+                        .tint(Stanford.workspaceAccent)
                         .disabled(!isEnabled || isArchived)
                         .help(isArchived ? "" : switchHelp)
                 }
