@@ -35,7 +35,12 @@ struct UnapprovedCapabilityRequest {
         let blocked = enabled.subtracting(runnable.map(\.id))
         let launch = snapshot.providerLaunch
         usableTools = launch.reachableLocalTools.filter { !CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: blocked) }
-        usableConnectors = launch.reachableConnectors.filter { !CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: blocked) }
+        // Whoever created an account, a plugin that may run can bind it.
+        let bound = Set(runnable.compactMap { WorkspaceCapabilityActivation.activation(for: $0.id, in: workspace) }
+            .flatMap(\.bindings).filter { !$0.isDeleted }.compactMap { $0.account?.id })
+        usableConnectors = launch.reachableConnectors.filter {
+            bound.contains($0.id) || !CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: blocked)
+        }
         let names = runnable.flatMap { [$0.name] + $0.tags + $0.mcpServers.map(\.displayName) }
             + TaskCapabilityResolver(task: task).launchSkills.map(\.name)
             + usableTools.map(\.name) + usableConnectors.map(\.name)
@@ -59,7 +64,9 @@ struct UnapprovedCapabilityRequest {
             !usableConnectors.contains { CapabilityRuntimeResourceMatcher.connectorMatches(spec, connector: $0) }
         }.map(\.name)
         let usableAccountIDs = Set(usableConnectors.map(\.id))
-        let accounts = (activation?.bindings ?? []).filter { !$0.isDeleted }.compactMap(\.account)
+        // Those it binds, and those it created that got here another way.
+        let accounts = ((activation?.bindings ?? []).filter { !$0.isDeleted }.compactMap(\.account)
+            + inventory.connectors.filter { isPackageRow($0.originPackageID, $0.id) })
             .filter { !$0.isDeleted && !usableAccountIDs.contains($0.id) }
             .flatMap { [$0.name, WorkspaceCapabilityActivation.alias(of: $0, in: workspace)] }
         if ([package.name] + tags + skills + connectors + accounts + package.mcpServers.map(\.displayName)).contains(where: isNamed) {
@@ -151,10 +158,17 @@ struct UnapprovedCapabilityRequest {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// A web address or a path names a place, not a capability:
-    /// "https://github.com/team/data-app/pull/3".
+    /// A web address, a path or a file names a place, not a capability:
+    /// "https://github.com/team/data-app/pull/3", "src/google-drive.md". Each
+    /// goes whole, in any script. "/Checklist" alone is no path.
     private static func withoutPaths(_ text: String) -> String {
-        text.replacingOccurrences(of: #"[A-Za-z0-9._~:%@?=&#+\-]*(/[A-Za-z0-9._~:%@?=&#+\-]*){2,}"#, with: " ", options: .regularExpression)
+        let character = #"[^\s/、。，「」（）()<>"“”]"#
+        return [
+            #"[A-Za-z][A-Za-z0-9+.\-]*://[^\s、。，「」（）()<>"“”]*"#,
+            "\(character)*(/\(character)*){2,}",
+            "\(character)+/\(character)+",
+            #"[\p{L}\p{N}]+([-_][\p{L}\p{N}]+)+\.[A-Za-z][A-Za-z0-9]{0,4}\b"#
+        ].reduce(text) { $0.replacingOccurrences(of: $1, with: " ", options: .regularExpression) }
     }
 
     /// Words in any script, apart by one space.

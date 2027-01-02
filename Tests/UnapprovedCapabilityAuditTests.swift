@@ -85,7 +85,10 @@ struct UnapprovedCapabilityAuditTests {
         ("Review", "1) Review the PR", false), ("Review", "## Review\nthe PR", false), ("Review", "**Review** the PR", false),
         ("Review", "\"Review the PR\" is the title", false), ("Review", "use **Review**", true), ("Review", "use \"Review\"", true),
         ("REDCap", "check redcap", true), ("GitHub", "look at https://github.com/example/repo/pull/3", false),
-        ("Data App", "look at https://example.com/team/data-app/pull/3", false), ("Data App", "use data app", true)
+        ("Data App", "look at https://example.com/team/data-app/pull/3", false), ("Data App", "use data app", true),
+        ("Google Drive", "review src/google-drive.md", false), ("Google Drive", "review google-drive.md", false),
+        ("レビュー", "review https://example.com/レビュー", false), ("レビュー", "docs/レビュー.md を確認", false),
+        ("Data App", "see https://example.com/a, then use Data App", true), ("Checklist", "run /Checklist", true)
     ])
     func oneWordNames(name: String, message: String, stops: Bool) throws {
         let fixture = try Fixture()
@@ -137,6 +140,38 @@ struct UnapprovedCapabilityAuditTests {
         own.workspace = fixture.workspace
         fixture.context.insert(own)
         #expect(try fixture.stops("list my open tickets in Acme Tracker").isEmpty)
+    }
+
+    enum AccountPath: CaseIterable { case listed, boundByApproved }
+
+    /// The account was created by the draft, which no longer binds it.
+    @Test("asking for an account it created stops, unless an approved plugin binds it", arguments: AccountPath.allCases)
+    func namingAnAccountItCreated(_ path: AccountPath) throws {
+        let fixture = try Fixture()
+        var package = draft()
+        if path == .boundByApproved {
+            package.connectors = [PluginConnector(name: "Work Tickets", serviceType: "other", icon: "link", description: "",
+                baseURL: "https://tickets.example.com", authMethod: "none", credentialHints: [], configHints: [], notes: "")]
+        }
+        var trusted = approvedPackage()
+        trusted.connectors = [PluginConnector(name: "Tracker", serviceType: "tracker", icon: "link", description: "",
+            baseURL: "https://tracker.example.com", authMethod: "none", credentialHints: [], configHints: [], notes: "")]
+        try fixture.enable(package, approved: [trusted])
+        let account = Connector(name: "Work Tickets", serviceType: "tracker", connectorDescription: "",
+            baseURL: "https://tracker.example.com", authMethod: "none")
+        account.originPackageID = package.id
+        account.isGlobal = true
+        fixture.context.insert(account)
+        if path == .listed {
+            fixture.workspace.enabledGlobalConnectorIDs = [account.id.uuidString]
+        } else {
+            WorkspaceCapabilityActivation.bind(account,
+                toComponent: CapabilityResourceOrigin.componentID(for: trusted.connectors[0]),
+                of: try #require(WorkspaceCapabilityActivation.activation(for: trusted.id, in: fixture.workspace)))
+        }
+        #expect(try fixture.scope().reachableConnectors.contains { $0.id == account.id } == (path == .boundByApproved))
+        #expect(try fixture.stops("use Work Tickets").contains(package.name) == (path == .listed))
+        #expect(try !fixture.stops("summarize the notes").contains(package.name))
     }
 
     @Test("asking for the row that replaced its skill stops")

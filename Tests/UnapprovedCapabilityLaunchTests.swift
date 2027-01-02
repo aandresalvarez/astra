@@ -435,8 +435,8 @@ struct UnapprovedCapabilityLaunchTests {
     /// must still say which package it came from, or nothing withholds it.
     /// Nor may one that stays but lost its plugin (`PluginActivationMigration`).
     @Test("a withheld package's row deleted or detached while the request waits comes back withheld",
-          arguments: ["tool", "skill", "detached tool"])
-    func rowDeletedWhileQueuedStaysWithheld(deleted: String) throws {
+          arguments: ["tool", "skill", "detached tool"], [false, true])
+    func rowDeletedWhileQueuedStaysWithheld(deleted: String, awaitsUpdate: Bool) throws {
         let container = try ModelContainer(for: ASTRASchema.current,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
@@ -466,6 +466,8 @@ struct UnapprovedCapabilityLaunchTests {
         let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
         task.skills = [own, shared]
         context.insert(task)
+        // Still on, but it runs only after an Update.
+        try #require(WorkspaceCapabilityActivation.activation(for: package.id, in: workspace)).awaitingUpdate = awaitsUpdate
         let request = TaskTurnRequest(task: task, messageEventID: UUID(), sequence: 1, pluginDefinitions: [package])
         context.insert(request)
         try context.save()
