@@ -54,14 +54,26 @@ struct AppAlertTests {
             AppAlertButton("Rename")
         } == ["Cancel", "Rename"])
         #expect(row {
-            AppAlertButton("Replace")
-            AppAlertButton("Keep Both")
-            AppAlertButton("Skip", role: .cancel)
-        } == ["Skip", "Keep Both", "Replace"])
+            AppAlertButton("Open")
+            AppAlertButton("Show in Finder")
+            AppAlertButton("Close", role: .cancel)
+        } == ["Close", "Show in Finder", "Open"])
         #expect(row {
             AppAlertButton("Delete", role: .destructive)
             AppAlertButton.cancel
         } == ["Cancel", "Delete"])
+    }
+
+    @Test("Return keeps both workspaces: to replace one deletes its tasks")
+    func importOfTheSameWorkspace() {
+        var answers: [TaskLifecycleCoordinator.DuplicateAction] = []
+        let alert = WorkspaceDuplicateActionPrompt.alert(name: "Example", existingTaskCount: 3) { answers.append($0) }
+        #expect(alert.defaultButton?.title == "Keep Both")
+        #expect(alert.cancelButton?.title == "Skip")
+        #expect(alert.row.map(\.title) == ["Skip", "Replace", "Keep Both"])
+        #expect(alert.row.map(alert.key) == [.cancelAction, nil, .defaultAction])
+        alert.row.forEach { $0.action() }
+        #expect(answers == [.skip, .replace, .duplicate])
     }
 
     // MARK: In a window
@@ -149,6 +161,60 @@ struct AppAlertTests {
         try window.press(.escape)
         try await window.settle { window.sheet == nil }
         #expect(model.log.last == "Cancel Second true")
+    }
+
+    @Test("The crash offer goes away with its answer, and one that fails says why", arguments: [Key.return, .escape])
+    fileprivate func crashOffer(key: Key) async throws {
+        let defaults = InMemoryDefaults()
+        // The offer is stored, and after that nothing is.
+        let ledger = FeedbackCrashOfferService(
+            defaults: defaults, key: "ledger", fingerprint: { _ in String(repeating: "a", count: 64) },
+            writeData: { data in
+                guard defaults.data(forKey: "ledger") == nil else { return false }
+                defaults.set(data, forKey: "ledger")
+                return true
+            }
+        )
+        let report = CrashReportSummary(
+            url: URL(fileURLWithPath: "/tmp/ASTRA.crash"), appName: "ASTRA", modifiedAt: .now, sizeBytes: 1
+        )
+        let model = CrashOfferModel()
+        model.offer = try #require(try await ledger.claimOffer(from: [report]))
+        var declines = 0
+        model.onDecline = { offer in
+            declines += 1
+            do { try ledger.decline(offer) } catch { model.failure = "Not stored" }
+        }
+        model.onReport = { _ in Task { @MainActor in model.failure = "Not prepared" } }
+        let window = try HostedAlert(CrashOfferHost(model: model))
+        defer { window.close() }
+        try await window.settle { window.sheet != nil }
+        let offer = try #require(window.sheet)
+
+        try window.press(key)
+        try await window.settle { window.sheet != nil && window.sheet !== offer }
+        #expect(model.offer == nil)
+        #expect(model.failure == (key == .escape ? "Not stored" : "Not prepared"))
+        #expect(declines == (key == .escape ? 1 : 0), "To close the offer is not to decline it")
+        #expect(window.sheet != nil)
+        #expect(window.sheet !== offer, "The reason has to take the place of the offer")
+
+        try window.press(.return)
+        try await window.settle { window.sheet == nil }
+        #expect(model.failure == nil)
+        #expect(window.sheet == nil)
+
+        guard key == .return else { return }
+        model.onReport = { _ in Task { @MainActor in model.isReporting = true } }
+        model.offer = try #require(try await FeedbackCrashOfferService(
+            defaults: defaults, key: "other ledger", fingerprint: { _ in String(repeating: "b", count: 64) }
+        ).claimOffer(from: [report]))
+        try await window.settle { window.sheet != nil }
+        let second = try #require(window.sheet)
+        try window.press(.return)
+        try await window.settle { window.sheet != nil && window.sheet !== second }
+        #expect(window.sheet != nil)
+        #expect(window.sheet !== second, "The report has to take the place of the offer")
     }
 
     @Test("A long message scrolls and a short one takes only its lines")
@@ -278,6 +344,31 @@ private struct AlertHost: View {
                     AppAlertButton("Save") { model.log.append("Saved \(model.draft)") }
                 }
             }
+    }
+}
+
+@MainActor
+@Observable
+private final class CrashOfferModel {
+    var offer: FeedbackCrashOffer?
+    var failure: String?
+    var isReporting = false
+    @ObservationIgnored var onReport: (FeedbackCrashOffer) -> Void = { _ in }
+    @ObservationIgnored var onDecline: (FeedbackCrashOffer) -> Void = { _ in }
+}
+
+private struct CrashOfferHost: View {
+    @Bindable var model: CrashOfferModel
+
+    var body: some View {
+        Color.clear.sheet(isPresented: $model.isReporting) { Text("Report") }.modifier(ContentFeedbackAlertsModifier(
+            hasCompletedOnboarding: false,
+            offer: $model.offer,
+            errorMessage: $model.failure,
+            checkForOffer: {},
+            presentOffer: { model.offer.map(model.onReport) },
+            declineOffer: { model.offer.map(model.onDecline) }
+        ))
     }
 }
 

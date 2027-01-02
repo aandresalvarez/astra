@@ -21,7 +21,16 @@ final class TaskConnectorMutationReviewState {
     /// without something identifying the row there is nothing to retire — which
     /// is how this state used to become permanent.
     private(set) var unreadable: TaskStagedConnectorMutation?
+    /// Why `prepare` failed. The alert clears `preparationError` as it closes.
+    private var unreadableReason: String?
     private(set) var isPreparing = false
+    private let coordinator: @MainActor (ModelContext) -> ConnectorMutationCoordinator
+
+    init(
+        coordinator: @escaping @MainActor (ModelContext) -> ConnectorMutationCoordinator = { .init(modelContext: $0) }
+    ) {
+        self.coordinator = coordinator
+    }
 
     /// Reads the oldest pending proposal back off disk and opens the sheet.
     ///
@@ -38,14 +47,15 @@ final class TaskConnectorMutationReviewState {
         isPreparing = true
         preparationError = nil
         unreadable = nil
+        unreadableReason = nil
         defer { isPreparing = false }
         do {
-            proposal = try ConnectorMutationCoordinator(modelContext: modelContext)
-                .prepare(task: task, pending: pending)
+            proposal = try coordinator(modelContext).prepare(task: task, pending: pending)
         } catch {
             proposal = nil
             preparationError = error.localizedDescription
             unreadable = pending
+            unreadableReason = error.localizedDescription
         }
     }
 
@@ -55,19 +65,24 @@ final class TaskConnectorMutationReviewState {
     /// alert alone changed nothing: the row came straight back, and it sorts
     /// above the correction and advisory rows, so it hid the actions the user
     /// could still take. Recording the quarantine is what actually clears it.
-    func quarantine(task: AgentTask, modelContext: ModelContext, onResolved: () -> Void) {
-        guard let pending = unreadable, let reason = preparationError else { return }
-        do {
-            try ConnectorMutationCoordinator(modelContext: modelContext)
-                .quarantine(task: task, pending: pending, reason: reason)
-            unreadable = nil
-            preparationError = nil
-            onResolved()
-        } catch {
-            // The store refused the retirement, so the row is still pending and
-            // saying otherwise would be a lie. Replacing the message keeps the
-            // alert up with the reason it did not work.
-            preparationError = error.localizedDescription
+    ///
+    /// Deferred past the alert's own closing: that clears `preparationError`, and
+    /// would take a failure with it.
+    @discardableResult
+    func quarantine(task: AgentTask, modelContext: ModelContext, onResolved: @escaping () -> Void) -> Task<Void, Never>? {
+        guard let pending = unreadable, let reason = unreadableReason else { return nil }
+        return Task { @MainActor in
+            do {
+                try coordinator(modelContext).quarantine(task: task, pending: pending, reason: reason)
+                unreadable = nil
+                unreadableReason = nil
+                onResolved()
+            } catch {
+                // The store refused the retirement, so the row is still pending and
+                // saying otherwise would be a lie. The alert comes back with the
+                // reason it did not work, and the same way out.
+                preparationError = error.localizedDescription
+            }
         }
     }
 }

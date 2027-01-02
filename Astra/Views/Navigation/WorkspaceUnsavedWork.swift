@@ -142,7 +142,7 @@ struct WorkspaceUnsavedWork {
         modelContext: ModelContext?, windows: [NSWindow]? = nil,
         ask: @MainActor (WorkspaceUnsavedWork) -> Answer = WorkspaceUnsavedWork.ask
     ) -> Bool {
-        mayLose(typedIn: windows ?? NSApp?.windows ?? [], ask: ask) {
+        mayLose(typedIn: windows ?? NSApp?.windows ?? [], ask: ask, report: WorkspaceUnsavedWork.report) {
             var work = WorkspaceWindowText(
                 documents: ShelfMarkdownSession.inUse, routines: RoutinePagesState.inUse,
                 capabilities: CapabilityPagesState.inUse
@@ -153,14 +153,19 @@ struct WorkspaceUnsavedWork {
     }
 
     /// The text of a Context page is not in the question: it is still there when
-    /// a window opens again.
+    /// a window opens again. Both alerts stand over the window that closes, which
+    /// can be behind another one.
     static func allowsClosing(
         _ window: NSWindow?, with text: WorkspaceWindowText, modelContext: ModelContext?,
-        ask: @MainActor (WorkspaceUnsavedWork) -> Answer = WorkspaceUnsavedWork.ask
+        ask: @MainActor (WorkspaceUnsavedWork, NSWindow?) -> Answer = { WorkspaceUnsavedWork.ask($0, over: $1) },
+        report: @MainActor (Failure, NSWindow?) -> Void = { WorkspaceUnsavedWork.report($0, over: $1) }
     ) -> Bool {
         // A window that is gone can keep its text for a while, and quitting
         // would ask about it again.
-        mayLose(typedIn: window.map { [$0] } ?? [], ask: ask, onDiscard: text.discard) {
+        mayLose(
+            typedIn: window.map { [$0] } ?? [], ask: { ask($0, window) }, report: { report($0, window) },
+            onDiscard: text.discard
+        ) {
             text.unsavedWork(modelContext: modelContext)
         }
     }
@@ -169,10 +174,10 @@ struct WorkspaceUnsavedWork {
     /// typed in them.
     private static func mayLose(
         typedIn windows: [NSWindow], ask: @MainActor (WorkspaceUnsavedWork) -> Answer,
-        onDiscard: @MainActor () -> Void = {}, _ work: @MainActor () -> WorkspaceUnsavedWork
+        report: @MainActor (Failure) -> Void, onDiscard: @MainActor () -> Void = {}, _ work: @MainActor () -> WorkspaceUnsavedWork
     ) -> Bool {
         let returnCursor = WorkspaceFieldEditing.end(in: windows)
-        let goesOn = work().mayGoOn(ask: ask, onDiscard: onDiscard)
+        let goesOn = work().mayGoOn(ask: ask, report: report, onDiscard: onDiscard)
         if !goesOn { returnCursor() }
         return goesOn
     }

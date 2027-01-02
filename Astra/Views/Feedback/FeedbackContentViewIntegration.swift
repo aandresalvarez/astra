@@ -131,7 +131,6 @@ extension ContentView {
                     ),
                     crashOffer: offer
                 )
-                pendingCrashFeedbackOffer = nil
             } catch {
                 feedbackErrorMessage = safeFeedbackError(error)
             }
@@ -144,7 +143,6 @@ extension ContentView {
         else { return }
         do {
             try crashOfferService.decline(offer)
-            pendingCrashFeedbackOffer = nil
         } catch {
             feedbackErrorMessage = safeFeedbackError(error)
         }
@@ -180,7 +178,9 @@ struct ContentFeedbackAlertsModifier: ViewModifier {
                 guard hasCompletedOnboarding else { return }
                 await checkForOffer()
             }
-            .appAlert(isPresented: Binding(get: { offer != nil }, set: { _ in })) {
+            // Any answer ends the offer. One that stayed after a failure would
+            // keep its sheet, and the reason below could not take its place.
+            .appAlert(item: $offer) { _ in
                 AppAlert(
                     "ASTRA closed unexpectedly",
                     "Would you like to review a privacy-safe crash report? Diagnostics remain excluded until you opt in."
