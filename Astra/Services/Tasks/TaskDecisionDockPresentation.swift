@@ -625,7 +625,7 @@ struct TaskDecisionDockPresentation: Equatable {
 
         return TaskDecisionDockPresentation(
             id: "pending-review-\(dismissalReason.map(String.init(describing:)) ?? "normal")",
-            icon: isBlocked ? "shield.slash.fill" : (isMissingArtifact ? "doc.badge.exclamationmark" : "person.crop.circle.badge.questionmark"),
+            icon: isBlocked ? "shield.slash.fill" : (isMissingArtifact ? "doc.questionmark" : "person.crop.circle.badge.questionmark"),
             tone: isBlocked || isMissingArtifact ? .failed : .attention,
             title: title,
             summary: summary,
@@ -778,7 +778,7 @@ struct TaskDecisionDockPresentation: Equatable {
     private static func noUsableResultPresentation(_ context: Context) -> TaskDecisionDockPresentation {
         TaskDecisionDockPresentation(
             id: "completed-no-usable-result",
-            icon: "doc.badge.exclamationmark",
+            icon: "doc.questionmark",
             tone: .attention,
             title: "No usable result",
             summary: "Expected artifact was not created.",

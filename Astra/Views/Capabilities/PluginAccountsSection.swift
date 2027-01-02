@@ -26,7 +26,7 @@ struct PluginAccountsSection: View {
         if !accounts.isEmpty {
             Text("Accounts not used by a plugin")
                 .font(Stanford.ui(12, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .padding(.top, 10)
             ForEach(accounts, id: \.id) { account in
                 row(account)
@@ -53,14 +53,14 @@ struct PluginAccountsSection: View {
                             .font(Stanford.ui(14, weight: .semibold))
                         Text(subtitle)
                             .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .lineLimit(1)
                             .help(subtitle)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: expanded.contains(account.id) ? "chevron.down" : "chevron.right")
                         .font(Stanford.ui(11, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
                 .contentShape(Rectangle())
             }
@@ -69,11 +69,13 @@ struct PluginAccountsSection: View {
                 HStack(spacing: 8) {
                     Spacer()
                     Button("Edit") { onEditAccount(account.id) }
+                        .formButton()
                         .controlSize(.small)
                     Button("Delete account", role: .destructive) {
                         do { confirmingScope = try PluginAccountDeletionScope.capture(account) }
                         catch { onError(error.localizedDescription) }
                     }
+                        .formButton(.destructive)
                         .controlSize(.small)
                 }
                 .padding(.leading, 38)
@@ -126,9 +128,11 @@ struct PluginsSurfaceConfirmationRow: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Button("Cancel", action: onCancel)
+                .formButton()
                 .controlSize(.small)
             if let verb {
                 Button(verb, role: .destructive, action: onConfirm)
+                    .formButton(.destructive)
                     .controlSize(.small)
             }
         }

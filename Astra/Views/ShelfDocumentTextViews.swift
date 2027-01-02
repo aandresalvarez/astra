@@ -245,7 +245,7 @@ private enum MarkdownShelfTextRenderer {
                     block.content + "\n\n",
                     to: result,
                     font: .systemFont(ofSize: 15).withTraits(.italicFontMask),
-                    color: .secondaryLabelColor,
+                    color: Stanford.textSecondaryNSColor,
                     lineSpacing: 5,
                     paragraphSpacing: 10
                 )

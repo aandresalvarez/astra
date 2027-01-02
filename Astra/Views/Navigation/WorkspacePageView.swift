@@ -20,7 +20,6 @@ struct WorkspacePageView: View {
             WorkspacePageToolbar(
                 page: page, takesFocus: { store.takeCaretRequest(of: page) }, focusPage: focusPage
             )
-            Divider()
             if let use {
                 TaskPageStrip(words: words(use), state: use.state, isOwn: use.isOwn) { act(on: use) }
             }
@@ -31,7 +30,7 @@ struct WorkspacePageView: View {
                 if use?.isOwn == true, use?.state == .working {
                     // Only a sign: the person can still scroll and click here.
                     Rectangle()
-                        .strokeBorder(Stanford.interactive, lineWidth: Stanford.strokeFocusWidth)
+                        .strokeBorder(Stanford.workspaceAccent, lineWidth: Stanford.strokeFocusWidth)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }

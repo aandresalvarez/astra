@@ -113,14 +113,14 @@ struct SettingsRuntimeTab: View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: "terminal.fill")
                 .font(Stanford.ui(22, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 44, height: 44)
-                .background(Stanford.lagunita.opacity(0.12))
+                .background(Stanford.interactive.opacity(0.12))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Choose an AI Runtime")
-                    .font(Stanford.heading(22))
+                    .font(Stanford.pageTitle(22))
                     .foregroundStyle(Stanford.black)
                 Text("ASTRA drives a coding-agent CLI on this Mac. Pick the runtime new tasks should use.")
                     .font(Stanford.body(14))

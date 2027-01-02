@@ -20,7 +20,7 @@ struct TaskThreadLoadingGate<Content: View>: View {
                 ProgressView().controlSize(.small)
                 Text("Loading conversation…")
                     .font(Stanford.chatMeta(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

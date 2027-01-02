@@ -31,7 +31,7 @@ struct TaskFilesPopoverView: View {
             HStack(spacing: 8) {
                 Image(systemName: "doc.text")
                     .font(Stanford.ui(13, weight: .semibold))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.workspaceAccent)
                 Text("Task Files")
                     .font(Stanford.body(13).weight(.semibold))
                     .foregroundStyle(Stanford.black)
@@ -53,7 +53,7 @@ struct TaskFilesPopoverView: View {
                         .foregroundStyle(Stanford.black)
                     Text("Generated and attached files will appear here.")
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
                 .padding(12)
             } else {
@@ -65,9 +65,6 @@ struct TaskFilesPopoverView: View {
                         }
                         ForEach(presentation.otherFiles) { item in
                             fileRow(item)
-                            if item.id != presentation.otherFiles.last?.id {
-                                Divider().padding(.leading, 39)
-                            }
                         }
                     }
                 }
@@ -80,7 +77,7 @@ struct TaskFilesPopoverView: View {
                         .font(Stanford.caption(12).weight(.medium))
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(canOpenTextFiles ? Stanford.lagunita : .secondary)
+                .foregroundStyle(canOpenTextFiles ? Stanford.workspaceAccent : Stanford.textSecondary)
                 .disabled(!canOpenTextFiles)
                 .help("Open all text files in the Files shelf")
                 Spacer()
@@ -91,14 +88,14 @@ struct TaskFilesPopoverView: View {
                             .frame(width: 22, height: 22)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.workspaceAccent)
                     .help("Open task folder")
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
         }
-        .background(Stanford.panelBackground)
+        .background(Stanford.menuBackground)
     }
 
     private func fileRow(_ item: TaskFileItem) -> some View {
@@ -106,7 +103,7 @@ struct TaskFilesPopoverView: View {
             HStack(spacing: 9) {
                 Image(systemName: item.isDirectory ? "folder" : (item.destination?.systemImage ?? Formatters.fileIcon(for: item.path)))
                     .font(Stanford.ui(13))
-                    .foregroundStyle(item.destination == nil ? Stanford.coolGrey : Stanford.lagunita)
+                    .foregroundStyle(item.destination == nil ? Stanford.coolGrey : Stanford.workspaceAccent)
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name)
@@ -115,7 +112,7 @@ struct TaskFilesPopoverView: View {
                         .lineLimit(1)
                     Text(item.path)
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Stanford.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -123,18 +120,15 @@ struct TaskFilesPopoverView: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(item.source)
                         .font(Stanford.caption(10).weight(.medium))
-                        .foregroundStyle(Stanford.lagunita)
+                        .foregroundStyle(Stanford.workspaceAccent)
                     let size = formatSize(item.size)
                     if !size.isEmpty {
-                        Text(size).font(Stanford.caption(10)).foregroundStyle(.secondary)
+                        Text(size).font(Stanford.caption(10)).foregroundStyle(Stanford.textSecondary)
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MenuRowButtonStyle())
         .help(item.destination?.title ?? "Open in default app")
     }
 }

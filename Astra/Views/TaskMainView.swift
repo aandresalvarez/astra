@@ -449,16 +449,8 @@ struct TaskMainView: View {
         )
         .runtimeSensitiveDataSwitchAlert(sensitiveDataSwitchPrompt)
         .taskRepairNotice(repairActionPresentation, taskID: task.id, runID: latestRun?.id)
-        .alert("Couldn’t Fork Conversation", isPresented: isForkCreationErrorPresented) {
-            Button("OK", role: .cancel) { forkCreationError = nil }
-        } message: {
-            Text(forkCreationError ?? "The conversation fork could not be created.")
-        }
-        .alert("Couldn’t Prepare Pull Request", isPresented: isGitPublishPreparationErrorPresented) {
-            Button("OK", role: .cancel) { gitPublishPreparationError = nil }
-        } message: {
-            Text(gitPublishPreparationError ?? "The draft pull request proposal could not be prepared.")
-        }
+        .appAlert(item: $forkCreationError) { AppAlert("Couldn’t Fork Conversation", $0) }
+        .appAlert(item: $gitPublishPreparationError) { AppAlert("Couldn’t Prepare Pull Request", $0) }
     }
 
     var body: some View {
@@ -590,14 +582,6 @@ struct TaskMainView: View {
     // here: written inline, their closures were solved as part of `body`'s one
     // modifier-chain expression, and that is where CI's compiler ran out of
     // budget.
-    private var isForkCreationErrorPresented: Binding<Bool> {
-        Binding(get: { forkCreationError != nil }, set: { if !$0 { forkCreationError = nil } })
-    }
-
-    private var isGitPublishPreparationErrorPresented: Binding<Bool> {
-        Binding(get: { gitPublishPreparationError != nil }, set: { if !$0 { gitPublishPreparationError = nil } })
-    }
-
     private func noteThreadSnapshotChange() {
         deferTaskViewMutation {
             threadViewModel.requestSnapshotRefresh(for: task)
@@ -856,6 +840,7 @@ struct TaskMainView: View {
         .popover(isPresented: $isShowingDiagnosticsPopover, arrowEdge: .top) {
             taskDiagnosticsPopover
                 .frame(width: 380)
+                .menuSurface()
         }
     }
 
@@ -871,13 +856,13 @@ struct TaskMainView: View {
                         .font(Stanford.caption(11).weight(.medium))
                 }
             }
-            .foregroundStyle(isShowingFilesPopover ? Stanford.lagunita : .secondary)
+            .foregroundStyle(isShowingFilesPopover ? Stanford.workspaceAccent : Stanford.textSecondary)
             .padding(.horizontal, headerFileCount > 0 ? 8 : 6)
             .frame(height: 26)
             .background {
                 if isShowingFilesPopover {
                     Capsule()
-                        .fill(Stanford.lagunita.opacity(0.10))
+                        .fill(Stanford.workspaceAccent.opacity(0.10))
                 }
             }
             .contentShape(Capsule())
@@ -886,6 +871,7 @@ struct TaskMainView: View {
         .popover(isPresented: $isShowingFilesPopover, arrowEdge: .top) {
             taskFilesPopover
                 .frame(width: 340)
+                .menuSurface()
         }
         .help(headerFileCount == 0 ? "Task files" : "\(headerFileCount) task file\(headerFileCount == 1 ? "" : "s")")
         .accessibilityLabel(headerFileCount == 0 ? "Task files" : "\(headerFileCount) task files")
@@ -904,13 +890,13 @@ struct TaskMainView: View {
                 Text("Diagnostics \(diagnosticFileCount)")
                     .font(Stanford.caption(11).weight(.medium))
             }
-            .foregroundStyle(isShowingDiagnosticsPopover ? Stanford.lagunita : .secondary)
+            .foregroundStyle(isShowingDiagnosticsPopover ? Stanford.workspaceAccent : Stanford.textSecondary)
             .padding(.horizontal, 8)
             .frame(height: 26)
             .background {
                 if isShowingDiagnosticsPopover {
                     Capsule()
-                        .fill(Stanford.lagunita.opacity(0.10))
+                        .fill(Stanford.workspaceAccent.opacity(0.10))
                 }
             }
             .contentShape(Capsule())
@@ -1045,7 +1031,7 @@ struct TaskMainView: View {
             HStack(spacing: 8) {
                 Image(systemName: "wrench.and.screwdriver")
                     .font(Stanford.ui(13, weight: .semibold))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.workspaceAccent)
                 Text("Diagnostics")
                     .font(Stanford.body(13).weight(.semibold))
                     .foregroundStyle(Stanford.black)
@@ -1069,7 +1055,7 @@ struct TaskMainView: View {
                         .foregroundStyle(Stanford.black)
                     Text("Runtime logs and task package internals will appear here.")
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
                 .padding(12)
             } else {
@@ -1086,7 +1072,7 @@ struct TaskMainView: View {
                                 Spacer()
                                 Text("\(group.items.count)")
                                     .font(Stanford.caption(10).weight(.medium))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Stanford.textSecondary)
                             }
                             .padding(.horizontal, 12)
                             .padding(.top, 10)
@@ -1116,7 +1102,7 @@ struct TaskMainView: View {
                                                 .lineLimit(1)
                                             Text(item.relativePath)
                                                 .font(Stanford.caption(10))
-                                                .foregroundStyle(.tertiary)
+                                                .foregroundStyle(Stanford.textTertiary)
                                                 .lineLimit(1)
                                                 .truncationMode(.middle)
                                         }
@@ -1127,15 +1113,12 @@ struct TaskMainView: View {
                                         if !size.isEmpty {
                                             Text(size)
                                                 .font(Stanford.caption(10))
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(Stanford.textSecondary)
                                         }
                                     }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
-                                .contextMenu {
+                                .buttonStyle(MenuRowButtonStyle())
+                                .appContextMenu {
                                     Button {
                                         NSPasteboard.general.clearContents()
                                         NSPasteboard.general.setString(item.path, forType: .string)
@@ -1169,13 +1152,13 @@ struct TaskMainView: View {
                             .font(Stanford.caption(12).weight(.medium))
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.workspaceAccent)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
         }
-        .background(Stanford.panelBackground)
+        .background(Stanford.menuBackground)
     }
 
     @ViewBuilder
@@ -1408,9 +1391,9 @@ struct TaskMainView: View {
     }
 
     private var moreMenu: some View {
-        Menu {
+        AppMenu(name: "More actions") {
             WorkspaceShellTaskMenuItems(place: .first)
-            Section {
+            MenuSection(divides: true) {
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(task.id.uuidString, forType: .string)
@@ -1424,26 +1407,26 @@ struct TaskMainView: View {
                 }
 
                 if task.tokensUsed > 0 {
-                    Label(Formatters.formatTokens(task.tokensUsed), systemImage: "number")
+                    MenuFact(Formatters.formatTokens(task.tokensUsed), systemImage: "number")
                 }
                 if task.tokenBudget > 0 {
-                    Label("Budget \(Formatters.formatTokens(task.tokenBudget))", systemImage: "speedometer")
+                    MenuFact("Budget \(Formatters.formatTokens(task.tokenBudget))", systemImage: "speedometer")
                 } else {
-                    Label("Budget unlimited", systemImage: "speedometer")
+                    MenuFact("Budget unlimited", systemImage: "speedometer")
                 }
                 if task.costUSD > 0 {
-                    Label(String(format: "$%.2f", task.costUSD), systemImage: "dollarsign.circle")
+                    MenuFact(String(format: "$%.2f", task.costUSD), systemImage: "dollarsign.circle")
                 }
                 if let run = latestRun, let completed = run.completedAt {
                     let durationSec = Int(completed.timeIntervalSince(run.startedAt))
-                    Label(formatDuration(durationSec), systemImage: "clock")
+                    MenuFact(formatDuration(durationSec), systemImage: "clock")
                 }
                 if let run = latestRun, run.inputTokens > 0 {
-                    Label("Context \(Formatters.formatTokens(run.inputTokens))/200.0k", systemImage: "circle.dashed")
+                    MenuFact("Context \(Formatters.formatTokens(run.inputTokens))/200.0k", systemImage: "circle.dashed")
                 }
             }
 
-            Section {
+            MenuSection(divides: true) {
                 Button {
                     ChatCopyButton.write(TaskConversationMarkdown.conversation(
                         title: task.title,
@@ -1473,7 +1456,7 @@ struct TaskMainView: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(Stanford.ui(13, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .frame(width: 26, height: 26)
                 .contentShape(Circle())
         }
@@ -2054,7 +2037,7 @@ struct TaskMainView: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "list.bullet.clipboard")
                 .font(Stanford.body(14))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 24, height: 24)
 
             VStack(alignment: .leading, spacing: 6) {
@@ -2075,7 +2058,7 @@ struct TaskMainView: View {
             )
             .overlay(alignment: .leading) {
                 Capsule()
-                    .fill(Stanford.lagunita.opacity(0.72))
+                    .fill(Stanford.interactive.opacity(0.72))
                     .frame(width: 3)
                     .padding(.vertical, 9)
             }
@@ -2184,7 +2167,7 @@ struct TaskMainView: View {
                                     .font(Stanford.ui(12))
                             }
                             .buttonStyle(.plain)
-                            .foregroundStyle(Stanford.coolGrey.opacity(0.7))
+                            .foregroundStyle(Stanford.textTertiary)
                             .help("\(visibleFileChangeCount) changed files")
                         }
 
@@ -2195,7 +2178,7 @@ struct TaskMainView: View {
                                 Image(systemName: "arrow.branch").font(Stanford.ui(12))
                             }
                             .buttonStyle(.plain)
-                            .foregroundStyle(Stanford.coolGrey.opacity(0.7))
+                            .foregroundStyle(Stanford.textTertiary)
                             .disabled(isCreatingFork)
                             .help(isCreatingFork ? "A fork is being created" : "Fork conversation from here")
                         }
@@ -2262,7 +2245,7 @@ struct TaskMainView: View {
                     now: context.date
                 ).joined(separator: " · "))
                     .font(Stanford.chatMeta())
-                    .foregroundStyle(Stanford.coolGrey.opacity(0.5))
+                    .foregroundStyle(Stanford.textTertiary)
                     .monospacedDigit()
             }
         } else {
@@ -2273,7 +2256,7 @@ struct TaskMainView: View {
                 now: Date()
             ).joined(separator: " · "))
                 .font(Stanford.chatMeta())
-                .foregroundStyle(Stanford.coolGrey.opacity(0.5))
+                .foregroundStyle(Stanford.textTertiary)
                 .monospacedDigit()
         }
     }
@@ -2483,7 +2466,7 @@ struct TaskMainView: View {
         if !parts.isEmpty {
             Text(parts.joined(separator: " · "))
                 .font(Stanford.chatMeta())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(1)
                 .monospacedDigit()
         }
@@ -2650,20 +2633,20 @@ struct TaskMainView: View {
                 // "Live" plus the advancing elapsed time already communicates
                 // liveness. A static dot avoids a continuous animation during
                 // multi-hour runs.
-                .fill(Stanford.lagunita.opacity(0.62))
+                .fill(Stanford.interactive.opacity(0.62))
                 .frame(width: 4.5, height: 4.5)
             Text("Live · \(elapsed)")
                 .font(Stanford.chatMeta(10))
-                .foregroundStyle(Stanford.lagunita.opacity(0.9))
+                .foregroundStyle(Stanford.interactive.opacity(0.9))
                 .monospacedDigit()
         }
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Stanford.lagunita.opacity(0.08))
+            .background(Stanford.interactive.opacity(0.08))
             .clipShape(Capsule())
             .overlay(
                 Capsule()
-                    .stroke(Stanford.lagunita.opacity(Stanford.strokeActive), lineWidth: 1)
+                    .stroke(Stanford.interactive.opacity(Stanford.strokeActive), lineWidth: 1)
             )
     }
 
@@ -2772,7 +2755,7 @@ struct TaskMainView: View {
                         .foregroundStyle(Stanford.black)
                     Text(policy.subtitle)
                         .font(Stanford.chatMeta())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                     Spacer(minLength: 8)
                     if let badge = policy.badge {
                         Text(badge)
@@ -2865,7 +2848,7 @@ struct TaskMainView: View {
                 HStack(alignment: .top, spacing: 8) {
                     Text(fact.title)
                         .font(Stanford.chatMeta())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .frame(width: 112, alignment: .leading)
                     Text(fact.value)
                         .font(fact.isMonospaced ? Stanford.chatRaw(11) : Stanford.chatMeta())
@@ -2881,13 +2864,13 @@ struct TaskMainView: View {
     private func rawOutputDisclosure(_ rawPayload: String, label: String = "Show raw output") -> some View {
         DisclosureGroup {
             rawOutputBlock(rawPayload)
-                .padding(.top, 4)
         } label: {
             Text(label)
                 .font(Stanford.chatMeta())
                 .foregroundStyle(Stanford.coolGrey)
         }
-        .accentColor(Stanford.coolGrey)
+        .formDisclosure()
+        .controlSize(.small)
     }
 
     private func rawOutputBlock(_ rawPayload: String) -> some View {
@@ -2926,9 +2909,9 @@ struct TaskMainView: View {
         switch level {
         case .locked: Stanford.failed
         case .review: Stanford.paloAltoGreen
-        case .build: Stanford.lagunita
+        case .build: Stanford.interactive
         case .network: Stanford.sky
-        case .autonomous: Stanford.lagunita
+        case .autonomous: Stanford.interactive
         case .custom: Stanford.plum
         }
     }
@@ -3015,7 +2998,7 @@ struct TaskMainView: View {
                     HStack(alignment: .top, spacing: 7) {
                         Image(systemName: "hand.raised")
                             .font(Stanford.ui(11))
-                            .foregroundStyle(Stanford.coolGrey.opacity(0.82))
+                            .foregroundStyle(Stanford.textTertiary)
                             .frame(width: 16)
                         Text(approval.decision.compactAuditSummary)
                             .font(Stanford.chatSection())
@@ -3026,7 +3009,7 @@ struct TaskMainView: View {
 
                     Text(approval.decision.scope)
                         .font(Stanford.chatMeta())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(1)
                         .padding(.leading, 23)
 
@@ -3171,7 +3154,7 @@ struct TaskMainView: View {
                     Spacer(minLength: 8)
                     Text(presentation.subtitle)
                         .font(Stanford.chatMeta())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(1)
                 }
                 .foregroundStyle(Stanford.coolGrey)
@@ -3285,7 +3268,7 @@ struct TaskMainView: View {
                         .font(Stanford.chatSection())
                     Text(progress)
                         .font(Stanford.chatMeta())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                     Spacer(minLength: 8)
                     if completedCount == totalCount, totalCount > 0 {
                         Image(systemName: "checkmark.circle.fill")
@@ -3411,7 +3394,7 @@ struct TaskMainView: View {
                             if let detailLabel = item.detailLabel {
                                 Text(detailLabel)
                                     .font(Stanford.chatMeta())
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Stanford.textSecondary)
                                     .frame(width: 70, alignment: .leading)
                             }
                             Text(detail)
@@ -3695,11 +3678,11 @@ struct TaskMainView: View {
     private static func slashOptionMeta(_ id: TaskComposerSlashCommandID) -> (icon: String, color: Color, title: String, subtitle: String) {
         switch id {
         case .remember:
-            return ("text.badge.checkmark", Stanford.lagunita, "Add Memory", "Save a fact to this workspace's memory")
+            return ("text.badge.checkmark", Stanford.interactive, "Add Memory", "Save a fact to this workspace's memory")
         case .routine:
             return ("arrow.triangle.2.circlepath", Stanford.poppy, "Create Routine", "Automate this task on a recurring cadence")
         case .mcp:
-            return ("server.rack", Stanford.lagunita, "Install MCP", "Review an MCP package, command, URL, or server JSON")
+            return ("server.rack", Stanford.interactive, "Install MCP", "Review an MCP package, command, URL, or server JSON")
         case .recap:
             return ("doc.text", Stanford.paloAltoGreen, "Recap Task", "Summarize progress so you can pause and resume later")
         }
@@ -3801,7 +3784,7 @@ struct TaskMainView: View {
                         systemImage: "arrow.triangle.2.circlepath"
                     )
                     .font(Stanford.caption(11).weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 }
                 runActivityDetails(
                     run: entry.element,
@@ -3983,9 +3966,9 @@ struct TaskMainView: View {
 
     private var composerStrokeColor: Color {
         if isDragOver || isComposerFocused {
-            return Stanford.lagunita.opacity(Stanford.strokeFocus)
+            return Stanford.workspaceAccent.opacity(Stanford.strokeFocus)
         }
-        return Stanford.borderRest
+        return Stanford.workspaceBorder
     }
 
     private var composerStrokeWidth: CGFloat {
@@ -4028,7 +4011,7 @@ struct TaskMainView: View {
                             if isSelected {
                                 Image(systemName: "return")
                                     .font(Stanford.ui(SlashCommandMenuPresentation.returnIconSize))
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(Stanford.textTertiary)
                             }
                         }
                         .padding(.horizontal, SlashCommandMenuPresentation.horizontalPadding)
@@ -4036,7 +4019,7 @@ struct TaskMainView: View {
                         .background {
                             if isSelected {
                                 RoundedRectangle(cornerRadius: SlashCommandMenuPresentation.rowCornerRadius, style: .continuous)
-                                    .fill(Stanford.lagunita.opacity(SlashCommandMenuPresentation.selectedBackgroundOpacity))
+                                    .fill(Stanford.interactive.opacity(SlashCommandMenuPresentation.selectedBackgroundOpacity))
                             }
                         }
                         .contentShape(Rectangle())
@@ -5082,7 +5065,7 @@ struct TaskMainView: View {
             } else {
                 Image(systemName: Formatters.fileIcon(for: file))
                     .font(Stanford.ui(11))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                     .frame(width: 16)
             }
             Text(URL(fileURLWithPath: file).lastPathComponent)
@@ -5096,7 +5079,7 @@ struct TaskMainView: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(Stanford.ui(11))
-                    .foregroundStyle(Stanford.coolGrey.opacity(0.72))
+                    .foregroundStyle(Stanford.textTertiary)
             }
             .buttonStyle(.plain)
             .help("Remove attachment")

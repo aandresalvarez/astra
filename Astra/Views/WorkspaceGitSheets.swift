@@ -17,7 +17,7 @@ struct CommitSheet: View {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.triangle.branch")
                     .font(Stanford.ui(15, weight: .semibold))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                 Text(viewModel.currentBranch)
                     .font(Stanford.ui(15, weight: .semibold))
                     .lineLimit(1)
@@ -37,28 +37,13 @@ struct CommitSheet: View {
                 }
             }
 
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $message)
-                    .font(Stanford.body(13))
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-
-                if message.isEmpty {
-                    Text("Commit message (leave blank to generate)…")
-                        .font(Stanford.body(13))
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 14)
-                        .allowsHitTesting(false)
-                }
-            }
-            .frame(minHeight: 100)
-            .background(Color.primary.opacity(0.04))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            TextEditor(text: $message)
+                .frame(minHeight: 86)
+                .formEditor(placeholder: message.isEmpty ? "Commit message (leave blank to generate)…" : nil)
 
             Toggle("Include unstaged changes", isOn: $includeUnstaged)
                 .font(Stanford.body(12))
-                .toggleStyle(.checkbox)
+                .formCheckbox()
 
             Divider()
 
@@ -77,10 +62,10 @@ struct CommitSheet: View {
     private var actionColumn: some View {
         VStack(spacing: 8) {
             if viewModel.hasChanges {
-                commitButton(label: "Commit & push", icon: "arrow.up.circle.fill", andPush: true, prominent: true)
+                commitButton(label: "Commit & push", andPush: true, prominent: true)
                     .keyboardShortcut(.return, modifiers: [.command, .shift])
 
-                commitButton(label: "Commit", icon: "checkmark.circle", andPush: false, prominent: false)
+                commitButton(label: "Commit", andPush: false, prominent: false)
                     .keyboardShortcut(.return, modifiers: .command)
 
                 if viewModel.canPush {
@@ -94,53 +79,37 @@ struct CommitSheet: View {
             Button(action: onDismiss) {
                 Text("Cancel").frame(maxWidth: .infinity)
             }
-            .controlSize(.large)
+            .buttonStyle(CapabilityButtonStyle(look: .bordered))
             .keyboardShortcut(.cancelAction)
         }
     }
 
-    @ViewBuilder
-    private func commitButton(label: String, icon: String, andPush: Bool, prominent: Bool) -> some View {
-        let button = Button {
+    private func commitButton(label: String, andPush: Bool, prominent: Bool) -> some View {
+        Button {
             viewModel.commitFromSheet(message: message, includeUnstaged: includeUnstaged, andPush: andPush)
             onDismiss()
         } label: {
-            actionLabel(label, icon: icon, busy: andPush)
+            actionLabel(label, busy: andPush)
         }
-        .controlSize(.large)
+        .buttonStyle(CapabilityButtonStyle(look: prominent ? .primary : .bordered))
         .disabled(!viewModel.hasChanges || viewModel.isSyncing || viewModel.isSuggestingCommit)
-
-        if prominent {
-            button.buttonStyle(.borderedProminent).tint(Stanford.lagunita)
-        } else {
-            button.buttonStyle(.bordered)
-        }
     }
 
-    @ViewBuilder
     private func pushButton(prominent: Bool) -> some View {
-        let title = viewModel.hasUpstream ? "Push" : "Publish branch"
-        let icon = viewModel.hasUpstream ? "arrow.up" : "arrow.up.to.line"
-        let button = Button {
+        Button {
             viewModel.pushOnly()
             onDismiss()
         } label: {
-            actionLabel(title, icon: icon, busy: false)
+            actionLabel(viewModel.hasUpstream ? "Push" : "Publish branch", busy: false)
         }
-        .controlSize(.large)
+        .buttonStyle(CapabilityButtonStyle(look: prominent ? .primary : .bordered))
         .disabled(!viewModel.canPush || viewModel.isSyncing)
-
-        if prominent {
-            button.buttonStyle(.borderedProminent).tint(Stanford.lagunita)
-        } else {
-            button.buttonStyle(.bordered)
-        }
     }
 
     /// Full-width label that swaps in inline progress while a long-running
     /// commit/suggestion is in flight.
     @ViewBuilder
-    private func actionLabel(_ title: String, icon: String, busy: Bool) -> some View {
+    private func actionLabel(_ title: String, busy: Bool) -> some View {
         Group {
             if busy && (viewModel.isSyncing || viewModel.isSuggestingCommit) {
                 HStack(spacing: 6) {
@@ -148,7 +117,7 @@ struct CommitSheet: View {
                     Text(viewModel.isSuggestingCommit ? "Generating message…" : "Working…")
                 }
             } else {
-                Label(title, systemImage: icon)
+                Text(title)
             }
         }
         .frame(maxWidth: .infinity)
@@ -193,7 +162,7 @@ struct PRDraftSheet: View {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.triangle.pull")
                     .font(Stanford.ui(15, weight: .semibold))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                 Text("Open Pull Request")
                     .font(Stanford.ui(15, weight: .bold))
                 Spacer()
@@ -202,27 +171,23 @@ struct PRDraftSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Title")
                     .font(Stanford.caption(10).weight(.bold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 TextField("Title", text: $title)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Stanford.body(13))
+                    .formField()
             }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Body")
                     .font(Stanford.caption(10).weight(.bold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 TextEditor(text: $bodyText)
-                    .font(Stanford.body(12))
-                    .scrollContentBackground(.hidden)
                     .frame(minHeight: 200)
-                    .padding(6)
-                    .background(Color.primary.opacity(0.04))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .formEditor()
             }
 
             HStack(spacing: 8) {
                 Button("Cancel", action: onCancel)
+                    .formButton()
                     .keyboardShortcut(.cancelAction)
 
                 Spacer()
@@ -232,6 +197,7 @@ struct PRDraftSheet: View {
                 } label: {
                     Label("Open in GitHub", systemImage: "arrow.up.right.square")
                 }
+                .formButton()
                 .disabled(trimmedTitle.isEmpty)
 
                 Button {
@@ -239,8 +205,7 @@ struct PRDraftSheet: View {
                 } label: {
                     Label("Create Pull Request", systemImage: "arrow.triangle.pull")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Stanford.lagunita)
+                .formButton(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(trimmedTitle.isEmpty)
             }
@@ -269,7 +234,7 @@ struct WorktreeSheet: View {
 
             Text("Worktrees")
                 .font(Stanford.caption(10).weight(.bold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
 
             worktreeList
 
@@ -285,28 +250,23 @@ struct WorktreeSheet: View {
             HStack {
                 Text("New chats start in the active location.")
                     .font(Stanford.caption(10))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Stanford.textTertiary)
                 Spacer()
                 Button("Done") { dismiss() }
+                    .formButton(.primary)
                     .keyboardShortcut(.defaultAction)
             }
         }
         .padding(16)
         .frame(width: 480, height: 460)
-        .alert(
-            "Discard uncommitted changes?",
-            isPresented: Binding(
-                get: { viewModel.worktreePendingForceRemoval != nil },
-                set: { if !$0 { viewModel.worktreePendingForceRemoval = nil } }
-            ),
-            presenting: viewModel.worktreePendingForceRemoval
-        ) { worktree in
-            Button("Remove anyway", role: .destructive) {
-                viewModel.removeWorktree(worktree, force: true)
+        .appAlert(item: $viewModel.worktreePendingForceRemoval) { worktree in
+            AppAlert(
+                "Discard uncommitted changes?",
+                "\(worktree.displayName) has uncommitted changes. Removing it deletes the checkout on disk. The branch and its commits are kept."
+            ) {
+                AppAlertButton("Remove anyway", role: .destructive) { viewModel.removeWorktree(worktree, force: true) }
+                AppAlertButton.cancel
             }
-            Button("Cancel", role: .cancel) { viewModel.worktreePendingForceRemoval = nil }
-        } message: { worktree in
-            Text("\(worktree.displayName) has uncommitted changes. Removing it deletes the checkout on disk. The branch and its commits are kept.")
         }
     }
 
@@ -314,7 +274,7 @@ struct WorktreeSheet: View {
         HStack(spacing: 8) {
             Image(systemName: "square.split.2x1")
                 .font(Stanford.ui(15, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
             Text("Worktrees")
                 .font(Stanford.ui(15, weight: .bold))
             Spacer()
@@ -328,25 +288,23 @@ struct WorktreeSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("New worktree")
                 .font(Stanford.caption(10).weight(.bold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             HStack(spacing: 8) {
                 TextField("branch-name", text: $viewModel.newWorktreeBranch)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Stanford.body(12))
+                    .formField()
                     .controlSize(.small)
                     .onSubmit(create)
 
                 Button(action: create) {
                     Label("Create", systemImage: "plus")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Stanford.lagunita)
+                .formButton()
                 .controlSize(.small)
                 .disabled(trimmedBranch.isEmpty || viewModel.isSyncing)
             }
             Text("Creates a new branch off \(viewModel.currentBranch.isEmpty ? "HEAD" : viewModel.currentBranch) and focuses new chats on it.")
                 .font(Stanford.caption(10))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Stanford.textTertiary)
         }
     }
 
@@ -371,7 +329,7 @@ struct WorktreeSheet: View {
         HStack(spacing: 10) {
             Image(systemName: worktree.isPrimary ? "house" : "arrow.triangle.branch")
                 .font(Stanford.ui(12, weight: .medium))
-                .foregroundStyle(isActive ? Stanford.lagunita : .secondary)
+                .foregroundStyle(isActive ? Stanford.interactive : Stanford.textSecondary)
                 .frame(width: 16)
 
             VStack(alignment: .leading, spacing: 1) {
@@ -381,7 +339,7 @@ struct WorktreeSheet: View {
                     .lineLimit(1)
                 Text(worktree.path)
                     .font(Stanford.ui(10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Stanford.textTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -391,7 +349,7 @@ struct WorktreeSheet: View {
             if isActive {
                 Text("Active")
                     .font(Stanford.caption(10).weight(.semibold))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
             } else {
                 Button("Switch") {
                     if worktree.isPrimary {
@@ -402,7 +360,7 @@ struct WorktreeSheet: View {
                 }
                 .buttonStyle(.plain)
                 .font(Stanford.caption(11).weight(.medium))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
             }
 
             if !worktree.isPrimary {
@@ -411,7 +369,7 @@ struct WorktreeSheet: View {
                 } label: {
                     Image(systemName: "trash")
                         .font(Stanford.ui(11))
-                        .foregroundStyle(viewModel.hasActiveTaskPinned(to: worktree) ? Color.secondary : Stanford.errorRed)
+                        .foregroundStyle(viewModel.hasActiveTaskPinned(to: worktree) ? Stanford.textSecondary : Stanford.errorRed)
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.hasActiveTaskPinned(to: worktree))

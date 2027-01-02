@@ -70,29 +70,25 @@ private struct RuntimeSensitiveDataSwitchAlertModifier: ViewModifier {
     let prompt: RuntimeSensitiveDataSwitchPrompt
 
     func body(content: Content) -> some View {
-        let request = prompt.pending?.request
-        content.alert(
-            request.map { RuntimeSensitiveDataSwitchPolicy.alertTitle(to: $0.next) } ?? "",
-            isPresented: Binding(
-                get: { prompt.pending != nil },
-                // Deferred: SwiftUI may clear the binding before it runs the
-                // tapped button, and a pressed "Switch Anyway" must still find
-                // its pending switch. Anything left after that was a dismissal.
-                set: { isPresented in
-                    guard !isPresented else { return }
-                    DispatchQueue.main.async { prompt.cancel() }
+        content.appAlert(item: Binding(
+            get: { prompt.pending?.request },
+            // Deferred: SwiftUI may clear the binding before it runs the
+            // tapped button, and a pressed "Switch Anyway" must still find
+            // its pending switch. Anything left after that was a dismissal.
+            set: { request in
+                guard request == nil else { return }
+                DispatchQueue.main.async { prompt.cancel() }
+            }
+        )) { request in
+            AppAlert(
+                RuntimeSensitiveDataSwitchPolicy.alertTitle(to: request.next),
+                RuntimeSensitiveDataSwitchPolicy.alertMessage(from: request.previous, to: request.next)
+            ) {
+                AppAlertButton(RuntimeSensitiveDataSwitchPolicy.confirmTitle, role: .destructive) { prompt.confirm() }
+                AppAlertButton(RuntimeSensitiveDataSwitchPolicy.cancelTitle(keeping: request.previous), role: .cancel) {
+                    prompt.cancel()
                 }
-            ),
-            presenting: request
-        ) { request in
-            Button(RuntimeSensitiveDataSwitchPolicy.confirmTitle, role: .destructive) {
-                prompt.confirm()
             }
-            Button(RuntimeSensitiveDataSwitchPolicy.cancelTitle(keeping: request.previous), role: .cancel) {
-                prompt.cancel()
-            }
-        } message: { request in
-            Text(RuntimeSensitiveDataSwitchPolicy.alertMessage(from: request.previous, to: request.next))
         }
     }
 }

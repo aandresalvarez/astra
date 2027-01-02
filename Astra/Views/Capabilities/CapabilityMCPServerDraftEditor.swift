@@ -10,28 +10,24 @@ struct CapabilityMCPServerDraftEditor: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 TextField("Server ID", text: $draft.serverID)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Stanford.ui(13, design: .monospaced))
+                    .formField(isCode: true)
                 TextField("Display name", text: $draft.displayName)
-                    .textFieldStyle(.roundedBorder)
+                    .formField()
             }
 
-            Picker("Transport", selection: $draft.transport) {
-                ForEach(PluginMCPServer.Transport.allCases, id: \.self) { transport in
-                    Text(transport.rawValue.uppercased()).tag(transport)
+            FormFieldRow("Transport") {
+                FormChoice("Transport", selection: $draft.transport, values: PluginMCPServer.Transport.allCases) {
+                    $0.rawValue.uppercased()
                 }
             }
-            .pickerStyle(.segmented)
 
             if draft.transport == .stdio {
                 TextField("Command", text: $draft.command)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Stanford.ui(13, design: .monospaced))
+                    .formField(isCode: true)
                 labeledEditor("Arguments", text: $draft.argumentsText, minHeight: 64)
             } else {
                 TextField("Remote URL", text: $draft.urlText)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Stanford.ui(13, design: .monospaced))
+                    .formField(isCode: true)
             }
 
             HStack(alignment: .top, spacing: 10) {
@@ -48,13 +44,12 @@ struct CapabilityMCPServerDraftEditor: View {
                 Toggle("Resources", isOn: $draft.resourcesEnabled)
                 Toggle("Prompts", isOn: $draft.promptsEnabled)
                 Spacer()
-                Picker("Trust", selection: $draft.trustLevel) {
-                    ForEach(PluginMCPServer.TrustLevel.allCases, id: \.self) { level in
-                        Text(level.rawValue.capitalized).tag(level)
-                    }
+                LabeledMenuField("Trust", selection: $draft.trustLevel, values: Array(PluginMCPServer.TrustLevel.allCases)) {
+                    $0.rawValue.capitalized
                 }
                 .frame(width: 170)
             }
+            .formCheckbox()
             .font(Stanford.caption(12))
 
             HStack(spacing: 6) {
@@ -80,15 +75,10 @@ struct CapabilityMCPServerDraftEditor: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             TextEditor(text: text)
-                .font(Stanford.ui(13, design: .monospaced))
                 .frame(minHeight: minHeight)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(Stanford.cardBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Stanford.borderRest, lineWidth: 1))
+                .formEditor(isCode: true)
         }
     }
 }

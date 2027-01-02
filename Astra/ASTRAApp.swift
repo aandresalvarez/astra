@@ -135,7 +135,7 @@ private struct AboutAstraView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("What ASTRA helps with")
                         .font(Stanford.caption(12).weight(.bold))
-                        .foregroundStyle(Stanford.lagunita)
+                        .foregroundStyle(Stanford.interactive)
                         .textCase(.uppercase)
 
                     VStack(alignment: .leading, spacing: 10) {
@@ -150,7 +150,7 @@ private struct AboutAstraView: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Stanford.lagunita.opacity(0.055))
+                .background(Stanford.interactive.opacity(0.055))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                 Text(AstraAboutInfo.supervisionPrinciple)
@@ -165,7 +165,7 @@ private struct AboutAstraView: View {
                 Link(destination: URL(string: AstraAboutInfo.repositoryURLString)!) {
                     Text(AstraAboutInfo.repositoryURLString)
                         .font(Stanford.body(13).weight(.medium))
-                        .foregroundStyle(Stanford.lagunita)
+                        .foregroundStyle(Stanford.interactive)
                 }
             }
             .padding(.vertical, 24)
@@ -196,7 +196,7 @@ private struct AboutAstraView: View {
 
             VStack(alignment: .leading, spacing: 7) {
                 Text(appInfo.displayName)
-                    .font(Stanford.heading(30))
+                    .font(Stanford.pageTitle(30))
                     .foregroundStyle(Stanford.black)
 
                 Text(AstraAboutInfo.fullName)
@@ -215,7 +215,7 @@ private struct AboutHighlightLabelStyle: LabelStyle {
         HStack(alignment: .top, spacing: 8) {
             configuration.icon
                 .font(Stanford.ui(12, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 14)
 
             configuration.title
@@ -1519,25 +1519,18 @@ public struct ASTRAApp: App {
                         // On the main view, not around the folder gate: the gate
                         // shows a placeholder first, and swapping it for this view
                         // dismissed an alert presented from outside before it showed.
-                        .alert(
-                            PersistentStoreRecoveryNotice.title,
-                            isPresented: Binding(
-                                get: { storeRecoveryNotice != nil },
-                                set: { if !$0 { storeRecoveryNotice = nil } }
-                            ),
-                            presenting: storeRecoveryNotice
-                        ) { notice in
-                            // Only these clear the kept notice: the alert is also
-                            // dismissed when the app quits with it open.
-                            Button("Show Previous Store") {
-                                PendingStoreRecoveryNotice.clear()
-                                NSWorkspace.shared.activateFileViewerSelecting([
-                                    URL(fileURLWithPath: notice.previousStorePath)
-                                ])
+                        .appAlert(item: $storeRecoveryNotice) { notice in
+                            AppAlert(PersistentStoreRecoveryNotice.title, notice.message) {
+                                // Only these clear the kept notice: the alert is also
+                                // dismissed when the app quits with it open.
+                                AppAlertButton("Show Previous Store") {
+                                    PendingStoreRecoveryNotice.clear()
+                                    NSWorkspace.shared.activateFileViewerSelecting([
+                                        URL(fileURLWithPath: notice.previousStorePath)
+                                    ])
+                                }
+                                AppAlertButton("OK", role: .cancel) { PendingStoreRecoveryNotice.clear() }
                             }
-                            Button("OK", role: .cancel) { PendingStoreRecoveryNotice.clear() }
-                        } message: { notice in
-                            Text(notice.message)
                         }
                 }
                     .frame(minWidth: AppWindowLayout.mainMinimumWidth, minHeight: AppWindowLayout.mainMinimumHeight)

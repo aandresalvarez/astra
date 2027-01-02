@@ -92,7 +92,7 @@ struct CapabilityRepairPrimaryButton: View {
                 .padding(.horizontal, 12)
                 .frame(height: CapabilityRepairMetrics.controlHeight)
                 .background(
-                    isEnabled ? Stanford.interactive : Color.primary.opacity(Stanford.fillTint),
+                    isEnabled ? Stanford.workspaceAccent : Color.primary.opacity(Stanford.fillTint),
                     in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
                 )
                 .contentShape(Rectangle())
@@ -220,6 +220,7 @@ struct CapabilityRepairKeyForm: View {
                         field.label, text: text(of: field),
                         startsRevealed: !field.isSecret, hidesValuesNotTyped: field.isSecret
                     )
+                    .font(Stanford.ui(13))
                     .accessibilityLabel(field.label)
                 }
                 if let refusal = entry.refusal { CapabilityErrorText(refusal) }

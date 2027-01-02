@@ -35,7 +35,7 @@ struct WorkspaceCapabilityPageHeader: View {
         Button(WorkspaceCapabilityWords.allCapabilities, action: onOpenAll)
             .buttonStyle(.plain)
             .font(Stanford.ui(15, weight: .semibold))
-            .foregroundStyle(Stanford.interactive)
+            .foregroundStyle(Stanford.workspaceAccent)
     }
 }
 
@@ -242,7 +242,7 @@ struct WorkspaceCapabilitySection: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .tint(Stanford.interactive)
+                        .tint(Stanford.workspaceAccent)
                         .help(WorkspaceCapabilityWords.switchHelp(isOn: isOn, workspace: workspaceName))
                         // As high as a notice with one line of text.
                         .frame(height: 62)
@@ -362,7 +362,7 @@ struct WorkspaceCapabilityFoldLine: View {
                     Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).accessibilityHidden(true)
                     Spacer(minLength: 0)
                 }
-                .foregroundStyle(Stanford.interactive)
+                .foregroundStyle(Stanford.workspaceAccent)
                 .padding(.leading, 40)
                 .frame(height: WorkspacePageLayout.rowHeight)
                 .contentShape(Rectangle())

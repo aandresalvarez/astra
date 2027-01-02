@@ -121,7 +121,7 @@ struct WorkspacePackageImportReviewView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: FormLayout.groupSpacing) {
                     if let outcome = state.outcome {
                         outcomeBody(outcome)
                     } else if let plan = state.plan {
@@ -219,21 +219,21 @@ struct WorkspacePackageImportReviewView: View {
                 .foregroundStyle(Stanford.interactive)
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.outcome == nil ? "Import Workspace Package" : "Workspace Imported")
-                    .font(Stanford.heading(20))
+                    .font(Stanford.pageTitle(20))
                     .foregroundStyle(.primary)
                 Text(state.plan?.workspaceName ?? packageURL.lastPathComponent)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
             Spacer()
             if !state.statusMessage.isEmpty {
-                Text(state.statusMessage).font(Stanford.caption(12)).foregroundStyle(.secondary)
+                Text(state.statusMessage).font(Stanford.caption(12)).foregroundStyle(Stanford.textSecondary)
             }
             if let outcome = state.outcome {
                 Button(action: { onComplete(outcome.workspace) }) {
                     Label("Open Workspace", systemImage: "arrow.right.circle")
                 }
-                .buttonStyle(.borderedProminent)
+                .formButton(.primary)
                 .accessibilityIdentifier("PackageImportOpenWorkspaceButton")
             } else {
                 // Cancel: if an import is in flight, cancel the task and let it
@@ -252,11 +252,11 @@ struct WorkspacePackageImportReviewView: View {
                         onComplete(nil)
                     }
                 }
-                .buttonStyle(.borderless)
+                .formButton()
                 Button(action: { startImport() }) {
                     Label("Import", systemImage: "square.and.arrow.down")
                 }
-                .buttonStyle(.borderedProminent)
+                .formButton(.primary)
                 // Disable while an import is running so repeated clicks can't
                 // start concurrent attempts.
                 .disabled(!state.canImport || isImporting)
@@ -265,7 +265,6 @@ struct WorkspacePackageImportReviewView: View {
             }
         }
         .padding(.horizontal, 24).padding(.vertical, 16)
-        .background(Color.primary.opacity(0.025))
         .overlay(alignment: .bottom) { Rectangle().fill(Stanford.separator).frame(height: 1) }
     }
 
@@ -291,7 +290,7 @@ struct WorkspacePackageImportReviewView: View {
                 }
                 Spacer()
                 Button("Choose…", action: chooseDestination)
-                    .buttonStyle(.bordered)
+                    .formButton()
                     .accessibilityIdentifier("PackageImportChooseDestinationButton")
             }
         }
@@ -515,8 +514,8 @@ struct WorkspacePackageImportReviewView: View {
     private func statusColor(_ status: WorkspacePackageImportItemStatus) -> Color {
         switch status {
         case .ready, .alreadyInstalled: Stanford.paloAltoGreen
-        case .needsApproval, .needsAuthentication, .needsLocalSetup, .missing: Color.orange
-        case .incompatible: Color.red
+        case .needsApproval, .needsAuthentication, .needsLocalSetup, .missing: Stanford.statusWarn
+        case .incompatible: Stanford.statusError
         }
     }
 
@@ -524,20 +523,14 @@ struct WorkspacePackageImportReviewView: View {
 
     @ViewBuilder
     private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(Stanford.caption(13).weight(.semibold)).foregroundStyle(.primary)
-            content()
+        FormGroup(title) {
+            VStack(alignment: .leading, spacing: 8) { content() }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.025))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Stanford.borderRest, lineWidth: 1))
     }
 
     private func infoRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(label).font(Stanford.caption(12).weight(.medium)).foregroundStyle(.secondary).frame(width: 110, alignment: .leading)
+            Text(label).font(Stanford.caption(12).weight(.medium)).foregroundStyle(Stanford.textSecondary).frame(width: 110, alignment: .leading)
             Text(value).font(Stanford.caption(12)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -186,7 +186,6 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
         let isBrowsing = row.runtime == browsing
         return SelectorHoverRow(
             isHighlighted: isBrowsing,
-            highlight: Color.primary.opacity(0.08),
             action: {
                 // Browsing only: looking at another provider's models never
                 // changes the selection. A model pick is the only thing that does.
@@ -209,16 +208,16 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
             HStack(spacing: 8) {
                 ModelSelectorProviderIcon(runtime: row.runtime)
                     .frame(width: 18, height: 18)
-                    .foregroundStyle(row.availability == .needsSetup ? .tertiary : .secondary)
+                    .foregroundStyle(row.availability == .needsSetup ? Stanford.textTertiary : Stanford.textSecondary)
                 Text(row.title)
                     .font(Stanford.ui(13))
-                    .foregroundStyle(row.availability == .needsSetup ? .secondary : .primary)
+                    .foregroundStyle(row.availability == .needsSetup ? Stanford.textSecondary : .primary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if row.approvesSensitiveData {
                     Image(systemName: "checkmark.shield.fill")
                         .font(Stanford.ui(11))
-                        .foregroundStyle(Stanford.lagunita)
+                        .foregroundStyle(Stanford.workspaceAccent)
                         .help(ModelSelectorPresentation.sensitiveDataApprovedHelp)
                 }
                 if row.isCurrent {
@@ -229,7 +228,7 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
                 } else if row.availability != .needsSetup, row.modelCount > 0 {
                     Text("\(row.modelCount)")
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Stanford.textTertiary)
                 }
             }
         }
@@ -278,7 +277,7 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
                         if listing.rows.isEmpty {
                             Text("No models match \"\(query)\".")
                                 .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 14)
                         }
@@ -288,6 +287,7 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
                         }
                     }
                     .padding(.horizontal, 6)
+                    .padding(.top, MenuLayout.padding)
                     .padding(.bottom, 6)
                 }
                 // A long catalog opens on the current model, not at the top.
@@ -304,7 +304,7 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(Stanford.ui(11))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Stanford.textTertiary)
             TextField(placeholder, text: $query)
                 .textFieldStyle(.plain)
                 .font(Stanford.ui(13))
@@ -315,29 +315,18 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(Stanford.ui(12))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Stanford.textTertiary)
                 }
                 .buttonStyle(.plain)
                 .help("Clear search")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-                .stroke(Stanford.borderRest, lineWidth: 1)
-        )
-        .padding(8)
+        .menuSearchField()
     }
 
     private func modelRow(_ row: ModelSelectorModelRow, runtime: AgentRuntimeID) -> some View {
         SelectorHoverRow(
             isHighlighted: row.isSelected,
-            highlight: Stanford.lagunita.opacity(0.10),
             action: {
                 // Stays open: reasoning levels are per model, so the footer
                 // refreshes for the new pick and is the natural next step.
@@ -357,7 +346,7 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
                     if let subtitle = row.subtitle {
                         Text(subtitle)
                             .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .lineLimit(1)
                     }
                 }
@@ -365,7 +354,7 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
                 if row.isSelected {
                     Image(systemName: "checkmark")
                         .font(Stanford.ui(12, weight: .semibold))
-                        .foregroundStyle(Stanford.lagunita)
+                        .foregroundStyle(Stanford.workspaceAccent)
                 }
             }
         }
@@ -385,7 +374,7 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
                 .font(Stanford.ui(14, weight: .semibold))
             Text(ModelSelectorPresentation.setupDetail)
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button {
                 onSetup()
@@ -395,8 +384,8 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
                     .font(Stanford.ui(13, weight: .medium))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .foregroundStyle(.white)
-                    .background(Stanford.lagunita, in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
+                    .foregroundStyle(Stanford.workspaceTileText)
+                    .background(Stanford.workspaceAccent, in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityHint("Opens Settings where provider setup can be completed")
@@ -409,12 +398,12 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             Image(systemName: icon)
                 .font(Stanford.ui(16))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Text(title)
                 .font(Stanford.ui(14, weight: .semibold))
             Text(message)
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
@@ -435,7 +424,7 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
                     .font(Stanford.ui(12, weight: .medium))
                 Spacer()
             }
-            .foregroundStyle(Stanford.lagunita)
+            .foregroundStyle(Stanford.workspaceAccent)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .contentShape(Rectangle())
@@ -448,7 +437,7 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
             HStack(spacing: 10) {
                 Text("Reasoning")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(reasoningChoices.isEmpty ? .tertiary : .secondary)
+                    .foregroundStyle(reasoningChoices.isEmpty ? Stanford.textTertiary : Stanford.textSecondary)
                 if !reasoningChoices.isEmpty {
                     reasoningControl
                 }
@@ -486,21 +475,22 @@ struct ModelSelectorPopover<BudgetFooter: View>: View {
                     selected: catalog.currentRuntime
                 ) {
                     Text("\(provider.title) ·")
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Stanford.textTertiary)
                         .lineLimit(1)
                         .layoutPriority(-1)
                 }
                 Image(systemName: approved ? "checkmark.shield.fill" : "shield")
                     .font(Stanford.ui(11))
-                    .foregroundStyle(approved ? AnyShapeStyle(Stanford.lagunita) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(approved ? AnyShapeStyle(Stanford.workspaceAccent) : AnyShapeStyle(Stanford.textTertiary))
                 Text(ModelSelectorPresentation.sensitiveDataFooterLabel(approved: approved))
-                    .foregroundStyle(approved ? AnyShapeStyle(Stanford.lagunita) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(approved ? AnyShapeStyle(Stanford.workspaceAccent) : AnyShapeStyle(Stanford.textSecondary))
                     .lineLimit(1)
                 Button(ModelSelectorPresentation.sensitiveDataChangeAction) {
                     onSetup()
                     dismiss()
                 }
-                .buttonStyle(.link)
+                .buttonStyle(.plain)
+                .foregroundStyle(Stanford.workspaceAccent)
                 .accessibilityLabel("Change PHI approval in Settings")
             }
             .font(Stanford.caption(11))
@@ -544,22 +534,13 @@ private struct ModelSelectorPendingInteraction: Equatable {
 /// Plain row with a hover wash; selection and hover share one highlight shape.
 private struct SelectorHoverRow<Content: View>: View {
     let isHighlighted: Bool
-    let highlight: Color
     let action: () -> Void
     @ViewBuilder let content: () -> Content
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            content()
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-                        .fill(isHighlighted ? highlight : (isHovered ? Color.primary.opacity(0.05) : Color.clear))
-                )
-                .contentShape(Rectangle())
+            content().menuRow(isSelected: isHighlighted, isHovered: isHovered)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }

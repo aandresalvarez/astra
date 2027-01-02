@@ -75,7 +75,7 @@ struct TaskPageChip: View {
     private var title: String { state.title(page: page.pageTitle, address: page.currentURL) }
 
     private var tint: Color {
-        guard case .given(let state) = state else { return Stanford.interactive }
+        guard case .given(let state) = state else { return Stanford.workspaceAccent }
         return TaskPageMark.color(state, isOwn: true)
     }
 

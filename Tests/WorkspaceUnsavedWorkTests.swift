@@ -325,16 +325,33 @@ struct WorkspaceUnsavedWorkTests {
         }))
 
         let first = WorkspaceWindowText(documents: [], routines: [routines[0]], capabilities: [capabilities[0]])
-        #expect(asked {
-            WorkspaceUnsavedWork.allowsClosing(nil, with: first, modelContext: fixture.context, ask: $0)
+        #expect(asked { ask in
+            WorkspaceUnsavedWork.allowsClosing(nil, with: first, modelContext: fixture.context, ask: { work, _ in ask(work) })
         } == [name("Routine", 0), name("Capability", 0)])
 
         // The window can live on for a while. Nobody asks about its text again.
-        #expect(WorkspaceUnsavedWork.allowsClosing(nil, with: first, modelContext: fixture.context) { _ in .discard })
+        #expect(WorkspaceUnsavedWork.allowsClosing(nil, with: first, modelContext: fixture.context, ask: { _, _ in .discard }))
         #expect(first.unsavedWork(modelContext: fixture.context).isEmpty)
         let left = asked { WorkspaceUnsavedWork.allowsQuitting(modelContext: fixture.context, windows: [], ask: $0) }
         #expect(all.intersection(left) == [name("Routine", 1), name("Capability", 1)])
         #expect(fixture.workspace.schedules.isEmpty)
+    }
+
+    @Test("The question and the reason of a failure stand over the window that closes")
+    func alertsOverTheWindow() async throws {
+        let folder = try FilesTestFolder()
+        let session = try await editedSession(folder)
+        try folder.write("theirs", to: "report.md")
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let text = WorkspaceWindowText(documents: [session], routines: [], capabilities: [])
+        var over: [NSWindow?] = []
+        #expect(!WorkspaceUnsavedWork.allowsClosing(
+            window, with: text, modelContext: nil,
+            ask: { _, window in over.append(window); return .save },
+            report: { _, window in over.append(window) }
+        ))
+        #expect(over == [window, window])
     }
 
     @Test("A window that is gone is not asked about")

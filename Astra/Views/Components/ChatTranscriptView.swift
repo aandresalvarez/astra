@@ -87,7 +87,7 @@ struct ChatTranscriptUserBubble: View {
                 if let timestamp {
                     Text(timestamp, style: .time)
                         .font(Stanford.chatMeta())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Stanford.textTertiary)
                         .padding(.trailing, 4)
                 }
             }
@@ -111,23 +111,26 @@ struct ChatTranscriptUserBubble: View {
 struct ChatTranscriptCompactBubble: View {
     let text: String
     let role: ChatTranscriptRole
-    let foreground: Color
+    /// Behind a text that is not from the person, whose bubble is the one of a task.
     let background: Color
-    var maxWidth: CGFloat = 380
+    var maxWidth: CGFloat = 404
     var minOppositeSpacing: CGFloat = 56
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let task = ChatTranscriptUserBubbleStyle.task
         HStack(spacing: 0) {
             if role == .user { Spacer(minLength: minOppositeSpacing) }
             Text(text)
                 .font(Stanford.ui(13))
-                .foregroundStyle(foreground)
+                .foregroundStyle(Stanford.readingText)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: maxWidth, alignment: .leading)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(background)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(role == .user ? task.fill : background, in: shape)
+                .overlay { if role == .user { shape.stroke(task.stroke, lineWidth: 1) } }
+                // Outside of the bubble, which is as wide as its text.
+                .frame(maxWidth: maxWidth, alignment: role == .user ? .trailing : .leading)
             if role != .user { Spacer(minLength: minOppositeSpacing) }
         }
         .frame(maxWidth: .infinity, alignment: role == .user ? .trailing : .leading)

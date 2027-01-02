@@ -50,7 +50,7 @@ struct WorkspaceBarRow: View {
             path: (workspace.primaryPath as NSString).abbreviatingWithTildeInPath,
             activity: activity
         ))
-        .contextMenu { WorkspaceBarOptionsMenu(workspace: workspace, actions: actions) }
+        .appContextMenu { WorkspaceBarOptionsMenu(workspace: workspace, actions: actions) }
         .workspaceBarDropTarget(workspace, reorder: reorder, move: actions.move)
     }
 
@@ -76,8 +76,8 @@ struct WorkspaceBarRow: View {
             HStack(spacing: 10) {
                 WorkspaceTile(workspace: workspace)
                 Text(workspace.name)
-                    .font(Stanford.ui(15, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(Stanford.readingText)
+                    .font(Stanford.ui(15, weight: isSelected ? .bold : .medium))
+                    .foregroundStyle(Stanford.workspaceFrameText)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
@@ -101,18 +101,16 @@ struct WorkspaceBarSignals: View {
     var body: some View {
         if !activity.isEmpty {
             HStack(spacing: 8) {
-                if activity.needsYou > 0 {
-                    count(activity.needsYou, symbolName: "person.crop.circle", tint: Stanford.pendingUser)
-                }
+                if activity.needsYou > 0 { WorkspaceBarNeedsYouBadge(count: activity.needsYou) }
                 if activity.live.running > 0 {
                     count(activity.live.running, symbolName: "circle.dotted", tint: Stanford.running)
                 }
                 if activity.live.waiting > 0 {
-                    count(activity.live.waiting, symbolName: "clock", tint: Stanford.textSecondary)
+                    count(activity.live.waiting, symbolName: "clock", tint: Stanford.workspaceFrameSecondaryText)
                 }
                 if activity.unread > 0 {
                     HStack(spacing: 4) {
-                        NewResultDot(size: 7)
+                        NewResultDot(size: 9, tint: Stanford.workspaceFrameNewResult)
                         if countsNewResults { number(activity.unread) }
                     }
                 }
@@ -133,8 +131,23 @@ struct WorkspaceBarSignals: View {
     private func number(_ count: Int) -> some View {
         Text("\(count)")
             .font(Stanford.ui(12, weight: .semibold))
-            .foregroundStyle(Stanford.readingText)
+            .foregroundStyle(Stanford.workspaceFrameText)
             .monospacedDigit()
+    }
+}
+
+/// How many tasks wait for the person: the one loud mark of the bar.
+struct WorkspaceBarNeedsYouBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .font(Stanford.ui(11, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(Color.black.opacity(0.85))
+            .padding(.horizontal, 5)
+            .frame(minWidth: 17, minHeight: 17)
+            .background(Stanford.workspaceFrameAttention, in: Capsule())
     }
 }
 
@@ -160,7 +173,7 @@ struct WorkspaceBarTileMark: View {
             mark(kind)
                 .frame(width: 17, height: 17)
                 // Cuts the mark out of the tile with the color behind both.
-                .background(Circle().fill(isSelected ? Stanford.canvasBackground : Stanford.workspaceBarBackground))
+                .background(Circle().fill(isSelected ? Stanford.workspaceContent : Stanford.workspaceBarBackground))
                 .accessibilityHidden(true)
         }
     }
@@ -170,8 +183,8 @@ struct WorkspaceBarTileMark: View {
         switch kind {
         case .needsYou: symbol("person.crop.circle.fill", tint: Stanford.pendingUser)
         case .running: symbol("circle.dotted", tint: Stanford.running)
-        case .waiting: symbol("clock.fill", tint: Stanford.textSecondary)
-        case .unread: NewResultDot(size: 9)
+        case .waiting: symbol("clock.fill", tint: Stanford.workspaceFrameSecondaryText)
+        case .unread: NewResultDot(size: 9, tint: Stanford.workspaceFrameNewResult)
         }
     }
 

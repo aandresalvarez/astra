@@ -26,8 +26,10 @@ struct KanbanBoardDropTargetTests {
 
         try await board.settle { board.window.attachedSheet != nil }
         let sheet = try #require(board.window.attachedSheet, "The drop did not ask to delete the task")
-        #expect(board.texts(in: sheet).contains("Delete \"\(card.title)\"?"))
         #expect(board.deleted.isEmpty, "Nothing may be deleted before the user confirms")
+        try board.confirm(in: sheet)
+        try await board.settle { !board.deleted.isEmpty }
+        #expect(board.deleted == [card.id], "The question was not about the card that was dropped")
         #expect(board.doneChanges.isEmpty)
     }
 
@@ -216,12 +218,17 @@ private final class BoardFixture {
         }
     }
 
-    func texts(in sheet: NSWindow) -> [String] {
-        func texts(in view: NSView) -> [String] {
-            if let field = view as? NSTextField { return [field.stringValue] }
-            return view.subviews.flatMap(texts)
+    /// "Delete" is the last button of the card, at its lower right corner.
+    func confirm(in sheet: NSWindow) throws {
+        let point = NSPoint(x: sheet.frame.width - 24 - 20, y: 24 + 12)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            sheet.sendEvent(try #require(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            )))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         }
-        return sheet.contentView.map(texts) ?? []
     }
 
     private func scrollViews(in view: NSView) -> [NSScrollView] {

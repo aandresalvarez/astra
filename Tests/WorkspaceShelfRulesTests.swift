@@ -184,7 +184,7 @@ struct WorkspaceShelfRulesTests {
 
     @Test("Tabs get narrow together, and stop at a width that can be read")
     func tabWidths() {
-        #expect(WorkspaceShelfStripLayout.tabWidth(count: 1, available: 400) == 176)
+        #expect(WorkspaceShelfStripLayout.tabWidth(count: 1, available: 400) == 196)
         #expect(WorkspaceShelfStripLayout.tabWidth(count: 4, available: 400) == 100)
         #expect(WorkspaceShelfStripLayout.tabWidth(count: 9, available: 400) == 92)
         #expect(WorkspaceShelfStripLayout.tabWidth(count: 0, available: 0) == 92)

@@ -31,48 +31,47 @@ struct WorkspaceAppStudioModelPicker: View {
     }
 
     var body: some View {
-        Menu {
-            if runtimes.count > 1 {
-                Menu {
-                    ForEach(runtimes) { option in
-                        Button {
-                            runtimeID = option.rawValue
-                            model = RuntimeModelAvailability.modelForRuntimeSwitch(
-                                currentModel: model,
-                                to: option,
-                                cache: cache
-                            )
-                        } label: {
-                            HStack {
-                                Text(option.displayName)
-                                if option == runtime { Image(systemName: "checkmark") }
-                            }
-                        }
-                    }
-                } label: {
-                    Label("Provider: \(runtime.displayName)", systemImage: "cpu")
-                }
-            }
-
-            let candidates = RuntimeModelAvailability.models(for: runtime, cache: cache)
-            if candidates.isEmpty {
-                Text("No models cached for \(runtime.displayName)")
-            }
-            ForEach(candidates, id: \.self) { candidate in
-                Button { model = candidate } label: {
-                    ModelMenuItemLabel(presentation: presentation(candidate), isSelected: model == candidate)
-                }
-            }
+        AppMenu(name: "Provider and model", startsAtCurrent: true) {
+            choices
         } label: {
             Label(presentation(model).compactTitle, systemImage: "cpu")
                 .font(Stanford.caption(12))
                 .lineLimit(1)
         }
         .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
         .controlSize(.small)
         .fixedSize()
         .help("Choose the provider and model App Studio uses to generate the app")
         // Re-evaluate the menu when the cached model list changes.
         .id(cacheRevision)
+    }
+
+    @ViewBuilder
+    var choices: some View {
+        if runtimes.count > 1 {
+            MenuGroup("Provider: \(runtime.displayName)", systemImage: "cpu") {
+                ForEach(runtimes) { option in
+                    MenuChoice(option.displayName, isCurrent: option == runtime) {
+                        runtimeID = option.rawValue
+                        model = RuntimeModelAvailability.modelForRuntimeSwitch(
+                            currentModel: model,
+                            to: option,
+                            cache: cache
+                        )
+                    }
+                }
+            }
+        }
+
+        let candidates = RuntimeModelAvailability.models(for: runtime, cache: cache)
+        if candidates.isEmpty {
+            MenuNote("No models cached for \(runtime.displayName)")
+        }
+        ForEach(candidates, id: \.self) { candidate in
+            AppMenuRow(isCurrent: model == candidate, action: { model = candidate }) {
+                ModelMenuItemLabel(presentation: presentation(candidate))
+            }
+        }
     }
 }

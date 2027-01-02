@@ -239,7 +239,7 @@ struct TaskDetailsContainerRows: View {
     private func problemRow(_ problem: Presentation.Problem) -> some View {
         HStack(spacing: TaskDetailsLayout.iconSpacing) {
             Image(systemName: "exclamationmark.triangle")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .frame(width: TaskDetailsLayout.iconWidth)
             Text(problem.title).lineLimit(2)
             Spacer(minLength: 4)

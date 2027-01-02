@@ -27,6 +27,7 @@ struct KanbanPageCardRow: View {
     let dropGeometry: KanbanDropGeometry
 
     @State private var isHovered = false
+    @State private var isMenuOpen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isDragged: Bool { drag.card?.task === task }
@@ -45,7 +46,7 @@ struct KanbanPageCardRow: View {
         .onTapGesture { actions.open(task) }
         .recordsKanbanFrame { dropGeometry.taskFrames[task.id] = $0 }
         .highPriorityGesture(dragGesture, including: actions.isReadOnly ? .subviews : .all)
-        .contextMenu { menu }
+        .appContextMenu { menu }
         .focusable(interactions: .activate)
         .onKeyPress(keys: [.return, .space]) { _ in
             actions.open(task)
@@ -64,7 +65,8 @@ struct KanbanPageCardRow: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if isHovered, !isDragged { menuButton }
+            // The pointer leaves the card for the menu, and the menu hangs on its button.
+            if isHovered || isMenuOpen, !isDragged { menuButton }
         }
         .opacity(isDragged ? 0 : 1)
         .onHover { isHovered = $0 }
@@ -119,7 +121,7 @@ struct KanbanPageCardRow: View {
     }
 
     private var menuButton: some View {
-        Menu {
+        AppMenu(name: "More actions for \(task.title)", isPresented: $isMenuOpen) {
             menu
         } label: {
             Image(systemName: "ellipsis")
@@ -133,6 +135,7 @@ struct KanbanPageCardRow: View {
                 }
         }
         .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .padding(.top, 6)
@@ -144,7 +147,7 @@ struct KanbanPageCardRow: View {
     @ViewBuilder
     private var menu: some View {
         Button("Open task", systemImage: "arrow.right.circle") { actions.open(task) }
-            .keyboardShortcut(.return, modifiers: [])
+            .menuShortcut(.return, modifiers: [])
         if !actions.isReadOnly { changes }
     }
 
@@ -155,21 +158,21 @@ struct KanbanPageCardRow: View {
         }
         let targets = actions.moveTargets(task)
         if !targets.isEmpty {
-            Divider()
+            MenuDivider()
             ForEach(targets) { target in
                 Button(Self.moveTitle(for: target), systemImage: Self.moveSymbol(for: target)) {
                     actions.move(task, target)
                 }
-                .keyboardShortcut(target.keyboardMoveShortcut, modifiers: [.command])
+                .menuShortcut(target.keyboardMoveShortcut, modifiers: [.command])
             }
         }
         // The column that a card moves to says closed and open.
         WorkspaceListTaskMenuItems(
             task: { task }, leavingOut: [.pin, .unpin, .close, .reopen], rename: actions.rename
         )
-        Divider()
+        MenuDivider()
         Button("Delete task…", systemImage: "trash", role: .destructive) { actions.askToDelete(task) }
-            .keyboardShortcut(.delete, modifiers: [])
+            .menuShortcut(.delete, modifiers: [])
             .disabled(task.status == .running)
     }
 

@@ -376,7 +376,7 @@ struct NewTaskWorktreeDockView: View {
             if let meta = presentation.meta {
                 Text("· \(meta)")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -424,14 +424,14 @@ struct NewTaskWorktreeDockView: View {
                     if workspace != nil, NewTaskWorktreeDockPresentation.showsWorkspaceDefault(
                         showsToggle: presentation.showsToggle, isEnabled: selection.isEnabled, workspaceDefault: workspaceDefault) {
                         Toggle(NewTaskWorktreeDockPresentation.workspaceDefaultTitle, isOn: workspaceDefaultBinding)
-                            .toggleStyle(.checkbox)
+                            .formCheckbox()
                             .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .help(NewTaskWorktreeDockPresentation.workspaceDefaultHelp)
                             .accessibilityIdentifier("NewTaskWorktreeWorkspaceDefaultToggle")
                     }
                     Toggle(NewTaskWorktreeDockPresentation.toggleTitle, isOn: enabledBinding)
-                        .toggleStyle(.checkbox)
+                        .formCheckbox()
                         .font(Stanford.caption(12).weight(.medium))
                         .foregroundStyle(Stanford.black.opacity(0.84))
                         .help(NewTaskWorktreeDockPresentation.toggleHelp)
@@ -446,30 +446,22 @@ struct NewTaskWorktreeDockView: View {
     /// One chip for both choices the worktree is made from: which repository
     /// and which commit it starts from.
     private var repositoryMenu: some View {
-        Menu {
-            Section(NewTaskWorktreeDockPresentation.repositorySectionTitle) {
+        AppMenu(name: "Worktree repository and starting point") {
+            MenuSection(NewTaskWorktreeDockPresentation.repositorySectionTitle) {
                 ForEach(selection.repositories) { repository in
-                    Button {
+                    MenuChoice(repository.name, isCurrent: repository.path == selection.repositoryPath) {
                         selectRepository(repository)
-                    } label: {
-                        if repository.path == selection.repositoryPath {
-                            Label(repository.name, systemImage: "checkmark")
-                        } else {
-                            Text(repository.name)
-                        }
                     }
                     .accessibilityIdentifier("NewTaskWorktreeRepository:\(repository.path)")
                 }
             }
-            Section(NewTaskWorktreeDockPresentation.baseSectionTitle) {
-                Picker(NewTaskWorktreeDockPresentation.baseSectionTitle, selection: baseBinding) {
-                    ForEach(TaskWorktreeBaseChoice.allCases, id: \.self) { base in
-                        Text(NewTaskWorktreeDockPresentation.baseOptionTitle(base, label: label(for: base)))
-                            .tag(base)
-                    }
+            MenuSection(NewTaskWorktreeDockPresentation.baseSectionTitle) {
+                MenuChoices(
+                    title: NewTaskWorktreeDockPresentation.baseSectionTitle, showsTitle: false,
+                    selection: baseBinding, values: TaskWorktreeBaseChoice.allCases
+                ) { base in
+                    NewTaskWorktreeDockPresentation.baseOptionTitle(base, label: label(for: base))
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
             }
         } label: {
             repositoryMenuLabel
@@ -515,7 +507,7 @@ struct NewTaskWorktreeDockView: View {
                 .truncationMode(.middle)
             Image(systemName: "chevron.up.chevron.down")
                 .font(Stanford.ui(8, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
         }
         .font(Stanford.caption(12).weight(.semibold))
         .foregroundStyle(needsChoice ? Stanford.poppy : Stanford.black.opacity(0.84))

@@ -30,7 +30,7 @@ struct WorkspaceSectionPage: View {
                 // Another workspace starts clean, with none of the rows of the
                 // previous one.
                 .id(workspace.id)
-                .background(Stanford.panelBackground)
+                .background(Stanford.workspaceContent)
         } else {
             Color.clear
         }
@@ -180,8 +180,7 @@ struct WorkspaceSectionAddButton: View {
                 Text(title)
             }
         }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
+        .buttonStyle(CapabilityButtonStyle(look: .bordered))
         .fixedSize()
     }
 }

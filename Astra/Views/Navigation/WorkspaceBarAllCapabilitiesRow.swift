@@ -42,11 +42,11 @@ struct WorkspaceBarAllCapabilitiesRow: View {
                     .font(Stanford.ui(13, weight: .medium))
                     .frame(width: 22)
                 Text(Self.title)
-                    .font(Stanford.ui(15, weight: isSelected ? .semibold : .regular))
+                    .font(Stanford.ui(15, weight: isSelected ? .bold : .medium))
                     .lineLimit(1)
                 Spacer(minLength: 4)
             }
-            .foregroundStyle(Stanford.readingText)
+            .foregroundStyle(Stanford.workspaceFrameText)
             .padding(.leading, WorkspaceBarLayout.rowLeadingPadding)
             .padding(.trailing, WorkspaceBarLayout.rowTrailingPadding)
             .frame(height: Stanford.sidebarWorkspaceRowHeight)

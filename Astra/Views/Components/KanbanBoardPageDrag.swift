@@ -99,7 +99,7 @@ struct KanbanPageDropTray: View {
     var body: some View {
         HStack(spacing: 8) {
             ForEach(categories) { category in
-                item(category.displayTitle, icon: "clock", isTarget: drag.target == .category(category), tint: Stanford.interactive)
+                item(category.displayTitle, icon: "clock", isTarget: drag.target == .category(category), tint: Stanford.workspaceAccent)
                     .opacity(drag.card?.destinations.contains(category) == false ? 0.4 : 1)
                     .recordsKanbanFrame { geometry.trayFrames[category] = $0 }
                     .onDisappear { geometry.trayFrames[category] = nil }

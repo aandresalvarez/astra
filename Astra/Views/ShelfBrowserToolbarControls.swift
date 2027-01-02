@@ -66,16 +66,14 @@ struct ShelfBrowserOpenOutsideButton: View {
 }
 
 /// For a menu.
-struct ShelfBrowserEnginePicker: View {
+struct ShelfBrowserEngineChoices: View {
     @ObservedObject var session: ShelfBrowserSession
 
     var body: some View {
-        Picker("Browser engine", selection: $session.engine) {
-            ForEach(ShelfBrowserEngine.allCases) { engine in
-                Label(engine.label, systemImage: engine.symbolName)
-                    .tag(engine)
-            }
-        }
+        MenuChoices(
+            title: "Browser engine", selection: $session.engine, values: ShelfBrowserEngine.allCases,
+            systemImage: \.symbolName, name: \.label
+        )
     }
 }
 

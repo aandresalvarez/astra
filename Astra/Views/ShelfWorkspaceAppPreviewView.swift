@@ -34,7 +34,7 @@ struct ShelfWorkspaceAppPreviewView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Stanford.panelBackground)
+        .background(Stanford.workspaceShelfBackground)
         .accessibilityIdentifier("ShelfWorkspaceAppPreviewView")
     }
 
@@ -42,7 +42,7 @@ struct ShelfWorkspaceAppPreviewView: View {
         HStack(spacing: 12) {
             Image(systemName: "play.rectangle")
                 .font(Stanford.ui(18, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(commandPresentation.previewTitle)
@@ -50,7 +50,7 @@ struct ShelfWorkspaceAppPreviewView: View {
                     .foregroundStyle(.primary)
                 Text(commandPresentation.previewSubtitle)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
             Spacer(minLength: 0)
         }
@@ -68,10 +68,10 @@ struct ShelfWorkspaceAppPreviewView: View {
                 ProgressView().controlSize(.large)
                 Text("Building your app…")
                     .font(Stanford.ui(14, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 Text(buildingDetail)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 360)
                 Spacer()
@@ -99,13 +99,13 @@ struct ShelfWorkspaceAppPreviewView: View {
                 Spacer()
                 Image(systemName: "wand.and.stars")
                     .font(Stanford.ui(30, weight: .regular))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Stanford.textTertiary)
                 Text("Your app will appear here")
                     .font(Stanford.ui(14, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 Text("Describe what you want to track, review, or report on in the chat. The app builds here as you go, and you can try it before publishing.")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 360)
                 Spacer()

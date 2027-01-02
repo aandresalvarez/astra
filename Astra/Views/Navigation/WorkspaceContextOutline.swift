@@ -73,7 +73,7 @@ struct WorkspaceContextOutlineView: View {
                 .padding(.horizontal, 12)
                 .frame(height: 48)
         }
-        .background(Stanford.canvasBackground)
+        .background(Stanford.workspaceContent)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Outline")
     }
@@ -92,7 +92,7 @@ struct WorkspaceContextOutlineView: View {
             HStack(spacing: 6) {
                 Text(title)
                     .font(Stanford.ui(13, weight: isTitle || isCurrent ? .semibold : .regular))
-                    .foregroundStyle(isCurrent ? Stanford.interactive : Stanford.black)
+                    .foregroundStyle(isCurrent ? Stanford.workspaceAccent : Stanford.black)
                     .lineLimit(1)
                 if let count, count > 0 {
                     Text("\(count)")

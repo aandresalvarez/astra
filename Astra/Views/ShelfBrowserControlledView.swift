@@ -67,7 +67,7 @@ struct ShelfBrowserControlledView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
                         Text(controlledHeroTitle)
-                            .font(Stanford.heading(18))
+                            .font(Stanford.pageTitle(18))
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
                         statusBadge(session.controlledBrowser.runState.label, tint: controlledBrowserTint)
@@ -75,7 +75,7 @@ struct ShelfBrowserControlledView: View {
 
                     Text(controlledHeroSubtitle)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -110,7 +110,7 @@ struct ShelfBrowserControlledView: View {
                         .font(Stanford.caption(12).weight(.semibold))
                     Text(issue.message)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -190,7 +190,7 @@ struct ShelfBrowserControlledView: View {
                     "Page",
                     value: hasDisplayablePage ? "Open" : "No page",
                     systemImage: "doc.text.magnifyingglass",
-                    tint: hasDisplayablePage ? Stanford.statusHealthy : .secondary
+                    tint: hasDisplayablePage ? Stanford.statusHealthy : Stanford.textSecondary
                 )
             }
 
@@ -205,7 +205,7 @@ struct ShelfBrowserControlledView: View {
                     "Page",
                     value: hasDisplayablePage ? "Open" : "No page",
                     systemImage: "doc.text.magnifyingglass",
-                    tint: hasDisplayablePage ? Stanford.statusHealthy : .secondary
+                    tint: hasDisplayablePage ? Stanford.statusHealthy : Stanford.textSecondary
                 )
             }
         }
@@ -219,7 +219,7 @@ struct ShelfBrowserControlledView: View {
                 .frame(width: 16)
             Text(title)
                 .font(Stanford.caption(11).weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Text(value)
                 .font(Stanford.caption(11).weight(.semibold))
                 .foregroundStyle(tint)
@@ -297,7 +297,7 @@ struct ShelfBrowserControlledView: View {
         .clipShape(RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-                .stroke(Stanford.borderRest, lineWidth: 1)
+                .stroke(Stanford.workspaceBorder, lineWidth: 1)
         )
     }
 
@@ -324,7 +324,7 @@ struct ShelfBrowserControlledView: View {
 
                 Text(detail)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(2)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
@@ -350,7 +350,7 @@ struct ShelfBrowserControlledView: View {
                 value: devToolsValue,
                 detail: devToolsDetail,
                 systemImage: "network",
-                tint: session.controlledBrowser.debugPort == nil ? .secondary : Stanford.statusInfo,
+                tint: session.controlledBrowser.debugPort == nil ? Stanford.textSecondary : Stanford.statusInfo,
                 monospacedDetail: session.controlledBrowser.debugPort != nil
             )
 
@@ -361,7 +361,7 @@ struct ShelfBrowserControlledView: View {
                 value: "Isolated",
                 detail: session.controlledBrowser.profilePath,
                 systemImage: "person.crop.square",
-                tint: Stanford.lagunita,
+                tint: Stanford.workspaceAccent,
                 monospacedDetail: true
             )
         }
@@ -369,7 +369,7 @@ struct ShelfBrowserControlledView: View {
         .clipShape(RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-                .stroke(Stanford.borderRest, lineWidth: 1)
+                .stroke(Stanford.workspaceBorder, lineWidth: 1)
         )
     }
 
@@ -378,7 +378,7 @@ struct ShelfBrowserControlledView: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "doc.text.magnifyingglass")
                     .font(Stanford.ui(13, weight: .semibold))
-                    .foregroundStyle(hasDisplayablePage ? Stanford.statusHealthy : .secondary)
+                    .foregroundStyle(hasDisplayablePage ? Stanford.statusHealthy : Stanford.textSecondary)
                     .frame(width: 22, height: 22)
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -386,7 +386,7 @@ struct ShelfBrowserControlledView: View {
                         .font(Stanford.caption(12).weight(.semibold))
                     Text(controlledCurrentPageMessage)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -405,7 +405,7 @@ struct ShelfBrowserControlledView: View {
                 if !session.currentURL.isEmpty {
                     Text(session.currentURL)
                         .font(Stanford.mono(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(3)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
@@ -418,7 +418,7 @@ struct ShelfBrowserControlledView: View {
         .clipShape(RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-                .stroke(Stanford.borderRest, lineWidth: 1)
+                .stroke(Stanford.workspaceBorder, lineWidth: 1)
         )
     }
 
@@ -443,26 +443,26 @@ struct ShelfBrowserControlledView: View {
         HStack(spacing: 8) {
             Image(systemName: "wrench.and.screwdriver")
                 .font(Stanford.ui(12, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .frame(width: 18)
             Text("Technical details")
                 .font(Stanford.caption(12).weight(.semibold))
             Spacer(minLength: 8)
             Text(controlledTechnicalSummary)
                 .font(Stanford.caption(11).weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Image(systemName: isControlledTechnicalDetailsExpanded ? "chevron.up" : "chevron.down")
                 .font(Stanford.ui(10, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
         }
         .padding(12)
         .background(ShelfChrome.raisedSurface)
         .clipShape(RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-                .stroke(Stanford.borderRest, lineWidth: 1)
+                .stroke(Stanford.workspaceBorder, lineWidth: 1)
         )
         .contentShape(RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous))
         .help(isControlledTechnicalDetailsExpanded ? "Hide technical details" : "Show technical details")
@@ -504,7 +504,7 @@ struct ShelfBrowserControlledView: View {
 
                 Text(detail)
                     .font(monospacedDetail ? Stanford.mono(11) : Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(3)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
@@ -524,7 +524,7 @@ struct ShelfBrowserControlledView: View {
                     .font(Stanford.caption(12).weight(.semibold))
                 Text(message)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -762,7 +762,7 @@ private struct ControlledStageState {
     }
 
     static func waiting(_ label: String) -> ControlledStageState {
-        ControlledStageState(label: label, systemImage: "circle", tint: .secondary)
+        ControlledStageState(label: label, systemImage: "circle", tint: Stanford.textSecondary)
     }
 
     static func failed(_ label: String) -> ControlledStageState {

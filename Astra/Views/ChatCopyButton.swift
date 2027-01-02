@@ -12,7 +12,7 @@ struct ChatCopyButton: View {
     var title: String?
     var help = "Copy"
     var fontSize: CGFloat = 12
-    var tint = Stanford.coolGrey.opacity(0.7)
+    var tint = Stanford.textTertiary
     /// A second thing to copy, in the button's menu: the whole turn where
     /// the button copies its answer. Its text is built when it is chosen.
     var alternate: (title: String, text: () -> String)?
@@ -42,7 +42,7 @@ struct ChatCopyButton: View {
                         .font(Stanford.ui(fontSize))
                 }
             }
-            .foregroundStyle(copied ? Stanford.lagunita : tint)
+            .foregroundStyle(copied ? Stanford.interactive : tint)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -51,7 +51,7 @@ struct ChatCopyButton: View {
         .allowsHitTesting(isShown)
         .help(copied ? "Copied" : help)
         .accessibilityLabel(copied ? "Copied" : help)
-        .contextMenu {
+        .appContextMenu(isOn: alternate != nil) {
             if let alternate {
                 Button(help) { copy() }
                 Button(alternate.title) { Self.write(alternate.text()) }

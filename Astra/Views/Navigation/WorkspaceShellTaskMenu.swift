@@ -138,11 +138,10 @@ struct WorkspaceShellTaskMenuItems: View {
         if let menu {
             switch place {
             case .first:
-                Section {
-                    ForEach(menu.items, id: \.self) { menu.button($0) }
-                }
+                ForEach(menu.items, id: \.self) { menu.button($0) }
             case .last:
-                Section { menu.button(.delete) }
+                MenuDivider()
+                menu.button(.delete)
             }
         }
     }
@@ -160,7 +159,7 @@ extension WorkspaceShellTaskMenu {
 /// conversation that is not a task yet.
 struct WorkspaceShellTaskMenuButton: View {
     var body: some View {
-        Menu {
+        AppMenu(name: "More actions") {
             WorkspaceShellTaskMenuItems(place: .first)
             WorkspaceShellTaskMenuItems(place: .last)
         } label: {

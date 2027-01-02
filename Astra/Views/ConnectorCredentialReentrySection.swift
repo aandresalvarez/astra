@@ -32,13 +32,13 @@ struct ConnectorCredentialReentrySection: View {
                         get: { values[key] ?? "" },
                         set: { values[key] = $0 }
                     ), hidesValuesNotTyped: !SecretEntryPresentation.isIdentifierKey(key))
-                    .font(Stanford.ui(13, design: .monospaced))
+                    .font(Stanford.mono(12))
                     .onSubmit { if isComplete { submit() } }
                 }
             }
             Button(keys.count == 1 ? "Save secret" : "Save secrets") { submit() }
+                .formButton()
                 .disabled(!isComplete)
-                .buttonStyle(.bordered)
                 .controlSize(.small)
         }
         .padding(.vertical, 4)

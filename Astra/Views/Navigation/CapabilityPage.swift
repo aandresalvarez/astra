@@ -56,10 +56,10 @@ struct CapabilityPage: View {
                 CapabilityQuietButton("Edit", style: .bordered) { actions.show(.edit(entry.id)) }
                     .help("Change its name and what tasks should know")
             }
-            Menu {
+            AppMenu(name: "More for \(entry.name)") {
                 if entry.isInstalled { Button("All settings…") { actions.openAllSettings(entry.id) } }
                 if entry.canRemove || !entry.isInstalled {
-                    if entry.isInstalled { Divider() }
+                    if entry.isInstalled { MenuDivider() }
                     Button("Remove from ASTRA…", role: .destructive) { removal = actions.askToRemove(entry.id) }
                 }
             } label: {
@@ -164,7 +164,7 @@ struct CapabilityPage: View {
                     .font(Stanford.ui(14, weight: .semibold))
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(Stanford.interactive)
+            .foregroundStyle(Stanford.workspaceAccent)
             .frame(height: 46)
             .contentShape(Rectangle())
         }

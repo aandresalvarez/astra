@@ -13,7 +13,7 @@ struct TaskThreadHistoryControl: View {
             Button(action: onLoad) {
                 Label("Load earlier messages", systemImage: "arrow.up")
                     .font(Stanford.chatMeta(11))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
             }
             .buttonStyle(.plain)
             .help("Load the previous page of this conversation")
@@ -22,17 +22,17 @@ struct TaskThreadHistoryControl: View {
                 ProgressView().controlSize(.small)
                 Text("Loading earlier messages…")
                     .font(Stanford.chatMeta(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
         case .failed(let message):
             HStack(spacing: 8) {
                 Text("Earlier messages couldn’t be loaded.")
                     .font(Stanford.chatMeta(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 Button("Retry", action: onRetry)
-                    .buttonStyle(.link)
+                    .formButton(.verb)
                 Image(systemName: "info.circle")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .help(message)
             }
         }

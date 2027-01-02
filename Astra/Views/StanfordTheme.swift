@@ -41,7 +41,8 @@ enum Stanford {
     )
 
     // MARK: - Secondary Colors
-    static let coolGrey = Color.secondary
+    /// One gray for secondary text: the system's own is paler than it.
+    static let coolGrey = textSecondary
 
     // Tuned low-emphasis text with an AA contrast floor. System `.secondary` /
     // `.tertiary` go too pale on white in light mode (the repo path subtitle
@@ -54,10 +55,12 @@ enum Stanford {
     // pins both at 4.5:1 in both appearances.
     static let textSecondaryLightHex: UInt = 0x5B5A57  // warm charcoal-grey, ~6:1 on white
     static let textSecondaryDarkHex: UInt = 0xB7B2A9   // ~7.9:1 on the dark canvas
-    static let textSecondary = Color(light: textSecondaryLightHex, dark: textSecondaryDarkHex)
+    static let textSecondaryNSColor = NSColor.stanford(light: textSecondaryLightHex, dark: textSecondaryDarkHex)
+    static let textSecondary = Color(nsColor: textSecondaryNSColor)
     static let textTertiaryLightHex: UInt = 0x6E6B66   // warm grey, ≥4.5:1 on white + warm canvas
     static let textTertiaryDarkHex: UInt = 0x938E85    // ~5.1:1 on the dark canvas (0x1E1E1E)
-    static let textTertiary = Color(light: textTertiaryLightHex, dark: textTertiaryDarkHex)
+    static let textTertiaryNSColor = NSColor.stanford(light: textTertiaryLightHex, dark: textTertiaryDarkHex)
+    static let textTertiary = Color(nsColor: textTertiaryNSColor)
     static let paloAltoGreen = Color(
         light: 0x175E54,  // Stanford green (very dark)
         dark:  0x7AD4BC   // mid-green that holds up on dark
@@ -66,18 +69,21 @@ enum Stanford {
         light: 0x6FA287,
         dark:  0x8FC2A7
     )
+    static let skyLightHex: UInt = 0x0072A6
+    /// Sky, darker in light mode for the same reason as `poppy` (the brand's is
+    /// 0x0098DB).
     static let sky = Color(
-        light: 0x0098DB,
+        light: skyLightHex,
         dark:  0x5CB8E8
     )
     static let lagunitaLightHex: UInt = 0x007C92
     static let lagunitaDarkHex: UInt = 0x4AB5C9
-    /// `NSColor` twin of `lagunita`, for AppKit views that would otherwise fall back
-    /// to the user's System Settings accent (syntax colors, text selection).
-    static let lagunitaNSColor = NSColor.stanford(light: lagunitaLightHex, dark: lagunitaDarkHex)
-    static let lagunita = Color(nsColor: lagunitaNSColor)
+    static let lagunita = Color(light: lagunitaLightHex, dark: lagunitaDarkHex)
+    static let poppyLightHex: UInt = 0xBA5300
+    /// Poppy, darker in light mode (the brand's is 0xE98300): it is the color of
+    /// short texts and stands behind white words, and both need 4.5:1.
     static let poppy = Color(
-        light: 0xE98300,
+        light: poppyLightHex,
         dark:  0xFFA84D
     )
     static let illuminating = Color(
@@ -130,14 +136,15 @@ enum Stanford {
     // `interactive`, `focusRing`, and `link` deliberately share one hue.
     // `cardinalRed` is reserved for the brand mark and genuine errors;
     // `sky` remains available as `statusInfo`.
-    static let interactive = lagunita
-    static let interactiveNSColor = lagunitaNSColor
+    // `lagunita` is what runs, and a color of data.
+    static let interactive = workspaceAccent
+    static let interactiveNSColor = workspaceAccentNSColor
     /// Selected-text fill for `NSTextView`, whose default is the system accent.
-    static let textSelectionNSColor = NSColor.stanford(light: lagunitaLightHex, dark: lagunitaDarkHex, opacity: 0.30)
+    static let textSelectionNSColor = NSColor.stanford(light: workspaceAccentLightHex, dark: workspaceAccentDarkHex, opacity: 0.30)
     static var textSelectionAttributes: [NSAttributedString.Key: Any] { [.backgroundColor: textSelectionNSColor] }
     static let scrim = Color.black
-    static let focusRing = lagunita
-    static let link = lagunita
+    static let focusRing = workspaceAccent
+    static let link = workspaceAccent
     static let selectionFill = Color.primary.opacity(0.075)
 
     // MARK: - Global UI Scale
@@ -165,7 +172,7 @@ enum Stanford {
     }
 
     // MARK: - Stanford Identity Typefaces
-    // Primary: Source Sans 3 (UI/body), Source Serif 4 (headings/excerpts)
+    // Primary: Source Sans 3 (UI/body/titles), Source Serif 4 (headings and excerpts of documents)
     // Accent: Roboto Mono (code)
     // Tracking: use platform-default optical kerning; do not add letter spacing.
     // Leading: point size + 2–4pt
@@ -217,9 +224,16 @@ enum Stanford {
         return brandFont(family: sansFamily, size: finalSize, weight: weight)
     }
 
+    /// A heading inside a document: an answer, a file, the context of a workspace.
+    /// The app's own titles use `pageTitle`.
     static func heading(_ size: CGFloat = 22, weight: Font.Weight = .semibold) -> Font {
         let finalSize = scaled(normalizedFontSize(size))
         return brandFont(family: serifFamily, size: finalSize, weight: weight, fallbackDesign: .serif)
+    }
+
+    /// The title of a page, a window or a sheet: the letter of the header over them.
+    static func pageTitle(_ size: CGFloat = 22) -> Font {
+        ui(size, weight: .semibold)
     }
 
     static func body(_ size: CGFloat = 15) -> Font {
@@ -284,13 +298,13 @@ enum Stanford {
     // Every border snaps to one of five steps. The strength steps are
     // opacities, so they pair with `Color.primary` (neutral) or a tint:
     // Subtle (0.06) → rows, chips, and dividers nested inside a card;
-    // Rest (0.08) → cards, inputs, pills; Separator → `Divider()` and every
-    // line between window regions; Active (0.22) → selected or state-tinted;
+    // Rest (0.16) → cards, inputs, pills, which are as white as the page they
+    // stand on; Separator → `Divider()` and every line between window regions; Active (0.22) → selected or state-tinted;
     // Focus (0.36 at 1.5pt) → text-entry focus, drop targets, and errors.
     // Keyboard focus rings keep `focusRing` at full strength for
     // accessibility. ThemeTests scans the views for raw stroke opacities.
     static let strokeSubtle: Double = 0.06
-    static let strokeRest: Double = 0.08
+    static let strokeRest: Double = 0.16
     static let strokeActive: Double = 0.22
     static let strokeFocus: Double = 0.36
     static let strokeFocusWidth: CGFloat = 1.5
@@ -346,21 +360,103 @@ enum Stanford {
     /// `NSColor` twin of `canvasBackground`, for AppKit owners such as the window.
     static let canvasNSColor = NSColor.stanford(light: canvasBackgroundLightHex, dark: canvasBackgroundDarkHex)
     static let canvasBackground = Color(nsColor: canvasNSColor)
-    /// Sheets and panels sit on the same canvas as the detail column.
-    static let panelBackground = canvasBackground
+    /// The windows that open over a page look like it: white in light mode, and
+    /// the canvas in dark mode.
+    static let panelBackground = workspaceContent
     static let cardNSColor = NSColor.stanford(light: cardBackgroundLightHex, dark: cardBackgroundDarkHex)
     static let cardBackground = Color(nsColor: cardNSColor)
-    /// Control and field wells; the same fixed surface as a card.
-    static let fog = cardBackground
+    /// A quiet area on a page or in a card: code, a notice, a header row. The page
+    /// is as white as a card, so in light mode this is one step darker than both.
+    static let fog = Color(light: workspaceShelfLightHex, dark: cardBackgroundDarkHex)
 
     // MARK: - Composer Surface
     //
     // The chat canvas is `canvasBackground`, not `cardBackground`, so an opaque
     // composer fill reads as a white slab in light mode and a dark hole in dark mode. A translucent white wash lifts
     // the composer one quiet step above the canvas in BOTH appearances;
-    // keyboard focus is carried by the lagunita stroke, not by the fill.
+    // keyboard focus is carried by the accent stroke, not by the fill.
     static let composerSurface = Color(light: 0xFFFFFF, dark: 0xFFFFFF, opacity: 0.5, darkOpacity: 0.05)
     static let composerSurfaceFocused = Color(light: 0xFFFFFF, dark: 0xFFFFFF, opacity: 0.7, darkOpacity: 0.07)
+}
+
+// MARK: - Workspace Navigation
+//
+// The colors of the window with the green frame. They are here with the rest,
+// so one file changes the look; the views only name them (ThemeTests scans).
+extension Stanford {
+    // MARK: Frame, sheet and shelf
+    static let workspaceFrameHex: UInt = 0x00503F
+    /// One deep green for both modes, so the frame never reads as content.
+    static let workspaceBarBackground = Color(light: workspaceFrameHex, dark: workspaceFrameHex)
+    static let workspaceBarBackgroundNSColor = NSColor.stanford(light: workspaceFrameHex, dark: workspaceFrameHex)
+
+    static let workspaceContentLightHex: UInt = 0xFFFFFF
+    static let workspaceContentDarkHex: UInt = canvasBackgroundDarkHex
+    /// The sheet: pages, tasks, and the selected row that is joined to it.
+    static let workspaceContent = Color(light: workspaceContentLightHex, dark: workspaceContentDarkHex)
+
+    static let workspaceShelfLightHex: UInt = 0xF7F7F7
+    static let workspaceShelfDarkHex: UInt = 0x222222
+    /// The shelf, one quiet step beside the page, with its selected tab.
+    static let workspaceShelfBackground = Color(light: workspaceShelfLightHex, dark: workspaceShelfDarkHex)
+
+    static let workspaceAccentLightHex: UInt = 0x00664F
+    static let workspaceAccentDarkHex: UInt = 0x4CC9A4
+    /// The accent of the app, which goes with the green frame.
+    static let workspaceAccent = Color(nsColor: workspaceAccentNSColor)
+    /// For AppKit views that would otherwise fall back to the user's System
+    /// Settings accent (syntax colors, text selection).
+    static let workspaceAccentNSColor = NSColor.stanford(light: workspaceAccentLightHex, dark: workspaceAccentDarkHex)
+
+    /// White on the frame. In a selected row, which has the color of the
+    /// sheet, it is the color of text there.
+    static let workspaceFrameText = Color(light: readingTextLightHex, dark: 0xFFFFFF)
+    static let workspaceFrameSecondaryText = Color(light: textSecondaryLightHex, dark: 0xC9DDD7)
+    /// The mark of new results and the count of tasks that wait for the person.
+    static let workspaceFrameNewResult = Color(light: 0x0072A6, dark: 0x2BE4F2)
+    static let workspaceFrameAttention = Color(light: 0xFFE14A, dark: 0xFFE14A)
+    static let workspaceFrameCountHex: UInt = 0x2A8567
+    /// Behind the white number beside the name of a page. It says how many
+    /// there are, and nothing that waits.
+    static let workspaceFrameCount = Color(light: workspaceFrameCountHex, dark: workspaceFrameCountHex)
+    /// The edge of a card or a field. The sheet is as white as they are, so
+    /// the edge alone sets them apart.
+    static let workspaceBorder = borderRest
+
+    // MARK: Bar
+    // The bar stands in the sidebar column of a split view. There `.primary`
+    // and `Divider` follow the window and not the color scheme set on the bar:
+    // in light mode they are black on the dark green. These follow the scheme,
+    // and so does `workspaceFrameText`, the color of the names.
+    static let workspaceBarHover = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.05, darkOpacity: 0.09)
+    static let workspaceBarLine = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.14)
+
+    // MARK: Workspace tiles
+    static let workspaceTileBlue = sky
+    static let workspaceTileText = Color(light: 0xFFFFFF, dark: 0x111111)
+    /// Mint on the green bar, which is dark in both modes, and the green of the
+    /// frame on the sheet.
+    static let workspaceTileGreen = Color(light: 0x00593F, dark: 0x3CC79C)
+
+    // MARK: Menus
+    /// Floating menus use the card surface: white, and near black in dark mode.
+    static let menuBackground = cardBackground
+    /// A row under the pointer, one step lighter than `selectionFill`.
+    static let hoverFill = Color.primary.opacity(0.04)
+
+    // MARK: Actions that cannot be undone
+    /// White words need a dark red in both modes.
+    static let destructiveFill = Color(light: 0xB1040E, dark: 0xC5372F)
+
+    // MARK: Logos of services
+    //
+    // Their own brand colors, one step lighter in dark mode.
+    static let logoTileBackground = Color(light: 0xFFFFFF, dark: 0x34322F)
+    static let logoGitHub = Color(light: 0x1F2328, dark: 0xF0F3F6)
+    static let logoJira = Color(light: 0x0C66E4, dark: 0x579DFF)
+    static let logoGoogleCloud = Color(light: 0x3B78E7, dark: 0x8AB4F8)
+    static let logoGoogleDrive = Color(light: 0x188038, dark: 0x81C995)
+    static let logoREDCap = Color(light: 0xB1040E, dark: 0xF28B82)
 }
 
 // MARK: - Color Extension for Hex
@@ -456,10 +552,20 @@ extension Stanford {
     }
 
     static let readingTextNSColor = NSColor.stanford(light: readingTextLightHex, dark: readingTextDarkHex)
-    /// `coolGrey.opacity(0.72)`: a list marker.
-    static let listMarkerNSColor = NSColor.stanfordScaling(.secondaryLabelColor, alpha: 0.72)
+    static let listMarkerNSColor = textSecondaryNSColor
     /// `inlineCodeBackground`.
     static let inlineCodeBackgroundNSColor = NSColor.stanfordScaling(.labelColor, alpha: 0.065)
+
+    // MARK: Words of a code file
+    //
+    // The system's orange is 2.2:1 on white and its green 2.2:1. Each of these
+    // clears 4.5:1 on a page and on the shelf, in both modes (ThemeTests).
+    static let codeKeywordNSColor = NSColor.stanford(light: skyLightHex, dark: 0x5CB8E8)
+    static let codeStringNSColor = NSColor.stanford(light: 0x1F7A3D, dark: 0x81C995)
+    static let codeNumberNSColor = NSColor.stanford(light: poppyLightHex, dark: 0xFFA84D)
+    static let codeLiteralNSColor = NSColor.stanford(light: 0x7A2E8E, dark: 0xCE93D8)
+    static let codeValueNSColor = NSColor.stanford(light: 0xB83A5E, dark: 0xF28BA8)
+    static let codeCommentNSColor = textSecondaryNSColor
 }
 
 extension NSColor {
@@ -496,12 +602,12 @@ struct StanfordButtonStyle: ButtonStyle {
     var color: Color = Stanford.interactive
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Stanford.radiusSmall, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
 
         configuration.label
-            .font(Stanford.body(15).weight(.medium))
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
+            .font(Stanford.ui(14, weight: .semibold))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
             .background(backgroundColor)
             .foregroundStyle(foregroundColor)
             .clipShape(shape)
@@ -517,21 +623,23 @@ struct StanfordButtonStyle: ButtonStyle {
         if !isEnabled {
             return Stanford.fog.opacity(0.85)
         }
-        return isPrimary ? color : Stanford.cardBackground
+        return isPrimary ? color : .clear
     }
 
     private var foregroundColor: Color {
         if !isEnabled {
             return Stanford.coolGrey.opacity(0.82)
         }
-        return isPrimary ? .white : Stanford.black
+        guard isPrimary else { return Stanford.black }
+        // The accent is light in dark mode.
+        return color == Stanford.interactive ? Stanford.workspaceTileText : .white
     }
 
     private var strokeColor: Color {
         if !isEnabled {
             return Stanford.borderSubtle
         }
-        return isPrimary ? color.opacity(0) : Stanford.borderRest
+        return isPrimary ? color.opacity(0) : Color.primary.opacity(Stanford.strokeActive)
     }
 }
 

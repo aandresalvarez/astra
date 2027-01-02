@@ -84,22 +84,25 @@ struct WorkspaceAppsPage: View {
         !isArchived || app.lifecycleStatus != .draft
     }
 
-    /// One button for every way to get an app: a click builds one, its arrow
-    /// offers the two that bring in a finished one.
+    /// Two buttons side by side for every way to get an app: the first builds
+    /// one, and the arrow offers the two that bring in a finished one.
     private func addMenu(_ title: String) -> some View {
-        Menu {
-            Button("Import app…", action: onImport)
-            Button("Browse library…", action: onBrowseLibrary)
-        } label: {
-            Label(title, systemImage: "plus")
-        } primaryAction: {
-            onNewApp()
+        HStack(spacing: 4) {
+            WorkspaceSectionAddButton(title: title, action: onNewApp)
+                .help("Build an app")
+            AppMenu(name: "Import an app") {
+                Button("Import app…", systemImage: "square.and.arrow.down", action: onImport)
+                Button("Browse library…", systemImage: "books.vertical", action: onBrowseLibrary)
+            } label: {
+                Image(systemName: "chevron.down").font(Stanford.ui(10, weight: .semibold))
+            }
+            .menuStyle(.button)
+            .buttonStyle(CapabilityButtonStyle(look: .bordered))
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Import an app, or browse the library")
+            .accessibilityLabel("Import an app, or browse the library")
         }
-        .menuStyle(.button)
-        .buttonStyle(.bordered)
-        .controlSize(.large)
-        .fixedSize()
-        .help("Build an app, or open the menu to import one")
     }
 }
 

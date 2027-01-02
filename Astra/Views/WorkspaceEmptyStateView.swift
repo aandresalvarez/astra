@@ -8,11 +8,11 @@ struct WorkspaceEmptyStateView: View {
         VStack(spacing: 24) {
             Image(systemName: "folder.badge.plus")
                 .font(Stanford.ui(48))
-                .foregroundStyle(Stanford.interactive)
+                .foregroundStyle(Stanford.workspaceAccent)
 
             VStack(spacing: 8) {
                 Text(WorkspaceAvailabilityPresentation.onboardingTitle)
-                    .font(Stanford.heading(24))
+                    .font(Stanford.pageTitle(24))
                     .foregroundStyle(Stanford.black)
 
                 Text(WorkspaceAvailabilityPresentation.onboardingBody)
@@ -48,6 +48,6 @@ struct WorkspaceEmptyStateView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)
-        .background(Stanford.panelBackground)
+        .background(Stanford.workspaceContent)
     }
 }

@@ -131,7 +131,6 @@ extension ContentView {
                     ),
                     crashOffer: offer
                 )
-                pendingCrashFeedbackOffer = nil
             } catch {
                 feedbackErrorMessage = safeFeedbackError(error)
             }
@@ -144,7 +143,6 @@ extension ContentView {
         else { return }
         do {
             try crashOfferService.decline(offer)
-            pendingCrashFeedbackOffer = nil
         } catch {
             feedbackErrorMessage = safeFeedbackError(error)
         }
@@ -180,22 +178,17 @@ struct ContentFeedbackAlertsModifier: ViewModifier {
                 guard hasCompletedOnboarding else { return }
                 await checkForOffer()
             }
-            .alert("ASTRA closed unexpectedly", isPresented: Binding(
-                get: { offer != nil },
-                set: { _ in }
-            )) {
-                Button("Report a Problem") { presentOffer() }
-                Button("Not Now", role: .cancel) { declineOffer() }
-            } message: {
-                Text("Would you like to review a privacy-safe crash report? Diagnostics remain excluded until you opt in.")
+            // Any answer ends the offer. One that stayed after a failure would
+            // keep its sheet, and the reason below could not take its place.
+            .appAlert(item: $offer) { _ in
+                AppAlert(
+                    "ASTRA closed unexpectedly",
+                    "Would you like to review a privacy-safe crash report? Diagnostics remain excluded until you opt in."
+                ) {
+                    AppAlertButton("Report a Problem") { presentOffer() }
+                    AppAlertButton("Not Now", role: .cancel) { declineOffer() }
+                }
             }
-            .alert("Feedback unavailable", isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("OK", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "")
-            }
+            .appAlert(item: $errorMessage) { AppAlert("Feedback unavailable", $0) }
     }
 }

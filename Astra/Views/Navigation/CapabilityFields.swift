@@ -84,22 +84,27 @@ struct CapabilityTextField: View {
             .onSubmit(onSubmit)
             .font(Stanford.ui(13))
             .foregroundStyle(Stanford.black)
-            .modifier(CapabilityFieldBox(isFocused: isFocused, growsWithText: lines != nil))
+            .modifier(CapabilityFieldBox(isFocused: isFocused, height: lines == nil ? 30 : nil))
             .onTapGesture { isFocused = true }
             .accessibilityLabel(label)
     }
 }
 
 /// The box around the text of a field, for a plain text and for a key.
-private struct CapabilityFieldBox: ViewModifier {
+struct CapabilityFieldBox: ViewModifier {
+    static let inset: CGFloat = 10
+    /// Above and under a text with more than one line.
+    static let textInset: CGFloat = 7
+
     let isFocused: Bool
-    var growsWithText = false
+    /// Nil: as high as the text.
+    var height: CGFloat? = 30
 
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, 10)
-            .padding(.vertical, growsWithText ? 7 : 0)
-            .frame(minHeight: 30, maxHeight: growsWithText ? nil : 30)
+            .padding(.horizontal, Self.inset)
+            .padding(.vertical, height == nil ? Self.textInset : 0)
+            .frame(height: height)
             .background(
                 Stanford.composerSurfaceFocused,
                 in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
@@ -285,7 +290,6 @@ struct CapabilityPrimaryButton: View {
     private let title: String
     private let isBusy: Bool
     private let action: () -> Void
-    @Environment(\.isEnabled) private var isEnabled
 
     init(_ title: String, isBusy: Bool = false, action: @escaping () -> Void) {
         self.title = title
@@ -293,71 +297,85 @@ struct CapabilityPrimaryButton: View {
         self.action = action
     }
 
-    private var isActive: Bool { isEnabled && !isBusy }
-
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if isBusy { ProgressView().controlSize(.mini) }
                 Text(title)
             }
-            .font(Stanford.ui(13, weight: .semibold))
-            .foregroundStyle(isActive ? Stanford.workspaceTileText : Stanford.textTertiary)
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .background(
-                isActive ? Stanford.interactive : Color.primary.opacity(Stanford.fillTint),
-                in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(CapabilityFilledButtonStyle())
+        .buttonStyle(CapabilityButtonStyle(look: .primary))
         .disabled(isBusy)
         .fixedSize()
     }
 }
 
-/// The plain style also fades a disabled label, and this one has its own colors
-/// for that.
-private struct CapabilityFilledButtonStyle: ButtonStyle {
+/// The look of a button with words, for any `Button`. With
+/// `controlSize(.small)` it fits in a row of a list or under a field.
+struct CapabilityButtonStyle: ButtonStyle {
+    /// A verb is only its words, in the color of what can be pressed.
+    enum Look { case primary, bordered, plain, destructive, verb }
+
+    var look: Look
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlSize) private var controlSize
+
+    private var isSmall: Bool { controlSize == .small || controlSize == .mini }
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.8 : 1)
+        configuration.label
+            .font(Stanford.ui(isSmall ? 12 : 13, weight: .semibold))
+            .foregroundStyle(textColor)
+            .padding(.horizontal, look == .verb ? 0 : (isSmall ? 10 : 12))
+            .frame(height: look == .verb ? 22 : (isSmall ? 24 : 30))
+            .background(fill, in: shape)
+            .overlay { if let edge { shape.strokeBorder(edge) } }
+            .contentShape(Rectangle())
+            // The filled one has its own colors for a button that is off.
+            .opacity(configuration.isPressed ? 0.8 : (isEnabled || look == .primary ? 1 : 0.5))
+    }
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous) }
+
+    private var textColor: Color {
+        switch look {
+        case .primary: isEnabled ? Stanford.workspaceTileText : Stanford.textTertiary
+        case .bordered, .plain: Stanford.black
+        case .destructive: Stanford.statusError
+        case .verb: Stanford.workspaceAccent
+        }
+    }
+
+    private var fill: Color {
+        guard look == .primary else { return .clear }
+        return isEnabled ? Stanford.workspaceAccent : Color.primary.opacity(Stanford.fillTint)
+    }
+
+    private var edge: Color? {
+        switch look {
+        case .bordered: Color.primary.opacity(Stanford.strokeActive)
+        case .destructive: Stanford.statusError.opacity(Stanford.strokeFocus)
+        case .primary, .plain, .verb: nil
+        }
     }
 }
 
 /// A button next to the filled one, or alone at the end of a row.
 struct CapabilityQuietButton: View {
-    enum Style { case plain, bordered, destructive }
-
     private let title: String
-    private let style: Style
+    private let style: CapabilityButtonStyle.Look
     private let action: () -> Void
 
-    init(_ title: String, style: Style = .plain, action: @escaping () -> Void) {
+    init(_ title: String, style: CapabilityButtonStyle.Look = .plain, action: @escaping () -> Void) {
         self.title = title
         self.style = style
         self.action = action
     }
 
     var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(Stanford.ui(13, weight: .semibold))
-                .foregroundStyle(style == .destructive ? Stanford.statusError : Stanford.black)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .overlay {
-                    if style != .plain {
-                        RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous).strokeBorder(
-                            style == .destructive
-                                ? Stanford.statusError.opacity(Stanford.strokeFocus) : Color.primary.opacity(Stanford.strokeActive)
-                        )
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
+        Button(title, action: action)
+            .buttonStyle(CapabilityButtonStyle(look: style))
+            .fixedSize()
     }
 }
 

@@ -51,24 +51,16 @@ struct ShelfDocumentModePicker: View {
 
     var body: some View {
         if kind == .markdown {
-            Picker("", selection: $viewMode) {
-                Label("Preview", systemImage: "doc.richtext")
-                    .tag(ShelfTextViewMode.preview)
-                Label("Source", systemImage: "curlybraces")
-                    .tag(ShelfTextViewMode.source)
+            FormChoice("View", selection: $viewMode, values: [.preview, .source]) {
+                $0 == .preview ? "Preview" : "Source"
             }
-            .pickerStyle(.segmented)
             .controlSize(.small)
             .frame(width: 142)
             .help("Switch between rendered Markdown and source")
         } else if kind == .json {
-            Picker("", selection: $viewMode) {
-                Label("Pretty", systemImage: "curlybraces")
-                    .tag(ShelfTextViewMode.preview)
-                Label("Source", systemImage: "doc.plaintext")
-                    .tag(ShelfTextViewMode.source)
+            FormChoice("View", selection: $viewMode, values: [.preview, .source]) {
+                $0 == .preview ? "Pretty" : "Source"
             }
-            .pickerStyle(.segmented)
             .controlSize(.small)
             .frame(width: 136)
             .help("Switch between formatted JSON and source")

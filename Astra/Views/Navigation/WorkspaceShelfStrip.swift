@@ -90,8 +90,8 @@ extension WorkspaceShelfTab {
 /// The widths of the tabs. They get narrow together, and scroll when they would
 /// be too narrow to read.
 enum WorkspaceShelfStripLayout {
-    static let tabWidths: ClosedRange<CGFloat> = 92...176
-    static let newTabWidth: CGFloat = 32
+    static let tabWidths: ClosedRange<CGFloat> = 92...196
+    static let newTabWidth: CGFloat = 42
 
     static func tabWidth(count: Int, available: CGFloat) -> CGFloat {
         let share = available / CGFloat(max(count, 1))
@@ -130,16 +130,21 @@ struct WorkspaceShelfStrip: View {
         HStack(spacing: 2) {
             GeometryReader { proxy in
                 let showsNewTab = selected != .start
-                let room = max(0, proxy.size.width - (showsNewTab ? WorkspaceShelfStripLayout.newTabWidth : 0))
+                // The feet of the first and the last tab are outside them.
+                let feet = 2 * WorkspaceFrameLayout.jointRadius
+                let room = max(0, proxy.size.width - feet - (showsNewTab ? WorkspaceShelfStripLayout.newTabWidth : 0))
                 let width = WorkspaceShelfStripLayout.tabWidth(count: items.count, available: room)
                 HStack(spacing: 0) {
+                    if showsNewTab {
+                        HStack(spacing: 5) {
+                            WorkspaceFrameRule()
+                            icon("plus", "New tab", size: 15, action: actions.newTab)
+                        }
+                        .frame(width: WorkspaceShelfStripLayout.newTabWidth, alignment: .leading)
+                    }
                     // As wide as the tabs and not as the row: a scroll view takes
                     // the clicks that should move the window.
-                    tabs(width: width).frame(width: min(room, width * CGFloat(items.count)))
-                    if showsNewTab {
-                        icon("plus", "New tab", action: actions.newTab)
-                            .frame(width: WorkspaceShelfStripLayout.newTabWidth)
-                    }
+                    tabs(width: width).frame(width: min(room, width * CGFloat(items.count)) + feet)
                 }
                 .frame(height: proxy.size.height)
             }
@@ -154,8 +159,7 @@ struct WorkspaceShelfStrip: View {
         .padding(.trailing, 14)
         .frame(height: WorkspacePageLayout.headerHeight)
         .background { WorkspaceShellDragArea() }
-        .background(Stanford.cardBackground)
-        .overlay(alignment: .bottom) { Rectangle().fill(Stanford.separator).frame(height: 1).allowsHitTesting(false) }
+        .workspaceFrameRow()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Shelf")
     }
@@ -179,9 +183,11 @@ struct WorkspaceShelfStrip: View {
                         .onHover { isInside in
                             if isInside { hovered = item.tab } else if hovered == item.tab { hovered = nil }
                         }
+                        .zIndex(item.tab == selected ? 1 : 0)
                         .id(item.tab)
                     }
                 }
+                .padding(.horizontal, WorkspaceFrameLayout.jointRadius)
                 .frame(height: WorkspacePageLayout.headerHeight)
             }
             .onAppear { selected.map { proxy.scrollTo($0) } }
@@ -192,11 +198,11 @@ struct WorkspaceShelfStrip: View {
         .accessibilityAddTraits(.isTabBar)
     }
 
-    private func icon(_ symbolName: String, _ help: String, action: @escaping () -> Void) -> some View {
+    private func icon(_ symbolName: String, _ help: String, size: CGFloat = 13, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbolName)
-                .font(Stanford.ui(12, weight: .semibold))
-                .foregroundStyle(Stanford.textSecondary)
+                .font(Stanford.ui(size, weight: .medium))
+                .foregroundStyle(Stanford.black)
                 .frame(width: 30, height: 30)
                 .contentShape(Rectangle())
         }
@@ -213,6 +219,8 @@ private struct WorkspaceShelfTabView: View {
     let canCloseOthers: Bool
     let actions: WorkspaceShelfStripActions
 
+    @Environment(\.workspaceBarContentScheme) private var contentScheme
+
     /// The mark of an edited document must not wait for the pointer.
     private var showsClose: Bool { isSelected || isHovered || item.isEdited }
 
@@ -220,13 +228,14 @@ private struct WorkspaceShelfTabView: View {
         HStack(spacing: 2) {
             Button { actions.select(item.tab) } label: {
                 HStack(spacing: 6) {
-                    sign
+                    // The name says enough on the tab that is open.
+                    if item.use != nil || !isSelected { sign }
                     Text(item.title)
-                        .font(Stanford.ui(13, weight: isSelected ? .semibold : .medium))
+                        .font(Stanford.ui(isSelected ? 15 : 13, weight: isSelected ? .bold : .medium))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                .foregroundStyle(isSelected ? Stanford.black : Stanford.textSecondary)
+                .foregroundStyle(isSelected ? Stanford.black : Stanford.workspaceFrameSecondaryText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -238,25 +247,34 @@ private struct WorkspaceShelfTabView: View {
             .accessibilityAction(named: "Close tab") { actions.close(item.tab) }
             if showsClose { closeButton }
         }
-        .padding(.leading, 10)
-        .padding(.trailing, showsClose ? 4 : 8)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(isSelected ? Stanford.interactive : .clear)
-                .frame(height: 2)
-                .allowsHitTesting(false)
+        .padding(.leading, isSelected ? 16 : 10)
+        .padding(.trailing, showsClose ? (isSelected ? 8 : 4) : 8)
+        .padding(.top, WorkspaceFrameLayout.tabTopInset)
+        .background {
+            Group {
+                if isSelected {
+                    WorkspaceJoinedTabShape().fill(Stanford.workspaceShelfBackground)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
+                        .fill(Color.primary.opacity(Stanford.fillTint))
+                        .padding(.bottom, WorkspaceFrameLayout.tabTopInset)
+                }
+            }
+            .padding(.top, WorkspaceFrameLayout.tabTopInset)
         }
-        .contextMenu {
+        // The selected tab is a piece of the shelf, and not of the frame.
+        .environment(\.colorScheme, isSelected ? contentScheme : .dark)
+        .appContextMenu {
             if let path = item.tab.documentID, WorkspaceShelfFileRule.isPage(path) {
                 Button("Show in Browser", systemImage: "globe") { actions.showInBrowser(item.tab) }
-                Divider()
+                MenuDivider()
             }
             if item.tab.pageID != nil {
-                Button("Reload") { actions.reload(item.tab) }.disabled(item.isEmptyPage)
-                Divider()
+                Button("Reload", systemImage: "arrow.clockwise") { actions.reload(item.tab) }.disabled(item.isEmptyPage)
+                MenuDivider()
             }
-            Button("Close tab") { actions.close(item.tab) }
-            Button("Close other tabs") { actions.closeOthers(item.tab) }
+            Button("Close tab", systemImage: "xmark") { actions.close(item.tab) }
+            Button("Close other tabs", systemImage: "xmark.rectangle") { actions.closeOthers(item.tab) }
                 .disabled(!canCloseOthers)
         }
     }
@@ -277,8 +295,8 @@ private struct WorkspaceShelfTabView: View {
         let showsMark = item.isEdited && !isHovered
         return Button { actions.close(item.tab) } label: {
             Image(systemName: showsMark ? "circle.fill" : "xmark")
-                .font(Stanford.ui(showsMark ? 7 : 9, weight: .bold))
-                .foregroundStyle(showsMark ? Stanford.interactive : Stanford.textSecondary)
+                .font(Stanford.ui(showsMark ? 10 : 11, weight: showsMark ? .bold : .semibold))
+                .foregroundStyle(showsMark ? Stanford.workspaceAccent : isSelected ? Stanford.black : Stanford.textSecondary)
                 .frame(width: 20, height: 24)
                 .contentShape(Rectangle())
         }
@@ -301,12 +319,8 @@ struct WorkspaceShelfToggle: View {
         Button(action: action) {
             Image(systemName: "sidebar.right")
                 .font(Stanford.ui(15, weight: .medium))
-                .foregroundStyle(isShown ? Stanford.interactive : Stanford.black)
+                .foregroundStyle(Stanford.black)
                 .frame(width: 32, height: 30)
-                .background(
-                    isShown ? Stanford.interactive.opacity(Stanford.fillSoft) : .clear,
-                    in: RoundedRectangle(cornerRadius: Stanford.radiusMedium)
-                )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

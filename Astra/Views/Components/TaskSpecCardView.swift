@@ -17,7 +17,7 @@ struct SpecCardView: View {
                     Spacer()
                     Button(action: onDismiss) {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -52,7 +52,7 @@ struct SpecCardView: View {
                     HStack {
                         Label("Complexity", systemImage: "gauge.medium")
                             .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                         Text(spec.estimatedComplexity)
                             .font(Stanford.caption(12))
                             .padding(.horizontal, 6)
@@ -77,14 +77,13 @@ struct SpecCardView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "link")
                             .font(Stanford.ui(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                         Text("Then do... (optional)")
                             .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                     }
                     TextField("Describe what should happen after this task completes", text: $chainedGoal, axis: .vertical)
-                        .textFieldStyle(.roundedBorder)
-                        .font(Stanford.caption(12))
+                        .formField(grows: true)
                         .lineLimit(1...3)
                 }
 
@@ -115,10 +114,9 @@ struct EditableField: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             TextField(label, text: $text, axis: axis == .vertical ? .vertical : .horizontal)
-                .textFieldStyle(.roundedBorder)
-                .font(Stanford.body(15))
+                .formField(grows: axis == .vertical)
                 .lineLimit(axis == .vertical ? 2...4 : 1...1)
         }
     }
@@ -133,20 +131,19 @@ struct EditableListField: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             ForEach(items.indices, id: \.self) { index in
                 HStack(spacing: 4) {
                     TextField(label, text: Binding(
                         get: { index < items.count ? items[index] : "" },
                         set: { if index < items.count { items[index] = $0 } }
                     ))
-                    .textFieldStyle(.roundedBorder)
-                    .font(Stanford.caption(12))
+                    .formField()
                     Button {
                         if index < items.count { items.remove(at: index) }
                     } label: {
                         Image(systemName: "minus.circle.fill")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .font(Stanford.caption(12))
                     }
                     .buttonStyle(.plain)
@@ -154,8 +151,7 @@ struct EditableListField: View {
             }
             HStack(spacing: 4) {
                 TextField("Add \(label.lowercased())...", text: $newItem)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Stanford.caption(12))
+                    .formField()
                     .onSubmit {
                         let trimmed = newItem.trimmingCharacters(in: .whitespaces)
                         if !trimmed.isEmpty {

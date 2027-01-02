@@ -30,11 +30,11 @@ struct CapabilityMark: Equatable, Sendable {
 
     fileprivate var color: Color {
         switch tint {
-        case .github: Color(light: 0x1F2328, dark: 0xF0F3F6)
-        case .jira: Color(light: 0x0C66E4, dark: 0x579DFF)
-        case .googleCloud: Color(light: 0x3B78E7, dark: 0x8AB4F8)
-        case .googleDrive: Color(light: 0x188038, dark: 0x81C995)
-        case .redcap: Color(light: 0xB1040E, dark: 0xF28B82)
+        case .github: Stanford.logoGitHub
+        case .jira: Stanford.logoJira
+        case .googleCloud: Stanford.logoGoogleCloud
+        case .googleDrive: Stanford.logoGoogleDrive
+        case .redcap: Stanford.logoREDCap
         case .plain: Stanford.textSecondary
         }
     }
@@ -56,7 +56,7 @@ struct CapabilityLogoTile: View {
         glyph
             .foregroundStyle(mark.color)
             .frame(width: size, height: size)
-            .background(Color(light: 0xFFFFFF, dark: 0x34322F), in: shape)
+            .background(Stanford.logoTileBackground, in: shape)
             .overlay { shape.strokeBorder(Color.primary.opacity(Stanford.fillTint)) }
             .accessibilityHidden(true)
     }
@@ -106,7 +106,7 @@ enum CapabilityStateMark: Equatable, Sendable {
     fileprivate var color: Color {
         switch self {
         case .works: Stanford.statusHealthy
-        case .checking: Stanford.interactive
+        case .checking: Stanford.workspaceAccent
         case .unknown, .plain: Stanford.textTertiary
         case .needsYou: Stanford.statusWarn
         }
@@ -311,11 +311,11 @@ struct CapabilityBadge: View {
     var body: some View {
         Text(text)
             .font(Stanford.ui(12, weight: .semibold))
-            .foregroundStyle(style == .accent ? Stanford.interactive : Stanford.black)
+            .foregroundStyle(style == .accent ? Stanford.workspaceAccent : Stanford.black)
             .padding(.horizontal, 7)
             .frame(height: 20)
             .background(
-                style == .accent ? Stanford.interactive.opacity(Stanford.fillTint) : Color.primary.opacity(Stanford.fillSoft),
+                style == .accent ? Stanford.workspaceAccent.opacity(Stanford.fillTint) : Color.primary.opacity(Stanford.fillSoft),
                 in: RoundedRectangle(cornerRadius: 5, style: .continuous)
             )
             .fixedSize()

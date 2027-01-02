@@ -224,7 +224,7 @@ struct StartupFolderAccessWaitingNotice: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Allow \(appName) to read your workspaces", systemImage: "folder.badge.questionmark")
-                .font(Stanford.heading(22))
+                .font(Stanford.pageTitle(22))
                 .foregroundStyle(Stanford.black)
             Text("macOS may be asking whether \(appName) can read this folder. Choose Allow in that dialog. \(appName) opens by itself as soon as the folder answers.")
                 .font(Stanford.body(14))
@@ -254,7 +254,7 @@ struct StartupFolderAccessRefusedNotice: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label("\(appName) can't read your workspaces", systemImage: "folder.badge.gearshape")
-                .font(Stanford.heading(22))
+                .font(Stanford.pageTitle(22))
                 .foregroundStyle(Stanford.black)
             Text("macOS is not letting \(appName) read \(Self.subject(folders.count)). Without it, the tasks and files in \(folders.count == 1 ? "that workspace" : "those workspaces") can't be opened or run.")
                 .font(Stanford.body(14))

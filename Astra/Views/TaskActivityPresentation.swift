@@ -54,7 +54,7 @@ struct TaskActivityPresentation: Equatable, Sendable {
         case .idle: return nil
         case .running: return "arrow.triangle.2.circlepath"
         case .waitingForWorker: return "clock"
-        case .waitingForResource: return "lock.clock"
+        case .waitingForResource: return "clock.badge.exclamationmark"
         case .starting: return "play.circle"
         }
     }
@@ -286,7 +286,7 @@ struct TaskTurnMessageLifecyclePresentation: Equatable, Sendable {
                 state: request.state,
                 title: "Waiting for resource",
                 detail: request.blockerSummary,
-                systemImage: "lock.clock"
+                systemImage: "clock.badge.exclamationmark"
             )
         case .admitted:
             return Self(

@@ -55,7 +55,7 @@ struct WorkspaceBarOptionsMenu: View {
             Label(WorkspaceArchiveWords.restore, systemImage: WorkspaceArchiveWords.restoreSymbol)
         }
         finderItem
-        Divider()
+        MenuDivider()
         Button(role: .destructive) { actions.deleteForever(workspace) } label: {
             Label(WorkspaceArchiveWords.askToDeleteForever, systemImage: WorkspaceArchiveWords.deleteSymbol)
         }
@@ -72,7 +72,7 @@ struct WorkspaceBarOptionsMenu: View {
     private var items: some View {
         Button { actions.newTask(workspace) } label: { Label("New task", systemImage: "square.and.pencil") }
         finderItem
-        Divider()
+        MenuDivider()
         if let openApps = actions.openApps, !actions.workspacesWithApps.contains(workspace.id) {
             Button { openApps(workspace) } label: {
                 Label(WorkspaceSection.apps.title, systemImage: WorkspaceSection.apps.symbolName)
@@ -91,7 +91,7 @@ struct WorkspaceBarOptionsMenu: View {
                 Label("Change letters and color", systemImage: "paintpalette")
             }
         }
-        Divider()
+        MenuDivider()
         Button { actions.archive(workspace) } label: {
             Label(WorkspaceArchiveWords.archiveWorkspace, systemImage: WorkspaceArchiveWords.archiveSymbol)
         }
@@ -110,12 +110,12 @@ struct WorkspaceBarOptionsButton: View {
     }
 
     private var menu: some View {
-        Menu {
+        AppMenu(name: "Options for \(workspace.name)") {
             WorkspaceBarOptionsMenu(workspace: workspace, actions: actions)
         } label: {
             Image(systemName: "ellipsis")
                 .font(Stanford.ui(13, weight: .semibold))
-                .foregroundStyle(Stanford.textSecondary)
+                .foregroundStyle(Stanford.workspaceFrameSecondaryText)
                 .frame(width: Self.width, height: Self.width)
                 .contentShape(Rectangle())
         }
@@ -132,20 +132,20 @@ struct WorkspaceBarOptionsButton: View {
 struct WorkspaceBarAddMenu: View {
     let sortMode: WorkspaceSidebarSortMode
     let canSort: Bool
+    var isNarrow = false
     let actions: WorkspaceBarActions
 
     var body: some View {
-        Menu {
+        // A narrow bar is at the edge of the window, and the menu opens over the page.
+        AppMenu(name: "Add or sort workspaces", edge: isNarrow ? .trailing : .bottom) {
             Button(action: actions.newWorkspace) { Label("New workspace…", systemImage: "plus") }
             Button(action: actions.importWorkspace) { Label("Import workspace…", systemImage: "square.and.arrow.down") }
             if canSort {
-                Divider()
-                Picker("Sort by", selection: Binding(get: { sortMode }, set: actions.setSortMode)) {
-                    ForEach(WorkspaceSidebarSortMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .pickerStyle(.menu)
+                MenuDivider()
+                MenuChoices(
+                    title: "Sort by", selection: Binding(get: { sortMode }, set: actions.setSortMode),
+                    values: WorkspaceSidebarSortMode.allCases, systemImage: \.systemImage, name: \.title
+                )
             }
         } label: {
             WorkspaceBarIcon(symbolName: "plus")

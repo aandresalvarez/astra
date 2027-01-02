@@ -62,7 +62,7 @@ struct TaskDetailsRow: View {
     var body: some View {
         HStack(spacing: TaskDetailsLayout.iconSpacing) {
             Image(systemName: symbolName)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .frame(width: TaskDetailsLayout.iconWidth)
             Text(title)
                 .lineLimit(1)
@@ -139,15 +139,15 @@ struct TaskDetailsActionButton: View {
                 Text(title).lineLimit(1)
             }
             .font(Stanford.ui(13, weight: .semibold))
-            .foregroundStyle(isEnabled || isWorking ? Stanford.interactive : Stanford.textTertiary)
+            .foregroundStyle(isEnabled || isWorking ? Stanford.workspaceAccent : Stanford.textTertiary)
             .frame(maxWidth: .infinity, minHeight: 30)
             .background(
-                Stanford.interactive.opacity(Stanford.fillSoft),
+                Stanford.workspaceAccent.opacity(Stanford.fillSoft),
                 in: RoundedRectangle(cornerRadius: Stanford.radiusSmall)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: Stanford.radiusSmall)
-                    .strokeBorder(Stanford.interactive.opacity(Stanford.strokeActive))
+                    .strokeBorder(Stanford.workspaceAccent.opacity(Stanford.strokeActive))
             }
             .contentShape(Rectangle())
         }
@@ -186,7 +186,7 @@ struct TaskDetailsVerb: View {
         Button(title, action: action)
             .buttonStyle(.plain)
             .font(Stanford.ui(12, weight: .semibold))
-            .foregroundStyle(Stanford.interactive)
+            .foregroundStyle(Stanford.workspaceAccent)
     }
 }
 
@@ -223,11 +223,11 @@ struct TaskDetailsVerbRow: View {
     var body: some View {
         HStack(spacing: TaskDetailsLayout.iconSpacing) {
             Image(systemName: symbolName)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .frame(width: TaskDetailsLayout.iconWidth)
             Text(title)
                 .fontWeight(.semibold)
-                .foregroundStyle(Stanford.interactive)
+                .foregroundStyle(Stanford.workspaceAccent)
             Spacer(minLength: 4)
         }
         .font(Stanford.ui(13))
@@ -244,7 +244,7 @@ struct TaskDetailsShowAllButton: View {
         Button(action: action) {
             Text("Show all (\(count))")
                 .font(Stanford.ui(13))
-                .foregroundStyle(Stanford.interactive)
+                .foregroundStyle(Stanford.workspaceAccent)
                 .padding(.leading, TaskDetailsLayout.textInset)
                 .frame(maxWidth: .infinity, minHeight: TaskDetailsLayout.rowHeight, alignment: .leading)
                 .contentShape(Rectangle())

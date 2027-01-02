@@ -58,13 +58,11 @@ private struct WorkspaceCapabilityEnableFailureAlertModifier: ViewModifier {
     @Binding var notice: WorkspaceCapabilityNotice?
 
     func body(content: Content) -> some View {
-        content.alert("Some capabilities couldn't be added", isPresented: Binding(
+        content.appAlert(isPresented: Binding(
             get: { notice?.enableFailureMessage != nil },
             set: { if !$0, notice?.isRecoveryPrompt == false { notice = nil } }
         )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(notice?.enableFailureMessage ?? "")
+            AppAlert("Some capabilities couldn't be added", notice?.enableFailureMessage ?? "")
         }
     }
 }
@@ -80,21 +78,23 @@ private struct WorkspaceCredentialRecoveryAlertModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.alert(failure == nil ? "Recover credential editing first?" : "Couldn't recover credential editing",
-                      isPresented: Binding(
-                        get: { notice?.isRecoveryPrompt == true },
-                        set: { if !$0, notice?.isRecoveryPrompt == true { notice = nil } }
-                      )) {
-            if failure == nil {
-                Button("Recover and Create") { recoverThenRetry() }
-                Button("Back", role: .cancel) {}
-            } else {
-                Button("OK", role: .cancel) {}
+        content.appAlert(isPresented: Binding(
+            get: { notice?.isRecoveryPrompt == true },
+            set: { if !$0, notice?.isRecoveryPrompt == true { notice = nil } }
+        )) {
+            AppAlert(
+                failure == nil ? "Recover credential editing first?" : "Couldn't recover credential editing",
+                failure ?? "ASTRA can't verify its account credential recovery record for this store, so it can't "
+                    + "add accounts for the capabilities you selected. Recovering keeps every saved secret. "
+                    + "Nothing has been created yet, and what you entered here is kept."
+            ) {
+                if failure == nil {
+                    AppAlertButton("Recover and Create") { recoverThenRetry() }
+                    AppAlertButton("Back", role: .cancel)
+                } else {
+                    AppAlertButton.ok
+                }
             }
-        } message: {
-            Text(failure ?? "ASTRA can't verify its account credential recovery record for this store, so it can't "
-                + "add accounts for the capabilities you selected. Recovering keeps every saved secret. "
-                + "Nothing has been created yet, and what you entered here is kept.")
         }
     }
 

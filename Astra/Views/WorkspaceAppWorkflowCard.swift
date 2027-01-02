@@ -13,7 +13,7 @@ struct WorkspaceAppWorkflowCard: View {
             HStack(spacing: 6) {
                 Image(systemName: workflow.type == "loop.run" ? "arrow.triangle.2.circlepath" : "arrow.right.circle")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                 Text(workflow.label ?? workflow.id)
                     .font(Stanford.body(13).weight(.semibold))
                     .foregroundStyle(.primary)
@@ -21,7 +21,7 @@ struct WorkspaceAppWorkflowCard: View {
                 Spacer(minLength: 6)
                 Text(workflow.type == "loop.run" ? "loop ·\u{00a0}\(workflow.maxIterations ?? 0)×" : "pipeline")
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
 
             ForEach(Array(workflow.steps.enumerated()), id: \.offset) { index, stepID in
@@ -29,11 +29,11 @@ struct WorkspaceAppWorkflowCard: View {
                 HStack(spacing: 8) {
                     Text("\(index + 1)")
                         .font(Stanford.caption(10).weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .frame(width: 16)
                     Image(systemName: Self.stepIcon(step?.type))
                         .font(Stanford.caption(11))
-                        .foregroundStyle(Stanford.lagunita)
+                        .foregroundStyle(Stanford.interactive)
                     Text(step?.label ?? stepID)
                         .font(Stanford.caption(12))
                         .foregroundStyle(.primary)
@@ -41,19 +41,19 @@ struct WorkspaceAppWorkflowCard: View {
                     if step?.inputBinding != nil {
                         Image(systemName: "arrow.down.to.line")
                             .font(Stanford.caption(9))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .help("Reads app data")
                     }
                     if step?.outputBinding != nil {
                         Image(systemName: "arrow.up.to.line")
                             .font(Stanford.caption(9))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Stanford.textSecondary)
                             .help("Captures its output")
                     }
                     Spacer(minLength: 4)
                     Text(step?.type ?? "unknown")
                         .font(Stanford.caption(10))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(1)
                 }
                 .padding(.leading, 4)
@@ -65,7 +65,7 @@ struct WorkspaceAppWorkflowCard: View {
         .clipShape(RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: WorkspaceAppsPresentation.cardCornerRadius, style: .continuous)
-                .stroke(Stanford.borderSubtle, lineWidth: 1)
+                .stroke(Stanford.borderRest, lineWidth: 1)
         )
     }
 

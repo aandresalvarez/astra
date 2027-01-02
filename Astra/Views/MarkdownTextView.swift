@@ -64,7 +64,7 @@ struct MarkdownTextView: View, Equatable {
                 case .prose(let prose):
                     // One text view for the run: a selection crosses its
                     // paragraphs, headings and list items.
-                    MarkdownProseView(prose: prose, linkColor: Stanford.lagunitaNSColor, message: text)
+                    MarkdownProseView(prose: prose, linkColor: Stanford.interactiveNSColor, message: text)
                         .frame(maxWidth: maxContentWidth, alignment: .leading)
                         .padding(.top, segment.spacingBefore)
                         .padding(.bottom, segment.spacingAfter)
@@ -128,14 +128,14 @@ struct MarkdownTextView: View, Equatable {
                         prose: renderDocument.blockProse(BlockProseKey(block: block.id)) {
                             Self.blockProse(block.content, kind: .listItem(depth: depth, marker: marker))
                         },
-                        linkColor: Stanford.lagunitaNSColor,
+                        linkColor: Stanford.interactiveNSColor,
                         message: text
                     )
                 } else {
                     HStack(alignment: .top, spacing: 8) {
                         Text(marker)
                             .font(Stanford.chatBody(depth == 0 ? 15 : 13))
-                            .foregroundStyle(Stanford.coolGrey.opacity(0.72))
+                            .foregroundStyle(Stanford.textTertiary)
                             .frame(width: 24, alignment: .trailing)
                             .padding(.leading, CGFloat(depth) * 18)
                         Text(Self.markdownAttributed(block.content))
@@ -177,7 +177,7 @@ struct MarkdownTextView: View, Equatable {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "info.circle.fill")
                     .font(Stanford.ui(14))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                     .padding(.top, 1)
                 Text(Self.markdownAttributed(block.content))
                     .font(Stanford.chatBody(15))
@@ -187,7 +187,7 @@ struct MarkdownTextView: View, Equatable {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Stanford.lagunita.opacity(0.06))
+            .background(Stanford.interactive.opacity(0.06))
             .clipShape(RoundedRectangle(cornerRadius: 8))
 
         case .label:
@@ -209,7 +209,7 @@ struct MarkdownTextView: View, Equatable {
                         prose: renderDocument.blockProse(BlockProseKey(block: block.id)) {
                             Self.blockProse(block.content, kind: .text)
                         },
-                        linkColor: Stanford.lagunitaNSColor,
+                        linkColor: Stanford.interactiveNSColor,
                         message: text
                     )
                 } else {
@@ -497,7 +497,7 @@ struct MarkdownTextView: View, Equatable {
                         // that begins in either runs on through the other.
                         MarkdownProseView(
                             prose: renderDocument.blockProse(BlockProseKey(block: id)) { Self.codeProse(code) },
-                            linkColor: Stanford.lagunitaNSColor,
+                            linkColor: Stanford.interactiveNSColor,
                             message: text
                         )
                         .fixedSize()
@@ -513,8 +513,9 @@ struct MarkdownTextView: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Stanford.fog.opacity(0.6))
+        .background(Stanford.fog)
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Stanford.borderSubtle, lineWidth: 1))
     }
 
     // MARK: - Table Rendering
@@ -541,7 +542,7 @@ struct MarkdownTextView: View, Equatable {
         return tableBody(table, columnWidths: columnWidths, numericColumns: numericColumns, tableWidth: tableWidth, cellTexts: cellTexts)
             // The menu copies all of it: tab-separated for a spreadsheet, or
             // as the agent wrote it. A cell's own text menu offers the same.
-            .contextMenu {
+            .appContextMenu {
                 Button("Copy Table") { ChatCopyButton.write(Self.tabSeparatedText(rows: table.rows)) }
                 Button("Copy Table as Markdown") { ChatCopyButton.write(raw) }
             }
@@ -558,7 +559,7 @@ struct MarkdownTextView: View, Equatable {
             tableGrid(table, columnWidths: columnWidths, numericColumns: numericColumns, tableWidth: tableWidth, cellTexts: cellTexts)
                 .frame(width: tableWidth, alignment: .leading)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Stanford.borderSubtle, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Stanford.borderRest, lineWidth: 1))
 
             ZStack(alignment: .trailing) {
                 ScrollView(.horizontal, showsIndicators: true) {
@@ -569,8 +570,8 @@ struct MarkdownTextView: View, Equatable {
 
                 LinearGradient(
                     colors: [
-                        Stanford.canvasBackground.opacity(0),
-                        Stanford.canvasBackground.opacity(0.84)
+                        Stanford.workspaceContent.opacity(0),
+                        Stanford.workspaceContent.opacity(0.84)
                     ],
                     startPoint: .leading,
                     endPoint: .trailing
@@ -580,7 +581,7 @@ struct MarkdownTextView: View, Equatable {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Stanford.borderSubtle, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Stanford.borderRest, lineWidth: 1))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -619,7 +620,7 @@ struct MarkdownTextView: View, Equatable {
                         }
                     }
                 }
-                .background(rowIdx == 0 ? Stanford.fog.opacity(0.5) : (rowIdx % 2 == 0 ? Stanford.fog.opacity(0.2) : Color.clear))
+                .background(rowIdx == 0 ? Stanford.fog : (rowIdx % 2 == 0 ? Stanford.fog.opacity(0.2) : Color.clear))
 
                 if rowIdx == 0 {
                     SubtleDivider()
@@ -646,7 +647,7 @@ struct MarkdownTextView: View, Equatable {
                 prose: renderDocument.blockProse(BlockProseKey(block: texts.table, row: rowIndex, column: column)) {
                     Self.cellProse(cell, face: face, alignment: alignment.nsTextAlignment)
                 },
-                linkColor: Stanford.lagunitaNSColor,
+                linkColor: Stanford.interactiveNSColor,
                 message: text,
                 cell: ConversationSelectionSpan.Cell(table: texts.table, row: rowIndex, column: column, message: selectionScope),
                 copyOffers: texts.copyOffers
@@ -1367,14 +1368,14 @@ private struct SuggestedNextStepControls: View {
                     .font(Stanford.caption(11).weight(.semibold))
             }
             .buttonStyle(.plain)
-            .foregroundStyle(Stanford.lagunita)
+            .foregroundStyle(Stanford.interactive)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(Stanford.lagunita.opacity(0.08))
+            .background(Stanford.interactive.opacity(0.08))
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(Stanford.lagunita.opacity(Stanford.strokeActive), lineWidth: 1)
+                    .stroke(Stanford.interactive.opacity(Stanford.strokeActive), lineWidth: 1)
             )
             .help("Move this suggestion into the composer")
 
@@ -1383,7 +1384,7 @@ private struct SuggestedNextStepControls: View {
                     .font(Stanford.caption(11).weight(.medium))
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Stanford.textSecondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(Color.primary.opacity(0.045))
@@ -1423,7 +1424,7 @@ private struct SuggestedNextActionChips: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(Stanford.coolGrey.opacity(0.78))
+            .foregroundStyle(Stanford.textTertiary)
             .help("Hide these suggestions")
             .accessibilityLabel("Hide suggested actions")
         }
@@ -1444,14 +1445,14 @@ private struct SuggestedNextActionChips: View {
             .font(Stanford.caption(11).weight(.semibold))
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Stanford.lagunita)
+        .foregroundStyle(Stanford.interactive)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(Stanford.lagunita.opacity(0.08))
+        .background(Stanford.interactive.opacity(0.08))
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(Stanford.lagunita.opacity(Stanford.strokeActive), lineWidth: 1)
+                .stroke(Stanford.interactive.opacity(Stanford.strokeActive), lineWidth: 1)
         )
         .help("Move \"\(action.title)\" into the composer")
         .accessibilityLabel("Pursue suggestion: \(action.title)")

@@ -49,8 +49,7 @@ struct OnboardingRuntimeInstallGuideView: View {
                         } label: {
                             Label(Guide.openTerminalTitle, systemImage: "terminal")
                         }
-                        .font(Stanford.body(12).weight(.medium))
-                        .buttonStyle(.bordered)
+                        .formButton()
                         .controlSize(.small)
                         .help("Opens the Terminal app")
                     }
@@ -162,8 +161,7 @@ struct OnboardingRuntimeInstallGuideView: View {
                     systemImage: isCopied ? "checkmark" : "doc.on.doc"
                 )
             }
-            .font(Stanford.body(12).weight(.medium))
-            .buttonStyle(.bordered)
+            .formButton()
             .controlSize(.small)
             .help("Copy the command, then paste it into Terminal")
             .accessibilityLabel(Guide.copyAccessibilityLabel(for: entry, lastCopied: model.lastCopiedInstallCommand))
@@ -218,8 +216,7 @@ struct OnboardingRuntimeInstallGuideView: View {
                     systemImage: "arrow.clockwise"
                 )
             }
-            .font(Stanford.body(12).weight(.medium))
-            .buttonStyle(.bordered)
+            .formButton()
             .controlSize(.small)
             .disabled(model.isRefreshing)
             .help("Looks for a runtime on this Mac again")

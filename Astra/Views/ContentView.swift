@@ -298,17 +298,6 @@ struct ContentView: View {
         )
     }
 
-    private var renameWorkspaceAlertBinding: Binding<Bool> {
-        Binding(
-            get: { renamingWorkspace != nil },
-            set: { isPresented in
-                if !isPresented {
-                    renamingWorkspace = nil
-                }
-            }
-        )
-    }
-
     var currentBrowserSessionPolicy: BrowserSessionPolicy {
         browserSessionPolicyRefreshGate.policy
     }
@@ -479,6 +468,7 @@ struct ContentView: View {
             SidebarSplitViewGuard(
                 minimumExpandedWidth: presentation.columnWidths.minimum,
                 isRevealInProgress: presentation.isSettling,
+                contentCoversDivider: true,
                 widthRequest: presentation.columnWidthRequest,
                 onReadableWidth: { presentation.noteReadableSplitSubviewWidth($0) },
                 onWidthRequestHandled: { presentation.noteColumnWidthRequestHandled($0) },
@@ -556,6 +546,7 @@ struct ContentView: View {
             }
         }
         .environment(\.workspaceListTaskMenu, workspaceListTaskMenu)
+        .workspaceSheetFrame()
         // For the Window menu, where the bar gives the name of the workspace.
         .navigationTitle(WorkspaceBarAllTasksRow.title)
     }
@@ -1024,25 +1015,10 @@ struct ContentView: View {
                 WorkspaceDetailView(workspace: ws)
             }
         }
-        .alert("Rename Workspace", isPresented: renameWorkspaceAlertBinding) {
-            TextField("Name", text: $renameText)
-            Button("Cancel", role: .cancel) { renamingWorkspace = nil }
-            Button("Rename") {
-                if let ws = renamingWorkspace, ws.isLive, !renameText.isEmpty {
-                    ws.name = renameText
-                    do {
-                        try WorkspacePersistenceCoordinator.saveAndAutoExportOrThrow(
-                            workspace: ws,
-                            modelContext: modelContext
-                        )
-                    } catch {
-                        AppLogger.audit(.workspaceExported, category: "UI", fields: [
-                            "operation": "rename_workspace",
-                            "error_type": String(describing: type(of: error))
-                        ], level: .error)
-                    }
-                }
-                renamingWorkspace = nil
+        .appAlert(item: $renamingWorkspace) { workspace in
+            AppAlert("Rename Workspace", field: .init(name: "Name", text: $renameText)) {
+                AppAlertButton.cancel
+                AppAlertButton("Rename") { rename(workspace, to: renameText) }
             }
         }
         .sheet(isPresented: $showingSSHEditor) {
@@ -1106,15 +1082,24 @@ struct ContentView: View {
         .taskDeletionFailureAlert($taskDeletionFailure)
         .modifier(WorkspaceArchivePresentation(model: workspaceArchive))
         .modifier(WorkspaceTilePresentation(workspace: $tileWorkspace, others: workspaces))
-        .alert(item: $taskDeletionQuestion) { question in
-            Alert(
-                title: Text(question.title),
-                message: question.message.map(Text.init),
-                primaryButton: .destructive(Text(question.confirmLabel)) {
-                    pauseSchedulesAndContinue(question)
-                },
-                secondaryButton: .cancel()
-            )
+        .appAlert(item: $taskDeletionQuestion) { question in
+            AppAlert(question.title, question.message) {
+                AppAlertButton(question.confirmLabel, role: .destructive) { pauseSchedulesAndContinue(question) }
+                AppAlertButton.cancel
+            }
+        }
+    }
+
+    private func rename(_ workspace: Workspace, to name: String) {
+        guard workspace.isLive, !name.isEmpty else { return }
+        workspace.name = name
+        do {
+            try WorkspacePersistenceCoordinator.saveAndAutoExportOrThrow(workspace: workspace, modelContext: modelContext)
+        } catch {
+            AppLogger.audit(.workspaceExported, category: "UI", fields: [
+                "operation": "rename_workspace",
+                "error_type": String(describing: type(of: error))
+            ], level: .error)
         }
     }
 
@@ -2415,7 +2400,7 @@ private struct ContentDetailAreaView: View {
                     initial: true
                 ) { screenTransitionCoordinator.recordLayout($1) }
         }
-        .background(Stanford.panelBackground)
+        .background(Stanford.workspaceContent)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -2572,6 +2557,10 @@ struct WorkspaceSetupForm: View {
         mode.presentation
     }
 
+    private var namePrompt: Text? {
+        Text(presentation.namePlaceholder).foregroundStyle(Stanford.textTertiary)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             if presentation.showsWorkspacePrimer {
@@ -2583,17 +2572,10 @@ struct WorkspaceSetupForm: View {
                     .font(Stanford.caption(13).weight(.semibold))
                     .foregroundStyle(Stanford.black)
 
-                TextField(presentation.namePlaceholder, text: $draft.name)
+                TextField(presentation.namePlaceholder, text: $draft.name, prompt: namePrompt)
                     .textFieldStyle(.plain)
                     .font(Stanford.body(15))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(Stanford.cardBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(focusedField == .name ? Stanford.focusRing : Stanford.borderRest, lineWidth: 1)
-                    )
+                    .modifier(SetupFieldBox(isFocused: focusedField == .name))
                     .focused($focusedField, equals: .name)
                     .accessibilityLabel("Workspace name")
                     .onSubmit {
@@ -2607,47 +2589,27 @@ struct WorkspaceSetupForm: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    Image(systemName: "text.alignleft")
-                        .font(Stanford.ui(12, weight: .medium))
-                        .foregroundStyle(Stanford.lagunita)
                     Text("Workspace guidance")
                         .font(Stanford.caption(13).weight(.semibold))
                         .foregroundStyle(Stanford.black)
-                    Text("Optional")
-                        .font(Stanford.caption(11).weight(.medium))
-                        .foregroundStyle(Stanford.coolGrey)
+                    SetupOptionalMark()
                 }
 
                 Text(presentation.guidanceDescription)
                     .font(Stanford.body(13))
-                    .foregroundStyle(Stanford.coolGrey)
+                    .foregroundStyle(Stanford.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                ZStack(alignment: .topLeading) {
-                    TextEditor(text: $draft.instructions)
-                        .font(Stanford.body(14))
-                        .scrollContentBackground(.hidden)
-                        .padding(8)
-                        .frame(minHeight: 86)
-                        .background(Stanford.cardBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(focusedField == .guidance ? Stanford.focusRing : Stanford.borderRest, lineWidth: 1)
-                        )
-                        .focused($focusedField, equals: .guidance)
-                        .accessibilityLabel("Workspace guidance")
-                        .accessibilityHint(presentation.guidanceDescription)
-
-                    if draft.instructions.isEmpty {
-                        Text(presentation.guidancePlaceholder)
-                            .font(Stanford.body(14))
-                            .foregroundStyle(Stanford.coolGrey.opacity(0.62))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 15)
-                            .allowsHitTesting(false)
-                    }
-                }
+                TextEditor(text: $draft.instructions)
+                    .font(Stanford.body(14))
+                    .scrollContentBackground(.hidden)
+                    .focused($focusedField, equals: .guidance)
+                    .accessibilityLabel("Workspace guidance")
+                    .accessibilityHint(presentation.guidanceDescription)
+                    .modifier(SetupEditorBox(
+                        isFocused: focusedField == .guidance,
+                        placeholder: draft.instructions.isEmpty ? presentation.guidancePlaceholder : nil
+                    ))
             }
 
             capabilitiesSection
@@ -2657,8 +2619,7 @@ struct WorkspaceSetupForm: View {
                     .font(Stanford.ui(11, weight: .medium))
                     .foregroundStyle(Stanford.coolGrey)
                 Text("Folder will be created in \(displayedRootPath)")
-                    .font(Stanford.caption(12))
-                    .foregroundStyle(Stanford.coolGrey)
+                    .formDetail()
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -2708,8 +2669,7 @@ struct WorkspaceSetupForm: View {
         DisclosureGroup(isExpanded: $isCapabilitiesExpanded) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(presentation.capabilitiesExpandedDescription)
-                    .font(Stanford.caption(11))
-                    .foregroundStyle(Stanford.coolGrey)
+                    .formDetail()
                     .fixedSize(horizontal: false, vertical: true)
 
                 if hasAvailableCapabilityDefaults {
@@ -2720,67 +2680,53 @@ struct WorkspaceSetupForm: View {
                     copyCapabilitySetupShortcut
                 }
 
-                ForEach(OnboardingCapabilitySetup.configurableOptions) { option in
-                    workspaceCapabilityRow(option)
-                }
+                SetupCapabilityRows { workspaceCapabilityRow($0) }
             }
-            .padding(.top, 10)
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: "puzzlepiece.extension.fill")
-                    .font(Stanford.ui(12, weight: .medium))
-                    .foregroundStyle(Stanford.lagunita)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(presentation.capabilitiesTitle)
                             .font(Stanford.caption(13).weight(.semibold))
                             .foregroundStyle(Stanford.black)
-                        Text("Optional")
-                            .font(Stanford.caption(11).weight(.medium))
-                            .foregroundStyle(Stanford.coolGrey)
+                        SetupOptionalMark()
                     }
                     Text(selectedCapabilitySummary)
-                        .font(Stanford.caption(11))
-                        .foregroundStyle(Stanford.coolGrey)
+                        .formDetail()
                         .lineLimit(1)
                 }
                 Spacer()
             }
         }
-        .padding(12)
-        .background(Stanford.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Stanford.borderRest, lineWidth: 1)
-        )
+        .formDisclosure()
     }
 
     private var copyCapabilitySetupShortcut: some View {
         // `.top` (not `.firstTextBaseline`): a baseline-aligned HStack that can hold selectable
         // `Text` live-locks SwiftUI's layout engine. Keep `.top`. See MarkdownTextView in TaskMainView.
         HStack(alignment: .top, spacing: 7) {
-            Image(systemName: copiedCapabilitySetup == nil ? "square.on.square" : "checkmark.circle.fill")
-                .font(Stanford.ui(10, weight: .medium))
-                .foregroundStyle(copiedCapabilitySetup == nil ? Stanford.lagunita : Stanford.paloAltoGreen)
-                .frame(width: 14)
+            if copiedCapabilitySetup != nil {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(Stanford.ui(10, weight: .medium))
+                    .foregroundStyle(Stanford.paloAltoGreen)
+                    .frame(width: 14)
+            }
             Text(copyCapabilitySetupText)
-                .font(Stanford.caption(11))
-                .foregroundStyle(Stanford.coolGrey)
+                .formDetail()
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer()
-            Menu {
+            AppMenu(name: "Copy From") {
                 ForEach(copyableCapabilitySetups) { setup in
                     Button(setup.menuTitle) {
                         copyCapabilitySetup(from: setup)
                     }
                 }
             } label: {
-                Label("Copy From", systemImage: "arrow.down.doc")
-                    .font(Stanford.caption(11).weight(.medium))
+                FormMenuLabel("Copy From")
             }
             .menuStyle(.button)
+            .menuFieldStyle()
             .fixedSize()
         }
         .padding(.horizontal, 2)

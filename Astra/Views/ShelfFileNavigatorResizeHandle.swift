@@ -17,7 +17,7 @@ struct FileNavigatorResizeHandle: View {
                 .allowsHitTesting(false)
 
             Rectangle()
-                .fill(Stanford.lagunita.opacity(indicatorOpacity))
+                .fill(Stanford.interactive.opacity(indicatorOpacity))
                 .frame(width: 2)
                 .allowsHitTesting(false)
 

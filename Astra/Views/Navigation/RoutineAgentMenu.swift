@@ -18,24 +18,27 @@ struct RoutineAgentMenu: View {
         if isArchived {
             RoutineValueText(title)
         } else {
-            Menu(title) { RoutineAgentChoices(agent: agent, cache: cache, choose: choose, type: type) }
-                .fixedSize()
-                .accessibilityLabel(RoutinePageText.agent)
-                .accessibilityValue(title)
-                .alert(
-                    RoutinePageText.otherModelTitle(typingFor?.displayName ?? ""),
-                    isPresented: Binding(get: { typingFor != nil }, set: { if !$0 { typingFor = nil } }),
-                    presenting: typingFor
-                ) { runtime in
-                    TextField(RoutinePageText.modelID, text: $typedModel)
-                    Button("Cancel", role: .cancel) {}
-                    Button(RoutinePageText.useModel) {
+            AppMenu(name: RoutinePageText.agent) {
+                RoutineAgentChoices(agent: agent, cache: cache, choose: choose, type: type)
+            } label: {
+                MenuFieldLabel(title, size: 13)
+            }
+            .menuFieldStyle()
+            .fixedSize()
+            .accessibilityLabel(RoutinePageText.agent)
+            .accessibilityValue(title)
+            .appAlert(item: $typingFor) { runtime in
+                AppAlert(
+                    RoutinePageText.otherModelTitle(runtime.displayName), RoutinePageText.otherModelDetail,
+                    field: .init(name: RoutinePageText.modelID, text: $typedModel)
+                ) {
+                    AppAlertButton.cancel
+                    AppAlertButton(RoutinePageText.useModel) {
                         let model = typedModel.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !model.isEmpty { chooseTyped(runtime, model) }
                     }
-                } message: { _ in
-                    Text(RoutinePageText.otherModelDetail)
                 }
+            }
         }
     }
 
@@ -61,11 +64,11 @@ private struct RoutineAgentChoices: View {
 
     var body: some View {
         Toggle(RoutinePageText.asInNewTasks, isOn: isChosen(.asInNewTasks))
-        Divider()
+        MenuDivider()
         ForEach(AgentRuntimeAdapterRegistry.runtimeIDs, id: \.self) { runtime in
-            Menu(runtime.displayName) {
+            MenuGroup(runtime.displayName) {
                 models(of: runtime)
-                Divider()
+                MenuDivider()
                 Button(RoutinePageText.otherModel) { type(runtime) }
             }
         }

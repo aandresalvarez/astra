@@ -161,14 +161,12 @@ struct SearchPanelNavigationRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .contextMenu {
-            if !row.isArchived {
-                Button { actions.toggleMark(row) } label: {
-                    if row.isTask {
-                        Label(row.isMarked ? "Unpin" : "Pin", systemImage: row.isMarked ? "pin.slash" : "pin")
-                    } else {
-                        Label(row.isMarked ? "Remove star" : "Add star", systemImage: row.isMarked ? "star.slash" : "star")
-                    }
+        .appContextMenu(isOn: !row.isArchived) {
+            Button { actions.toggleMark(row) } label: {
+                if row.isTask {
+                    Label(row.isMarked ? "Unpin" : "Pin", systemImage: row.isMarked ? "pin.slash" : "pin")
+                } else {
+                    Label(row.isMarked ? "Remove star" : "Add star", systemImage: row.isMarked ? "star.slash" : "star")
                 }
             }
         }

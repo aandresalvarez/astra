@@ -231,7 +231,7 @@ struct TaskCheckpointBrowserSheet: View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: "clock.arrow.circlepath")
                 .font(Stanford.ui(22, weight: .semibold))
-                .foregroundStyle(Stanford.lagunita)
+                .foregroundStyle(Stanford.interactive)
                 .frame(width: 30, height: 30)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -240,7 +240,7 @@ struct TaskCheckpointBrowserSheet: View {
                     .foregroundStyle(Stanford.black)
                 Text(task.isForked ? "Forked task - compare branch history" : "Browse, compare, and restore task branch points")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
 
             Spacer()
@@ -248,7 +248,7 @@ struct TaskCheckpointBrowserSheet: View {
             Button("Done") {
                 dismiss()
             }
-            .buttonStyle(.borderedProminent)
+            .formButton()
         }
         .padding(18)
     }
@@ -279,11 +279,11 @@ struct TaskCheckpointBrowserSheet: View {
             HStack(spacing: 10) {
                 Image(systemName: summary.run.status == .running ? "circle.dashed" : "arrow.triangle.branch")
                     .font(Stanford.ui(16, weight: .medium))
-                    .foregroundStyle(isSelected ? Stanford.lagunita : .secondary)
+                    .foregroundStyle(isSelected ? Stanford.interactive : Stanford.textSecondary)
                     .frame(width: 34, height: 34)
                     .background {
                         Circle()
-                            .fill(isSelected ? Stanford.lagunita.opacity(0.12) : Color.clear)
+                            .fill(isSelected ? Stanford.interactive.opacity(0.12) : Color.clear)
                     }
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -293,7 +293,7 @@ struct TaskCheckpointBrowserSheet: View {
                         .lineLimit(1)
                     Text(combinedRowSubtitle(for: summary))
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .help(combinedRowSubtitle(for: summary))
@@ -303,7 +303,7 @@ struct TaskCheckpointBrowserSheet: View {
 
                 Image(systemName: "chevron.right")
                     .font(Stanford.ui(10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Stanford.textTertiary)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -311,7 +311,7 @@ struct TaskCheckpointBrowserSheet: View {
             .background {
                 if isSelected {
                     RoundedRectangle(cornerRadius: Stanford.radiusSmall)
-                        .fill(Stanford.lagunita.opacity(0.08))
+                        .fill(Stanford.interactive.opacity(0.08))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 4)
                 }
@@ -357,11 +357,11 @@ struct TaskCheckpointBrowserSheet: View {
                     .foregroundStyle(Stanford.black)
                 Text(comparison.selected.subtitle)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 if task.isForked {
                     Text("This task was already forked at source step \(task.forkedAtRunIndex + 1).")
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .padding(.top, 2)
                 }
             }
@@ -375,14 +375,14 @@ struct TaskCheckpointBrowserSheet: View {
                 } label: {
                     Label(TaskCheckpointPresentation.restoreActionTitle, systemImage: "arrow.uturn.backward")
                 }
-                .buttonStyle(.borderedProminent)
+                .formButton(.primary)
                 .disabled(!comparison.canRestore)
                 .help(comparison.restoreDisabledReason ?? "Create a new conversation from this checkpoint")
 
                 if let reason = comparison.restoreDisabledReason {
                     Text(reason)
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .multilineTextAlignment(.trailing)
                         .frame(maxWidth: 240, alignment: .trailing)
                 }
@@ -414,13 +414,13 @@ struct TaskCheckpointBrowserSheet: View {
         HStack(spacing: 8) {
             Image(systemName: icon)
                 .font(Stanford.ui(13, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .frame(width: 18)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(Stanford.caption(10).weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                 Text(value)
                     .font(Stanford.body(13).weight(.semibold))
                     .foregroundStyle(Stanford.black)
@@ -447,13 +447,13 @@ struct TaskCheckpointBrowserSheet: View {
                     .foregroundStyle(Stanford.black)
                 Text(subtitle)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(outputPreview)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(5)
                     .textSelection(.enabled)
 
@@ -466,7 +466,7 @@ struct TaskCheckpointBrowserSheet: View {
                         ForEach(files.prefix(5), id: \.self) { path in
                             Text(path)
                                 .font(Stanford.mono(10))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(Stanford.textTertiary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -474,7 +474,7 @@ struct TaskCheckpointBrowserSheet: View {
                         if files.count > 5 {
                             Text("+\(files.count - 5) more")
                                 .font(Stanford.caption(10))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(Stanford.textTertiary)
                         }
                     }
                 }
@@ -490,13 +490,13 @@ struct TaskCheckpointBrowserSheet: View {
         VStack(alignment: .center, spacing: 8) {
             Image(systemName: "clock.arrow.circlepath")
                 .font(Stanford.ui(28, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
             Text("No checkpoints yet")
                 .font(Stanford.ui(16, weight: .semibold))
                 .foregroundStyle(Stanford.black)
             Text("Completed runs will appear here as branch restore points.")
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
         }
         .padding(28)
     }

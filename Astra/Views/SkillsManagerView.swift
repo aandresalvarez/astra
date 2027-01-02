@@ -108,16 +108,16 @@ struct SkillEditorView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: FormLayout.groupSpacing) {
                 // Identity
-                GroupBox("Identity") {
+                FormGroup("Identity") {
                     VStack(alignment: .leading, spacing: 10) {
                         TextField("Name", text: $skill.name)
-                            .textFieldStyle(.roundedBorder)
+                            .formField()
                             .focused($isNameFocused)
 
                         TextField("Description", text: $skill.skillDescription)
-                            .textFieldStyle(.roundedBorder)
+                            .formField()
 
                         Toggle(isOn: Binding(
                             get: { skill.isGlobal },
@@ -148,16 +148,15 @@ struct SkillEditorView: View {
                                     .font(Stanford.body(14))
                                 Text("This skill will appear in every workspace's skill picker")
                                     .font(Stanford.caption(12))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Stanford.textSecondary)
                             }
                         }
-                        .toggleStyle(.checkbox)
+                        .formCheckbox()
 
                         // Icon picker
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Icon")
-                                .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
+                                .formDetail()
                             LazyVGrid(columns: Array(repeating: GridItem(.fixed(36)), count: 6), spacing: 8) {
                                 ForEach(iconOptions, id: \.self) { icon in
                                     Button {
@@ -166,44 +165,33 @@ struct SkillEditorView: View {
                                         Image(systemName: icon)
                                             .font(Stanford.ui(16))
                                             .frame(width: 32, height: 32)
-                                            .background(skill.icon == icon ? Stanford.lagunita.opacity(0.15) : Color.clear)
+                                            .background(skill.icon == icon ? Stanford.interactive.opacity(0.15) : Color.clear)
                                             .clipShape(RoundedRectangle(cornerRadius: 6))
                                             .overlay(
                                                 RoundedRectangle(cornerRadius: 6)
-                                                    .stroke(skill.icon == icon ? Stanford.lagunita : .clear, lineWidth: Stanford.strokeFocusWidth)
+                                                    .stroke(skill.icon == icon ? Stanford.interactive : .clear, lineWidth: Stanford.strokeFocusWidth)
                                             )
                                     }
                                     .buttonStyle(.plain)
-                                    .foregroundStyle(skill.icon == icon ? Stanford.lagunita : Stanford.coolGrey)
+                                    .foregroundStyle(skill.icon == icon ? Stanford.interactive : Stanford.coolGrey)
                                 }
                             }
                         }
                     }
-                    .padding(.vertical, 4)
                 }
 
                 // Capabilities
-                GroupBox {
+                let allowedCount = capabilityTools.filter { skill.allowedTools.contains($0) }.count
+                FormGroup("Capabilities", detail: "\(allowedCount) of \(capabilityTools.count)") {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(capabilityTools, id: \.self) { tool in
                             toolToggle(tool)
                         }
                     }
-                    .padding(.vertical, 4)
-                } label: {
-                    HStack {
-                        Text("Capabilities")
-                        Spacer()
-                        let count = capabilityTools.filter { skill.allowedTools.contains($0) }.count
-                        Text("\(count) of \(capabilityTools.count)")
-                            .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
-                    }
                 }
 
-
                 // Attached Connectors
-                GroupBox {
+                FormGroup("Connectors", detail: skill.connectors.isEmpty ? "" : "\(skill.connectors.count)") {
                     VStack(alignment: .leading, spacing: 8) {
                         if !skill.connectors.isEmpty {
                             let sortedConnectors = skill.connectors.sorted(by: { $0.name < $1.name })
@@ -217,7 +205,7 @@ struct SkillEditorView: View {
                                         brand: BrandMark.resolve(id: conn.serviceType, name: conn.name),
                                         pointSize: 16
                                     )
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Stanford.textSecondary)
                                     .frame(width: 28, height: 28)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(conn.name)
@@ -226,11 +214,11 @@ struct SkillEditorView: View {
                                         HStack(spacing: 6) {
                                             Text(conn.serviceType.replacingOccurrences(of: "_", with: " ").capitalized)
                                                 .font(Stanford.caption(11))
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(Stanford.textSecondary)
                                             if !conn.baseURL.isEmpty {
                                                 Text(conn.baseURL)
                                                     .font(Stanford.caption(11))
-                                                    .foregroundStyle(.secondary)
+                                                    .foregroundStyle(Stanford.textSecondary)
                                                     .lineLimit(1)
                                             }
                                         }
@@ -243,7 +231,7 @@ struct SkillEditorView: View {
                                             Text("\(conn.credentialKeys.count)")
                                                 .font(Stanford.caption(11))
                                         }
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Stanford.textSecondary)
                                     }
                                     Button {
                                         pendingDestruction = PendingSkillDestruction(
@@ -258,7 +246,7 @@ struct SkillEditorView: View {
                                     } label: {
                                         Image(systemName: "xmark.circle.fill")
                                             .font(Stanford.ui(16))
-                                            .foregroundStyle(Stanford.coolGrey.opacity(0.5))
+                                            .foregroundStyle(Stanford.textTertiary)
                                     }
                                     .buttonStyle(.plain)
                                     .help("Detach connector")
@@ -269,7 +257,7 @@ struct SkillEditorView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "bolt.horizontal.circle")
                                     .font(Stanford.ui(16))
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(Stanford.textTertiary)
                                 Text("No connectors attached")
                                     .font(Stanford.caption(13))
                                     .foregroundStyle(Stanford.coolGrey)
@@ -279,7 +267,7 @@ struct SkillEditorView: View {
                         }
 
                         if !availableConnectors.isEmpty {
-                            Menu {
+                            AppMenu(name: "Attach Connector") {
                                 ForEach(availableConnectors) { conn in
                                     Button {
                                         // From the skill's side, which this view watches: before
@@ -291,33 +279,21 @@ struct SkillEditorView: View {
                                     }
                                 }
                             } label: {
-                                Label("Attach Connector", systemImage: "plus.circle")
-                                    .font(Stanford.body(13))
-                                    .foregroundStyle(Stanford.lagunita)
+                                FormMenuLabel("Attach Connector")
                             }
+                            .menuFieldStyle()
+                            .fixedSize()
                         } else if skill.connectors.isEmpty {
                             Text("Create connectors in the Connectors tab to attach them here.")
                                 .font(Stanford.caption(11))
-                                .foregroundStyle(Stanford.coolGrey.opacity(0.7))
-                        }
-                    }
-                    .padding(.vertical, 4)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "bolt.horizontal.circle")
-                            .foregroundStyle(.secondary)
-                        Text("Connectors")
-                        Spacer()
-                        if !skill.connectors.isEmpty {
-                            Text("\(skill.connectors.count)")
-                                .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textTertiary)
                         }
                     }
                 }
 
                 // Tools (scripts, MCP servers, custom tool names)
-                GroupBox {
+                let toolCount = skill.localTools.count + skill.customTools.count
+                FormGroup("Tools", detail: toolCount == 0 ? "" : "\(toolCount)") {
                     VStack(alignment: .leading, spacing: 8) {
                         // Attached workspace tools
                         if !skill.localTools.isEmpty {
@@ -329,7 +305,7 @@ struct SkillEditorView: View {
                                 HStack(spacing: 10) {
                                     Image(systemName: LocalTool.iconForType(tool.toolType))
                                         .font(Stanford.ui(15))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Stanford.textSecondary)
                                         .frame(width: 28, height: 28)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(tool.name)
@@ -337,13 +313,13 @@ struct SkillEditorView: View {
                                             .fontWeight(.medium)
                                         Text(tool.displayCommand)
                                             .font(Stanford.ui(11, design: .monospaced))
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(Stanford.textSecondary)
                                             .lineLimit(1)
                                     }
                                     Spacer()
                                     Text(tool.toolType.uppercased())
                                         .font(Stanford.caption(10))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Stanford.textSecondary)
                                     Button {
                                         pendingDestruction = PendingSkillDestruction(
                                             title: "Detach Tool",
@@ -357,7 +333,7 @@ struct SkillEditorView: View {
                                     } label: {
                                         Image(systemName: "xmark.circle.fill")
                                             .font(Stanford.ui(16))
-                                            .foregroundStyle(Stanford.coolGrey.opacity(0.5))
+                                            .foregroundStyle(Stanford.textTertiary)
                                     }
                                     .buttonStyle(.plain)
                                     .help("Detach tool")
@@ -396,7 +372,7 @@ struct SkillEditorView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "wrench.and.screwdriver")
                                     .font(Stanford.ui(16))
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(Stanford.textTertiary)
                                 Text("No tools attached")
                                     .font(Stanford.caption(13))
                                     .foregroundStyle(Stanford.coolGrey)
@@ -408,15 +384,15 @@ struct SkillEditorView: View {
                         // Add tool name or attach workspace tool
                         HStack(spacing: 8) {
                             TextField("Add tool name (e.g. mcp__server__tool)", text: $newCustomTool)
-                                .textFieldStyle(.roundedBorder)
-                                .font(Stanford.ui(13, design: .monospaced))
+                                .formField(isCode: true)
                                 .onSubmit { addCustomTool() }
                             Button("Add tool") { addCustomTool() }
+                                .formButton()
                                 .disabled(newCustomTool.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
 
                         if !availableLocalTools.isEmpty {
-                            Menu {
+                            AppMenu(name: "Attach Workspace Tool") {
                                 ForEach(availableLocalTools) { tool in
                                     Button {
                                         skill.localTools.append(tool)
@@ -426,45 +402,22 @@ struct SkillEditorView: View {
                                     }
                                 }
                             } label: {
-                                Label("Attach Workspace Tool", systemImage: "plus.circle")
-                                    .font(Stanford.body(13))
-                                    .foregroundStyle(Stanford.lagunita)
+                                FormMenuLabel("Attach Workspace Tool")
                             }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "wrench.and.screwdriver")
-                            .foregroundStyle(.secondary)
-                        Text("Tools")
-                        Spacer()
-                        if !skill.localTools.isEmpty || !skill.customTools.isEmpty {
-                            let totalTools = skill.localTools.count + skill.customTools.count
-                            Text("\(totalTools)")
-                                .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
+                            .menuFieldStyle()
+                            .fixedSize()
                         }
                     }
                 }
 
                 // Behavioral Instructions
-                GroupBox("Behavioral Instructions") {
+                FormGroup("Behavioral Instructions") {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("These instructions are injected into the agent's prompt when this skill is active.")
-                            .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .formDetail()
                         TextEditor(text: $skill.behaviorInstructions)
-                            .font(Stanford.ui(14, design: .monospaced))
                             .frame(minHeight: 80, maxHeight: 140)
-                            .scrollContentBackground(.hidden)
-                            .padding(6)
-                            .background(Stanford.cardBackground)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .stroke(Stanford.borderRest, lineWidth: 1)
-                            )
+                            .formEditor(isCode: true)
 
                         // Written here rather than discovered at run time: a
                         // brokered credential named in these instructions is a
@@ -480,19 +433,18 @@ struct SkillEditorView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .padding(.vertical, 4)
                 }
 
                 // Configuration (non-secret parameters)
                 let configVars = skill.environmentKeys.enumerated().filter { !Self.isSecretKey($0.element) }
                 if !configVars.isEmpty {
-                    GroupBox {
+                    FormGroup("Configuration") {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Non-secret parameters passed to the agent process.")
-                                .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
+                                .formDetail()
 
                             ForEach(configVars, id: \.offset) { origIdx, key in
+                                if origIdx != configVars.first?.offset { SubtleDivider() }
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(key)
                                         .font(Stanford.ui(13, design: .monospaced))
@@ -528,18 +480,18 @@ struct SkillEditorView: View {
                                                 }
                                                 .padding(.horizontal, 8)
                                                 .padding(.vertical, 4)
-                                                .background(Stanford.lagunita.opacity(0.1))
-                                                .foregroundStyle(Stanford.lagunita)
+                                                .background(Stanford.interactive.opacity(0.1))
+                                                .foregroundStyle(Stanford.interactive)
                                                 .clipShape(Capsule())
                                             }
                                         }
 
                                         HStack(spacing: 6) {
                                             TextField(Self.placeholderForKey(key), text: $newConfigItem)
-                                                .textFieldStyle(.roundedBorder)
-                                                .font(Stanford.ui(13, design: .monospaced))
+                                                .formField(isCode: true)
                                                 .onSubmit { addConfigItem(at: origIdx) }
                                             Button("Add value") { addConfigItem(at: origIdx) }
+                                                .formButton()
                                                 .disabled(newConfigItem.trimmingCharacters(in: .whitespaces).isEmpty)
                                         }
                                     } else {
@@ -548,8 +500,7 @@ struct SkillEditorView: View {
                                             get: { skill.valueForEnvironmentKey(at: origIdx) },
                                             set: { skill.setEnvironmentValue($0, at: origIdx) }
                                         ))
-                                        .textFieldStyle(.roundedBorder)
-                                        .font(Stanford.ui(13, design: .monospaced))
+                                        .formField(isCode: true)
                                     }
 
                                     HStack {
@@ -564,23 +515,27 @@ struct SkillEditorView: View {
                                         .buttonStyle(.plain)
                                     }
                                 }
-                                .padding(8)
-                                .background(Stanford.fog)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .padding(.vertical, 4)
                             }
                         }
-                        .padding(.vertical, 4)
-                    } label: {
-                        Label("Configuration", systemImage: "slider.horizontal.3")
                     }
                 }
 
                 // Secrets (credentials, tokens, keys)
-                GroupBox {
+                FormGroup("Secrets", detail: totalSecretCount == 0 ? "" : "\(totalSecretCount)") {
+                    Button {
+                        showEnvValues.toggle()
+                    } label: {
+                        Image(systemName: showEnvValues ? "eye.slash" : "eye")
+                            .font(Stanford.ui(12))
+                            .foregroundStyle(Stanford.coolGrey)
+                    }
+                    .buttonStyle(.plain)
+                    .help(showEnvValues ? "Hide values" : "Show values")
+                } content: {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Credentials passed securely to the agent. Values never appear in prompts or logs.")
-                            .font(Stanford.caption(12))
-                            .foregroundStyle(.secondary)
+                            .formDetail()
 
                         if !unreadableSecretKeys.isEmpty {
                             ConnectorCredentialReentrySection(keys: unreadableSecretKeys, subject: "skill") { reenterSecrets($0) }
@@ -590,6 +545,7 @@ struct SkillEditorView: View {
                         if !directSecretVars.isEmpty {
                             VStack(spacing: 4) {
                                 ForEach(directSecretVars, id: \.offset) { origIdx, key in
+                                    if origIdx != directSecretVars.first?.offset { SubtleDivider() }
                                     HStack(spacing: 8) {
                                         Text(key)
                                             .font(Stanford.ui(13, design: .monospaced))
@@ -600,7 +556,7 @@ struct SkillEditorView: View {
                                             let value = skill.valueForEnvironmentKey(at: origIdx)
                                             Text(value.isEmpty ? "(empty)" : value)
                                                 .font(Stanford.ui(13, design: .monospaced))
-                                                .foregroundStyle(value.isEmpty ? .tertiary : .secondary)
+                                                .foregroundStyle(value.isEmpty ? Stanford.textTertiary : Stanford.textSecondary)
                                                 .lineLimit(1)
                                         } else {
                                             let inKeychain = KeychainService.exists(key: key, skillID: skill.secretNamespaceID)
@@ -608,7 +564,7 @@ struct SkillEditorView: View {
                                             HStack(spacing: 4) {
                                                 Text(String(repeating: "\u{2022}", count: hasValue ? 12 : 0))
                                                     .font(Stanford.ui(13))
-                                                    .foregroundStyle(.secondary)
+                                                    .foregroundStyle(Stanford.textSecondary)
                                                 if hasValue {
                                                     Image(systemName: inKeychain ? "checkmark.shield.fill" : "exclamationmark.triangle")
                                                         .font(Stanford.ui(10))
@@ -629,10 +585,7 @@ struct SkillEditorView: View {
                                         }
                                         .buttonStyle(.plain)
                                     }
-                                    .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
-                                    .background(Stanford.fog)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
                                 }
                             }
                         }
@@ -650,14 +603,15 @@ struct SkillEditorView: View {
                                     Text("Inherited from attached connectors")
                                         .font(Stanford.caption(12).weight(.medium))
                                 }
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
 
                                 Text("These keys are injected automatically from connector credentials and are managed in the Connectors tab.")
                                     .font(Stanford.caption(11))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Stanford.textSecondary)
 
                                 VStack(spacing: 4) {
                                     ForEach(inheritedConnectorSecrets) { item in
+                                        if item.id != inheritedConnectorSecrets.first?.id { SubtleDivider() }
                                         HStack(spacing: 8) {
                                             Text(item.key)
                                                 .font(Stanford.ui(13, design: .monospaced))
@@ -668,13 +622,13 @@ struct SkillEditorView: View {
                                                 let value = KeychainService.load(key: item.key, connector: item.connector) ?? ""
                                                 Text(value.isEmpty ? "(empty)" : value)
                                                     .font(Stanford.ui(13, design: .monospaced))
-                                                    .foregroundStyle(value.isEmpty ? .tertiary : .secondary)
+                                                    .foregroundStyle(value.isEmpty ? Stanford.textTertiary : Stanford.textSecondary)
                                                     .lineLimit(1)
                                             } else {
                                                 HStack(spacing: 4) {
                                                     Text(String(repeating: "\u{2022}", count: 12))
                                                         .font(Stanford.ui(13))
-                                                        .foregroundStyle(.secondary)
+                                                        .foregroundStyle(Stanford.textSecondary)
                                                     Image(systemName: item.isAvailable ? "checkmark.shield.fill" : "exclamationmark.triangle")
                                                         .font(Stanford.ui(10))
                                                         .foregroundStyle(item.isAvailable ? Stanford.paloAltoGreen : Stanford.poppy)
@@ -686,12 +640,9 @@ struct SkillEditorView: View {
 
                                             Text(item.connector.name)
                                                 .font(Stanford.caption(11))
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(Stanford.textSecondary)
                                         }
-                                        .padding(.horizontal, 8)
                                         .padding(.vertical, 4)
-                                        .background(Stanford.fog)
-                                        .clipShape(RoundedRectangle(cornerRadius: 6))
                                     }
                                 }
                             }
@@ -700,13 +651,13 @@ struct SkillEditorView: View {
                         if isAddingSecret {
                             HStack(spacing: 6) {
                                 TextField("KEY", text: $newEnvKey)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(Stanford.ui(13, design: .monospaced))
+                                    .formField(isCode: true)
                                     .frame(width: 140)
                                 SecretEntryField("value", text: $newEnvValue)
-                                    .font(Stanford.ui(13, design: .monospaced))
+                                    .font(Stanford.mono(12))
                                     .onSubmit { addEnvVar() }
                                 Button("Save secret") { addEnvVar() }
+                                    .formButton()
                                     .disabled(newEnvKey.trimmingCharacters(in: .whitespaces).isEmpty || newEnvValue.isEmpty)
                                 Button("Cancel") {
                                     cancelSecretEntry()
@@ -719,39 +670,19 @@ struct SkillEditorView: View {
                                 isAddingSecret = true
                             } label: {
                                 Label("Add Secret", systemImage: "plus.circle")
-                                    .font(Stanford.body(13))
                             }
-                            .buttonStyle(.bordered)
+                            .formButton()
                             .controlSize(.small)
                         }
                         if let secretSaveErrorMessage {
                             Text(secretSaveErrorMessage)
                                 .font(Stanford.caption(11))
-                                .foregroundStyle(.red)
+                                .foregroundStyle(Stanford.statusError)
                         }
                         if let secretRecoveryID {
                             Button("Finish recovery") { finishSecretRecovery(secretRecoveryID) }
+                                .formButton()
                         }
-                    }
-                    .padding(.vertical, 4)
-                } label: {
-                    HStack {
-                        Label("Secrets", systemImage: "key")
-                        Spacer()
-                        if totalSecretCount > 0 {
-                            Text("\(totalSecretCount)")
-                                .font(Stanford.caption(12))
-                                .foregroundStyle(.secondary)
-                        }
-                        Button {
-                            showEnvValues.toggle()
-                        } label: {
-                            Image(systemName: showEnvValues ? "eye.slash" : "eye")
-                                .font(Stanford.ui(12))
-                                .foregroundStyle(Stanford.coolGrey)
-                        }
-                        .buttonStyle(.plain)
-                        .help(showEnvValues ? "Hide values" : "Show values")
                     }
                 }
 
@@ -768,28 +699,16 @@ struct SkillEditorView: View {
                     } label: {
                         Label("Delete Skill", systemImage: "trash")
                     }
+                    .formButton(.destructive)
                 }
             }
             .padding()
         }
-        .confirmationDialog(
-            pendingDestruction?.title ?? "",
-            isPresented: Binding(
-                get: { pendingDestruction != nil },
-                set: { presented in if !presented { pendingDestruction = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingDestruction
-        ) { destruction in
-            Button(destruction.confirmTitle, role: .destructive) {
-                destruction.perform()
-                pendingDestruction = nil
+        .appAlert(item: $pendingDestruction) { destruction in
+            AppAlert(destruction.title, destruction.message) {
+                AppAlertButton(destruction.confirmTitle, role: .destructive) { destruction.perform() }
+                AppAlertButton.cancel
             }
-            Button("Cancel", role: .cancel) {
-                pendingDestruction = nil
-            }
-        } message: { destruction in
-            Text(destruction.message)
         }
         .onAppear { if skill.name == "New Skill" { isNameFocused = true } }
         .task(id: skill.id) { refreshUnreadableSecretKeys() }
@@ -908,11 +827,11 @@ struct SkillEditorView: View {
                 if let desc = Skill.toolDescriptions[tool] {
                     Text("— \(desc)")
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                 }
             }
         }
-        .toggleStyle(.checkbox)
+        .formCheckbox()
     }
 
     private func addCustomTool() {

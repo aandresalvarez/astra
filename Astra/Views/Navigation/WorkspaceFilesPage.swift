@@ -83,7 +83,7 @@ private struct WorkspaceFilesPageContent: View {
     }
 
     private var treeColumn: some View {
-        tree.background(Stanford.panelBackground)
+        tree.background(Stanford.workspaceContent)
     }
 
     private func document(onShowTree: (() -> Void)?) -> some View {
@@ -93,7 +93,7 @@ private struct WorkspaceFilesPageContent: View {
     private func resizeHandle(pageWidth: CGFloat) -> some View {
         // One point in the layout; the handle draws the line and takes the
         // pointer a little over both sides.
-        Stanford.cardBackground
+        Stanford.workspaceContent
             .frame(width: 1)
             .overlay {
                 FileNavigatorResizeHandle(
@@ -135,7 +135,7 @@ private struct WorkspaceFilesPageDocument: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Stanford.cardBackground)
+        .background(Stanford.workspaceContent)
         // The shelf can have closed it, also while this page was not open.
         .onAppear { state.documentsChanged(in: session) }
         .onChange(of: document?.id) { state.documentsChanged(in: session) }
@@ -169,7 +169,7 @@ struct WorkspaceFilesTab: View {
                 onOpenGeneratedFile: onOpenGeneratedFile,
                 onOpen: onOpen
             )
-            .background(Stanford.cardBackground)
+            .background(Stanford.workspaceShelfBackground)
             // Only the selection, and not the text of every open document.
             .onReceive(session.$selectedDocumentID) { id in
                 if selectedPath != id { selectedPath = id }

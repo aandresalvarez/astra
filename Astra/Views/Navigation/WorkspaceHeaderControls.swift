@@ -30,6 +30,8 @@ struct WorkspaceHeaderCrumb<Label: View>: View {
     let isOpen: Bool
     let help: String
     let accessibilityLabel: String
+    /// Otherwise it shows with the pointer on the name, or while the list is open.
+    var alwaysShowsChevron = false
     /// Runs when the mouse goes down on the name, with the time of that event.
     let onPress: (TimeInterval) -> Void
     let action: () -> Void
@@ -42,21 +44,84 @@ struct WorkspaceHeaderCrumb<Label: View>: View {
                 label()
                 Image(systemName: "chevron.down")
                     .font(Stanford.ui(10, weight: .bold))
-                    .foregroundStyle(Stanford.textSecondary)
+                    .foregroundStyle(Stanford.workspaceAccent)
+                    .opacity(alwaysShowsChevron || isHovered || isOpen ? 1 : 0)
             }
-            .padding(.horizontal, 7)
-            .frame(height: 36)
-            .background(
-                Color.primary.opacity(isOpen ? Stanford.fillPressed : isHovered ? Stanford.fillSoft : 0),
-                in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
-            )
-            .contentShape(Rectangle())
+            .modifier(WorkspaceHeaderCrumbBox(isOpen: isOpen, isHovered: isHovered))
         }
         .buttonStyle(WorkspaceHeaderCrumbStyle(onPress: onPress))
         .onHover { isHovered = $0 }
         .help(help)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint(help)
+    }
+}
+
+/// The name of the workspace above its pages, which opens what the person can
+/// do with the workspace.
+struct WorkspaceHeaderNameMenu<Name: View, Items: View>: View {
+    let workspaceName: String
+    @ViewBuilder let items: () -> Items
+    @ViewBuilder let name: () -> Name
+    @State private var isOpen = false
+    @State private var isHovered = false
+
+    var body: some View {
+        AppMenu(name: "Workspace options", isPresented: $isOpen, content: items) {
+            HStack(spacing: 8) {
+                name()
+                Image(systemName: "chevron.down")
+                    .font(Stanford.ui(11, weight: .bold))
+                    .foregroundStyle(Stanford.workspaceAccent)
+            }
+            .modifier(WorkspaceHeaderCrumbBox(isOpen: isOpen, isHovered: isHovered))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("\(workspaceName)\nWorkspace options")
+        .accessibilityLabel(workspaceName)
+        .accessibilityHint("Workspace options")
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// What a name that opens something shows under the pointer.
+private struct WorkspaceHeaderCrumbBox: ViewModifier {
+    let isOpen: Bool
+    let isHovered: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, WorkspaceHeaderLayout.nameInset)
+            .frame(height: 36)
+            .background(
+                Color.primary.opacity(isOpen ? Stanford.fillPressed : isHovered ? Stanford.fillSoft : 0),
+                in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
+            )
+            .contentShape(Rectangle())
+    }
+}
+
+enum WorkspaceHeaderLayout {
+    /// From the edge of a name's box to its letters.
+    static let nameInset: CGFloat = 7
+    /// Between the name and the tabs. Nothing else sets them apart.
+    static let nameToTabs: CGFloat = 22
+    @MainActor static var titleFont: Font { Stanford.ui(18, weight: .bold) }
+}
+
+/// How many there are in a page, beside its name.
+struct WorkspaceHeaderCount: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .font(Stanford.ui(12, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(Stanford.workspaceFrameCount, in: Capsule())
     }
 }
 
@@ -71,8 +136,8 @@ struct WorkspaceHeaderLinkCrumb: View {
         Button(action: action) {
             Text(title)
                 .font(Stanford.ui(14, weight: .medium))
-                .foregroundStyle(Stanford.textSecondary)
-                .padding(.horizontal, 7)
+                .foregroundStyle(Stanford.workspaceFrameSecondaryText)
+                .padding(.horizontal, WorkspaceHeaderLayout.nameInset)
                 .frame(height: 36)
                 .background(
                     Color.primary.opacity(isHovered ? Stanford.fillSoft : 0),
@@ -125,10 +190,11 @@ struct WorkspaceHeaderPanelClicks {
 /// its name for VoiceOver.
 struct WorkspaceHeaderButton: View {
     enum Style {
-        /// The one filled button: New task.
+        /// The one button with a fill: New task.
         case primary
-        case bordered
-        /// No border; tinted while the panel it opens is shown.
+        /// Only words; the pointer gives it a fill.
+        case plain
+        /// The same with an icon; filled while the panel it opens is shown.
         case quiet(isOn: Bool)
     }
 
@@ -136,7 +202,7 @@ struct WorkspaceHeaderButton: View {
     let systemImage: String
     let style: Style
     let showsTitle: Bool
-    /// A bordered button is words only while there is room for them.
+    /// A plain button is words only while there is room for them.
     var showsIconWithTitle = true
     let help: String
     let action: () -> Void
@@ -153,13 +219,10 @@ struct WorkspaceHeaderButton: View {
                     Text(title).font(Stanford.ui(13, weight: .semibold))
                 }
             }
-            .foregroundStyle(foreground)
+            .foregroundStyle(Stanford.black)
             .padding(.horizontal, showsTitle ? 11 : 8)
             .frame(height: 30)
             .background(fill, in: shape)
-            .overlay {
-                if case .bordered = style { shape.strokeBorder(Color.primary.opacity(Stanford.strokeActive)) }
-            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -179,23 +242,12 @@ struct WorkspaceHeaderButton: View {
         return false
     }
 
-    private var foreground: Color {
-        switch style {
-        // The accent is light in dark mode, where white on it is hard to read.
-        case .primary: Stanford.workspaceTileText
-        case .bordered: Stanford.black
-        case .quiet(let isOn): isOn ? Stanford.interactive : Stanford.black
-        }
-    }
-
     private var fill: Color {
         switch style {
-        case .primary:
-            Stanford.interactive
-        case .quiet(isOn: true):
-            Stanford.interactive.opacity(isHovered ? Stanford.fillTintPressed : Stanford.fillTint)
-        case .bordered, .quiet:
-            Color.primary.opacity(isHovered ? Stanford.fillSoft : 0)
+        case .primary, .quiet(isOn: true):
+            Color.primary.opacity(isHovered ? Stanford.strokeActive : Stanford.fillTintPressed)
+        case .plain, .quiet:
+            Color.primary.opacity(isHovered ? Stanford.fillTint : 0)
         }
     }
 }
@@ -207,13 +259,16 @@ struct WorkspaceHeaderStateLabel: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: state.symbolName).foregroundStyle(state.color)
+            Image(systemName: state.symbolName)
+                .symbolVariant(.fill)
+                .font(Stanford.ui(16, weight: .medium))
+                .foregroundStyle(state.color)
             if showsTitle {
                 Text(state.title)
-                    .foregroundStyle(state.needsPerson ? Stanford.black : Stanford.textSecondary)
+                    .foregroundStyle(Stanford.black)
             }
         }
-        .font(Stanford.ui(13))
+        .font(Stanford.ui(13, weight: .medium))
         .fixedSize()
         .help(state.detail)
         .accessibilityElement(children: .ignore)

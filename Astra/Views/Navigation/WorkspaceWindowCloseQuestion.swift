@@ -15,12 +15,14 @@ struct WorkspaceWindowCloseQuestion: NSViewRepresentable {
     func updateNSView(_ nsView: WorkspaceWindowCloseView, context: Context) {
         let modelContext = context.environment.modelContext
         nsView.mayClose = { [weak nsView, weak documents, weak pages, weak routines, weak capabilities] in
-            guard Self.mayClosePages(pages?.pagesInUse ?? 0) else { return false }
+            // The window that closes, which can be behind another one.
+            let window = nsView?.window
+            guard Self.mayClosePages(pages?.pagesInUse ?? 0, ask: { Self.ask($0, over: window) }) else { return false }
             let text = WorkspaceWindowText(
                 documents: documents?.openSessions ?? [], routines: routines.map { [$0] } ?? [],
                 capabilities: capabilities.map { [$0] } ?? []
             )
-            guard WorkspaceUnsavedWork.allowsClosing(nsView?.window, with: text, modelContext: modelContext) else {
+            guard WorkspaceUnsavedWork.allowsClosing(window, with: text, modelContext: modelContext) else {
                 return false
             }
             pages?.closeAll()
@@ -31,17 +33,17 @@ struct WorkspaceWindowCloseQuestion: NSViewRepresentable {
     }
 
     /// Return keeps the window open.
-    static func mayClosePages(_ inUse: Int, ask: @MainActor (Int) -> Bool = Self.ask) -> Bool {
+    static func mayClosePages(_ inUse: Int, ask: @MainActor (Int) -> Bool) -> Bool {
         inUse == 0 || ask(inUse)
     }
 
-    private static func ask(_ inUse: Int) -> Bool {
-        let alert = NSAlert()
-        alert.messageText = TaskPageWords.closingWindowTitle(inUse)
-        alert.informativeText = TaskPageWords.closingWindowDetail(inUse)
-        alert.addButton(withTitle: TaskPageWords.keepOpen)
-        alert.addButton(withTitle: TaskPageWords.closeWindow)
-        return alert.runModal() == .alertSecondButtonReturn
+    private static func ask(_ inUse: Int, over window: NSWindow?) -> Bool {
+        var closes = false
+        AppAlert(TaskPageWords.closingWindowTitle(inUse), TaskPageWords.closingWindowDetail(inUse)) {
+            AppAlertButton(TaskPageWords.keepOpen, isDefault: true)
+            AppAlertButton(TaskPageWords.closeWindow) { closes = true }
+        }.runModal(over: window)
+        return closes
     }
 
     static func dismantleNSView(_ nsView: WorkspaceWindowCloseView, coordinator: ()) { nsView.stop() }

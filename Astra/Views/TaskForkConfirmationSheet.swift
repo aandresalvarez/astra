@@ -80,7 +80,7 @@ struct TaskForkConfirmationSheet: View {
                 .foregroundStyle(Stanford.black)
             Text("Create a new conversation from step \(checkpointStep) of \"\(taskTitle)\".")
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
         }
     }
 
@@ -95,7 +95,7 @@ struct TaskForkConfirmationSheet: View {
             }
             Text("ASTRA will copy the conversation checkpoint only. It will not create, switch, commit, push, or publish a Git branch.")
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             Button(showsRepositoryDetails ? "Hide repository details" : "Repository details") {
@@ -103,12 +103,12 @@ struct TaskForkConfirmationSheet: View {
             }
             .buttonStyle(.plain)
             .font(Stanford.caption(11))
-            .foregroundStyle(Stanford.lagunita)
+            .foregroundStyle(Stanford.interactive)
 
             if showsRepositoryDetails, let detail = presentation.repositoryDetail {
                 Text(detail)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .textSelection(.enabled)
             }
 
@@ -118,7 +118,8 @@ struct TaskForkConfirmationSheet: View {
                         .font(Stanford.ui(12, weight: .semibold))
                         .foregroundStyle(Stanford.poppy)
                     Toggle("I understand that both conversations will see the same working files.", isOn: $acknowledgedDirtyState)
-                        .toggleStyle(.checkbox)
+                        .formCheckbox()
+                        .controlSize(.small)
                         .font(Stanford.caption(11))
                 }
             }
@@ -148,7 +149,7 @@ struct TaskForkConfirmationSheet: View {
             if presentation.eligibleFileCount > 0 {
                 Text("\(presentation.eligibleFileCount) explicit file\(presentation.eligibleFileCount == 1 ? "" : "s") currently eligible for copying.")
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
         }
     }
@@ -163,8 +164,8 @@ struct TaskForkConfirmationSheet: View {
             selectedMode = mode
         } label: {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: selectedMode == mode ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selectedMode == mode ? Stanford.lagunita : Stanford.coolGrey)
+                Image(systemName: selectedMode == mode ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(selectedMode == mode ? Stanford.workspaceAccent : Stanford.textTertiary)
                 Image(systemName: systemImage)
                     .frame(width: 18)
                     .foregroundStyle(Stanford.coolGrey)
@@ -174,7 +175,7 @@ struct TaskForkConfirmationSheet: View {
                         .foregroundStyle(Stanford.black)
                     Text(detail)
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -189,12 +190,13 @@ struct TaskForkConfirmationSheet: View {
         HStack {
             Spacer()
             Button("Cancel") { dismiss() }
+                .formButton()
                 .keyboardShortcut(.cancelAction)
             Button("Fork Conversation") {
                 onConfirm(selectedMode)
                 dismiss()
             }
-            .buttonStyle(.borderedProminent)
+            .formButton(.primary)
             .keyboardShortcut(.defaultAction)
             .disabled(!presentation.canConfirm(
                 mode: selectedMode,

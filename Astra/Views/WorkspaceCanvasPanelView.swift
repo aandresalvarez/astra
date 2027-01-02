@@ -238,7 +238,7 @@ struct WorkspaceCanvasPanelView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .frame(minHeight: Stanford.density(36), alignment: .center)
-        .background(Stanford.canvasBackground)
+        .background(Stanford.workspaceShelfBackground)
     }
 
     @ViewBuilder
@@ -290,22 +290,22 @@ struct WorkspaceCanvasPanelView: View {
             if canEditPlan {
                 TextField("Plan title", text: planTitleBinding)
                     .textFieldStyle(.plain)
-                    .font(Stanford.heading(18))
+                    .font(Stanford.pageTitle(18))
                     .lineLimit(2)
 
                 TextField("Plan summary", text: planGoalBinding, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(1...2)
             } else if let draft = currentDraft {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(draft.title)
-                        .font(Stanford.heading(18))
+                        .font(Stanford.pageTitle(18))
                         .foregroundStyle(.primary)
                     Text(draft.goal)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -315,7 +315,7 @@ struct WorkspaceCanvasPanelView: View {
             if isReadOnlyAndTerminal, !readOnlyFooterMessage.isEmpty {
                 Text(readOnlyFooterMessage)
                     .font(Stanford.caption(11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .lineLimit(2)
             }
         }
@@ -326,17 +326,13 @@ struct WorkspaceCanvasPanelView: View {
     // it visible in the plan header — not buried in a menu — with a chevron to make
     // its tappable nature obvious.
     private var permissionModePill: some View {
-        Menu {
-            Button {
-                skipPermissions = true
-            } label: {
-                Label("Auto mode - run steps without pausing", systemImage: "bolt.fill")
-            }
-            Button {
-                skipPermissions = false
-            } label: {
-                Label("Ask mode - keep approval checkpoints", systemImage: "checkmark.shield")
-            }
+        AppMenu(name: "Approval mode", startsAtCurrent: true) {
+            MenuChoice(
+                "Auto mode - run steps without pausing", systemImage: "bolt.fill", isCurrent: skipPermissions
+            ) { skipPermissions = true }
+            MenuChoice(
+                "Ask mode - keep approval checkpoints", systemImage: "checkmark.shield", isCurrent: !skipPermissions
+            ) { skipPermissions = false }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: skipPermissions ? "bolt.fill" : "checkmark.shield")
@@ -347,7 +343,7 @@ struct WorkspaceCanvasPanelView: View {
                     .font(Stanford.ui(8, weight: .bold))
                     .opacity(0.7)
             }
-            .foregroundStyle(Stanford.lagunita)
+            .foregroundStyle(Stanford.interactive)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -377,14 +373,14 @@ struct WorkspaceCanvasPanelView: View {
                 .font(Stanford.caption(10).weight(.semibold))
         }
         .font(Stanford.caption(10).weight(.semibold))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Stanford.textSecondary)
         .lineLimit(1)
     }
 
     private var metaSeparator: some View {
         Text("·")
             .font(Stanford.caption(10).weight(.semibold))
-            .foregroundStyle(.secondary.opacity(0.65))
+            .foregroundStyle(Stanford.textTertiary)
     }
 
     private func stepCountLabel(for count: Int) -> String {
@@ -451,7 +447,7 @@ struct WorkspaceCanvasPanelView: View {
 
             Text(text)
                 .font(Stanford.caption(12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 0)
@@ -465,7 +461,7 @@ struct WorkspaceCanvasPanelView: View {
             VStack(alignment: .leading, spacing: 7) {
                 Label("Validation Contract", systemImage: "checkmark.seal")
                     .font(Stanford.caption(11).weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
 
                 ForEach(contract.assertions.prefix(6)) { assertion in
                     let checkState = cachedCheckStates[assertion.id] ?? .notRun
@@ -485,7 +481,7 @@ struct WorkspaceCanvasPanelView: View {
                                 .lineLimit(2)
                             Text(PlanShelfPresentation.checkSummary(assertion, state: checkState))
                                 .font(Stanford.caption(11))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
                                 .lineLimit(1)
                         }
                     }
@@ -494,7 +490,7 @@ struct WorkspaceCanvasPanelView: View {
                 if contract.assertions.count > 6 {
                     Text("+ \(contract.assertions.count - 6) more validation assertions")
                         .font(Stanford.caption(11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Stanford.textSecondary)
                         .padding(.leading, 21)
                 }
             }
@@ -519,7 +515,7 @@ struct WorkspaceCanvasPanelView: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(group.kind.title)
                 .font(Stanford.caption(11).weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 4)
 
@@ -590,12 +586,12 @@ struct WorkspaceCanvasPanelView: View {
                         HStack(spacing: 5) {
                             Label(toolSummary(for: step), systemImage: "key.horizontal")
                                 .labelStyle(.titleAndIcon)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Stanford.textSecondary)
                             if let detail = compactDetail(for: step) {
                                 Text("·")
-                                    .foregroundStyle(.secondary.opacity(0.5))
+                                    .foregroundStyle(Stanford.textTertiary)
                                 Text(detail)
-                                    .foregroundStyle(step.status == .blocked ? Stanford.poppy : .secondary)
+                                    .foregroundStyle(step.status == .blocked ? Stanford.poppy : Stanford.textSecondary)
                             }
                         }
                         .font(Stanford.caption(11))
@@ -661,14 +657,14 @@ struct WorkspaceCanvasPanelView: View {
             if step.status == .blocked, !step.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 blockedCallout(step.detail)
             } else if !step.detail.isEmpty {
-                stepReadOnlyText(step.detail, systemImage: "text.alignleft", tint: .secondary)
+                stepReadOnlyText(step.detail, systemImage: "text.alignleft", tint: Stanford.textSecondary)
             }
 
             if !step.doneSignal.isEmpty {
                 stepReadOnlyText(
                     step.doneSignal,
                     systemImage: step.status == .done ? "checkmark.circle.fill" : "checkmark.circle",
-                    tint: step.status == .done ? Stanford.paloAltoGreen : .secondary
+                    tint: step.status == .done ? Stanford.paloAltoGreen : Stanford.textSecondary
                 )
             }
 
@@ -676,12 +672,12 @@ struct WorkspaceCanvasPanelView: View {
                 Label(toolSummary(for: step), systemImage: "key.horizontal")
                     .labelStyle(.titleAndIcon)
                 Text("·")
-                    .foregroundStyle(.secondary.opacity(0.55))
+                    .foregroundStyle(Stanford.textTertiary)
                 Label(step.risk.rawValue.capitalized, systemImage: "gauge")
                     .labelStyle(.titleAndIcon)
             }
             .font(Stanford.caption(11))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Stanford.textSecondary)
         }
         .padding(.leading, 31)
     }
@@ -701,7 +697,7 @@ struct WorkspaceCanvasPanelView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Stanford.lagunita)
+        .foregroundStyle(Stanford.interactive)
         .disabled(!canEditPlan)
     }
 
@@ -715,13 +711,13 @@ struct WorkspaceCanvasPanelView: View {
                 syncDraftIfNeeded(force: true)
                 isPresented = false
             }
-            .buttonStyle(StanfordButtonStyle(isPrimary: false))
+            .formButton()
             .help("Close the plan panel without saving local edits.")
 
             Button("Save changes") {
                 saveDraft()
             }
-            .buttonStyle(StanfordButtonStyle(isPrimary: true))
+            .formButton(.primary)
             .disabled(!canSave)
             .help(saveButtonHelp)
         }
@@ -762,17 +758,17 @@ struct WorkspaceCanvasPanelView: View {
 
     private var emptyCanvas: some View {
         ZStack {
-            Stanford.panelBackground
+            Stanford.workspaceShelfBackground
             VStack(spacing: 12) {
                 Image(systemName: "list.bullet.clipboard")
                     .font(.system(size: 32, weight: .semibold))
-                    .foregroundStyle(Stanford.lagunita)
+                    .foregroundStyle(Stanford.interactive)
                 Text("No Plan Open")
-                    .font(Stanford.heading(18))
+                    .font(Stanford.pageTitle(18))
                     .lineLimit(1)
                 Text("Generate or select a plan to open it on the Shelf.")
                     .font(Stanford.caption(12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -791,13 +787,13 @@ struct WorkspaceCanvasPanelView: View {
 
     private var loadingCanvas: some View {
         ZStack {
-            Stanford.panelBackground
+            Stanford.workspaceShelfBackground
             VStack(spacing: 12) {
                 ProgressView()
                     .controlSize(.small)
                 Text("Loading plan")
                     .font(Stanford.caption(12).weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Stanford.textSecondary)
             }
             .padding(18)
             .frame(maxWidth: 240)
@@ -860,7 +856,7 @@ struct WorkspaceCanvasPanelView: View {
         guard isExpanded else { return Color.clear }
         switch step.status {
         case .running:
-            return Stanford.lagunita.opacity(0.035)
+            return Stanford.interactive.opacity(0.035)
         case .blocked:
             return Stanford.poppy.opacity(0.035)
         case .pending, .done, .skipped:
@@ -915,7 +911,7 @@ struct WorkspaceCanvasPanelView: View {
                 if text.wrappedValue.isEmpty {
                     Text(placeholder)
                         .font(Stanford.caption(12))
-                        .foregroundStyle(.secondary.opacity(0.55))
+                        .foregroundStyle(Stanford.textTertiary)
                         .padding(.top, 6)
                         .padding(.leading, 5)
                         .allowsHitTesting(false)
@@ -949,7 +945,7 @@ struct WorkspaceCanvasPanelView: View {
     private func fieldLabel(_ text: String) -> some View {
         Text(text)
             .font(Stanford.caption(10).weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Stanford.textSecondary)
     }
 
     private func blockedCallout(_ reason: String) -> some View {
@@ -989,17 +985,15 @@ struct WorkspaceCanvasPanelView: View {
         HStack(alignment: .center, spacing: 8) {
             Label(permissionSummary(for: step), systemImage: "key.horizontal")
                 .font(Stanford.caption(11).weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .lineLimit(1)
 
             Spacer(minLength: 8)
 
-            Menu {
-                Picker("Risk", selection: stepRiskBinding(index)) {
-                    ForEach(TaskPlanRisk.allCases, id: \.self) { risk in
-                        Text(risk.rawValue.capitalized).tag(risk)
-                    }
-                }
+            AppMenu(name: "Risk", startsAtCurrent: true) {
+                MenuChoices(
+                    title: "Risk", showsTitle: false, selection: stepRiskBinding(index), values: TaskPlanRisk.allCases
+                ) { $0.rawValue.capitalized }
             } label: {
                 HStack(spacing: 4) {
                     Circle()
@@ -1013,20 +1007,13 @@ struct WorkspaceCanvasPanelView: View {
                 .padding(.vertical, 4)
             }
             .menuStyle(.borderlessButton)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .help("Set step risk.")
 
-            Menu {
+            AppMenu(name: "Permissions") {
                 ForEach(knownTools, id: \.self) { tool in
-                    Button {
-                        toggleTool(tool, at: index)
-                    } label: {
-                        if step.likelyTools.contains(tool) {
-                            Label(tool, systemImage: "checkmark")
-                        } else {
-                            Text(tool)
-                        }
-                    }
+                    MenuChoice(tool, isCurrent: step.likelyTools.contains(tool)) { toggleTool(tool, at: index) }
                 }
             } label: {
                 Label("Permissions", systemImage: "slider.horizontal.3")
@@ -1035,20 +1022,21 @@ struct WorkspaceCanvasPanelView: View {
                     .padding(.vertical, 4)
             }
             .menuStyle(.borderlessButton)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .help("Edit likely tools for this step.")
         }
     }
 
     private func stepActionsMenu(index: Int, step: TaskPlanStep) -> some View {
-        Menu {
+        AppMenu(name: "Step actions") {
             Button {
                 expandedStepID = step.id
             } label: {
                 Label("Focus step", systemImage: "rectangle.expand.vertical")
             }
 
-            Divider()
+            MenuDivider()
 
             Button {
                 moveStep(index, by: -1)
@@ -1064,7 +1052,7 @@ struct WorkspaceCanvasPanelView: View {
             }
             .disabled(!canMoveStepDown(index))
 
-            Divider()
+            MenuDivider()
 
             Button(role: .destructive) {
                 deleteStep(index)
@@ -1075,23 +1063,24 @@ struct WorkspaceCanvasPanelView: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(Stanford.ui(12, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Stanford.textSecondary)
                 .frame(width: 24, height: 24)
                 .contentShape(RoundedRectangle(cornerRadius: Stanford.radiusSmall, style: .continuous))
         }
         .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .help("Step actions")
     }
 
     private func footerOverflowMenu(_ sourcePlan: TaskPlan) -> some View {
-        Menu {
+        AppMenu(name: "More plan actions") {
             Button("Discard edits") {
                 syncDraftIfNeeded(force: true)
             }
             .disabled(currentDraft == sourcePlan)
 
-            Divider()
+            MenuDivider()
 
             Button("Cancel plan", role: .destructive) {
                 cancelPlan(sourcePlan)
@@ -1102,6 +1091,7 @@ struct WorkspaceCanvasPanelView: View {
                 .frame(width: 28, height: 28)
         }
         .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .help("More plan actions")
     }

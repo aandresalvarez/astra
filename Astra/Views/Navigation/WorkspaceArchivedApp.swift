@@ -33,7 +33,7 @@ struct WorkspaceArchivedAppLine: View {
     var body: some View {
         Text(text)
             .font(Stanford.ui(13))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Stanford.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

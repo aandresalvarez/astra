@@ -7,10 +7,11 @@ import ASTRAPersistence
 /// a run failed.
 struct NewResultDot: View {
     var size: CGFloat = 8
+    var tint: Color = Stanford.workspaceTileBlue
 
     var body: some View {
         Circle()
-            .fill(Stanford.workspaceTileBlue)
+            .fill(tint)
             .frame(width: size, height: size)
             .help("New result")
             .accessibilityLabel("New result")

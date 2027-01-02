@@ -244,7 +244,7 @@ struct WorkspaceHeaderActions {
     var openSection: (WorkspaceSection) -> Void
     var newTask: () -> Void
 
-    // The "…" menu of the workspace.
+    // The menu under the name of the workspace.
     /// Only for a workspace whose tabs do not have the Apps page.
     var openApps: (() -> Void)?
     var renameWorkspace: (() -> Void)?
@@ -279,8 +279,8 @@ struct WorkspaceHeaderStep: Equatable, Identifiable {
     let id: Int
     var showsCounts = false
     /// The width the workspace name must get before the row takes the next
-    /// step. It grows from there into any room that is left. Nil hides the
-    /// name; the tile stays.
+    /// step. It grows from there into any room that is left. Nil puts the tile
+    /// in the place of the name.
     var workspaceNameWidth: CGFloat?
     /// The same for the name of the open task or routine.
     var taskTitleWidth: CGFloat = 0

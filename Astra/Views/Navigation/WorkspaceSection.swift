@@ -42,7 +42,7 @@ enum WorkspaceSection: String, CaseIterable, Identifiable, Sendable {
 
     /// Apps shows only in a workspace that has one: an empty optional feature
     /// must not read as unfinished setup. It also shows while its page is open,
-    /// which the "…" menu can do without an app.
+    /// which the menu under the name of the workspace can do without an app.
     static func visible(hasApps: Bool, selected: WorkspaceSection? = nil) -> [WorkspaceSection] {
         allCases.filter { $0 != .apps || hasApps || selected == .apps }
     }

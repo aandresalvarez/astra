@@ -230,7 +230,7 @@ struct WorkspaceShellEmptyHeader: View, Equatable {
         HStack(spacing: 4) {
             if let openTask, openTask.isLive {
                 Text(openTask.title)
-                    .font(Stanford.heading(17))
+                    .font(Stanford.ui(20, weight: .bold))
                     .foregroundStyle(Stanford.black)
                     .lineLimit(1)
                     .allowsHitTesting(false)
@@ -245,10 +245,7 @@ struct WorkspaceShellEmptyHeader: View, Equatable {
         .padding(.trailing, 14)
         .frame(height: WorkspacePageLayout.headerHeight)
         .background { WorkspaceShellDragArea() }
-        .background(Stanford.cardBackground, ignoresSafeAreaEdges: .top)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Stanford.separator).frame(height: 1)
-        }
+        .workspaceFrameRow()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Workspace header")
     }

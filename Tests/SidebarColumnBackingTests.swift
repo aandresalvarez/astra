@@ -49,7 +49,7 @@ struct SidebarColumnBackingTests {
             let color = try #require(NSColor(cgColor: cgColor)?.usingColorSpace(.sRGB))
             func byte(_ value: CGFloat) -> UInt { UInt((value * 255).rounded()) }
             let painted = (byte(color.redComponent) << 16) | (byte(color.greenComponent) << 8) | byte(color.blueComponent)
-            #expect(painted == 0x1B4650, "backing in \(name) painted #\(String(painted, radix: 16, uppercase: true))")
+            #expect(painted == Stanford.workspaceFrameHex, "backing in \(name) painted #\(String(painted, radix: 16, uppercase: true))")
             #expect(color.alphaComponent == 1)
         }
         #expect(backing.hitTest(NSPoint(x: 50, y: 50)) == nil)

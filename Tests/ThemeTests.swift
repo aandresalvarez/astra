@@ -152,7 +152,7 @@ struct ThemeTests {
         #expect(contrastRatio(Stanford.textTertiaryDarkHex, Stanford.warmCanvasDarkHex) >= 4.5)
     }
 
-    @Test("The interaction accent is one hue (interactive == focusRing == link == lagunita)")
+    @Test("The interaction accent is one hue (interactive == focusRing == link == workspaceAccent)")
     func interactionAccentIsUnified() {
         // A0/A2: the scene-level tint and every interactive control should
         // resolve to a single accent. cardinalRed is reserved for the brand
@@ -162,7 +162,7 @@ struct ThemeTests {
                 let interactive = resolve(Stanford.interactive, appearance: appearance),
                 let focusRing = resolve(Stanford.focusRing, appearance: appearance),
                 let link = resolve(Stanford.link, appearance: appearance),
-                let lagunita = resolve(Stanford.lagunita, appearance: appearance),
+                let accent = resolve(Stanford.workspaceAccent, appearance: appearance),
                 let cardinal = resolve(Stanford.cardinalRed, appearance: appearance)
             else {
                 Issue.record("Could not resolve accent tokens in \(appearance)")
@@ -170,7 +170,7 @@ struct ThemeTests {
             }
             #expect(approximatelyEqual(interactive, focusRing), "interactive != focusRing in \(appearance)")
             #expect(approximatelyEqual(interactive, link), "interactive != link in \(appearance)")
-            #expect(approximatelyEqual(interactive, lagunita), "interactive != lagunita in \(appearance)")
+            #expect(approximatelyEqual(interactive, accent), "interactive != workspaceAccent in \(appearance)")
             #expect(!approximatelyEqual(interactive, cardinal), "interactive must not be cardinalRed in \(appearance)")
         }
     }
@@ -219,14 +219,16 @@ struct ThemeTests {
         let expected: [(String, Color, NSAppearance.Name, UInt)] = [
             ("canvas", Stanford.canvasBackground, .aqua, Stanford.canvasBackgroundLightHex),
             ("canvas", Stanford.canvasBackground, .darkAqua, Stanford.canvasBackgroundDarkHex),
-            ("panel", Stanford.panelBackground, .aqua, Stanford.canvasBackgroundLightHex),
-            ("panel", Stanford.panelBackground, .darkAqua, Stanford.canvasBackgroundDarkHex),
+            // A window that opens over a page is as white as the page.
+            ("panel", Stanford.panelBackground, .aqua, Stanford.workspaceContentLightHex),
+            ("panel", Stanford.panelBackground, .darkAqua, Stanford.workspaceContentDarkHex),
             // The bar is the same color in both appearances.
-            ("bar", Stanford.workspaceBarBackground, .aqua, 0x1B4650),
-            ("bar", Stanford.workspaceBarBackground, .darkAqua, 0x1B4650),
+            ("bar", Stanford.workspaceBarBackground, .aqua, Stanford.workspaceFrameHex),
+            ("bar", Stanford.workspaceBarBackground, .darkAqua, Stanford.workspaceFrameHex),
             ("card", Stanford.cardBackground, .aqua, Stanford.cardBackgroundLightHex),
             ("card", Stanford.cardBackground, .darkAqua, Stanford.cardBackgroundDarkHex),
-            ("fog", Stanford.fog, .aqua, Stanford.cardBackgroundLightHex),
+            // White on a white page would not be seen.
+            ("fog", Stanford.fog, .aqua, Stanford.workspaceShelfLightHex),
             ("fog", Stanford.fog, .darkAqua, Stanford.cardBackgroundDarkHex)
         ]
         for (name, color, appearance, hex) in expected {
@@ -239,13 +241,25 @@ struct ThemeTests {
         }
     }
 
+    @Test("The green frame carries white text, and its accent reads on the sheet and the shelf")
+    func workspaceFrameContrast() {
+        #expect(contrastRatio(0xFFFFFF, Stanford.workspaceFrameHex) >= 7)
+        #expect(contrastRatio(0xFFFFFF, Stanford.workspaceFrameCountHex) >= 4.5)
+        #expect(contrastRatio(Stanford.workspaceAccentLightHex, Stanford.workspaceShelfLightHex) >= 4.5)
+        #expect(contrastRatio(Stanford.workspaceAccentDarkHex, Stanford.workspaceContentDarkHex) >= 4.5)
+        #expect(contrastRatio(0xFFFFFF, Stanford.workspaceAccentLightHex) >= 4.5)
+        #expect(contrastRatio(0x000000, Stanford.workspaceAccentDarkHex) >= 4.5)
+    }
+
     @Test("Secondary and tertiary text clear AA on the canvas and card surfaces")
     func textClearsAAOnChromeSurfaces() {
         // The tokens were tuned on the card surface; the canvas is fixed too, so
         // the same 4.5:1 floor is pinned against it.
         let surfaces: [(String, UInt, UInt)] = [
             ("canvas", Stanford.canvasBackgroundLightHex, Stanford.canvasBackgroundDarkHex),
-            ("card", Stanford.cardBackgroundLightHex, Stanford.cardBackgroundDarkHex)
+            ("card", Stanford.cardBackgroundLightHex, Stanford.cardBackgroundDarkHex),
+            ("workspace sheet", Stanford.workspaceContentLightHex, Stanford.workspaceContentDarkHex),
+            ("workspace shelf", Stanford.workspaceShelfLightHex, Stanford.workspaceShelfDarkHex)
         ]
         for (name, light, dark) in surfaces {
             #expect(contrastRatio(Stanford.readingTextLightHex, light) >= 4.5, "reading text on light \(name)")
@@ -257,13 +271,144 @@ struct ThemeTests {
         }
     }
 
+    @Test("Orange and blue words read on the page and the shelf, and white words on them")
+    func orangeAndBlueClearAA() {
+        // The brand's poppy (#E98300) is 2.7:1 on white, and its sky (#0098DB) 3.2:1.
+        for hex in [Stanford.poppyLightHex, Stanford.skyLightHex] {
+            #expect(contrastRatio(hex, Stanford.workspaceContentLightHex) >= 4.5)
+            #expect(contrastRatio(hex, Stanford.workspaceShelfLightHex) >= 4.5)
+        }
+    }
+
+    @Test("Words on a fill read in both appearances")
+    func wordsOnAFillClearAA() throws {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let words = try #require(resolvedHexAndAlpha(Stanford.workspaceTileText, appearance)).hex
+            let fills = [
+                ("accent", Stanford.interactive), ("healthy", Stanford.statusHealthy), ("warn", Stanford.statusWarn),
+                ("error", Stanford.statusError), ("gray", Stanford.coolGrey)
+            ]
+            for (name, fill) in fills {
+                let hex = try #require(resolvedHexAndAlpha(fill, appearance)).hex
+                #expect(contrastRatio(words, hex) >= 4.5, "\(name) in \(appearance.rawValue)")
+            }
+            for (name, fill) in [("stop", Stanford.cardinalRed), ("delete", Stanford.destructiveFill)] {
+                let hex = try #require(resolvedHexAndAlpha(fill, appearance)).hex
+                #expect(contrastRatio(0xFFFFFF, hex) >= 4.5, "white on \(name) in \(appearance.rawValue)")
+            }
+        }
+    }
+
+    @Test("White words stand only on a fill that is dark in both appearances")
+    func whiteWordsStandOnDarkFills() throws {
+        // The accent and the colors of a state are light in dark mode. Their words
+        // take `workspaceTileText`. These three stand on the frame or on a deep red.
+        let onDark = ["WorkspaceHeaderControls.swift", "WorkspaceArchiveSheet.swift", "ComposerToolbar.swift"]
+        let views = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Astra/Views")
+        let files = try #require(FileManager.default.enumerator(at: views, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" }
+        #expect(files.count > 100)
+        let white = try files
+            .filter { try String(contentsOf: $0, encoding: .utf8).contains(".foregroundStyle(.white)") }
+            .map(\.lastPathComponent)
+        #expect(Set(white).isSubset(of: onDark), "Use Stanford.workspaceTileText: \(white)")
+    }
+
+    @Test("The words of a code file clear AA on a page and on the shelf")
+    func codeWordsClearAA() throws {
+        let words = [
+            Stanford.codeKeywordNSColor, Stanford.codeStringNSColor, Stanford.codeNumberNSColor,
+            Stanford.codeLiteralNSColor, Stanford.codeValueNSColor, Stanford.codeCommentNSColor
+        ].map(Color.init(nsColor:))
+        for word in words {
+            let light = try #require(resolvedHexAndAlpha(word, .aqua)).hex
+            let dark = try #require(resolvedHexAndAlpha(word, .darkAqua)).hex
+            for surface in [Stanford.workspaceContentLightHex, Stanford.workspaceShelfLightHex] {
+                #expect(contrastRatio(light, surface) >= 4.5, "#\(String(light, radix: 16))")
+            }
+            for surface in [Stanford.workspaceContentDarkHex, Stanford.workspaceShelfDarkHex] {
+                #expect(contrastRatio(dark, surface) >= 4.5, "#\(String(dark, radix: 16))")
+            }
+        }
+    }
+
+    @Test("Every symbol named in the code exists, so no icon is an empty space")
+    func namedSymbolsExist() throws {
+        // The value may choose between names. One it is compared with is no name.
+        let value = try NSRegularExpression(pattern: #"(?:systemName|systemImage|symbolName|icon): ([^,\n]*)"#)
+        let name = try NSRegularExpression(pattern: #"(?<!== )"([a-z0-9]+(?:\.[a-z0-9]+)*)""#)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let files = FileManager.default.enumerator(at: root.appendingPathComponent("Astra"), includingPropertiesForKeys: nil)?
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
+        var names: Set<String> = [
+            TaskActivityPresentation(taskID: UUID(), kind: .waitingForResource, request: nil).sidebarSystemImage ?? "none"
+        ]
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for match in value.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                for found in name.matches(in: text, range: match.range(at: 1)) {
+                    if let range = Range(found.range(at: 1), in: text) { names.insert(String(text[range])) }
+                }
+            }
+        }
+        #expect(names.count > 200)
+        let missing = names.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }.sorted()
+        #expect(missing.isEmpty, "macOS has no symbol with these names: \(missing)")
+    }
+
+    @Test("Only documents have serif headings: the app's titles share one letter")
+    func onlyDocumentsUseTheSerif() throws {
+        let documents: Set<String> = [
+            "StanfordTheme.swift", "MarkdownTextView.swift", "MarkdownRenderSegments.swift",
+            "WorkspaceContextTextStyle.swift"
+        ]
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let files = FileManager.default.enumerator(at: root.appendingPathComponent("Astra"), includingPropertiesForKeys: nil)?
+            .compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" && !documents.contains($0.lastPathComponent) } ?? []
+        #expect(files.count > 100)
+        let serif = ["Stanford.heading(", "Stanford.nsHeading(", "Stanford.documentExcerpt(", "design: .serif"]
+        let violations = try files.filter { file in
+            let text = try String(contentsOf: file, encoding: .utf8)
+            return serif.contains { text.contains($0) }
+        }.map(\.lastPathComponent)
+        #expect(violations.isEmpty, "Use Stanford.pageTitle for a title: \(violations)")
+    }
+
+    @Test("Short texts use the app's grays: the system's are too pale on white")
+    func viewsDoNotUseTheSystemGrays() throws {
+        // `.secondary` is 3.9:1 on white and `.tertiary` 1.8:1. The windows that keep
+        // the controls of macOS keep its grays too.
+        let native: Set<String> = [
+            "SettingsView.swift", "SettingsRuntimeTab.swift", "RuntimeSetupSection.swift",
+            "AntigravityADCSetupPanel.swift", "LogViewerView.swift", "UsageDashboardView.swift"
+        ]
+        let gray = try NSRegularExpression(pattern: #"foregroundStyle\([^)]*(?<![\w.])(Color)?\.(secondary|tertiary)\b(?!\.opacity)|^\s*\.(secondary|tertiary)$"#)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let files = FileManager.default.enumerator(at: root.appendingPathComponent("Astra/Views"), includingPropertiesForKeys: nil)?
+            .compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" && !native.contains($0.lastPathComponent) } ?? []
+        #expect(files.count > 100)
+        var violations: [String] = []
+        for file in files {
+            for (index, line) in try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n").enumerated()
+            where gray.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {
+                violations.append("\(file.lastPathComponent):\(index + 1)")
+            }
+        }
+        #expect(violations.isEmpty, "Use Stanford.textSecondary or textTertiary: \(violations)")
+    }
+
     @Test("The text of the workspace bar clears AA on it")
     func barTextClearsAA() throws {
-        // The bar is dark in both appearances and shows the dark values of the
-        // two text tokens it uses.
+        // The bar is dark in both appearances and shows the dark values of its
+        // two text tokens.
         let bar = try #require(resolvedHexAndAlpha(Stanford.workspaceBarBackground, .aqua)).hex
-        #expect(contrastRatio(Stanford.readingTextDarkHex, bar) >= 4.5)
-        #expect(contrastRatio(Stanford.textSecondaryDarkHex, bar) >= 4.5)
+        for text in [Stanford.workspaceFrameText, Stanford.workspaceFrameSecondaryText] {
+            #expect(contrastRatio(try #require(resolvedHexAndAlpha(text, .darkAqua)).hex, bar) >= 4.5)
+        }
     }
 
     @Test("Views draw from Stanford tokens, not wallpaper-, OS- or accent-dependent sources")
@@ -271,7 +416,7 @@ struct ThemeTests {
         // Each pattern is a way the same build rendered differently per Mac: a tinted or
         // OS-versioned system background, a translucent material, macOS 26 Liquid Glass,
         // or the user's System Settings accent. Surfaces come from `Stanford` tokens and
-        // accents from `Stanford.interactive` / `lagunitaNSColor`.
+        // accents from `Stanford.interactive` / `interactiveNSColor`.
         let banned = try NSRegularExpression(pattern: [
             #"\.(windowBackgroundColor|underPageBackgroundColor|textBackgroundColor|controlBackgroundColor)"#,
             #"\.(controlAccentColor|selectedTextBackgroundColor|selectedContentBackgroundColor)"#,
@@ -297,6 +442,59 @@ struct ThemeTests {
         #expect(violations.isEmpty, "Use a Stanford surface or accent token:\n\(violations.joined(separator: "\n"))")
     }
 
+    @Test("A menu takes the scheme of the content, inside the dark frame and outside it")
+    func menuSchemeFollowsTheContent() {
+        for scheme in [ColorScheme.light, .dark] {
+            var environment = EnvironmentValues()
+            environment.colorScheme = scheme
+            #expect(environment.workspaceBarContentScheme == scheme)
+            environment.workspaceBarContentScheme = scheme
+            environment.colorScheme = .dark // the bar
+            #expect(environment.workspaceBarContentScheme == scheme)
+        }
+    }
+
+    @Test("Workspace navigation names its colors and never mixes its own")
+    func navigationColorsComeFromTheTheme() throws {
+        // A hex value in a view is a color that a change of the theme misses.
+        let raw = #"(Color|NSColor)(\.stanford)?\((light|hex|red|hue|\.sRGB|srgbRed|calibratedRed):?"#
+        let named = #"Color\.(red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink)\b"#
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let navigation = root.appendingPathComponent("Astra/Views/Navigation")
+        let files = try FileManager.default.contentsOfDirectory(at: navigation, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" } + [root.appendingPathComponent("Astra/Views/Components/MenuStyle.swift")]
+        #expect(files.count > 20)
+        var violations: [String] = []
+        for file in files {
+            for (index, line) in try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n").enumerated() {
+                let code = line.components(separatedBy: "//").first ?? line
+                if code.range(of: "\(raw)|\(named)", options: .regularExpression) != nil {
+                    violations.append("\(file.lastPathComponent):\(index + 1)  \(line.trimmingCharacters(in: .whitespaces))")
+                }
+            }
+        }
+        #expect(violations.isEmpty, "Add the color to StanfordTheme.swift:\n\(violations.joined(separator: "\n"))")
+    }
+
+    @Test("Every menu of workspace navigation stands on the menu surface")
+    func menusShareOneSurface() throws {
+        // A popover without it shows what is behind the window.
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let views = root.appendingPathComponent("Astra/Views")
+        let files = try FileManager.default.contentsOfDirectory(
+            at: views.appendingPathComponent("Navigation"), includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "swift" } + [
+            "TaskMainView.swift", "TaskDecisionDockView.swift", "Components/ComposerToolbar.swift",
+            "Components/AppMenu.swift"
+        ].map(views.appendingPathComponent)
+        for file in files {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            let popovers = source.components(separatedBy: ".popover(").count - 1
+            let surfaces = source.components(separatedBy: ".menuSurface()").count - 1
+            #expect(popovers == surfaces, "\(file.lastPathComponent): \(popovers) popovers, \(surfaces) surfaces")
+        }
+    }
+
     @Test("A TextEditor painted with the card token hides its own scroll background")
     func textEditorsHideTheirScrollBackground() throws {
         // TextEditor's scroll view fills with a system color over `.background`, so the token
@@ -319,9 +517,9 @@ struct ThemeTests {
         #expect(violations.isEmpty, "Add .scrollContentBackground(.hidden) before the token background:\n\(violations.joined(separator: "\n"))")
     }
 
-    @Test("The interaction accent reaches AppKit text views as the same lagunita hue")
+    @Test("The interaction accent reaches AppKit text views as the same hue")
     func interactionAccentReachesAppKit() {
-        for (appearance, hex) in [(NSAppearance.Name.aqua, Stanford.lagunitaLightHex), (.darkAqua, Stanford.lagunitaDarkHex)] {
+        for (appearance, hex) in [(NSAppearance.Name.aqua, Stanford.workspaceAccentLightHex), (.darkAqua, Stanford.workspaceAccentDarkHex)] {
             guard let accent = resolvedHexAndAlpha(Stanford.interactive, appearance) else {
                 Issue.record("Could not resolve interactive in \(appearance)")
                 continue
@@ -332,7 +530,7 @@ struct ThemeTests {
                 selection = (Stanford.textSelectionAttributes[.backgroundColor] as? NSColor)?.usingColorSpace(.sRGB)
             }
             #expect(abs((selection?.alphaComponent ?? 0) - 0.30) < 0.01, "selection is a 30% wash in \(appearance)")
-            #expect(Stanford.interactiveNSColor === Stanford.lagunitaNSColor)
+            #expect(Stanford.interactiveNSColor === Stanford.workspaceAccentNSColor)
         }
     }
 

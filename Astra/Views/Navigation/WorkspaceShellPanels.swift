@@ -77,7 +77,7 @@ struct WorkspaceShellPanels<Header: View & Equatable, Content: View, Details: Vi
             .animation(nil, value: widths)
             .animation(nil, value: isShelfWide)
         }
-        .ignoresSafeArea(.container, edges: .top)
+        .workspaceSheetFrame()
     }
 
     private func widths(available: CGFloat) -> WorkspaceSidePanelWidths {
@@ -109,8 +109,10 @@ struct WorkspaceShellPanels<Header: View & Equatable, Content: View, Details: Vi
 
     private func edge(isActive: Bool) -> some View {
         Rectangle()
-            .fill(isActive ? Stanford.interactive : Stanford.separator)
+            .fill(isActive ? Stanford.workspaceAccent : Stanford.borderSubtle)
             .frame(width: isActive ? 3 : 1)
+            // The shelf and the page share one frame above them.
+            .padding(.top, WorkspacePageLayout.headerHeight)
             .allowsHitTesting(false)
     }
 

@@ -360,6 +360,44 @@ struct WorkspaceAppDetailDataLoaderTests {
         #expect(snapshot.errorMessage == "Could not load app manifest.")
     }
 
+    @Test("a run that waits for the person stays, however many runs came after it")
+    func waitingRunOutlivesTheShortHistory() {
+        let workspace = Workspace(name: "Runs", primaryPath: "")
+        let app = WorkspaceApp(
+            workspaceID: workspace.id,
+            logicalID: "run-app",
+            name: "Run App",
+            manifestRelativePath: ".astra/apps/run-app/manifest.json",
+            appDirectoryRelativePath: ".astra/apps/run-app",
+            manifestDigest: "digest"
+        )
+        func run(_ action: String, _ status: WorkspaceAppRunStatus, at second: Int) -> WorkspaceAppRun {
+            WorkspaceAppRun(
+                workspaceID: workspace.id,
+                appID: app.id,
+                appLogicalID: app.logicalID,
+                actionID: action,
+                trigger: .user,
+                status: status,
+                startedAt: Date(timeIntervalSince1970: TimeInterval(second)),
+                outputSummary: ""
+            )
+        }
+        // An HTML app reads its tables each time its page opens, and stores each read as a run.
+        let reads = (0..<20).map { run("read_\($0)", .completed, at: 100 + $0) }
+
+        let snapshot = WorkspaceAppDetailDataLoader().load(
+            app: app,
+            workspace: workspace,
+            runs: [run("approve", .waiting, at: 2), run("over_budget", .blocked, at: 1)] + reads
+        )
+
+        // A blocked run is over, with nothing to answer: it leaves with its age.
+        #expect(snapshot.runs.map(\.actionID) == (12..<20).reversed().map { "read_\($0)" } + ["approve"])
+        let attention = WorkspaceAppRunHistoryPresentationBuilder.presentation(runs: snapshot.runs).attentionRows
+        #expect(attention.map(\.actionID) == ["approve"])
+    }
+
     @Test("run history surfaces waiting/blocked runs as the attention queue (B4)")
     func runHistoryAttentionQueuePartition() {
         func snap(_ status: WorkspaceAppRunStatus, _ action: String) -> WorkspaceAppRunSnapshot {

@@ -123,7 +123,7 @@ private struct AllCapabilitiesSectionView: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(section.title)
-                    .font(Stanford.heading(18))
+                    .font(Stanford.pageTitle(18))
                     .foregroundStyle(Stanford.black)
                     .accessibilityAddTraits(.isHeader)
                 if let detail = section.items.isEmpty ? section.emptyText : section.detail, !detail.isEmpty {

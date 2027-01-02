@@ -31,12 +31,12 @@ struct OnboardingProgressHeader: View {
 
                 if allowsDismiss {
                     Button("Close", action: onDismiss)
-                        .font(Stanford.body(13))
+                        .formButton()
                         .keyboardShortcut(.cancelAction)
                         .accessibilityLabel("Close setup")
                 } else {
                     Button(OnboardingPresentationPolicy.quitActionTitle, action: onQuit)
-                        .font(Stanford.body(13))
+                        .formButton()
                         .help(OnboardingPresentationPolicy.quitActionHelp)
                         .accessibilityHint(OnboardingPresentationPolicy.quitActionHelp)
                 }
@@ -85,7 +85,7 @@ struct OnboardingActionFooter: View {
         HStack(spacing: 16) {
             if showsBack {
                 Button("Back", action: onBack)
-                    .font(Stanford.body(13))
+                    .formButton()
             }
 
             footerMessage

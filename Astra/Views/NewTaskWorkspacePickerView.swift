@@ -92,10 +92,10 @@ struct NewTaskWorkspacePickerView: View {
             HStack(spacing: 6) {
                 Image(systemName: isSelected ? "folder.fill" : "folder")
                     .font(Stanford.ui(12))
-                    .foregroundStyle(isSelected ? Stanford.lagunita : Stanford.textTertiary)
+                    .foregroundStyle(isSelected ? Stanford.interactive : Stanford.textTertiary)
                 Text(NewTaskWorkspacePicker.segmentTitle(workspace.name))
                     .font(Stanford.ui(13, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? Stanford.lagunita : Stanford.textSecondary)
+                    .foregroundStyle(isSelected ? Stanford.interactive : Stanford.textSecondary)
                     .lineLimit(1)
             }
             .padding(.horizontal, 12)
@@ -122,7 +122,7 @@ struct NewTaskWorkspacePickerView: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(Stanford.ui(13, weight: .semibold))
-                .foregroundStyle(isMenuPresented ? Stanford.lagunita : Stanford.textSecondary)
+                .foregroundStyle(isMenuPresented ? Stanford.interactive : Stanford.textSecondary)
                 .padding(.horizontal, 12)
                 .frame(height: 30)
                 .background {
@@ -271,17 +271,17 @@ private struct NewTaskWorkspaceMenu: View {
             HStack(spacing: 10) {
                 Image(systemName: isCurrent ? "folder.fill" : "folder")
                     .font(Stanford.ui(13))
-                    .foregroundStyle(isCurrent || isHighlighted ? Stanford.lagunita : Stanford.textSecondary)
+                    .foregroundStyle(isCurrent || isHighlighted ? Stanford.interactive : Stanford.textSecondary)
                     .frame(width: 18)
                 Text(workspace.name)
                     .font(Stanford.ui(13, weight: isCurrent ? .semibold : .regular))
-                    .foregroundStyle(isCurrent || isHighlighted ? Stanford.lagunita : Color.primary)
+                    .foregroundStyle(isCurrent || isHighlighted ? Stanford.interactive : Color.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 8)
                 if runningCount > 0 {
                     Circle()
-                        .fill(Stanford.lagunita)
+                        .fill(Stanford.interactive)
                         .frame(width: 6, height: 6)
                         .help(runningCount == 1 ? "1 task running" : "\(runningCount) tasks running")
                         .accessibilityLabel("\(runningCount) running")
@@ -289,18 +289,18 @@ private struct NewTaskWorkspaceMenu: View {
                 if isCurrent {
                     Image(systemName: "checkmark")
                         .font(Stanford.ui(11, weight: .semibold))
-                        .foregroundStyle(Stanford.lagunita)
+                        .foregroundStyle(Stanford.interactive)
                 } else if isHighlighted {
                     Image(systemName: "return")
                         .font(Stanford.ui(11, weight: .semibold))
-                        .foregroundStyle(Stanford.lagunita)
+                        .foregroundStyle(Stanford.interactive)
                 }
             }
             .padding(.horizontal, 10)
             .frame(height: 32)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isHighlighted ? Stanford.lagunita.opacity(Stanford.fillTint) : Color.clear)
+                    .fill(isHighlighted ? Stanford.interactive.opacity(Stanford.fillTint) : Color.clear)
             )
             .padding(.horizontal, 6)
             .contentShape(Rectangle())
@@ -331,7 +331,7 @@ private struct NewTaskWorkspaceMenu: View {
         }
         .buttonStyle(.plain)
         .font(Stanford.caption(12).weight(.semibold))
-        .foregroundStyle(Stanford.lagunita)
+        .foregroundStyle(Stanford.interactive)
         .padding(.horizontal, 14)
         .frame(height: 36)
     }

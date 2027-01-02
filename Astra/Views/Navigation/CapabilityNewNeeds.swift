@@ -29,7 +29,7 @@ struct CapabilityNewNeeds: View {
             HStack(spacing: 12) {
                 Image(systemName: isChosen ? "largecircle.fill.circle" : "circle")
                     .font(.system(size: 15))
-                    .foregroundStyle(isChosen ? Stanford.interactive : Stanford.textTertiary)
+                    .foregroundStyle(isChosen ? Stanford.workspaceAccent : Stanford.textTertiary)
                     .frame(width: 20)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
@@ -77,10 +77,10 @@ struct CapabilityNewNeeds: View {
     private var account: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(CapabilityNewWords.signInTitle).font(Stanford.ui(14)).foregroundStyle(Stanford.black).fixedSize()
-            Picker(CapabilityNewWords.signInTitle, selection: model.binding(\.signIn)) {
-                ForEach(CapabilitySignInKind.allCases, id: \.self) { Text(CapabilityNewWords.title($0)).tag($0) }
-            }
-            .labelsHidden()
+            MenuField(
+                CapabilityNewWords.signInTitle, selection: model.binding(\.signIn),
+                values: CapabilitySignInKind.allCases, name: CapabilityNewWords.title
+            )
             .fixedSize()
             Text(model.form.signIn == .none
                 ? CapabilityNewWords.signInDetailWithoutKey : CapabilityNewWords.signInDetail)

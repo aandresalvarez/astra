@@ -15,15 +15,6 @@ enum WorkspaceBarLayout {
     static let iconButtonSize: CGFloat = 28
 }
 
-extension Stanford {
-    // The bar stands in the sidebar column of a split view. There `.primary`
-    // and `Divider` follow the window and not the color scheme set on the bar:
-    // in light mode they are black on the dark teal. These follow the scheme,
-    // and so does `readingText`, the color of the names.
-    static let workspaceBarHover = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.05, darkOpacity: 0.09)
-    static let workspaceBarLine = Color(light: 0x000000, dark: 0xFFFFFF, opacity: 0.14)
-}
-
 struct WorkspaceBarDivider: View {
     var body: some View {
         Rectangle().fill(Stanford.workspaceBarLine).frame(height: 1).accessibilityHidden(true)
@@ -31,21 +22,21 @@ struct WorkspaceBarDivider: View {
 }
 
 private struct WorkspaceBarContentSchemeKey: EnvironmentKey {
-    static let defaultValue: ColorScheme = .light
+    static let defaultValue: ColorScheme? = nil
 }
 
 extension EnvironmentValues {
     /// The color scheme outside the bar. The bar is dark in both modes; the
     /// selected row, and everything that opens over the content, go back to
-    /// this one.
+    /// this one. Outside the bar it is the scheme that is set there.
     var workspaceBarContentScheme: ColorScheme {
-        get { self[WorkspaceBarContentSchemeKey.self] }
+        get { self[WorkspaceBarContentSchemeKey.self] ?? colorScheme }
         set { self[WorkspaceBarContentSchemeKey.self] = newValue }
     }
 }
 
 extension View {
-    /// Dark teal in both modes, with content that reads on it.
+    /// Dark green in both modes, with content that reads on it.
     func workspaceBarSurface(contentScheme: ColorScheme) -> some View {
         environment(\.colorScheme, .dark)
             .environment(\.workspaceBarContentScheme, contentScheme)
@@ -55,8 +46,8 @@ extension View {
     }
 }
 
-/// The surface of a row. Selected, it has the color of the content area and no
-/// corner on the right, so the two read as one piece.
+/// The surface of a row. Selected, it has the color of the sheet and is joined
+/// to it, so the two read as one piece.
 struct WorkspaceBarRowBackground: View {
     let isSelected: Bool
     let isHovered: Bool
@@ -72,7 +63,7 @@ struct WorkspaceBarRowBackground: View {
         )
         ZStack {
             if isSelected {
-                shape.fill(Stanford.canvasBackground).environment(\.colorScheme, contentScheme)
+                WorkspaceJoinedRowShape().fill(Stanford.workspaceContent).environment(\.colorScheme, contentScheme)
             } else if isHovered {
                 shape.fill(Stanford.workspaceBarHover)
             }
@@ -124,7 +115,7 @@ struct WorkspaceBarIcon: View {
     var body: some View {
         Image(systemName: symbolName)
             .font(Stanford.ui(14, weight: .medium))
-            .foregroundStyle(Stanford.readingText)
+            .foregroundStyle(Stanford.workspaceFrameText)
             .frame(width: WorkspaceBarLayout.iconButtonSize, height: WorkspaceBarLayout.iconButtonSize)
             .contentShape(Rectangle())
     }
