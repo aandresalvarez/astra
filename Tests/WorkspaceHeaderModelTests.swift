@@ -32,16 +32,19 @@ struct WorkspaceHeaderModelTests {
         #expect(model.count(for: .overview) == nil)
     }
 
-    @Test("New task is not offered on the pages that hold the composer")
+    @Test("New task is not offered on the pages that hold the composer, nor beside an open task")
     func newTaskButton() {
         var model = makeModel()
         for section in WorkspaceSection.allCases {
             model.selectedSection = section
             #expect(model.showsNewTask == ![.overview, .tasks].contains(section))
         }
-        model.selectedSection = .tasks
+        // Beside another task it is on the row of the workspace.
         model.openTask = WorkspaceHeaderTask(task: makeTask(status: .completed))
-        #expect(model.showsNewTask)
+        for section in WorkspaceSection.allCases {
+            model.selectedSection = section
+            #expect(!model.showsNewTask)
+        }
     }
 
     @Test("The list of pages opens on the board from a task, and on the current page elsewhere")
@@ -125,53 +128,6 @@ struct WorkspaceHeaderModelTests {
         #expect(WorkspaceHeaderTaskState.resolve(status: .pendingUser, isDone: true, activity: activity(.running)).title == "Running")
     }
 
-    @Test("Close task is offered only for a finished task in review")
-    func closing() {
-        for status in [TaskStatus.completed, .failed, .cancelled, .budgetExceeded] {
-            #expect(WorkspaceHeaderTask.canClose(status: status, isDone: false))
-            #expect(!WorkspaceHeaderTask.canClose(status: status, isDone: true))
-        }
-        for status in [TaskStatus.pendingUser, .running, .queued, .draft] {
-            #expect(!WorkspaceHeaderTask.canClose(status: status, isDone: false))
-        }
-        // The person's next message has not run yet.
-        #expect(!WorkspaceHeaderTask.canClose(status: .completed, isDone: false, activity: activity(.waitingForWorker)))
-        #expect(WorkspaceHeaderTask.canClose(status: .completed, isDone: false, activity: activity(.idle)))
-    }
-
-    @Test("Reopen task is offered only for a closed task, and never beside Close task")
-    func reopening() {
-        #expect(WorkspaceHeaderTask.canReopen(status: .completed, isDone: true))
-        #expect(!WorkspaceHeaderTask.canReopen(status: .completed, isDone: false))
-        #expect(!WorkspaceHeaderTask.canReopen(status: .running, isDone: true))
-
-        let task = makeTask(status: .completed)
-        var shown = WorkspaceHeaderTask(task: task)
-        #expect(shown.canClose && !shown.canReopen)
-        task.isDone = true
-        shown = WorkspaceHeaderTask(task: task)
-        #expect(!shown.canClose && shown.canReopen)
-        #expect(shown.title == task.title)
-    }
-
-    @Test("The strip over the composer never repeats the button of the header", arguments: TaskStatus.allCases, [false, true])
-    func stripKeepsWhatTheHeaderLacks(status: TaskStatus, isDone: Bool) {
-        let header = WorkspaceHeaderTask.canClose(status: status, isDone: isDone)
-            || WorkspaceHeaderTask.canReopen(status: status, isDone: isDone)
-        let changesNow = status != .running && status != .draft
-        #expect(WorkspaceHeaderTask.stripTogglesDone(status: status, isDone: isDone, isInWorkspace: true)
-            == (changesNow && !header))
-        // The row of a task without a workspace has only its name.
-        #expect(WorkspaceHeaderTask.stripTogglesDone(status: status, isDone: isDone, isInWorkspace: false) == changesNow)
-    }
-
-    @Test("A task that asks for input can still be closed beside its question")
-    func stripClosesTaskThatAsks() {
-        #expect(WorkspaceHeaderTask.stripTogglesDone(status: .pendingUser, isDone: false, isInWorkspace: true))
-        #expect(!WorkspaceHeaderTask.stripTogglesDone(status: .completed, isDone: false, isInWorkspace: true))
-        #expect(!WorkspaceHeaderTask.stripTogglesDone(status: .completed, isDone: true, isInWorkspace: true))
-    }
-
     @Test("A rename saves a trimmed name that is new, and nothing else")
     func renaming() {
         #expect(WorkspaceHeaderTask.renamed(from: "Report", to: "  Weekly report \n") == "Weekly report")
@@ -214,14 +170,14 @@ struct WorkspaceHeaderModelTests {
         #expect(steps.allSatisfy { $0.workspaceNameWidth != nil })
     }
 
-    @Test("With a task the row gives up long names, then the words of buttons, then the state's words")
+    @Test("With a task the row gives up long names, then the state's words, then the workspace's name")
     func taskStepOrder() throws {
         let steps = WorkspaceHeaderStep.steps(isTaskOpen: true)
         let shortTitle = try #require(steps.firstIndex { $0.taskTitleWidth < steps[0].taskTitleWidth })
-        let noWords = try #require(steps.firstIndex { !$0.showsButtonWords })
         let noStateWords = try #require(steps.firstIndex { !$0.showsStateWords })
-        #expect(shortTitle < noWords)
-        #expect(noWords < noStateWords)
+        let noWorkspaceName = try #require(steps.firstIndex { $0.workspaceNameWidth == nil })
+        #expect(shortTitle < noStateWords)
+        #expect(noStateWords < noWorkspaceName)
         // The icon of the state says it without words, and it goes last.
         #expect(steps.firstIndex { !$0.showsState } == steps.count - 1)
         // A title never disappears.

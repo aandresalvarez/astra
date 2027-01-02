@@ -8,12 +8,14 @@ import SwiftUI
 /// so the row, a web page or a terminal below cannot clip or cover it, the
 /// keyboard goes back to where it was when it closes, and Escape and a click
 /// outside close it without a layer over the whole window.
-struct WorkspaceHeaderRow<TaskMenu: View, Trailing: View>: View {
+struct WorkspaceHeaderRow<TaskMenu: View, TaskControls: View, Trailing: View>: View {
     let model: WorkspaceHeaderModel
     let actions: WorkspaceHeaderActions
-    /// The menu, files and diagnostics of the open task. It receives the action
-    /// that starts a rename, or nil when the task cannot be renamed.
+    /// The menu of the open task, beside its name. It receives the action that
+    /// starts a rename, or nil when the task cannot be renamed.
     @ViewBuilder let taskMenu: (_ renameTask: (() -> Void)?) -> TaskMenu
+    /// What else the open task shows here, such as its diagnostics.
+    @ViewBuilder let taskControls: () -> TaskControls
     /// The buttons at the end of the row, such as the shelf's.
     @ViewBuilder let trailing: () -> Trailing
 
@@ -33,6 +35,7 @@ struct WorkspaceHeaderRow<TaskMenu: View, Trailing: View>: View {
             WorkspaceHeaderFittedRow(model: model, openPanel: openPanel, offers: .init(actions), relay: relay)
                 .equatable()
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .overlayPreferenceValue(WorkspaceHeaderMoreMenuPlace.Key.self, placedTaskMenu)
             slots
         }
         .padding(.leading, 10)
@@ -80,11 +83,18 @@ struct WorkspaceHeaderRow<TaskMenu: View, Trailing: View>: View {
             .accessibilityHidden(true)
     }
 
+    private func placedTaskMenu(_ place: Anchor<CGRect>?) -> some View {
+        GeometryReader { proxy in
+            if let place {
+                taskMenu(actions.renameTask == nil ? nil : beginRenamingTask)
+                    .position(x: proxy[place].midX, y: proxy[place].midY)
+            }
+        }
+    }
+
     private var slots: some View {
         HStack(spacing: 4) {
-            if model.openTask != nil {
-                taskMenu(actions.renameTask == nil ? nil : beginRenamingTask)
-            }
+            if model.openTask != nil { taskControls() }
             trailing()
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -196,8 +206,11 @@ struct WorkspaceHeaderRow<TaskMenu: View, Trailing: View>: View {
     }
 }
 
-extension WorkspaceHeaderRow where TaskMenu == EmptyView, Trailing == EmptyView {
+extension WorkspaceHeaderRow where TaskMenu == EmptyView, TaskControls == EmptyView, Trailing == EmptyView {
     init(model: WorkspaceHeaderModel, actions: WorkspaceHeaderActions) {
-        self.init(model: model, actions: actions, taskMenu: { _ in EmptyView() }, trailing: { EmptyView() })
+        self.init(
+            model: model, actions: actions,
+            taskMenu: { _ in EmptyView() }, taskControls: { EmptyView() }, trailing: { EmptyView() }
+        )
     }
 }

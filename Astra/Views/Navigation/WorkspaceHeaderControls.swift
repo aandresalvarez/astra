@@ -107,6 +107,8 @@ enum WorkspaceHeaderLayout {
     static let nameInset: CGFloat = 7
     /// Between the name and the tabs. Nothing else sets them apart.
     static let nameToTabs: CGFloat = 22
+    static let buttonHeight: CGFloat = 30
+    static let moreMenuWidth: CGFloat = 28
     @MainActor static var titleFont: Font { Stanford.ui(18, weight: .bold) }
 }
 
@@ -221,7 +223,7 @@ struct WorkspaceHeaderButton: View {
             }
             .foregroundStyle(Stanford.black)
             .padding(.horizontal, showsTitle ? 11 : 8)
-            .frame(height: 30)
+            .frame(height: WorkspaceHeaderLayout.buttonHeight)
             .background(fill, in: shape)
             .contentShape(Rectangle())
         }
@@ -249,6 +251,48 @@ struct WorkspaceHeaderButton: View {
         case .plain, .quiet:
             Color.primary.opacity(isHovered ? Stanford.fillTint : 0)
         }
+    }
+}
+
+/// The "…" beside the name of the open task, with what the person does to the
+/// task as a whole.
+struct WorkspaceHeaderMoreMenu<Items: View>: View {
+    @ViewBuilder let items: () -> Items
+    @State private var isOpen = false
+    @State private var isHovered = false
+
+    var body: some View {
+        AppMenu(name: "More actions", isPresented: $isOpen, content: items) {
+            Image(systemName: "ellipsis")
+                .font(Stanford.ui(14, weight: .semibold))
+                .foregroundStyle(Stanford.black)
+                .frame(width: WorkspaceHeaderLayout.moreMenuWidth, height: WorkspaceHeaderLayout.buttonHeight)
+                .background(
+                    Color.primary.opacity(isOpen ? Stanford.fillPressed : isHovered ? Stanford.fillTint : 0),
+                    in: RoundedRectangle(cornerRadius: Stanford.radiusMedium, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("More actions")
+        .accessibilityLabel("More actions")
+    }
+}
+
+/// Opens the details of the open task.
+struct WorkspaceHeaderDetailsButton: View {
+    let isShown: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        WorkspaceHeaderButton(
+            title: "Details",
+            systemImage: "checklist.unchecked",
+            style: .quiet(isOn: isShown),
+            showsTitle: false,
+            help: isShown ? "Hide the task details" : "Show the task details",
+            action: toggle
+        )
     }
 }
 
@@ -290,6 +334,22 @@ enum WorkspaceHeaderPanel: Hashable {
         ) {
             value.merge(nextValue()) { _, new in new }
         }
+    }
+}
+
+/// Where the menu of the open task stands. Every step of the row keeps the same
+/// room for it, and the menu itself is over the row.
+struct WorkspaceHeaderMoreMenuPlace: View {
+    var body: some View {
+        Color.clear
+            .frame(width: WorkspaceHeaderLayout.moreMenuWidth, height: WorkspaceHeaderLayout.buttonHeight)
+            .anchorPreference(key: Key.self, value: .bounds) { $0 }
+            .accessibilityHidden(true)
+    }
+
+    struct Key: PreferenceKey {
+        static var defaultValue: Anchor<CGRect>? { nil }
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
     }
 }
 

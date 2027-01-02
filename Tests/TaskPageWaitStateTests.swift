@@ -160,7 +160,6 @@ struct TaskPageWaitStateTests {
         #expect(shown.state.title == "Needs input")
         #expect(shown.state.detail == "The page needs you to sign in.")
         #expect(shown.state.needsPerson)
-        #expect(!shown.canClose)
         #expect(WorkspaceHeaderTask(task: task, activity: activity).state.title == "Running")
         #expect(WorkspaceHeaderTaskState.waiting(.control).detail == "The task waits until you give the page back.")
         // The same words and the same mark as a question of the task.

@@ -11,12 +11,12 @@ struct ScreenTransitionContextTests {
     @Test("A shelf that opens says what was there before", arguments: [WorkspaceCanvasItem.markdown, .browser])
     func shelfOpens(item: WorkspaceCanvasItem) {
         let alone = ScreenTransitionPanelChange.beforeCanvasChange(
-            current: nil, detailsShown: false, next: item, hasWorkspace: true
+            current: nil, detailsShown: false, next: item
         )
         #expect(alone.fields == ["direction": "open", "panel_before": "none", "panel_after": "shelf_\(item.rawValue)"])
 
         let besideDetails = ScreenTransitionPanelChange.beforeCanvasChange(
-            current: nil, detailsShown: true, next: item, hasWorkspace: true
+            current: nil, detailsShown: true, next: item
         )
         #expect(besideDetails.fields == [
             "direction": "switch", "panel_before": "task_details", "panel_after": "shelf_\(item.rawValue)"
@@ -27,7 +27,7 @@ struct ScreenTransitionContextTests {
     func shelfCloses() {
         func close(detailsShown: Bool) -> [String: String] {
             ScreenTransitionPanelChange.beforeCanvasChange(
-                current: .appPreview, detailsShown: detailsShown, next: nil, hasWorkspace: true
+                current: .appPreview, detailsShown: detailsShown, next: nil
             ).fields
         }
         #expect(close(detailsShown: false)["direction"] == "close")
@@ -36,13 +36,13 @@ struct ScreenTransitionContextTests {
         #expect(close(detailsShown: true)["panel_after"] == "task_details")
     }
 
-    @Test("Another task while the details stay is not a panel close, and without a workspace there are none")
+    @Test("Another task while the details stay is not a panel close")
     func unchangedDetails() {
-        let panel = ScreenTransitionPanelChange.panelName(canvas: nil, detailsShown: true, hasWorkspace: true)
+        let panel = ScreenTransitionPanelChange.panelName(canvas: nil, detailsShown: true)
         let transition = ScreenTransitionPanelChange(previous: panel, next: panel)
         #expect(transition.fields["direction"] == "none")
         #expect(transition.fields["panel_after"] == "task_details")
-        #expect(ScreenTransitionPanelChange.panelName(canvas: nil, detailsShown: true, hasWorkspace: false) == nil)
+        #expect(ScreenTransitionPanelChange.panelName(canvas: nil, detailsShown: false) == nil)
     }
 
     @Test("Transition sizes count only the selected persistent owner")

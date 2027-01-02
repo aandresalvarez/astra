@@ -13,8 +13,8 @@ extension EnvironmentValues {
     }
 }
 
-/// What the menu of a task and "/routine" open: the page of a new routine. The
-/// task page asks with a flag, so that it does not read the environment itself.
+/// What "/routine" opens: the page of a new routine. The task page asks with a
+/// flag, so that it does not read the environment itself.
 struct TaskRoutineRequest: ViewModifier {
     @Binding var isRequested: Bool
     @Environment(\.repeatOpenTask) private var repeatOpenTask

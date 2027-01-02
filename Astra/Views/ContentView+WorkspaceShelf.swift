@@ -28,7 +28,7 @@ extension ContentView {
     var sidePanelRequest: WorkspaceSidePanelRequest {
         let shelf = currentShelf
         return WorkspaceSidePanelRequest(
-            wantsDetails: effectiveWorkspace != nil && showsTaskDetails,
+            wantsDetails: showsTaskDetails,
             wantsShelf: shelf.isOpen,
             lastOpened: rightPanel.lastOpenedPanel,
             hasBrowserTab: shelf.hasBrowser,
@@ -40,10 +40,10 @@ extension ContentView {
 
     @ViewBuilder
     var taskDetails: some View {
-        if let task = selectedTask, task.isLive, let workspace = effectiveWorkspace, workspace.isLive {
+        if let task = selectedTask, task.isLive {
             TaskDetailsColumn(
                 task: task,
-                workspace: workspace,
+                workspace: effectiveWorkspace,
                 sshReloadTrigger: sshReloadTrigger,
                 model: taskDetailsModel,
                 actions: TaskDetailsActions(

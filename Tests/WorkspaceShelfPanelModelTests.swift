@@ -69,7 +69,7 @@ struct WorkspaceShelfPanelModelTests {
         let model = makeModel()
         model.openShelfTab(.files, in: one)
         #expect(model.shelf(of: nil) == WorkspaceShelfTabs())
-        #expect(!model.hasAnyPanelPresented(hasWorkspace: false, hasOpenTask: false, shelfOwner: nil))
+        #expect(!model.hasAnyPanelPresented(hasOpenTask: false, shelfOwner: nil))
     }
 
     @Test("Details and the shelf are open together")
@@ -103,8 +103,8 @@ struct WorkspaceShelfPanelModelTests {
         model.setDetailsShown(false)
         model.showShelf(of: one)
         #expect(model.shelf(of: one).canvasItem == nil)
-        #expect(model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: false, shelfOwner: one))
-        #expect(!model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: false, shelfOwner: two))
+        #expect(model.hasAnyPanelPresented(hasOpenTask: false, shelfOwner: one))
+        #expect(!model.hasAnyPanelPresented(hasOpenTask: false, shelfOwner: two))
     }
 
     @Test("The whole window ends with the shelf")

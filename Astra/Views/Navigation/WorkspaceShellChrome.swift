@@ -137,9 +137,12 @@ struct WorkspaceShellTitleRemoval: ViewModifier {
     }
 }
 
-/// The open task's own controls (files, diagnostics, more). They keep their
-/// state in the task view and are drawn in the row above it.
+/// The open task's own menu and controls. They keep their state in the task view
+/// and are drawn in the row above it.
 struct WorkspaceShellTaskControls {
+    /// The "…" beside the name of the task.
+    var menu: AnyView?
+    /// What stands at the end of the row, such as the diagnostics.
     let view: AnyView
 
     struct Key: PreferenceKey {

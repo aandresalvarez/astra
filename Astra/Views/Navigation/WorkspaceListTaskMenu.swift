@@ -18,8 +18,7 @@ struct WorkspaceListTaskMenu {
         if let workspace = task.workspace, !workspace.isLive || workspace.isArchived { return nil }
         // A list pins with its own item, which also moves the row.
         return actions.taskMenu(
-            for: task, activity: activityModel.activity(of: task), rename: rename,
-            hasDoneButton: false, togglePinned: { _ in }
+            for: task, activity: activityModel.activity(of: task), rename: rename, togglePinned: { _ in }
         )
     }
 }

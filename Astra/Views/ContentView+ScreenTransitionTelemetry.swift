@@ -13,8 +13,7 @@ extension ContentView {
         usesSelectedTask: Bool = true
     ) {
         let panels = ScreenTransitionPanelChange.beforeCanvasChange(
-            current: activeWorkspaceCanvasItem, detailsShown: showsTaskDetails, next: item,
-            hasWorkspace: effectiveWorkspace != nil
+            current: activeWorkspaceCanvasItem, detailsShown: showsTaskDetails, next: item
         )
         guard activeWorkspaceCanvasItem != item || panels.previous != panels.next else { return }
         beginScreenTransition(
@@ -32,8 +31,7 @@ extension ContentView {
     }
 
     private func rightPanelName(afterCanvasChange item: WorkspaceCanvasItem?) -> String? {
-        ScreenTransitionPanelChange.panelName(canvas: item, detailsShown: showsTaskDetails,
-                                             hasWorkspace: effectiveWorkspace != nil)
+        ScreenTransitionPanelChange.panelName(canvas: item, detailsShown: showsTaskDetails)
     }
 
     func beginScreenTransition(

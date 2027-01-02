@@ -202,7 +202,7 @@ struct ContentView: View {
 
     /// Whether the window shows the details of the open task.
     var showsTaskDetails: Bool {
-        rightPanel.showsDetails(hasOpenTask: selectedTask != nil)
+        rightPanel.showsDetails(hasOpenTask: selectedTask?.isLive == true)
     }
 
     private var isComposingWorkspaceApp: Bool {
@@ -384,9 +384,7 @@ struct ContentView: View {
     /// into `SidebarPresentationModel`, which then decides whether the workspace
     /// bar still has room for its names.
     private var hasRightSidePanelPresented: Bool {
-        rightPanel.hasAnyPanelPresented(
-            hasWorkspace: effectiveWorkspace != nil, hasOpenTask: selectedTask != nil, shelfOwner: shelfOwner
-        )
+        rightPanel.hasAnyPanelPresented(hasOpenTask: selectedTask?.isLive == true, shelfOwner: shelfOwner)
     }
 
     private var onboardingSheetBinding: Binding<Bool> {
@@ -516,7 +514,11 @@ struct ContentView: View {
                 )
             }
         } else {
-            workspaceShellDetail { _ in WorkspaceShellEmptyHeader(openTask: selectedTask) }
+            workspaceShellDetail { panels in
+                WorkspaceShellEmptyHeader(openTask: selectedTask, isDetailsShown: panels.showsDetails) {
+                    setTaskDetailsPresented(!panels.showsDetails)
+                }
+            }
         }
     }
 
@@ -903,6 +905,8 @@ struct ContentView: View {
             .environment(\.capabilityAttention, runtime.capabilityAttention)
             .environment(\.openCapabilitiesPage, openCapabilitiesPage)
             .environment(\.repeatOpenTask, repeatOpenTask)
+            .environment(\.showTaskDetails) { setTaskDetailsPresented(true) }
+            .environment(taskDetailsModel)
             .environment(capabilityDirectory)
             .modifier(CapabilityDirectoryFeed(
                 isShown: showsCapabilities, workspaces: workspaces,

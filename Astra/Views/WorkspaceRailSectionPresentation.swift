@@ -134,7 +134,7 @@ enum WorkspaceRailSectionPresentation {
 
     /// Basenames that appear more than once (case-insensitive), so those rows
     /// can lead with their parent folder.
-    private static func duplicateBasenames(_ paths: [String]) -> Set<String> {
+    static func duplicateBasenames(_ paths: [String]) -> Set<String> {
         var counts: [String: Int] = [:]
         for path in paths {
             counts[lastPathComponent(path).lowercased(), default: 0] += 1

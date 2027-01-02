@@ -1,10 +1,34 @@
+import AppKit
 import Observation
 import SwiftData
 import SwiftUI
 import ASTRAModels
 import ASTRAPersistence
 
-/// The files the open task made.
+/// What one read of the open task finds.
+struct TaskDetailsFiles: Equatable, Sendable {
+    /// The files it made.
+    var outputs = WorkspaceRailSectionPresentation.OutputFacts()
+    /// What the person gave to it.
+    var attached: [TaskDetailsAttachment] = []
+    /// Its folder, while there is one.
+    var folder: String?
+    var lastRun: TaskDetailsUsage.LastRun?
+
+    /// The folder of a task, which can be there before its first run. Nil also
+    /// for a task without a workspace, which has no place for one. It looks at
+    /// the disk, so a view that is drawn often does not ask.
+    @MainActor
+    static func existingFolder(of task: AgentTask) -> String? {
+        task.isLive ? existing(TaskWorkspaceAccess(task: task).taskFolder) : nil
+    }
+
+    static func existing(_ folder: String) -> String? {
+        FileManager.default.fileExists(atPath: folder) ? folder : nil
+    }
+}
+
+/// The files of the open task, and its last run.
 ///
 /// A running task writes its row many times a second, and one read walks its
 /// folder and its whole history. So a new task and a new status are read at
@@ -12,7 +36,7 @@ import ASTRAPersistence
 @MainActor
 @Observable
 final class TaskDetailsOutputsLoader {
-    typealias Files = WorkspaceRailSectionPresentation.OutputFacts
+    typealias Files = TaskDetailsFiles
     typealias Read = @Sendable (Request) async throws -> Files
     typealias Sleep = @Sendable (Duration) async throws -> Void
 
@@ -142,14 +166,19 @@ final class TaskDetailsOutputsLoader {
         let read = Task.detached(priority: .userInitiated) {
             let context = ModelContext(request.container)
             context.autosaveEnabled = false
+            let folder = WorkspaceFileLayout.readableTaskFolder(
+                workspacePath: request.workspacePath, taskID: request.scope.taskID
+            )
             let files = try TaskHeaderFilesReader.facts(
-                scope: request.scope, inputs: request.inputs,
-                taskFolder: WorkspaceFileLayout.readableTaskFolder(
-                    workspacePath: request.workspacePath, taskID: request.scope.taskID
-                ),
+                scope: request.scope, inputs: request.inputs, taskFolder: folder,
                 workspacePath: request.workspacePath, modelContext: context
             )
-            return WorkspaceRailOutputPresentation.facts(from: files)
+            return TaskDetailsFiles(
+                outputs: WorkspaceRailOutputPresentation.facts(from: files),
+                attached: TaskDetailsAttachment.list(inputs: request.inputs, messagePaths: files.messagePaths),
+                folder: TaskDetailsFiles.existing(folder),
+                lastRun: try TaskDetailsUsage.LastRun.read(of: request.scope.ownerID, in: context)
+            )
         }
         return try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
     }
@@ -176,14 +205,16 @@ struct TaskDetailsOutputsGroup: View {
     let relay: TaskDetailsRelay
 
     var body: some View {
-        if task.isLive, let files = loader.files(of: task), !files.files.isEmpty {
-            TaskDetailsOutputList(files: files) { relay.actions.openOutput($0) }
+        if task.isLive, let files = loader.files(of: task), !files.outputs.files.isEmpty {
+            TaskDetailsOutputList(files: files.outputs, folder: files.folder) { relay.actions.openOutput($0) }
         }
     }
 }
 
 struct TaskDetailsOutputList: View {
     let files: WorkspaceRailSectionPresentation.OutputFacts
+    /// Where the task keeps what it makes.
+    var folder: String?
     let open: (String) -> Void
 
     @State private var showsAll = false
@@ -208,7 +239,7 @@ struct TaskDetailsOutputList: View {
 
     var body: some View {
         let rows = Self.rows(files, showsAll: showsAll)
-        TaskDetailsGroup(title: "Outputs") {
+        TaskDetailsGroup(title: "Outputs", accessory: { folderButton }) {
             // Lazy: a task can have thousands, and the person can ask for all.
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(rows, id: \.path) { row in
@@ -222,6 +253,22 @@ struct TaskDetailsOutputList: View {
             if rows.count < files.files.count {
                 TaskDetailsShowAllButton(count: files.files.count) { showsAll = true }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var folderButton: some View {
+        if let folder {
+            Button { NSWorkspace.shared.open(URL(fileURLWithPath: folder, isDirectory: true)) } label: {
+                Image(systemName: "folder")
+                    .font(Stanford.ui(12, weight: .medium))
+                    .foregroundStyle(Stanford.workspaceAccent)
+                    .frame(width: 22, height: 22, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Open the task folder in Finder")
+            .accessibilityLabel("Open the task folder in Finder")
         }
     }
 }

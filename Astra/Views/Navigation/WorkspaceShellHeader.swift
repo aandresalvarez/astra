@@ -105,7 +105,7 @@ struct WorkspaceShellHeader: View, Equatable {
             model: model,
             actions: rowActions(task: task, routine: model.openRoutine),
             taskMenu: { renameTask in
-                WorkspaceShellTaskControlsSlot()
+                WorkspaceShellTaskMenuSlot()
                     .environment(\.workspaceShellTaskMenu, workspace.isArchived ? nil : task.map {
                         actions.taskMenu(
                             for: $0, activity: activity, rename: renameTask,
@@ -113,6 +113,7 @@ struct WorkspaceShellHeader: View, Equatable {
                         )
                     })
             },
+            taskControls: { WorkspaceShellTaskControlsSlot() },
             trailing: { WorkspaceShellTrailingSlot() }
         )
     }
@@ -181,7 +182,6 @@ struct WorkspaceShellHeader: View, Equatable {
         row.archiveWorkspace = { actions.archiveWorkspace(workspace) }
         if let id = routine?.id { row.runRoutine = { actions.runRoutine(id) } }
         guard let task else { return row }
-        row.toggleTaskDone = { actions.toggleTaskDone(task) }
         row.renameTask = { rename(task, to: $0) }
         return row
     }
@@ -225,6 +225,12 @@ struct WorkspaceShellHeaderActions {
 /// here, and its controls.
 struct WorkspaceShellEmptyHeader: View, Equatable {
     let openTask: AgentTask?
+    var isDetailsShown = false
+    var toggleDetails: () -> Void = {}
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.openTask === rhs.openTask && lhs.isDetailsShown == rhs.isDetailsShown
+    }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -234,8 +240,10 @@ struct WorkspaceShellEmptyHeader: View, Equatable {
                     .foregroundStyle(Stanford.black)
                     .lineLimit(1)
                     .allowsHitTesting(false)
+                WorkspaceShellTaskMenuSlot()
                 Spacer(minLength: 8)
                 WorkspaceShellTaskControlsSlot()
+                WorkspaceHeaderDetailsButton(isShown: isDetailsShown, toggle: toggleDetails)
             } else {
                 Spacer(minLength: 0)
             }

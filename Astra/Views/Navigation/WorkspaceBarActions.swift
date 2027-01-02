@@ -98,12 +98,42 @@ struct WorkspaceBarOptionsMenu: View {
     }
 }
 
+/// Starts a task in the selected workspace. A task belongs to its workspace, so
+/// the button is here and not beside the name of another task.
+struct WorkspaceBarNewTaskButton: View {
+    let workspace: Workspace
+    let actions: WorkspaceBarActions
+
+    var body: some View {
+        Button { actions.newTask(workspace) } label: { WorkspaceBarRowIcon(symbolName: "square.and.pencil") }
+            .buttonStyle(.plain)
+            .help("New task in \(workspace.name) (⌘N)")
+            .accessibilityLabel("New task in \(workspace.name)")
+    }
+}
+
+/// The icon of a button on the selected row.
+struct WorkspaceBarRowIcon: View {
+    let symbolName: String
+
+    static let width: CGFloat = 26
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Image(systemName: symbolName)
+            .font(Stanford.ui(13, weight: .semibold))
+            .foregroundStyle(isHovered ? Stanford.workspaceFrameText : Stanford.workspaceFrameSecondaryText)
+            .frame(width: Self.width, height: Self.width)
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
+    }
+}
+
 /// The visible way to the actions of the selected workspace.
 struct WorkspaceBarOptionsButton: View {
     let workspace: Workspace
     let actions: WorkspaceBarActions
-
-    static let width: CGFloat = 24
 
     var body: some View {
         if workspace.isLive { menu }
@@ -113,11 +143,7 @@ struct WorkspaceBarOptionsButton: View {
         AppMenu(name: "Options for \(workspace.name)") {
             WorkspaceBarOptionsMenu(workspace: workspace, actions: actions)
         } label: {
-            Image(systemName: "ellipsis")
-                .font(Stanford.ui(13, weight: .semibold))
-                .foregroundStyle(Stanford.workspaceFrameSecondaryText)
-                .frame(width: Self.width, height: Self.width)
-                .contentShape(Rectangle())
+            WorkspaceBarRowIcon(symbolName: "ellipsis")
         }
         .menuStyle(.button)
         .buttonStyle(.plain)

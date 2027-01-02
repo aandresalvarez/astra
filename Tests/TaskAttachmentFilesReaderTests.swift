@@ -6,10 +6,10 @@ import ASTRAModels
 import ASTRAPersistence
 @testable import ASTRA
 
-@Suite("Task attachment Files history")
+@Suite("Task attachment history")
 @MainActor
 struct TaskAttachmentFilesReaderTests {
-    @Test("Files retains follow-up attachments outside the transcript window and ignores agent quotes")
+    @Test("Attachments of follow-ups outlive the transcript window, and quotes of the agent are none")
     func attachmentsOutliveTranscriptWindow() throws {
         let container = try ModelContainer(for: Workspace.self, AgentTask.self, TaskEvent.self, TaskRun.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -35,11 +35,7 @@ struct TaskAttachmentFilesReaderTests {
         let paths = try TaskAttachmentFilesReader.paths(scope: TaskAttachmentHistoryScope(task: task), modelContext: ModelContext(container))
         #expect(paths == ["/missing/input.pdf", "/missing/folder", "/tmp/legacy.txt"])
         #expect(task.inputs.isEmpty)
-        let presentation = TaskFilesPopoverPresentation(
-            items: TaskAttachmentFilesReader.merging(paths: paths, with: [TaskFileItem(path: paths[0], source: "input")]),
-            inputs: [])
-        #expect(presentation.fileCount == 3)
-        #expect(presentation.otherFiles.map(\.path) == paths)
+        #expect(TaskDetailsAttachment.list(inputs: [], messagePaths: paths).map(\.path) == paths)
     }
 
     @Test("Imported copies with identical UUIDs keep their attachment histories separate")
@@ -61,7 +57,7 @@ struct TaskAttachmentFilesReaderTests {
         #expect(try TaskAttachmentFilesReader.paths(scope: TaskAttachmentHistoryScope(task: copy), modelContext: reader) == ["/tmp/copy-533.txt"])
     }
 
-    @Test("Header reads run changes and generated files only from its persisted owner")
+    @Test("The files of a task come only from its persisted owner")
     func importedCopyHeaderFiles() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("header-copy-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -83,13 +79,13 @@ struct TaskAttachmentFilesReaderTests {
         }
         try context.save()
         for (task, name) in [(a, "a.md"), (b, "b.md")] {
-            let items = try TaskHeaderFilesReader.items(scope: TaskAttachmentHistoryScope(task: task), inputs: [],
-                taskFolder: "", workspacePath: root.path, modelContext: ModelContext(container))
+            let items = try TaskHeaderFilesReader.facts(scope: TaskAttachmentHistoryScope(task: task), inputs: [],
+                taskFolder: "", workspacePath: root.path, modelContext: ModelContext(container)).items
             #expect(items.map(\.path) == [root.appendingPathComponent(name).path])
         }
     }
 
-    @Test("A follow-up folder with a file extension stays a folder in Files")
+    @Test("A follow-up folder with a file extension stays a folder")
     func followUpFolderKind() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("astra-followup-folder-\(UUID())")
         let folder = root.appendingPathComponent("docs.html")

@@ -40,12 +40,4 @@ enum TaskGeneratedFileOpenRouter {
         }
         return .shelf(path: url.path)
     }
-
-    static func textShelfItems(_ items: [TaskFileItem]) -> [TaskFileItem] {
-        items.filter { $0.destination == .files }
-    }
-
-    static func canOpenTextShelfItems(_ items: [TaskFileItem], canOpenInShelf: Bool) -> Bool {
-        canOpenInShelf && !textShelfItems(items).isEmpty
-    }
 }

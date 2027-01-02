@@ -34,9 +34,14 @@ struct WorkspaceBarRow: View {
         .accessibilityValue(workspace.isArchived ? "Archived" : activity.summary)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .overlay(alignment: .trailing) {
-            if showsOptions {
-                WorkspaceBarOptionsButton(workspace: workspace, actions: actions)
-                    .padding(.trailing, Self.optionsTrailingPadding)
+            if !buttons.isEmpty {
+                HStack(spacing: 0) {
+                    if buttons.contains(.newTask) {
+                        WorkspaceBarNewTaskButton(workspace: workspace, actions: actions)
+                    }
+                    WorkspaceBarOptionsButton(workspace: workspace, actions: actions)
+                }
+                .padding(.trailing, Self.buttonsTrailingPadding)
             }
         }
         .environment(\.colorScheme, isSelected ? contentScheme : .dark)
@@ -54,10 +59,20 @@ struct WorkspaceBarRow: View {
         .workspaceBarDropTarget(workspace, reorder: reorder, move: actions.move)
     }
 
-    /// The narrow bar has no room for it; the context menu has the same list.
-    private var showsOptions: Bool { isSelected && !isNarrow }
+    enum RowButton: Equatable { case newTask, options }
 
-    private static let optionsTrailingPadding: CGFloat = 8
+    /// The narrow bar has no room for them; the context menu has both. Nothing
+    /// starts in an archived workspace.
+    static func buttons(isSelected: Bool, isNarrow: Bool, isArchived: Bool) -> [RowButton] {
+        guard isSelected, !isNarrow else { return [] }
+        return isArchived ? [.options] : [.newTask, .options]
+    }
+
+    private var buttons: [RowButton] {
+        Self.buttons(isSelected: isSelected, isNarrow: isNarrow, isArchived: workspace.isArchived)
+    }
+
+    private static let buttonsTrailingPadding: CGFloat = 8
     static let archivedOpacity: Double = 0.75
 
     @ViewBuilder
@@ -84,9 +99,9 @@ struct WorkspaceBarRow: View {
                 WorkspaceBarSignals(activity: activity)
             }
             .padding(.leading, WorkspaceBarLayout.rowLeadingPadding)
-            .padding(.trailing, showsOptions
-                ? WorkspaceBarOptionsButton.width + Self.optionsTrailingPadding + 4
-                : WorkspaceBarLayout.rowTrailingPadding)
+            .padding(.trailing, buttons.isEmpty
+                ? WorkspaceBarLayout.rowTrailingPadding
+                : CGFloat(buttons.count) * WorkspaceBarRowIcon.width + Self.buttonsTrailingPadding + 4)
             .frame(height: Stanford.sidebarWorkspaceRowHeight)
         }
     }

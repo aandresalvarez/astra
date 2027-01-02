@@ -13,8 +13,8 @@ import Foundation
 /// Reopening a draft and saving it unchanged stores exactly what it loaded.
 enum ComposerAttachments {
     /// Whether `input` is shown as a chip. A path may carry prompt-projection
-    /// whitespace; `~/` and relative strings stay prose, as they always have in
-    /// the persisted input list in Task Files.
+    /// whitespace; `~/` and relative strings stay prose, here and under
+    /// "Attached" in the details of a task.
     static func isAttachment(_ input: String) -> Bool {
         input.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
     }
@@ -37,6 +37,12 @@ enum ComposerAttachments {
             merged.append(attachment)
         }
         return merged
+    }
+
+    /// `inputs` without the file at `path`, in every spelling it is stored with.
+    static func inputs(_ inputs: [String], removing path: String) -> [String] {
+        let removed = TaskFileIndex.normalizedPath(path)
+        return inputs.filter { !isAttachment($0) || TaskFileIndex.normalizedPath($0) != removed }
     }
 
     static func displayName(for path: String) -> String {

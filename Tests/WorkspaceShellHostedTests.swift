@@ -48,7 +48,9 @@ struct WorkspaceShellHostedTests {
             Color.clear
                 .preference(
                     key: WorkspaceShellTaskControls.Key.self,
-                    value: WorkspaceShellTaskControls(view: AnyView(HeaderPassProbe(counter: counter)))
+                    value: WorkspaceShellTaskControls(
+                        menu: AnyView(HeaderPassProbe(counter: counter)), view: AnyView(EmptyView())
+                    )
                 )
                 .background { WorkspaceBarActivityFeed(model: model) }
         }.modelContainer(container))
@@ -137,6 +139,7 @@ struct WorkspaceShellHostedTests {
         for index in 0..<10 {
             type("key \(index)")
             #expect(controls(in: host)?.text == "key \(index)")
+            #expect(probe("menu", in: host)?.text == "key \(index)")
         }
         #expect(counter.pages >= pages + 10)
         #expect(counter.rows == rows)
@@ -157,12 +160,73 @@ struct WorkspaceShellHostedTests {
         #expect(edited.pickerItems.filter(\.isEdited).map(\.section) == [.context])
     }
 
-    private func controls(in view: NSView) -> ShellProbeView? {
-        if let probe = view as? ShellProbeView, probe.name == "controls" { return probe }
+    @Test("An answer shows the details, and the details show the preview of the next message on the page of their task")
+    func detailsAndPageAskEachOther() throws {
+        let task = AgentTask(title: "Example", goal: "example")
+        let container = try ModelContainer(
+            for: ASTRASchema.current, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        Self.retained.append(container)
+        container.mainContext.insert(task)
+        try container.mainContext.save()
+        let page = PageRequests()
+        let details = TaskDetailsModel()
+        let host = NSHostingView(
+            rootView: PageWithRequests(task: task, page: page)
+                .environment(\.showTaskDetails) { page.detailsShown += 1 }
+                .environment(details)
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: -10000, y: -10000, width: 200, height: 100),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        for _ in 0..<5 { turnRunLoop() }
+        for count in 1...2 {
+            page.wantsDetails = true
+            for _ in 0..<100 where page.detailsShown < count { turnRunLoop() }
+            #expect(page.detailsShown == count)
+            #expect(!page.wantsDetails)
+
+            details.showContextPreview(of: task)
+            for _ in 0..<100 where !page.showsPreview { turnRunLoop() }
+            #expect(page.showsPreview)
+            page.showsPreview = false
+        }
+    }
+
+    private func controls(in view: NSView) -> ShellProbeView? { probe("controls", in: view) }
+
+    private func probe(_ name: String, in view: NSView) -> ShellProbeView? {
+        if let probe = view as? ShellProbeView, probe.name == name { return probe }
         for child in view.subviews {
-            if let probe = controls(in: child) { return probe }
+            if let probe = probe(name, in: child) { return probe }
         }
         return nil
+    }
+}
+
+@MainActor
+private final class PageRequests: ObservableObject {
+    @Published var wantsDetails = false
+    @Published var showsPreview = false
+    var detailsShown = 0
+}
+
+private struct PageWithRequests: View {
+    let task: AgentTask
+    @ObservedObject var page: PageRequests
+
+    var body: some View {
+        Color.clear.modifier(TaskDetailsRequests(
+            task: task, wantsDetails: $page.wantsDetails, showsContextPreview: $page.showsPreview
+        ))
     }
 }
 
@@ -178,7 +242,7 @@ private final class Counter {
 }
 
 /// Runs when the header does: each pass of the header makes a new menu for the
-/// open task, and hands it to the controls of the task.
+/// open task, and hands it to the slot beside its name.
 private struct HeaderPassProbe: View {
     let counter: Counter
     @Environment(\.workspaceShellTaskMenu) private var menu
@@ -213,6 +277,7 @@ private struct CountedHeader: View, Equatable {
     var body: some View {
         let _ = { counter.rows += 1 }()
         HStack {
+            WorkspaceShellTaskMenuSlot()
             WorkspaceShellTaskControlsSlot()
             WorkspaceShellTrailingSlot()
         }
@@ -227,7 +292,10 @@ private struct TypingPage: View {
         let _ = { counter.pages += 1 }()
         Color.clear.preference(
             key: WorkspaceShellTaskControls.Key.self,
-            value: WorkspaceShellTaskControls(view: AnyView(ShellProbe(name: "controls", text: typing.text)))
+            value: WorkspaceShellTaskControls(
+                menu: AnyView(ShellProbe(name: "menu", text: typing.text)),
+                view: AnyView(ShellProbe(name: "controls", text: typing.text))
+            )
         )
     }
 }

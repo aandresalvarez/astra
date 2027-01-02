@@ -9,15 +9,14 @@ import Testing
 @MainActor
 @Suite("RightPanelPresentationModel")
 struct RightPanelPresentationModelTests {
-    @Test("Details take room from the page only with a workspace and an open task")
+    @Test("Details take room from the page only with an open task")
     func detailsTakeRoom() {
         let model = RightPanelPresentationModel(defaults: InMemoryDefaults())
-        #expect(!model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: true, shelfOwner: nil))
+        #expect(!model.hasAnyPanelPresented(hasOpenTask: true, shelfOwner: nil))
 
         model.setDetailsShown(true)
-        #expect(model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: true, shelfOwner: nil))
-        #expect(!model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: false, shelfOwner: nil))
-        #expect(!model.hasAnyPanelPresented(hasWorkspace: false, hasOpenTask: true, shelfOwner: nil))
+        #expect(model.hasAnyPanelPresented(hasOpenTask: true, shelfOwner: nil))
+        #expect(!model.hasAnyPanelPresented(hasOpenTask: false, shelfOwner: nil))
     }
 
     @Test("Hiding one panel leaves the other as it is")
@@ -33,6 +32,6 @@ struct RightPanelPresentationModelTests {
         model.showShelf(of: owner)
         model.setDetailsShown(false)
         #expect(model.shelf(of: owner).isOpen)
-        #expect(model.hasAnyPanelPresented(hasWorkspace: true, hasOpenTask: true, shelfOwner: owner))
+        #expect(model.hasAnyPanelPresented(hasOpenTask: true, shelfOwner: owner))
     }
 }

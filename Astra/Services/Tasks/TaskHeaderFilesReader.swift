@@ -3,8 +3,9 @@ import SwiftData
 import ASTRACore
 import ASTRAModels
 
-/// The header reads file facts from its persisted owner, independently of the
-/// paged transcript and its presentation cache. All I/O runs off the main actor.
+/// Reads the file facts of a task from their persisted owner, independently of
+/// the paged transcript and its presentation cache. All I/O runs off the main
+/// actor.
 enum TaskHeaderFilesReader {
     struct Facts: Sendable {
         var items: [TaskFileItem]
@@ -12,16 +13,12 @@ enum TaskHeaderFilesReader {
         /// Recorded activity (including snapshot observations), or the file's
         /// modification date when no record exists. Independent of provenance.
         var activityDates: [String: Date] = [:]
+        /// What came with the messages of the person, also when it is missing.
+        var messagePaths: [String] = []
 
         static func pathIdentity(_ path: String) -> String {
             URL(fileURLWithPath: TaskFileIndex.normalizedPath(path)).standardizedFileURL.path
         }
-    }
-
-    static func items(scope: TaskAttachmentHistoryScope, inputs: [String], taskFolder: String,
-                      workspacePath: String, modelContext: ModelContext) throws -> [TaskFileItem] {
-        try facts(scope: scope, inputs: inputs, taskFolder: taskFolder,
-                  workspacePath: workspacePath, modelContext: modelContext).items
     }
 
     static func facts(scope: TaskAttachmentHistoryScope, inputs: [String], taskFolder: String,
@@ -59,7 +56,7 @@ enum TaskHeaderFilesReader {
             dates[Facts.pathIdentity(item.path)] = date
         }
         return Facts(items: items, userProvidedPaths: try providedPaths(inputs + paths, discovered: generated),
-                     activityDates: dates)
+                     activityDates: dates, messagePaths: paths)
     }
 
     private static func canonicalPath(_ path: String) -> String {

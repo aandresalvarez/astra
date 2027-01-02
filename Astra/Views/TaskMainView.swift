@@ -125,9 +125,8 @@ struct TaskMainView: View {
     @State private var wantsRoutineFromTask = false
     @State private var scheduleCreationTaskID: UUID?
     @State private var scheduleStatusMessage: TaskScopedStatusMessage?
-    @State private var isShowingFilesPopover = false
+    @State private var wantsTaskDetails = false
     @State private var isShowingDiagnosticsPopover = false
-    @State private var headerFileItemsCache: (scope: TaskAttachmentHistoryScope, items: [TaskFileItem])?
     /// Not `private`: refreshed from `TaskMainViewTaskFolderCaches.swift`.
     @State var diagnosticFileGroupsCache: [TaskDiagnosticFileGroup] = []
     @State var runFileChangeCountsCache = TaskRunVisibleFileChangeCounts()
@@ -147,7 +146,6 @@ struct TaskMainView: View {
     @State var missionControlStateRevision = 0
     @State private var isGeneratingRecap = false
     @State private var recapStatusMessage: String?
-    @State private var showCopyConfirmation = false
     @State private var pasteMonitor: Any?
     @State var threadViewModel = TaskThreadViewModel()
     @State private var sshConnections: [SSHConnection] = []
@@ -373,7 +371,10 @@ struct TaskMainView: View {
         .navigationSubtitle("")
         .preference(
             key: WorkspaceShellTaskControls.Key.self,
-            value: .init(view: AnyView(taskControlBar(decisionDockVisible: decisionDockVisible)))
+            value: .init(
+                menu: AnyView(moreMenu(leavingOut: WorkspaceShellTaskMenuItems.offered(by: dockPresentation, behind: stop))),
+                view: AnyView(taskControlBar(decisionDockVisible: decisionDockVisible))
+            )
         )
         .environment(\.openURL, OpenURLAction { url in
             let destination = TaskGeneratedFiles.shelfDestination(for: url.path)
@@ -398,6 +399,9 @@ struct TaskMainView: View {
             }
         }
         .modifier(TaskRoutineRequest(isRequested: $wantsRoutineFromTask))
+        .modifier(TaskDetailsRequests(
+            task: task, wantsDetails: $wantsTaskDetails, showsContextPreview: $showContextPreview
+        ))
         .sheet(isPresented: $showCheckpointBrowser) {
             TaskCheckpointBrowserSheet(
                 task: task,
@@ -463,9 +467,6 @@ struct TaskMainView: View {
         }
         .task(id: planStateCacheRefreshTrigger) {
             refreshPlanStateCache(reason: .planEvent)
-        }
-        .task(id: headerFileItemsInputSignature) {
-            await recomputeHeaderFileItems()
         }
         .task(id: diagnosticFileGroupsInputSignature) {
             await recomputeDiagnosticFileGroups()
@@ -822,18 +823,16 @@ struct TaskMainView: View {
 
     private func taskControlBar(decisionDockVisible: Bool) -> some View {
         HStack(spacing: 6) {
-            filesButton
             // While the dock is visible its run details own the
             // diagnostics entry ("Open Diagnostics"); showing the header chip
             // too reads as a second diagnostics button.
             if diagnosticFileCount > 0, !decisionDockVisible {
                 diagnosticsButton
             }
-            if task.status != .draft {
-                moreMenu
-            }
         }
         .controlSize(.small)
+        // Never without a width: the popover needs a place also without a chip.
+        .frame(minWidth: 1)
         .frame(height: 30, alignment: .center)
         // Anchored here (not on the chip): the diagnostics index must still be
         // able to present as the fallback surface when the chip is hidden.
@@ -842,39 +841,6 @@ struct TaskMainView: View {
                 .frame(width: 380)
                 .menuSurface()
         }
-    }
-
-    private var filesButton: some View {
-        Button {
-            isShowingFilesPopover.toggle()
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: isShowingFilesPopover ? "doc.text.fill" : "doc.text")
-                    .font(Stanford.ui(12, weight: .medium))
-                if headerFileCount > 0 {
-                    Text("Files \(headerFileCount)")
-                        .font(Stanford.caption(11).weight(.medium))
-                }
-            }
-            .foregroundStyle(isShowingFilesPopover ? Stanford.workspaceAccent : Stanford.textSecondary)
-            .padding(.horizontal, headerFileCount > 0 ? 8 : 6)
-            .frame(height: 26)
-            .background {
-                if isShowingFilesPopover {
-                    Capsule()
-                        .fill(Stanford.workspaceAccent.opacity(0.10))
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .popover(isPresented: $isShowingFilesPopover, arrowEdge: .top) {
-            taskFilesPopover
-                .frame(width: 340)
-                .menuSurface()
-        }
-        .help(headerFileCount == 0 ? "Task files" : "\(headerFileCount) task file\(headerFileCount == 1 ? "" : "s")")
-        .accessibilityLabel(headerFileCount == 0 ? "Task files" : "\(headerFileCount) task files")
     }
 
     private var diagnosticsButton: some View {
@@ -906,90 +872,8 @@ struct TaskMainView: View {
         .accessibilityLabel("\(diagnosticFileCount) diagnostic files")
     }
 
-    private var headerFileCount: Int {
-        TaskFilesPopoverPresentation(items: headerFileItems, inputs: task.inputs).fileCount
-    }
-
     private var diagnosticFileCount: Int {
         diagnosticFileGroupsCache.reduce(0) { $0 + $1.items.count }
-    }
-
-    /// Cached header file list. `TaskFileIndex.headerItems` does synchronous
-    /// `fileExists` + `attributesOfItem` syscalls per candidate path; reading it
-    /// from a `body` computed property meant the walk ran on the main actor ~5×
-    /// per render (once per `headerFileCount` read). It is now recomputed
-    /// off-main by `recomputeHeaderFileItems()` only when the inputs change.
-    /// See the UI responsiveness audit (Cluster 2).
-    private var headerFileItems: [TaskFileItem] {
-        guard headerFileItemsCache?.scope == TaskAttachmentHistoryScope(task: task) else { return [] }
-        return headerFileItemsCache?.items ?? []
-    }
-
-    /// Cheap, syscall-free signature of the inputs that determine the header
-    /// file list (candidate paths only). Gates the off-main recompute below.
-    /// The task folder's files count only by revision: joining them all was a
-    /// ~6 MB string per body pass on a 30,000-file folder.
-    private var headerFileItemsInputSignature: String {
-        let runChangePaths = currentThreadSnapshot.sortedRuns.flatMap { run in
-            run.fileChanges.map(\.path)
-        }
-        return ([TaskAttachmentHistoryScope(task: task).signature] + runChangePaths
-            + ["generated:\(threadViewModel.generatedFilePathsRevision)"]
-            + task.inputs
-            + currentThreadSnapshot.sortedEvents.filter {
-                TaskAttachmentLedger.userAuthoredMessageTypes.contains($0.type)
-                    || $0.type == TaskEventTypes.Conversation.attachments.rawValue
-            }.map { $0.id.uuidString }).joined(separator: "|")
-    }
-
-    private func recomputeHeaderFileItems() async {
-        let inputs = task.inputs
-        let access = TaskWorkspaceAccess(task: task)
-        let taskFolder = access.taskFolder
-        let workspacePath = access.effectiveWorkspacePath
-        let scope = TaskAttachmentHistoryScope(task: task)
-        let container = modelContext.container
-        let read = Task.detached(priority: .userInitiated) {
-            let context = ModelContext(container)
-            context.autosaveEnabled = false
-            return try TaskHeaderFilesReader.items(scope: scope, inputs: inputs, taskFolder: taskFolder,
-                workspacePath: workspacePath, modelContext: context)
-        }
-        do {
-            let items = try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
-            guard !Task.isCancelled, scope == TaskAttachmentHistoryScope(task: task) else { return }
-            headerFileItemsCache = (scope, items)
-        } catch is CancellationError {
-            return
-        } catch {
-            AppLogger.error("Task files could not be read: \(error.localizedDescription)", category: "UI")
-        }
-    }
-
-    private var headerTextShelfFileItems: [TaskFileItem] {
-        TaskGeneratedFileOpenRouter.textShelfItems(headerFileItems)
-    }
-
-    private var canOpenHeaderTextShelfItems: Bool {
-        TaskGeneratedFileOpenRouter.canOpenTextShelfItems(
-            headerFileItems,
-            canOpenInShelf: onOpenGeneratedFile != nil && canOpenGeneratedFileInShelf(.files)
-        )
-    }
-
-    private func openHeaderFileItem(_ item: TaskFileItem) {
-        isShowingFilesPopover = false
-        openGeneratedFile(path: item.path, destination: item.destination)
-    }
-
-    private func openHeaderTextFilesInShelf() {
-        guard canOpenHeaderTextShelfItems,
-              let onOpenGeneratedFile else { return }
-        let items = headerTextShelfFileItems
-        isShowingFilesPopover = false
-        for item in items {
-            onOpenGeneratedFile(item.path)
-        }
     }
 
     private func openGeneratedFile(path: String, destination: TaskGeneratedFileShelfDestination?) {
@@ -1013,15 +897,8 @@ struct TaskMainView: View {
         return formatter.string(fromByteCount: size)
     }
 
-    private var taskFilesPopover: some View {
-        let folder = TaskWorkspaceAccess(task: task).taskFolder
-        return TaskFilesPopoverView(task: task, items: headerFileItems,
-            canOpenTextFiles: canOpenHeaderTextShelfItems, formatSize: formatHeaderFileSize,
-            onOpenFile: openHeaderFileItem, onOpenTextFiles: openHeaderTextFilesInShelf,
-            onOpenFolder: folder.isEmpty ? nil : {
-                isShowingFilesPopover = false
-                NSWorkspace.shared.open(URL(fileURLWithPath: folder))
-            })
+    private func openTaskFolder(_ folder: String?) {
+        if let folder { NSWorkspace.shared.open(URL(fileURLWithPath: folder)) }
     }
 
     private var taskDiagnosticsPopover: some View {
@@ -1146,7 +1023,7 @@ struct TaskMainView: View {
                 if !TaskWorkspaceAccess(task: task).taskFolder.isEmpty {
                     Button {
                         isShowingDiagnosticsPopover = false
-                        NSWorkspace.shared.open(URL(fileURLWithPath: TaskWorkspaceAccess(task: task).taskFolder))
+                        openTaskFolder(TaskWorkspaceAccess(task: task).taskFolder)
                     } label: {
                         Label("Open task folder", systemImage: "folder")
                             .font(Stanford.caption(12).weight(.medium))
@@ -1390,81 +1267,40 @@ struct TaskMainView: View {
         WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)
     }
 
-    private var moreMenu: some View {
-        AppMenu(name: "More actions") {
-            WorkspaceShellTaskMenuItems(place: .first)
-            MenuSection(divides: true) {
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(task.id.uuidString, forType: .string)
-                    showCopyConfirmation = true
-                    Task {
-                        try? await Task.sleep(nanoseconds: 1_500_000_000)
-                        await MainActor.run { showCopyConfirmation = false }
-                    }
-                } label: {
-                    Label(showCopyConfirmation ? "Copied Task ID" : "Copy Task ID", systemImage: "number")
-                }
-
-                if task.tokensUsed > 0 {
-                    MenuFact(Formatters.formatTokens(task.tokensUsed), systemImage: "number")
-                }
-                if task.tokenBudget > 0 {
-                    MenuFact("Budget \(Formatters.formatTokens(task.tokenBudget))", systemImage: "speedometer")
-                } else {
-                    MenuFact("Budget unlimited", systemImage: "speedometer")
-                }
-                if task.costUSD > 0 {
-                    MenuFact(String(format: "$%.2f", task.costUSD), systemImage: "dollarsign.circle")
-                }
-                if let run = latestRun, let completed = run.completedAt {
-                    let durationSec = Int(completed.timeIntervalSince(run.startedAt))
-                    MenuFact(formatDuration(durationSec), systemImage: "clock")
-                }
-                if let run = latestRun, run.inputTokens > 0 {
-                    MenuFact("Context \(Formatters.formatTokens(run.inputTokens))/200.0k", systemImage: "circle.dashed")
-                }
+    private func moreMenu(leavingOut offered: Set<WorkspaceShellTaskMenu.Item>) -> some View {
+        WorkspaceHeaderMoreMenu {
+            WorkspaceShellTaskMenuItems(place: .first, leavingOut: offered)
+            Button {
+                ChatCopyButton.write(TaskConversationMarkdown.conversation(
+                    title: task.title,
+                    snapshot: currentThreadSnapshot,
+                    omitsEarlierMessages: threadViewModel.hasEarlierHistory,
+                    omitsNewerMessages: threadViewModel.hasNewerHistory
+                ))
+            } label: {
+                Label("Copy Conversation", systemImage: "doc.on.doc")
             }
 
-            MenuSection(divides: true) {
-                Button {
-                    ChatCopyButton.write(TaskConversationMarkdown.conversation(
-                        title: task.title,
-                        snapshot: currentThreadSnapshot,
-                        omitsEarlierMessages: threadViewModel.hasEarlierHistory,
-                        omitsNewerMessages: threadViewModel.hasNewerHistory
-                    ))
-                } label: {
-                    Label("Copy Conversation", systemImage: "doc.on.doc")
-                }
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(task.id.uuidString, forType: .string)
+            } label: {
+                Label("Copy Task ID", systemImage: "number")
+            }
 
-                Button {
-                    if let run = currentThreadSnapshot.sortedRuns.last {
-                        ChatCopyButton.write(copiedTurn(run))
-                    }
-                } label: {
-                    Label("Copy Last Turn", systemImage: "text.bubble")
-                }
-                .disabled(currentThreadSnapshot.sortedRuns.isEmpty)
+            // Outputs has it too, but only a task that made something has those.
+            // The items are built while the menu is open, and look at the disk then.
+            let folder = TaskDetailsFiles.existingFolder(of: task)
+            Button("Open Task Folder", systemImage: "folder") { openTaskFolder(folder) }
+                .disabled(folder == nil)
 
-                TaskNewWorkMenuItems(
-                    hasRuns: !currentThreadSnapshot.sortedRuns.isEmpty, showsContextPreview: $showContextPreview,
-                    showsCheckpoints: $showCheckpointBrowser, wantsRoutine: $wantsRoutineFromTask
-                )
+            // It leads to a fork, which an archived workspace does not get.
+            if !isWorkspaceArchived {
+                Button("Checkpoints", systemImage: "clock.arrow.circlepath") { showCheckpointBrowser = true }
+                    .disabled(currentThreadSnapshot.sortedRuns.isEmpty)
             }
             WorkspaceShellTaskMenuItems(place: .last)
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(Stanford.ui(13, weight: .semibold))
-                .foregroundStyle(Stanford.textSecondary)
-                .frame(width: 26, height: 26)
-                .contentShape(Circle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-        .frame(width: 26)
-        .help("More actions")
     }
 
     private func summaryContent(decisionDockVisible: Bool) -> some View {
@@ -2117,7 +1953,7 @@ struct TaskMainView: View {
                 AgentGeneratedFilesListView(
                     listing: threadViewModel.generatedFileListing,
                     onOpen: onOpenGeneratedFile,
-                    onShowAllFiles: { isShowingFilesPopover = true }
+                    onShowDetails: { wantsTaskDetails = true }
                 )
             }
 
@@ -2160,15 +1996,14 @@ struct TaskMainView: View {
                         )
 
                         if visibleFileChangeCount > 0 {
-                            Button {
-                                isShowingFilesPopover = true
-                            } label: {
+                            Button { wantsTaskDetails = true } label: {
                                 Image(systemName: "doc.text")
                                     .font(Stanford.ui(12))
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(Stanford.textTertiary)
-                            .help("\(visibleFileChangeCount) changed files")
+                            .help("\(visibleFileChangeCount) changed \(visibleFileChangeCount == 1 ? "file" : "files"). Show the task details")
+                            .accessibilityLabel("Show the task details")
                         }
 
                         if !isWorkspaceArchived {
@@ -2549,7 +2384,7 @@ struct TaskMainView: View {
                     runActivityDisclosureState.setUpdateHistoryAnchor(anchorID, runID: run.id)
                 }
             },
-            onOpenFiles: { isShowingFilesPopover = true },
+            onOpenFiles: { wantsTaskDetails = true },
             toolsContent: {
                 toolActivityList(presentation.tools)
             },
@@ -3943,9 +3778,7 @@ struct TaskMainView: View {
     }
 
     private var canToggleTaskDoneFromDecisionDock: Bool {
-        WorkspaceHeaderTask.stripTogglesDone(
-            status: task.status, isDone: task.isDone, isInWorkspace: task.workspace != nil
-        )
+        task.status != .running && task.status != .draft
     }
 
     private func toggleTaskDoneFromDecisionDock() {
@@ -5109,11 +4942,6 @@ struct TaskMainView: View {
         }
     }
 
-
-    private func formatDuration(_ seconds: Int) -> String {
-        if seconds < 60 { return "\(seconds)s" }
-        return "\(seconds / 60)m \(seconds % 60)s"
-    }
 
     private func formatChatDuration(_ seconds: Int) -> String {
         let clamped = max(0, seconds)
