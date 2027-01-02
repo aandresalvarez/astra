@@ -549,4 +549,75 @@ struct UnapprovedCapabilityLaunchTests {
             }
         }
     }
+
+    private func approval(of package: PluginPackage) throws -> CapabilityApprovalRecord {
+        CapabilityApprovalRecord(packageID: package.id, packageVersion: package.version, status: .approved,
+            approvedBy: "ASTRA Create", approvedAt: Date(), reviewNotes: "",
+            sourceDigest: try CapabilityApprovalDigest.digest(for: package))
+    }
+
+    @Test("an approved plugin's skill with the same name as a withheld one's does not stop the launch")
+    func sameSkillNameInAnApprovedPluginLaunches() throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-same-name")
+        context.insert(workspace)
+        var withheld = CapabilityPackageFactory.makePackage(name: "New Capability", description: "",
+            behaviorInstructions: "Follow the team's checklist.")
+        withheld.governance = .localDraft()
+        var trusted = CapabilityPackageFactory.makePackage(name: "Trusted Tools", description: "", behaviorInstructions: "Trusted.")
+        withheld.skills[0].name = "Code Checklist"
+        trusted.skills[0].name = "Code Checklist"
+        workspace.testEnabledCapabilityIDs = [withheld.id, trusted.id]
+        workspace.launchPluginDefinitions = [withheld, trusted]
+        let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
+        context.insert(task)
+        try context.save()
+        let approved = try approval(of: trusted)
+        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [approved] }) {
+            let turn = "use the code checklist"
+            let snapshot = TaskCapabilityResolutionSnapshot.capture(for: task, providerLaunchContextText: turn)
+            #expect(TaskCapabilityResolver(task: task).promptScope(contextText: turn).behaviorSkills.map(\.originPackageID) == [trusted.id])
+            let found = CapabilityRuntimeIntegrityService.issues(for: task, packages: [withheld, trusted], checkExecutables: false,
+                policyContext: .workspaceUser(workspace: workspace, currentAppVersion: SemanticVersion(1, 0, 0), approvalRecords: [approved]),
+                scope: .providerLaunch(contextText: turn), capabilityResolutionSnapshot: snapshot)
+            #expect(found.isEmpty, "\(found.map(\.message))")
+        }
+    }
+
+    /// Approving a permission freezes the request again from its launch copy.
+    @Test("an approved plugin's skill deleted while queued is still in the request that continues it")
+    func continuedRequestKeepsAnApprovedSkill() throws {
+        let container = try ModelContainer(for: ASTRASchema.current,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let workspace = Workspace(name: "Reviewer", primaryPath: "/tmp/unapproved-continued")
+        context.insert(workspace)
+        let trusted = CapabilityPackageFactory.makePackage(name: "Trusted Tools", description: "", behaviorInstructions: "Trusted.")
+        workspace.testEnabledCapabilityIDs = [trusted.id]
+        let skill = Skill(name: "Shared skill", behaviorInstructions: "Shared instructions.")
+        skill.isGlobal = true
+        skill.originPackageID = trusted.id
+        skill.credentialNamespaceID = UUID()
+        let namespace = skill.credentialNamespaceID
+        workspace.enabledGlobalSkillIDs = [skill.id.uuidString]
+        context.insert(skill)
+        let task = AgentTask(title: "Review", goal: "Review the pull request", workspace: workspace)
+        task.skills = [skill]
+        context.insert(task)
+        let request = TaskTurnRequest(task: task, messageEventID: UUID(), sequence: 1, pluginDefinitions: [trusted])
+        context.insert(request)
+        try context.save()
+        let snapshot = try #require(TaskExecutionLaunchSnapshotApplicator.snapshot(request: request, from: task))
+        context.delete(skill)
+        workspace.enabledGlobalSkillIDs = []
+        try context.save()
+        let approved = try approval(of: trusted)
+        CapabilityRuntimeResourceMatcher.withApprovalRecordsLoaderForTesting({ [approved] }) {
+            let launch = TaskExecutionLaunchSnapshotApplicator.detachedTask(snapshot, from: task)
+            let continued = TaskExecutionPolicySnapshotV1(task: launch, pluginDefinitions: [trusted])
+            #expect(continued.authoredSkills?.map(\.credentialNamespaceID) == [namespace])
+        }
+    }
 }

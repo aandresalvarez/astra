@@ -374,12 +374,15 @@ enum TaskExecutionLaunchSnapshotApplicator {
 
     /// A skill brought back after its row was deleted says which plugin it
     /// came from, so a launch can withhold it with that plugin. Only for one
-    /// the frozen activations have on: a shared skill accepted on its own
-    /// runs as submitted whatever became of its plugin.
+    /// waiting for approval: with its plugin named, a skill accepted on its
+    /// own would be left out of the request that continues this one
+    /// (`SkillLaunchRecord.captureAuthored`).
     private static func restoreOrigins(of records: [SkillLaunchRecord], in workspace: Workspace) {
+        let records = records.filter { $0.originPackageID != nil }
+        guard !records.isEmpty else { return }
+        let withheld = CapabilityRuntimeResourceMatcher.withheldPackageIDs(for: workspace)
         for record in records {
-            guard let origin = record.originPackageID,
-                  !WorkspaceCapabilityActivation.isPluginOriginDisabled(origin, in: workspace),
+            guard let origin = record.originPackageID, withheld.contains(origin),
                   let copy = workspace.skills.first(where: { $0.id == record.id }), copy.originPackageID == nil else { continue }
             copy.originPackageID = origin
         }
