@@ -196,12 +196,14 @@ struct CapabilityCatalogDecision: Equatable {
     /// it is a draft, or its contents changed after approval. `adminOnly` is
     /// part of the draft baseline and goes away with the approval. A launch
     /// leaves such a package out and goes on; every other reason still stops it.
+    /// A pack that hides or disables the package leaves it out as well, so the
+    /// two together stop nothing either.
     var awaitsApprovalOnly: Bool {
         guard awaitsApproval else { return false }
         // A pack's own review gate is another review, and still stops the run.
         return blockers.allSatisfy {
             switch $0 {
-            case .draftRequiresApproval, .adminApprovalRequired, .approvalDigestMismatch, .adminOnly: true
+            case .draftRequiresApproval, .adminApprovalRequired, .approvalDigestMismatch, .adminOnly, .packPolicyRestricted: true
             default: false
             }
         }

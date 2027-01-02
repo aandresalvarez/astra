@@ -125,6 +125,7 @@ struct TaskCapabilityResolver {
         /// Their skills, for rows that record no plugin
         /// (`CapabilityRuntimeResourceMatcher.copyKey`).
         var skillCopyKeys = Set<String>()
+        var toolCopyKeys = Set<String>()
         var usableSkillIDs = Set<String>()
         var usableSkillNames = Set<String>()
         /// The usable ones whose row records its plugin.
@@ -133,6 +134,28 @@ struct TaskCapabilityResolver {
         var usableConnectorIDs = Set<String>()
         /// Accounts a plugin that may run binds, whoever created them.
         var boundAccountIDs = Set<UUID>()
+        /// The same for the tools of its own components.
+        var componentToolIDs = Set<UUID>()
+        /// Shared tools and accounts the workspace lists on their own.
+        var listedIDs = Set<String>()
+
+        /// An attachment of a withheld skill goes with it, unless the workspace
+        /// or a plugin that may run has it on its own.
+        func withholds(_ tool: LocalTool) -> Bool {
+            guard !packageIDs.isEmpty else { return false }
+            if owns(tool.originPackageID) { return true }
+            if componentToolIDs.contains(tool.id) { return false }
+            if CapabilityRuntimeResourceMatcher.copyKey(of: tool).map(toolCopyKeys.contains) ?? false { return true }
+            return !listedIDs.contains(tool.id.uuidString) && tool.skill.map(owns) ?? false
+        }
+
+        /// An account with no recorded plugin is the person's, whatever
+        /// connector it resembles.
+        func withholds(_ account: Connector) -> Bool {
+            guard !packageIDs.isEmpty, !boundAccountIDs.contains(account.id) else { return false }
+            return owns(account.originPackageID)
+                || !listedIDs.contains(account.id.uuidString) && account.skill.map(owns) ?? false
+        }
 
         func owns(_ originPackageID: String?) -> Bool {
             originPackageID.map(packageIDs.contains) ?? false
@@ -300,7 +323,7 @@ struct TaskCapabilityResolver {
         let switchedOff = task.workspace.map(ConnectionSwitch.offAccountIDs(in:)) ?? []
         var seen = Set<UUID>()
         let unique = all
-            .filter { memo.withheld.boundAccountIDs.contains($0.id) || !memo.withheld.owns($0.originPackageID) }
+            .filter { !memo.withheld.withholds($0) }
             .filter { !switchedOff.contains($0.id) && seen.insert($0.id).inserted }
             .filter(ConnectorSecurityPolicy.isRuntimeSafe)
         // Inventory ranking may use configuration/readiness, but never task
@@ -330,7 +353,7 @@ struct TaskCapabilityResolver {
 
         var seen = Set<UUID>()
         return all.filter {
-            !memo.withheld.owns($0.originPackageID) && seen.insert($0.id).inserted
+            !memo.withheld.withholds($0) && seen.insert($0.id).inserted
                 && LocalToolSecurityPolicy.isSafe(command: $0.command, arguments: $0.arguments)
         }
     }
@@ -694,10 +717,13 @@ struct TaskCapabilityResolver {
                                               runtime: runtime, secretStore: secretStore)
         resolver.memo.enabledCapabilityPackages = enabledCapabilityPackages().filter { !packageIDs.contains($0.id) }
         let runnable = CapabilityRuntimeResourceMatcher.runnablePackageIDs(resolver.enabledCapabilityPackages(), in: task.workspace)
-        // A skill an approved plugin has too is approved.
+        // A skill or tool an approved plugin has too is approved.
+        let approved = resolver.enabledCapabilityPackages().filter { runnable.contains($0.id) }
         var withheld = WithheldCapabilities(packageIDs: packageIDs,
-            skillCopyKeys: CapabilityRuntimeResourceMatcher.copyKeys(of: packages).subtracting(
-                CapabilityRuntimeResourceMatcher.copyKeys(of: resolver.enabledCapabilityPackages().filter { runnable.contains($0.id) })))
+            skillCopyKeys: CapabilityRuntimeResourceMatcher.copyKeys(of: packages)
+                .subtracting(CapabilityRuntimeResourceMatcher.copyKeys(of: approved)),
+            toolCopyKeys: CapabilityRuntimeResourceMatcher.toolCopyKeys(of: packages)
+                .subtracting(CapabilityRuntimeResourceMatcher.toolCopyKeys(of: approved)))
         // An override row names no origin. It is a plugin's, and usable only
         // while the launch itself projects it.
         let overriding = overridingRowIDs()
@@ -709,15 +735,20 @@ struct TaskCapabilityResolver {
         let tools = (rows.flatMap(\.localTools) + workspaceLocalTools() + globalLocalTools()).filter { !overriding.contains($0.id) }
             + projected.flatMap(\.localTools) + resolver.enabledPackageLocalTools()
         let connectors = usable.flatMap(\.connectors) + workspaceConnectors() + globalConnectors()
-        let bound = resolver.pluginProjection.boundAccountIDs.filter { runnable.contains($0.key) }.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
+        func ofRunnable(_ ids: [String: Set<UUID>]) -> Set<UUID> {
+            ids.filter { runnable.contains($0.key) }.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
+        }
+        // An approved plugin may still bind an account a withheld one created.
+        withheld.boundAccountIDs = ofRunnable(resolver.pluginProjection.boundAccountIDs)
+        withheld.componentToolIDs = ofRunnable(resolver.pluginProjection.componentToolIDs)
+        let listed = task.workspace.map(WorkspaceCapabilityActivation.state(of:))
+        withheld.listedIDs = Set((listed?.globalToolIDs ?? []) + (listed?.globalConnectorIDs ?? []))
         withheld.usableSkillIDs = Set(usable.map(\.id.uuidString))
         withheld.usableOriginSkillIDs = Set(usable.filter { CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: runnable) }.map(\.id.uuidString))
         withheld.usableSkillNames = Set(usable.map { CapabilityRuntimeResourceMatcher.normalizedName($0.name) })
-        withheld.usableToolIDs = Set(tools.filter { !withheld.owns($0.originPackageID) }.map(\.id.uuidString))
-        // An approved plugin may still bind an account a withheld one created.
-        withheld.usableConnectorIDs = Set(Set(connectors.filter { !withheld.owns($0.originPackageID) }
-            .map(\.id)).union(bound).map(\.uuidString))
-        withheld.boundAccountIDs = bound
+        withheld.usableToolIDs = Set(tools.filter { !withheld.withholds($0) }.map(\.id.uuidString))
+        withheld.usableConnectorIDs = Set(connectors.filter { !withheld.withholds($0) }.map(\.id.uuidString)
+            + withheld.boundAccountIDs.map(\.uuidString))
         resolver.memo.withheld = withheld
         return resolver
     }

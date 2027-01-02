@@ -148,7 +148,27 @@ enum CapabilityRuntimeResourceMatcher {
     }
 
     static func copyKeys(of packages: [PluginPackage]) -> Set<String> {
-        Set(packages.flatMap(\.skills).map { copyKey(name: $0.name, instructions: $0.behaviorInstructions) })
+        Set(packages.flatMap(\.skills).flatMap { skill in
+            [skill.behaviorInstructions, PluginSkillDenials.folded(into: skill)].map { copyKey(name: skill.name, instructions: $0) }
+        })
+    }
+
+    /// The same for a tool: the same name running the same command.
+    static func copyKey(name: String, type: String, command: String, arguments: String) -> String {
+        [normalizedName(name), normalizedName(type)].joined(separator: "\n") + "\n"
+            + [command, arguments].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "\n")
+    }
+
+    static func toolCopyKeys(of packages: [PluginPackage]) -> Set<String> {
+        Set(packages.flatMap(\.localTools).map {
+            copyKey(name: $0.name, type: $0.toolType, command: $0.command, arguments: $0.arguments)
+        })
+    }
+
+    /// Nil for a row that records its plugin.
+    static func copyKey(of tool: LocalTool) -> String? {
+        guard normalizedOrigin(tool.originPackageID).isEmpty else { return nil }
+        return copyKey(name: tool.name, type: tool.toolType, command: tool.command, arguments: tool.arguments)
     }
 
     /// Nil for a row that records its plugin.

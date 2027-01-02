@@ -88,36 +88,51 @@ enum CapabilityRuntimeIntegrityService {
         let switchedOff = task.workspace.map(ConnectionSwitch.offAccountIDs(in:)) ?? []
         let launchConnectorIDs = Set(resolvedConnectors.map(\.id))
 
-        let contractIssues = PluginQueuedContractValidation.issues(in: workspace, packages: packages)
-        let heldContracts = Set(contractIssues.map(\.packageID))
+        var contractIssues = PluginQueuedContractValidation.issues(in: workspace, packages: packages)
         var checks: [(PluginPackage, CapabilityRuntimeIntegrityIssue.Source)] = []
-        for package in packages where rawEnabledPackageIDs.contains(package.id) && !heldContracts.contains(package.id) {
+        // Built once, and only when a plugin here waits for approval.
+        var unapprovedRequest: UnapprovedCapabilityRequest?
+        for package in packages where rawEnabledPackageIDs.contains(package.id) {
             if requestedScope.isProviderLaunch, let policyContext,
                case let decision = CapabilityCatalogPolicy.decision(for: package, context: policyContext), decision.awaitsApproval {
-                // Decided here, not by the relevance matcher below: it drops
-                // ordinary words, so it would miss "use Data App". The text is
-                // the one the scope was resolved for: after "use New
-                // Capability" stopped, "try again" still asks for it.
-                if launchNeedsUnapprovedPackage(
-                    package,
+                let request = unapprovedRequest ?? UnapprovedCapabilityRequest(
                     task: task,
-                    contextText: resolutionSnapshot.providerLaunchContextText,
-                    rowSkills: reachableSkills,
-                    usableSkills: TaskCapabilityResolver(task: task).launchSkills,
-                    resolvedScope: (resolvedSkills, resolvedScope.reachableLocalTools)
-                ) {
+                    workspace: workspace,
+                    packages: packages,
+                    policyContext: policyContext,
+                    snapshot: resolutionSnapshot,
+                    submittedText: requestedScope.contextText
+                )
+                unapprovedRequest = request
+                // Decided by name, not by the relevance matcher below: it drops
+                // ordinary words, so it would miss "use Data App".
+                let isAskedFor = request.asks(for: package)
+                // The launch scope already leaves the plugin out, so the run can
+                // go on without it, unless one of its skills or tools got there
+                // some other way.
+                if decision.awaitsApprovalOnly {
+                    // Its changed contents are what waits for approval, so a
+                    // queued request needs no new submission to go on.
+                    contractIssues.removeAll { $0.packageID == package.id }
+                    if isAskedFor || resolvedSkills.contains(where: { $0.originPackageID == package.id })
+                        || resolvedScope.reachableLocalTools.contains(where: { $0.originPackageID == package.id }) {
+                        checks.append((package, .enabledPackage))
+                    } else {
+                        AppLogger.audit(.capabilityRuntimeIntegrity, category: "Capabilities", taskID: task.id, fields: [
+                            "result": "withheld_pending_approval",
+                            "package_id": package.id
+                        ], level: .warning)
+                    }
+                    continue
+                }
+                // With another reason to block it too, the checks below decide
+                // about a turn that does not name it.
+                if isAskedFor, !contractIssues.contains(where: { $0.packageID == package.id }) {
                     checks.append((package, .enabledPackage))
                     continue
                 }
-                // With another reason to block it too, the checks below decide.
-                if decision.awaitsApprovalOnly {
-                    AppLogger.audit(.capabilityRuntimeIntegrity, category: "Capabilities", taskID: task.id, fields: [
-                        "result": "withheld_pending_approval",
-                        "package_id": package.id
-                    ], level: .warning)
-                    continue
-                }
             }
+            guard !contractIssues.contains(where: { $0.packageID == package.id }) else { continue }
             if runtimeEnabledPackageIDs.contains(package.id) {
                 guard shouldCheckEnabledPackage(
                     package,
@@ -689,77 +704,6 @@ enum CapabilityRuntimeIntegrityService {
             return "shared connector \(displayName) is configured but disabled in this workspace; enable it in Connectors > Sharing or from the Shared Library list"
         }
         return "connector \(displayName) is configured but not active for this workspace"
-    }
-
-    /// The launch scope already leaves a package waiting for approval out, with
-    /// its pinned skills, tools and snapshots (`TaskCapabilityResolver`), so the
-    /// run can go on without it. It stops only when the turn asks for that
-    /// package or one of its skills by name, or if a skill or tool of the
-    /// package still reaches the run. An account it created does only when an
-    /// approved plugin binds it.
-    /// One shared word is not asking: "okay new one to review" stopped every
-    /// launch in a workspace with "New Capability".
-    private static func launchNeedsUnapprovedPackage(
-        _ package: PluginPackage,
-        task: AgentTask,
-        contextText: String,
-        rowSkills: [Skill],
-        usableSkills: [Skill],
-        resolvedScope: (skills: [Skill], tools: [LocalTool])
-    ) -> Bool {
-        if resolvedScope.skills.contains(where: { $0.originPackageID == package.id })
-            || resolvedScope.tools.contains(where: { $0.originPackageID == package.id }) {
-            return true
-        }
-        let turn = normalizedName(contextText)
-        let text = turn.isEmpty ? normalizedName("\(task.title) \(task.goal)") : turn
-        // Asking for one of its skills is asking for the package, unless a skill
-        // the launch may use has that name. Its row may have been renamed.
-        let usable = Set(usableSkills.map { normalizedName($0.name) })
-        let rowNames = rowSkills.filter { CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: [package.id]) }.map(\.name)
-        let skills = (package.skills.map(\.name) + rowNames).filter { !usable.contains(normalizedName($0)) }
-        let raw = turn.isEmpty ? "\(task.title)\n\(task.goal)" : contextText
-        if skills.contains(where: { isWrittenAsAName($0, in: raw) }) { return true }
-        // A one-word tag ("review") is ordinary wording; "google-drive" is a name.
-        let names = [normalizedName(package.name)]
-            + (package.tags + skills).map(normalizedName).filter { $0.contains(" ") }
-        return names.contains { name in
-            guard !name.isEmpty else { return false }
-            return isWrittenWithoutSpaces(name) ? text.contains(name) : " \(text) ".contains(" \(name) ")
-        }
-    }
-
-    /// A one-word skill name may be ordinary wording ("please review this"), so
-    /// it counts only with its own capital and not where a sentence starts:
-    /// "use Checklist".
-    private static func isWrittenAsAName(_ name: String, in text: String) -> Bool {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard name.first?.isUppercase == true else { return false }
-        var start = text.startIndex
-        while let found = text.range(of: name, range: start..<text.endIndex) {
-            start = found.upperBound
-            let before = text[..<found.lowerBound]
-            if let next = text[found.upperBound...].first, next.isLetter || next.isNumber { continue }
-            guard before.last?.isLetter != true, before.last?.isNumber != true,
-                  let previous = before.last(where: { $0.isNewline || !$0.isWhitespace }),
-                  !previous.isNewline, !".!?:;".contains(previous) else { continue }
-            return true
-        }
-        return false
-    }
-
-    /// Words in any script, apart by one space. `normalizedSearchText` keeps
-    /// only ASCII, so a name such as "レビュー" came out empty and never matched.
-    private static func normalizedName(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
-            .split { !$0.isLetter && !$0.isNumber }
-            .joined(separator: " ")
-    }
-
-    /// Chinese, Japanese and Thai put no space around a name, and Korean adds
-    /// its particles to it.
-    private static func isWrittenWithoutSpaces(_ name: String) -> Bool {
-        name.range(of: #"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Thai}]"#, options: .regularExpression) != nil
     }
 
     private static func shouldCheckEnabledPackage(

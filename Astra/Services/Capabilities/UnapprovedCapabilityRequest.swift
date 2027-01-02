@@ -1,0 +1,172 @@
+import Foundation
+import ASTRACore
+import ASTRAModels
+
+/// Whether a turn asks for a capability that waits for approval. The launch
+/// leaves such a capability out and goes on (`TaskCapabilityResolver`), so the
+/// run stops only when the turn names it, or one of its skills, tools, accounts
+/// or servers, and nothing the launch may use answers to that name.
+///
+/// One shared word is not asking: "okay new one to review" stopped every launch
+/// in a workspace with "New Capability".
+struct UnapprovedCapabilityRequest {
+    private let workspace: Workspace
+    /// As the person wrote it: line breaks tell where a sentence starts.
+    private let text: String
+    private let words: String
+    private let inventory: TaskCapabilityPromptScope
+    private let usableTools: [LocalTool]
+    private let usableConnectors: [Connector]
+    /// What the launch may use, as `words(in:)` writes it.
+    private let usableNames: Set<String>
+
+    init(task: AgentTask, workspace: Workspace, packages: [PluginPackage], policyContext: CapabilityCatalogPolicyContext,
+         snapshot: TaskCapabilityResolutionSnapshot, submittedText: String) {
+        self.workspace = workspace
+        inventory = snapshot.fullInventory
+        let turn = Self.writtenTurn(snapshot.providerLaunchContextText, submittedText: submittedText, task: task)
+        text = Self.withoutPaths(Self.words(in: turn).isEmpty ? "\(task.title)\n\(task.goal)" : turn)
+        words = Self.words(in: text)
+
+        let enabled = Set(WorkspaceCapabilityActivation.state(of: workspace).capabilityIDs)
+        let runnable = packages.filter {
+            enabled.contains($0.id) && CapabilityCatalogPolicy.decision(for: $0, context: policyContext).canRun
+        }
+        let blocked = enabled.subtracting(runnable.map(\.id))
+        let launch = snapshot.providerLaunch
+        usableTools = launch.reachableLocalTools.filter { !CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: blocked) }
+        usableConnectors = launch.reachableConnectors.filter { !CapabilityRuntimeResourceMatcher.isOrigin($0.originPackageID, in: blocked) }
+        let names = runnable.flatMap { [$0.name] + $0.tags + $0.mcpServers.map(\.displayName) }
+            + TaskCapabilityResolver(task: task).launchSkills.map(\.name)
+            + usableTools.map(\.name) + usableConnectors.map(\.name)
+        usableNames = Set(names.map(Self.words(in:)))
+    }
+
+    func asks(for package: PluginPackage) -> Bool {
+        let activation = WorkspaceCapabilityActivation.activation(for: package.id, in: workspace)
+        // The person's rows that replaced its own stand for it too.
+        let overriding = Set(activation?.overridingRowIDs ?? [])
+        func isPackageRow(_ origin: String?, _ id: UUID) -> Bool {
+            CapabilityRuntimeResourceMatcher.isOrigin(origin, in: [package.id]) || overriding.contains(id.uuidString)
+        }
+
+        // A one-word tag ("review") is ordinary wording; "google-drive" is a name.
+        let tags = package.tags.filter { Self.words(in: $0).contains(" ") }
+        // A row may have been renamed since.
+        let skills = package.skills.map(\.name)
+            + inventory.behaviorSkills.filter { isPackageRow($0.originPackageID, $0.id) }.map(\.name)
+        let connectors = package.connectors.filter { spec in
+            !usableConnectors.contains { CapabilityRuntimeResourceMatcher.connectorMatches(spec, connector: $0) }
+        }.map(\.name)
+        let usableAccountIDs = Set(usableConnectors.map(\.id))
+        let accounts = (activation?.bindings ?? []).filter { !$0.isDeleted }.compactMap(\.account)
+            .filter { !$0.isDeleted && !usableAccountIDs.contains($0.id) }
+            .flatMap { [$0.name, WorkspaceCapabilityActivation.alias(of: $0, in: workspace)] }
+        if ([package.name] + tags + skills + connectors + accounts + package.mcpServers.map(\.displayName)).contains(where: isNamed) {
+            return true
+        }
+
+        // A tool's name is often an instruction ("Run tests"), so it counts only
+        // as a name, however many words it has.
+        let tools = package.localTools.filter { spec in
+            !usableTools.contains { CapabilityRuntimeResourceMatcher.toolMatches(spec, tool: $0) }
+        }.map(\.name) + inventory.localTools.filter { isPackageRow($0.originPackageID, $0.id) }.map(\.name)
+        return tools.contains { !isUsable($0) && (isWrittenAsAName($0) || Self.isDistinctive($0) && hasWords(of: $0)) }
+    }
+
+    private func isUsable(_ name: String) -> Bool {
+        usableNames.contains(Self.words(in: name))
+    }
+
+    private func isNamed(_ name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isUsable(name) else { return false }
+        // One word with a capital of its own may be ordinary wording ("please
+        // review this"), so it counts only as a name.
+        let isOrdinaryWord = !Self.words(in: name).contains(" ") && !Self.isDistinctive(name)
+            && name.first.map { $0.isUppercase || $0.isLowercase } == true
+        return isOrdinaryWord ? isWrittenAsAName(name) : hasWords(of: name)
+    }
+
+    /// "REDCap", "google-drive" and "s3" are nobody's ordinary wording.
+    private static func isDistinctive(_ name: String) -> Bool {
+        !name.contains(where: \.isWhitespace)
+            && (name.contains { $0.isNumber || $0 == "-" || $0 == "_" }
+                || name.contains(where: \.isLowercase) && name.dropFirst().contains(where: \.isUppercase))
+    }
+
+    private func hasWords(of name: String) -> Bool {
+        let name = Self.words(in: name)
+        guard !name.isEmpty else { return false }
+        return Self.isWrittenWithoutSpaces(name) ? words.contains(name) : " \(words) ".contains(" \(name) ")
+    }
+
+    /// With its own capital, and not where a sentence, a line or a list item
+    /// starts: "use Checklist".
+    private func isWrittenAsAName(_ name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name.first?.isUppercase == true else { return false }
+        var start = text.startIndex
+        while let found = text.range(of: name, range: start..<text.endIndex) {
+            start = found.upperBound
+            var before = text[..<found.lowerBound]
+            if let next = text[found.upperBound...].first, next.isLetter || next.isNumber { continue }
+            if let previous = before.last, previous.isLetter || previous.isNumber { continue }
+            // Quotes and emphasis belong to the word: **Review** the PR.
+            while let mark = before.last, "*_`\"'“‘«".contains(mark) { before.removeLast() }
+            guard let previous = before.last(where: { $0.isNewline || !$0.isWhitespace }),
+                  previous.isLetter || previous.isNumber || ",/@&+".contains(previous) else { continue }
+            return true
+        }
+        return false
+    }
+
+    // MARK: The turn's text
+
+    /// The turn intent keeps a turn on one line, and cuts the middle out of a
+    /// very long one. This gives each part (the turn, and the one "try again"
+    /// repeats) back as it was written, when that can be found.
+    private static func writtenTurn(_ activationText: String, submittedText: String, task: AgentTask) -> String {
+        func original(of part: String, in texts: [String]) -> String? {
+            texts.first { text in
+                let line = onOneLine(text)
+                return line == part
+                    || part.contains(" \u{2026} ") && line.count > part.count && line.hasPrefix(part.prefix(cutPrefix))
+            }
+        }
+        return activationText.components(separatedBy: "\n").map { part in
+            original(of: part, in: [submittedText, task.goal])
+                ?? original(of: part, in: TaskHistoryRead.events(for: task, ofTypes: [
+                    TaskEventTypes.Conversation.userMessage.rawValue, TaskPlanConversationEventTypes.userMessage
+                ]).map(\.payload))
+                ?? part
+        }.joined(separator: "\n")
+    }
+
+    /// Well inside the half of a cut turn that is kept.
+    private static let cutPrefix = 3_000
+
+    private static func onOneLine(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A web address or a path names a place, not a capability:
+    /// "https://github.com/team/data-app/pull/3".
+    private static func withoutPaths(_ text: String) -> String {
+        text.replacingOccurrences(of: #"[A-Za-z0-9._~:%@?=&#+\-]*(/[A-Za-z0-9._~:%@?=&#+\-]*){2,}"#, with: " ", options: .regularExpression)
+    }
+
+    /// Words in any script, apart by one space.
+    private static func words(in text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .split { !$0.isLetter && !$0.isNumber }
+            .joined(separator: " ")
+    }
+
+    /// Chinese, Japanese and Thai put no space around a name, and Korean adds
+    /// its particles to it.
+    private static func isWrittenWithoutSpaces(_ name: String) -> Bool {
+        name.range(of: #"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Thai}]"#, options: .regularExpression) != nil
+    }
+}

@@ -270,7 +270,7 @@ struct UnapprovedCapabilityLaunchTests {
 
     @Test("a name in any script is a name", arguments: [
         ("レビュー", "use レビュー", true), ("レビュー", "レビューを使って", true), ("レビュー", "新しいものを確認して", false),
-        ("Revisión", "usa la revision ahora", true), ("Обзор", "используй Обзор", true), ("Обзор", "обзоры за неделю", false)
+        ("Revisión", "usa la revision ahora", false), ("Revisión", "usa Revisión ahora", true), ("Обзор", "используй Обзор", true), ("Обзор", "обзоры за неделю", false)
     ])
     func namesInAnyScript(name: String, message: String, stops: Bool) throws {
         let container = try ModelContainer(for: ASTRASchema.current,
