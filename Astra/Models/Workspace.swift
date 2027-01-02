@@ -43,6 +43,15 @@ public final class Workspace: Identifiable {
     /// What Remove kept of this workspace's plugin activations, as JSON
     /// (`RetiredPluginActivation`). Owned by `WorkspaceCapabilityActivation`.
     public var retiredPluginActivationsJSON: String?
+    /// When the workspace left the list. Nil: it is in use. Nothing starts in an
+    /// archived workspace, and everything in it can be read. Written only by
+    /// `TaskLifecycleCoordinator.archiveWorkspace`.
+    public var archivedAt: Date?
+    /// The one or two letters a person chose. Nil: they come from the name.
+    public var tileLetters: String?
+    /// The color a person chose, by name. Nil, or a name this version does not
+    /// know: it comes from the id.
+    public var tileColorName: String?
     public var createdAt: Date
     public var updatedAt: Date
 
@@ -174,6 +183,8 @@ public final class Workspace: Identifiable {
     public var installedPluginIDSet: Set<String> {
         Set(installedPluginIDs)
     }
+
+    public var isArchived: Bool { archivedAt != nil }
 
     public var displayPath: String {
         URL(fileURLWithPath: primaryPath).lastPathComponent

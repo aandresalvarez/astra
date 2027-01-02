@@ -261,9 +261,10 @@ final class ShelfQuerySession: ObservableObject {
     ) -> [DatabaseConnection] {
         var connections = [DatabaseConnection.editOnly]
         guard let workspace else { return connections }
-        let connectors = activeConnectors(
-            for: workspace,
-            globalConnectors: globalConnectors
+        let listedIDs = Set(workspace.enabledGlobalConnectorIDs)
+        let connectors = ConnectionSwitch.onAccounts(
+            in: workspace,
+            listed: globalConnectors.filter { listedIDs.contains($0.id.uuidString) }
         )
         let tools = activeTools(
             for: workspace,
@@ -275,8 +276,9 @@ final class ShelfQuerySession: ObservableObject {
         let projectID = config["GCP_PROJECT"] ?? config["PROJECT_ID"]
         let namespace = config["BQ_DATASET"] ?? config["DATASET"] ?? config["GCP_DATASET"]
 
-        if workspace.enabledCapabilityIDs.contains("gcloud-workflow") ||
-            workspace.installedPluginIDSet.contains("gcloud-workflow") ||
+        // Google Cloud added here but turned off offers nothing.
+        if (workspace.installedPluginIDSet.contains("gcloud-workflow") &&
+            workspace.enabledCapabilityIDs.contains("gcloud-workflow")) ||
             connectors.contains(where: isBigQueryConnector) ||
             tools.contains(where: isBigQueryTool) {
             connections.append(DatabaseConnection(
@@ -291,18 +293,6 @@ final class ShelfQuerySession: ObservableObject {
         return connections
     }
 
-    private func activeConnectors(
-        for workspace: Workspace,
-        globalConnectors: [Connector]
-    ) -> [Connector] {
-        let enabledGlobalIDs = Set(workspace.enabledGlobalConnectorIDs)
-        return uniqueConnectors(
-            workspace.connectors +
-            workspace.skills.flatMap(\.connectors) +
-            globalConnectors.filter { enabledGlobalIDs.contains($0.id.uuidString) }
-        )
-    }
-
     private func activeTools(
         for workspace: Workspace,
         globalTools: [LocalTool]
@@ -313,11 +303,6 @@ final class ShelfQuerySession: ObservableObject {
             workspace.skills.flatMap(\.localTools) +
             globalTools.filter { enabledGlobalIDs.contains($0.id.uuidString) }
         )
-    }
-
-    private func uniqueConnectors(_ connectors: [Connector]) -> [Connector] {
-        var seen = Set<UUID>()
-        return connectors.filter { seen.insert($0.id).inserted }
     }
 
     private func uniqueTools(_ tools: [LocalTool]) -> [LocalTool] {

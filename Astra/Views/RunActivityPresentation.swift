@@ -136,11 +136,17 @@ enum TaskRunNoticePresentationRules {
     /// ask, which the conversation carries in full and the dock answers.
     static func displayed(_ notices: [TaskRunNotice], for run: TaskRunSnapshot) -> [TaskRunNotice] {
         guard run.hasVPNWarning || stoppedToAsk(run) else { return notices }
-        return notices.filter { $0.type != "error" }
+        guard !run.hasVPNWarning, run.stopReason == TaskRunStopReason.permissionApprovalRequired.rawValue else {
+            return notices.filter { $0.type != "error" }
+        }
+        // Up to the question, the agent only says that it was stopped for it.
+        // An error after that is ASTRA's own, such as a pause it could not save.
+        guard let question = notices.lastIndex(where: { $0.type == "permission.approval.requested" }) else { return notices }
+        return notices[..<question].filter { $0.type != "error" } + notices[question...]
     }
 
     static func stoppedToAsk(_ run: TaskRunSnapshot) -> Bool {
-        run.stopReason == ContainerCredentialTrustEvent.stopReason
+        TaskPresentationState.stoppedToAsk(stopReason: run.stopReason)
     }
 
     static func shouldShowInline(_ notice: TaskRunNotice, for run: TaskRunSnapshot) -> Bool {
@@ -165,7 +171,7 @@ enum TaskRunNoticePresentationRules {
         }
     }
 
-    /// The dock's Details popover is the single run inspector: while the dock
+    /// The popover of the dock's status is the single run inspector: while the dock
     /// is visible, NO finished run renders an in-thread disclosure — the
     /// inspector stacks every run's sections instead, so the rule is
     /// homogeneous across statuses and multi-run threads. The only exception
@@ -192,6 +198,7 @@ struct RuntimePermissionDecisionPresentation: Hashable, Sendable {
     let isConnectorCredentialRequest: Bool
     /// Future-use permission carries no blocked turn to resume.
     let isConnectorCredentialOffer: Bool
+    let isForPerson: Bool
 
     init(payload: String, isFutureUse: Bool? = nil) {
         let offer = isFutureUse ?? (PermissionApprovalEventPayload.decoded(from: payload)?.behavior == .futureUse)
@@ -206,6 +213,7 @@ struct RuntimePermissionDecisionPresentation: Hashable, Sendable {
         allowSimilarLabel = approval.allowSimilarLabel
         isConnectorCredentialRequest = approval.isConnectorCredentialRequest
         isConnectorCredentialOffer = offer
+        isForPerson = approval.pageChange?.isForPerson ?? false
     }
 }
 
@@ -1178,6 +1186,9 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
     /// Set when the request is for GitHub changes the agent asked ASTRA to
     /// make: the card then says which, not that a shell command wants to run.
     let gitHubChange: GitHubChangeApprovalText?
+    /// Set when the request is for a change of a page: the card says what is
+    /// clicked or written.
+    let pageChange: TaskPageQuestion?
 
     init(payload: String) {
         let decoded = PermissionApprovalEventPayload.decoded(from: payload)
@@ -1200,6 +1211,7 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
         } else {
             gitHubChange = nil
         }
+        pageChange = TaskPageQuestion(decoded?.request, control: decoded?.pageControl)
         if case .sandboxPath(_, let access, _) = decoded?.request {
             sandboxPathAccess = access.trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
@@ -1250,6 +1262,7 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
         guard !payload.isEmpty else {
             return "Permission requested"
         }
+        if let pageChange { return pageChange.title }
 
         let trimmedToolName = toolName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var summary = trimmedToolName.isEmpty ? "Provider access" : trimmedToolName
@@ -1268,6 +1281,7 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
 
     var decisionTitle: String {
         if let gitHubChange { return gitHubChange.title }
+        if let pageChange { return pageChange.title }
         switch accessKind {
         case .shell:
             switch shellRoot {
@@ -1312,6 +1326,7 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
 
     var decisionBody: String {
         if let gitHubChange { return gitHubChange.body }
+        if let pageChange { return pageChange.body }
         let action = actionPreview
         switch accessKind {
         case .shell:
@@ -1498,6 +1513,7 @@ struct RuntimePermissionApprovalText: Hashable, Sendable {
 
     private var decisionGuidance: String {
         if let gitHubChange { return gitHubChange.check }
+        if let pageChange { return pageChange.check }
         let normalizedTool = normalizedToolName
         let root = Self.shellCommandRoot(actionDetail)?.lowercased()
         if normalizedTool == "bash" || normalizedTool == "shell" {

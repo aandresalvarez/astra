@@ -24,11 +24,12 @@ enum AutoApprovalClassifier {
         toolName: String,
         command: String?,
         path: String? = nil,
+        browserCommand: String? = nil,
         permissionPolicy: PermissionPolicy,
         manifest: RunPermissionManifest
     ) -> LiveAskDecision {
         let disposition = AgentRuntimePolicyGuard(manifest: manifest)
-            .disposition(toolName: toolName, command: command, path: path)
+            .disposition(toolName: toolName, command: command, path: path, browserCommand: browserCommand)
 
         switch disposition {
         case .denied:

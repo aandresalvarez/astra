@@ -62,8 +62,7 @@ struct BrowserFailureDebugCaptureTests {
             currentTitle: "Example",
             taskID: taskID,
             sessionID: taskID,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
 
         UserDefaults.standard.removeObject(forKey: key)

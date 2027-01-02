@@ -2,19 +2,18 @@ import Foundation
 import Testing
 @testable import ASTRA
 
-/// Holds the shape of the sidebar's rebuild window.
+/// Holds the shape of the window in which the bar counts its tasks again.
 ///
-/// Production logged 5,611 index builds in one session, 47% of them landing
-/// under a second after the previous one, because `taskActivitySignature` moves
-/// on every turn-request write and each move ran a full rebuild inside
-/// `withAnimation`. The window has to collapse those without delaying the first
+/// Production logged 5,611 rebuilds in one session, 47% of them landing under a
+/// second after the previous one: every write to a turn request asks for one.
+/// The window has to collapse those without delaying the first
 /// change after a quiet stretch — a run starting should animate in on the next
 /// turn, not a quarter second later.
 ///
 /// Timing is asserted by polling rather than by sleeping a fixed budget: under
 /// parallel test load a wall-clock deadline says more about the machine than
 /// about the scheduler.
-@Suite("Sidebar index rebuilds are coalesced")
+@Suite("Rebuilds for the workspace bar are coalesced")
 @MainActor
 struct SidebarTaskIndexRebuildSchedulerTests {
     /// Yields until `condition` holds or the poll budget runs out. Returns

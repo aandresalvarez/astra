@@ -4,8 +4,8 @@ import Testing
 
 @Suite("App Access Presentation")
 struct AppAccessPresentationTests {
-    @Test("Sidebar app access destinations stay ordered by daily utility")
-    func sidebarAppAccessDestinationsStayOrderedByDailyUtility() {
+    @Test("App access destinations stay ordered by daily utility")
+    func appAccessDestinationsStayOrderedByDailyUtility() {
         #expect(AppAccessDestination.allCases == [.settings, .logs, .usage])
         #expect(AppAccessDestination.allCases.map(\.title) == ["Settings", "Logs", "Usage"])
         #expect(AppAccessDestination.allCases.map(\.systemImageName) == [
@@ -26,8 +26,6 @@ struct AppAccessPresentationTests {
         #expect(fromDark.title == "Light mode")
         #expect(fromDark.systemImageName == "sun.max.fill")
         #expect(fromDark.target == .light)
-        #expect(AppAccessMenuPresentation.drawerRowCount(destinationCount: 3) == 5)
-        #expect(AppAccessMenuPresentation.drawerHeight(rowCount: 5) == 214)
     }
 
     @Test("Update check presentation communicates the complete lifecycle")
@@ -56,7 +54,6 @@ struct AppAccessPresentationTests {
         )
         #expect(current.detail == "ASTRA is up to date.")
         #expect(current.systemImageName == "checkmark.circle.fill")
-        #expect(current.indicatorTone == .success)
         #expect(current.isEnabled)
 
         let available = AppAccessUpdateCheckPresentation.make(
@@ -65,7 +62,6 @@ struct AppAccessPresentationTests {
             appDisplayName: "ASTRA"
         )
         #expect(available.detail == "ASTRA 0.1.30 is available.")
-        #expect(available.indicatorTone == .accent)
 
         let disabled = AppAccessUpdateCheckPresentation.make(
             status: .disabled("App updates are disabled for ASTRA Dev."),
@@ -102,102 +98,27 @@ struct AppAccessPresentationTests {
         #expect(matches(#"openWindow\s*\(\s*id:\s*AppWindowIDs\.main\s*\)"#))
     }
 
-    @Test("Sidebar app access footer remains a bottom anchored custom menu")
-    func sidebarAppAccessFooterRemainsBottomAnchoredCustomMenu() throws {
-        let source = try taskSidebarSource()
-        let scrollViewRange = try #require(source.range(of: "ScrollView {"))
-        let footerRange = try #require(source.range(of: "appAccessFooter", range: scrollViewRange.upperBound..<source.endIndex))
-        let sidebarIdentifierRange = try #require(source.range(of: ".accessibilityIdentifier(\"TaskSidebar\")"))
+    @Test("The menu at the bottom of the bar owns the manual update check")
+    func barMenuOwnsManualUpdateCheck() throws {
+        let appMenu = try source("Astra/ASTRAApp.swift")
+        let barMenu = try source("Astra/Views/Navigation/WorkspaceBarFooter.swift")
 
-        #expect(footerRange.lowerBound > scrollViewRange.upperBound)
-        #expect(footerRange.lowerBound < sidebarIdentifierRange.lowerBound)
-        #expect(source.range(of: "appAccessFooter", range: scrollViewRange.upperBound..<footerRange.lowerBound) == nil)
-        #expect(source.contains("private var appAccessFooter: some View"))
-        #expect(!source.contains("appAccessFooterIsBottomAnchored"))
         #expect(AppAccessMenuPresentation.footerMenuTitle == "ASTRA")
-        #expect(AppAccessMenuPresentation.footerMinimumHeight == 56)
-        #expect(AppAccessMenuPresentation.footerContentHorizontalPadding == 22)
-    }
-
-    @Test("Sidebar app access menu uses an attached drawer instead of a popover bubble")
-    func sidebarAppAccessMenuUsesAttachedDrawerInsteadOfPopoverBubble() throws {
-        let source = try appAccessMenuSource()
-
-        #expect(!source.contains(".popover("))
-        #expect(source.contains(".overlay(alignment: .top)"))
-        #expect(source.contains(".offset(y: -AppAccessMenuPresentation.drawerVerticalOffset"))
-        #expect(!source.contains(".alignmentGuide(.top)"))
-        #expect(source.contains(".onAppear { isPresented = false }"))
-        #expect(!source.contains(".strokeBorder(controlStroke)"))
-        #expect(!source.contains("controlStroke"))
-        #expect(!source.contains("SidebarLeanPresentation"))
-        #expect(source.contains(".contentShape(Rectangle())"))
-        #expect(source.contains("controlFill"))
-        #expect(!source.contains("RoundedRectangle(cornerRadius: Stanford.radiusSmall, style: .continuous)\n                        .fill(controlFill)"))
-        // Gear (VS Code's Manage-menu pattern: the button opens a drawer
-        // that itself contains Settings) — ellipsis.circle promised only
-        // "more…" and was the vaguest glyph on the rail.
+        // Gear (VS Code's Manage-menu pattern: the button opens a menu that
+        // itself contains Settings): an ellipsis promises only "more…".
         #expect(AppAccessMenuPresentation.footerIconSystemName == "gearshape")
-        #expect(!source.contains("\"app.dashed\""))
+        #expect(barMenu.contains("appUpdateController.checkForUpdates()"))
+        #expect(barMenu.contains(".accessibilityIdentifier(\"AppAccessMenuItem.checkForUpdates\")"))
+        #expect(barMenu.contains("detail: update.detail"))
+        // The bar never hides, so an update that is ready needs no second place.
+        #expect(barMenu.contains("if appUpdateController.shouldShowUpdateButton"))
+        #expect(barMenu.contains(".accessibilityIdentifier(\"AppAccessAvailableUpdateButton\")"))
+        #expect(!appMenu.contains("CheckForUpdatesMenuItem"))
+        #expect(!appMenu.contains("CommandGroup(after: .appInfo)"))
     }
 
-    @Test("Sidebar app access menu owns the manual update check")
-    func sidebarAppAccessMenuOwnsManualUpdateCheck() throws {
-        let appMenuSource = try astraAppSource()
-        let appAccessSource = try appAccessMenuSource()
-        let contentViewSource = try contentViewSource()
-
-        #expect(appAccessSource.contains("AppAccessUpdateCheckButton(appUpdateController: appUpdateController)"))
-        #expect(appAccessSource.contains("appUpdateController.checkForUpdates()"))
-        #expect(appAccessSource.contains(".accessibilityIdentifier(\"AppAccessMenuItem.checkForUpdates\")"))
-        #expect(appAccessSource.contains("ProgressView()"))
-        #expect(appAccessSource.contains("if presentation.isEnabled"))
-        #expect(!appAccessSource.contains(".disabled(!presentation.isEnabled)"))
-        #expect(appAccessSource.contains(".accessibilityValue(presentation.detail)"))
-        #expect(appAccessSource.contains("AppAccessAvailableUpdateButton(appUpdateController: appUpdateController)"))
-        #expect(appAccessSource.contains(".accessibilityIdentifier(\"AppAccessAvailableUpdateButton\")"))
-        #expect(appAccessSource.contains("if appUpdateController.shouldShowUpdateButton"))
-        #expect(!appMenuSource.contains("CheckForUpdatesMenuItem"))
-        #expect(!appMenuSource.contains("CommandGroup(after: .appInfo)"))
-        // The unconditional app-menu command and always-visible toolbar button
-        // are gone — but a scoped toolbar fallback remains for the one state
-        // where the footer (this control's normal home) isn't on screen at all:
-        // the sidebar fully collapsed. `.docked` and `.overlay` both keep the
-        // footer visible, so this must not render unconditionally.
-        #expect(contentViewSource.contains("presentation.mode == .collapsed"))
-        #expect(contentViewSource.contains("CollapsedSidebarUpdateToolbar"))
-        #expect(contentViewSource.contains(".accessibilityIdentifier(\"AppUpdateButton\")"))
-    }
-
-    private func appAccessMenuSource() throws -> String {
-        let sourceURL = URL(filePath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appending(path: "Astra/Views/Components/AppAccessMenu.swift")
-        return try String(contentsOf: sourceURL, encoding: .utf8)
-    }
-
-    private func taskSidebarSource() throws -> String {
-        let sourceURL = URL(filePath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appending(path: "Astra/Views/TaskSidebarView.swift")
-        return try String(contentsOf: sourceURL, encoding: .utf8)
-    }
-
-    private func astraAppSource() throws -> String {
-        let sourceURL = URL(filePath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appending(path: "Astra/ASTRAApp.swift")
-        return try String(contentsOf: sourceURL, encoding: .utf8)
-    }
-
-    private func contentViewSource() throws -> String {
-        let sourceURL = URL(filePath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appending(path: "Astra/Views/ContentView.swift")
-        return try String(contentsOf: sourceURL, encoding: .utf8)
+    private func source(_ path: String) throws -> String {
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appending(path: path), encoding: .utf8)
     }
 }

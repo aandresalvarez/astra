@@ -8,7 +8,7 @@ import ASTRAPersistence
 @Suite("Rail output provenance")
 @MainActor
 struct WorkspaceRailOutputPresentationTests {
-    @Test("Outputs use recorded recency across aliases before filesystem dates and the eight-row limit")
+    @Test("Outputs use recorded recency across aliases before filesystem dates")
     func newestOutputsFirst() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let folder = root.appendingPathComponent("outputs")
@@ -46,8 +46,7 @@ struct WorkspaceRailOutputPresentationTests {
         let ordered = outputs.files.map { URL(fileURLWithPath: $0.path).lastPathComponent }
         #expect(ordered == ["a0.md", "z-newest.md", "a2.md", "a3.md", "a4.md", "a5.md", "a6.md", "a7.md", "a8.md", "a1.md"])
         #expect(files.items.first { $0.name == "a0.md" }?.change?.kind == .write)
-        let box = try #require(WorkspaceRailSectionPresentation.outputsBox(outputs))
-        #expect(box.rows.prefix(2).map(\.title) == ["a0.md", "z-newest.md"])
+        #expect(TaskDetailsOutputList.rows(outputs, showsAll: false).prefix(2).map(\.name) == ["a0.md", "z-newest.md"])
     }
 
     @Test("The real reader keeps inputs in Files but only produced files in Outputs")
@@ -150,7 +149,6 @@ struct WorkspaceRailOutputPresentationTests {
         second.id = first.id; second.updatedAt = first.updatedAt
         container.mainContext.insert(first); container.mainContext.insert(second)
         try container.mainContext.save()
-        #expect(WorkspaceRailOutputPresentation.ReadKey(task: first, refreshTick: 0)
-                != WorkspaceRailOutputPresentation.ReadKey(task: second, refreshTick: 0))
+        #expect(WorkspaceRailOutputPresentation.ReadKey(task: first) != WorkspaceRailOutputPresentation.ReadKey(task: second))
     }
 }

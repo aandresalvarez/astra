@@ -1878,7 +1878,7 @@ struct BuildPromptTests {
         #expect(prompt.contains("ASTRA_EVENT {\"v\":1,\"type\":\"complete\""))
     }
 
-    @Test("Prompt includes Shelf browser bridge when visible and enabled")
+    @Test("Prompt includes the bridge of the page that the task has")
     func promptIncludesShelfBrowserBridge() throws {
         let container = try makeContainer()
         let ctx = container.mainContext
@@ -1895,14 +1895,13 @@ struct BuildPromptTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
 
         let prompt = AgentPromptBuilder.buildPrompt(for: task)
 
-        #expect(prompt.contains("Shelf Browser Session:"))
+        #expect(prompt.contains(ShelfBrowserPagePrompt.title))
         #expect(prompt.contains("Use ASTRA's browser bridge only"))
         #expect(prompt.contains("Shell-capable runtimes can run `astra-browser ...`"))
         #expect(prompt.contains("ASTRA_BROWSER_URL"))
@@ -1945,8 +1944,7 @@ struct BuildPromptTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
 
@@ -1958,8 +1956,8 @@ struct BuildPromptTests {
         #expect(prompt.contains("Do not click Reply, Reply all, Forward, Send"))
     }
 
-    @Test("Prompt keeps promoted Shelf browser when inactive shared session starts")
-    func promptKeepsPromotedShelfBrowserAfterInactiveSharedSessionUpdate() throws {
+    @Test("Prompt keeps the page of the task when another task gets one")
+    func promptKeepsThePageWhenAnotherTaskGetsOne() throws {
         let container = try makeContainer()
         let ctx = container.mainContext
         let ws = Workspace(name: "Test", primaryPath: "/tmp/prompt-browser-promoted")
@@ -1975,8 +1973,7 @@ struct BuildPromptTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
 
@@ -1984,15 +1981,14 @@ struct BuildPromptTests {
             endpoint: "http://127.0.0.1:49153",
             currentURL: nil,
             currentTitle: nil,
-            taskID: nil,
+            taskID: UUID(),
             sessionID: UUID(),
-            isPresented: false,
-            isEnabled: true
+            isPresented: false
         )
 
         let prompt = AgentPromptBuilder.buildPrompt(for: task)
 
-        #expect(prompt.contains("Shelf Browser Session:"))
+        #expect(prompt.contains(ShelfBrowserPagePrompt.title))
         #expect(prompt.contains("https://drive.google.com/drive/home"))
         #expect(prompt.contains("Google Drive"))
         #expect(prompt.contains("http://127.0.0.1:49152"))
@@ -2002,8 +1998,8 @@ struct BuildPromptTests {
         #expect(ShelfBrowserBridgeRegistry.shared.environmentVariables(for: task.id, ownerID: ShelfBrowserOwner(task).modelID)["ASTRA_BROWSER_URL"] == "http://127.0.0.1:49152")
     }
 
-    @Test("Prompt and environment keep enabled Shelf browser when panel is hidden")
-    func promptKeepsEnabledShelfBrowserWhenPanelHidden() throws {
+    @Test("Prompt and environment keep the page when it goes off screen")
+    func promptKeepsThePageOffScreen() throws {
         let container = try makeContainer()
         let ctx = container.mainContext
         let ws = Workspace(name: "Test", primaryPath: "/tmp/prompt-browser-hidden")
@@ -2019,8 +2015,7 @@ struct BuildPromptTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
         ShelfBrowserBridgeRegistry.shared.update(
             endpoint: "http://127.0.0.1:49152",
@@ -2029,82 +2024,16 @@ struct BuildPromptTests {
             taskID: task.id,
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
-            isPresented: false,
-            isEnabled: true
+            isPresented: false
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
 
         let prompt = AgentPromptBuilder.buildPrompt(for: task)
 
-        #expect(prompt.contains("Shelf Browser Session:"))
+        #expect(prompt.contains(ShelfBrowserPagePrompt.title))
         #expect(prompt.contains("ASTRA_BROWSER_URL"))
         #expect(prompt.contains("http://127.0.0.1:47831/"))
         #expect(ShelfBrowserBridgeRegistry.shared.environmentVariables(for: task.id, ownerID: ShelfBrowserOwner(task).modelID)["ASTRA_BROWSER_URL"] == "http://127.0.0.1:49152")
-    }
-
-    @Test("Standalone artifact prompt omits hidden empty Shelf browser bridge")
-    func standaloneArtifactPromptOmitsHiddenEmptyShelfBrowserBridge() throws {
-        let container = try makeContainer()
-        let ctx = container.mainContext
-        let ws = Workspace(name: "Test", primaryPath: "/tmp/prompt-browser-artifact-hidden-empty")
-        ctx.insert(ws)
-        let task = AgentTask(
-            title: "Create Masterball puzzle web solver",
-            goal: "createa web page wit a masterball (similar to rubicks cube but as aball ) with a solver in javascript",
-            workspace: ws
-        )
-        ctx.insert(task)
-        try ctx.save()
-
-        ShelfBrowserBridgeRegistry.shared.update(
-            endpoint: "http://127.0.0.1:49152",
-            currentURL: nil,
-            currentTitle: nil,
-            taskID: task.id,
-            taskOwnerID: ShelfBrowserOwner(task).modelID,
-            sessionID: task.id,
-            isPresented: false,
-            isEnabled: true
-        )
-        defer { ShelfBrowserBridgeRegistry.shared.reset() }
-
-        let prompt = AgentPromptBuilder.buildPrompt(for: task)
-        let environment = AgentRuntimeProcessRunner.scopedEnvironmentVariables(for: task)
-        let scope = TaskCapabilityResolver(task: task).promptScope()
-
-        #expect(ShelfBrowserBridgeRegistry.shared.environmentVariables(for: task.id, ownerID: ShelfBrowserOwner(task).modelID)["ASTRA_BROWSER_URL"] == "http://127.0.0.1:49152")
-        #expect(!prompt.contains("Shelf Browser Session:"))
-        #expect(!prompt.contains("ASTRA_BROWSER_URL"))
-        #expect(environment["ASTRA_BROWSER_URL"] == nil)
-        #expect(!scope.localTools.contains { $0.command == "astra-browser" })
-    }
-
-    @Test("Prompt hides Shelf browser bridge when disabled")
-    func promptHidesDisabledShelfBrowserBridge() throws {
-        let container = try makeContainer()
-        let ctx = container.mainContext
-        let ws = Workspace(name: "Test", primaryPath: "/tmp/prompt-browser-disabled")
-        ctx.insert(ws)
-        let task = AgentTask(title: "T", goal: "G", workspace: ws)
-        ctx.insert(task)
-        try ctx.save()
-
-        ShelfBrowserBridgeRegistry.shared.update(
-            endpoint: "http://127.0.0.1:49152",
-            currentURL: "https://example.com",
-            currentTitle: "Example",
-            taskID: task.id,
-            taskOwnerID: ShelfBrowserOwner(task).modelID,
-            sessionID: task.id,
-            isPresented: true,
-            isEnabled: false
-        )
-        defer { ShelfBrowserBridgeRegistry.shared.reset() }
-
-        let prompt = AgentPromptBuilder.buildPrompt(for: task)
-
-        #expect(!prompt.contains("Shelf Browser Session:"))
-        #expect(!prompt.contains("ASTRA_BROWSER_URL"))
     }
 
     @Test("Prompt hides Shelf browser bridge for other task threads")
@@ -2126,8 +2055,7 @@ struct BuildPromptTests {
             taskID: attachedTask.id,
             taskOwnerID: ShelfBrowserOwner(attachedTask).modelID,
             sessionID: attachedTask.id,
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
 
@@ -2136,7 +2064,7 @@ struct BuildPromptTests {
 
         let prompt = AgentPromptBuilder.buildPrompt(for: otherTask)
 
-        #expect(!prompt.contains("Shelf Browser Session:"))
+        #expect(!prompt.contains(ShelfBrowserPagePrompt.title))
         #expect(!prompt.contains("ASTRA_BROWSER_URL"))
     }
 
@@ -2158,8 +2086,7 @@ struct BuildPromptTests {
             taskOwnerID: ShelfBrowserOwner(task).modelID,
             sessionID: task.id,
             accessToken: "ASTRA_TEST_BROWSER_TOKEN",
-            isPresented: true,
-            isEnabled: true
+            isPresented: true
         )
         defer { ShelfBrowserBridgeRegistry.shared.reset() }
 

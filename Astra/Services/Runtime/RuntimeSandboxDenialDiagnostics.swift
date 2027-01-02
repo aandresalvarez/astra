@@ -199,11 +199,13 @@ enum RuntimeSandboxDenialDiagnostics {
         return segments
     }
 
-    private static func shellWords(in segment: String) -> [String] {
+    static func shellWords(in segment: String) -> [String] {
         var words: [String] = []
         var current = ""
         var quote: Character?
         var escaped = false
+        // `''` is a word too: without it the next one takes its place.
+        var isQuoted = false
         for character in segment {
             if escaped {
                 current.append(character)
@@ -218,16 +220,18 @@ enum RuntimeSandboxDenialDiagnostics {
                 }
             } else if character == "'" || character == "\"" {
                 quote = character
+                isQuoted = true
             } else if character.isWhitespace {
-                if !current.isEmpty {
+                if !current.isEmpty || isQuoted {
                     words.append(current)
                     current = ""
+                    isQuoted = false
                 }
             } else {
                 current.append(character)
             }
         }
-        if !current.isEmpty { words.append(current) }
+        if !current.isEmpty || isQuoted { words.append(current) }
         return words
     }
 

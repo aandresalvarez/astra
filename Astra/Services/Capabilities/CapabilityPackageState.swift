@@ -31,7 +31,8 @@ struct CapabilityPackageState {
     }
 
     var linkedConnectors: [Connector] {
-        uniqueConnectors(directlyLinkedConnectors + linkedSkills.flatMap(\.connectors))
+        let off = ConnectionSwitch.offAccountIDs(in: workspace)
+        return uniqueConnectors((directlyLinkedConnectors + linkedSkills.flatMap(\.connectors)).filter { !off.contains($0.id) })
     }
 
     var linkedTools: [LocalTool] {
@@ -52,6 +53,15 @@ struct CapabilityPackageState {
     /// The activation's accounts by connector component, or nil without one.
     private var boundAccountIDs: [String: Set<UUID>]? {
         activation.map(Self.boundAccountIDs(of:))
+    }
+
+    /// The connector components whose every account the person switched off
+    /// here: nothing is missing, so nothing asks for a key or an account.
+    private var switchedOffComponentIDs: Set<String> {
+        let off = ConnectionSwitch.offAccountIDs(in: workspace)
+        guard !off.isEmpty, let activation else { return [] }
+        return Set(package.connectors.map { CapabilityResourceOrigin.componentID(for: $0) }
+            .filter { ConnectionSwitch.isWhollyOff(componentID: $0, on: activation, off: off) })
     }
 
     static func boundAccountIDs(of activation: PluginActivation) -> [String: Set<UUID>] {
@@ -189,8 +199,10 @@ struct CapabilityPackageState {
     var missingConnectors: [PluginConnector] {
         guard isEnabled else { return [] }
         let bound = boundAccountIDs
+        let switchedOff = switchedOffComponentIDs
         return package.connectors.filter { required in
-            !linkedConnectors.contains { Self.connector($0, serves: required, boundAccountIDs: bound) }
+            !switchedOff.contains(CapabilityResourceOrigin.componentID(for: required))
+                && !linkedConnectors.contains { Self.connector($0, serves: required, boundAccountIDs: bound) }
         }
     }
 
@@ -343,7 +355,9 @@ struct CapabilityPackageState {
 
     private func missingPackageConnectorMessages(activeLinkedConnectors: [Connector]) -> [String] {
         let bound = boundAccountIDs
+        let switchedOff = switchedOffComponentIDs
         return package.connectors.compactMap { packageConnector in
+            guard !switchedOff.contains(CapabilityResourceOrigin.componentID(for: packageConnector)) else { return nil }
             let hasActiveConnector = activeLinkedConnectors.contains { connector in
                 Self.connector(connector, serves: packageConnector, boundAccountIDs: bound)
             }

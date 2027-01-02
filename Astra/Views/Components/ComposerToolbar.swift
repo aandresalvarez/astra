@@ -223,7 +223,11 @@ struct ComposerToolbar: View {
             if showsTaskStatusPill {
                 taskStatusPill
             }
-            runtimeStatusPill
+            // First in line for the room that is left, so the spacer does not
+            // take half of it. Beside Details and the shelf the composer is
+            // narrow: the name of the provider gives way, never the permission
+            // level or the send button.
+            runtimeStatusPill.layoutPriority(1)
             submitArea
         }
         .padding(.horizontal, ComposerToolbarPresentation.horizontalPadding)
@@ -418,16 +422,18 @@ struct ComposerToolbar: View {
             }
             isModelSelectorPresented.toggle()
         } label: {
-            runtimeStatusLabel(style: .full)
-                .foregroundStyle(runtimePillColor)
+            // Each label hugs its content, so the chip does too.
+            ViewThatFits(in: .horizontal) {
+                runtimeStatusLabel(style: .full)
+                runtimeStatusLabel(style: .medium)
+                runtimeStatusLabel(style: .iconOnly)
+            }
+            .foregroundStyle(runtimePillColor)
         }
         .buttonStyle(.plain)
         .popover(isPresented: $isModelSelectorPresented, arrowEdge: .top) {
             modelSelectorPopover
         }
-        // The chip must hug its label: without this it splits the toolbar's spare
-        // width with the Spacer and stretches to ~half the composer.
-        .fixedSize(horizontal: true, vertical: false)
         .padding(.horizontal, compact ? 9 : ComposerToolbarPresentation.chipHorizontalPadding)
         .padding(.vertical, ComposerToolbarPresentation.chipVerticalPadding)
         .background(runtimePillBackground)
@@ -757,6 +763,7 @@ struct ComposerToolbar: View {
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
+        .fixedSize()
         .help(ComposerToolbarPresentation.permissionModeHelp(for: currentPolicyLevel))
         .accessibilityIdentifier("SecurityGate")
         .accessibilityLabel("Agent Policy")
@@ -821,7 +828,7 @@ struct ComposerToolbar: View {
                 }
                 .buttonStyle(.plain)
                 .help("Stop task")
-                .keyboardShortcut(.escape, modifiers: [])
+                .pageShortcut(.escape, modifiers: [])
             } else {
                 ProgressView()
                     .controlSize(.small)
@@ -848,7 +855,7 @@ struct ComposerToolbar: View {
             }
             .buttonStyle(.plain)
             .disabled(!canSubmit)
-            .keyboardShortcut(.return, modifiers: .command)
+            .pageShortcut(.return)
             .help(submitHelp(fallback: submitTitle))
             .accessibilityIdentifier("ComposerSubmitButton")
             .accessibilityLabel(submitTitle)
@@ -874,7 +881,7 @@ struct ComposerToolbar: View {
             }
             .buttonStyle(.plain)
             .disabled(!canSubmit)
-            .keyboardShortcut(.return, modifiers: .command)
+            .pageShortcut(.return)
             .help(submitHelp(fallback: "Send"))
             .accessibilityIdentifier("ComposerSubmitButton")
             .accessibilityLabel("Send")

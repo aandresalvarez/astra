@@ -1,7 +1,7 @@
 import Foundation
 import WorkspaceToolSupport
 
-/// Turns the selected task's remote job journal into rail facts. The status
+/// Turns the remote job journal of a task into the facts of its rows. The status
 /// is read from the record: a host launch fence reads as blocked, an
 /// undelivered cancellation as pending, anything else as the job's status.
 enum WorkspaceRailRemoteJobPresentation {
@@ -17,7 +17,7 @@ enum WorkspaceRailRemoteJobPresentation {
         )
     }
 
-    /// No automatic check is left for this job: only Check now contacts the host.
+    /// No automatic check is left for this job: only Refresh contacts the host.
     static func isSettled(_ job: RemoteWorkspaceJobRecord, awaited: Bool) -> Bool {
         RemoteWorkspaceJobObservationPolicy.cadence(job, awaited: awaited) == .settled
     }

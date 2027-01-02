@@ -300,6 +300,15 @@ struct BrowserControl {
     let confidence: Double
     let rank: Int
     let evidence: [String: Any]
+    /// Stands for the row, the card or the window of the page that it is in
+    /// (`BrowserAutomationScripts.recordScript`). Empty outside of one.
+    var record = ""
+    /// The whole address, which can be all that tells two records apart.
+    var pageURL = ""
+
+    func isInSamePlace(as other: BrowserControl) -> Bool {
+        record == other.record && href == other.href && pageURL == other.pageURL
+    }
 
     var requiresUserConfirmation: Bool {
         risk.requiresUserConfirmation
@@ -1246,7 +1255,9 @@ enum BrowserAnalysisBuilder {
             providerVisibleRedaction: providerVisibleRedaction,
             confidence: confidence,
             rank: rank,
-            evidence: evidence
+            evidence: evidence,
+            record: string(raw["record"]),
+            pageURL: pageURL
         )
     }
 

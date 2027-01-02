@@ -104,6 +104,7 @@ public enum BrowserToolCommandParser {
 public enum BrowserToolArgumentError: LocalizedError, Equatable {
     case unknownFlag(String)
     case missingValue(String)
+    case invalid(String)
 
     public var errorDescription: String? {
         switch self {
@@ -111,6 +112,8 @@ public enum BrowserToolArgumentError: LocalizedError, Equatable {
             return "unknown_flag: \(flag)"
         case .missingValue(let flag):
             return "missing_value: \(flag)"
+        case .invalid(let message):
+            return message
         }
     }
 }

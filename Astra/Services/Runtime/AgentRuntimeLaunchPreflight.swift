@@ -387,7 +387,8 @@ enum AgentRuntimeLaunchPreflight {
             run: run,
             modelContext: modelContext,
             reason: "connector_preflight_failed",
-            payload: message
+            payload: message,
+            capabilityStop: .connection(issue, connectors: connectors, workspace: task.workspace)
         )
         return AgentRuntimeLaunchPreflightResult(
             status: .connectorPreflightFailed,
@@ -842,7 +843,8 @@ enum AgentRuntimeLaunchPreflight {
                 run: run,
                 modelContext: modelContext,
                 reason: TaskRunStopReason.credentialProjectionRequired.rawValue,
-                payload: report.userMessage
+                payload: report.userMessage,
+                capabilityStop: .containerSignIn
             )
             return AgentRuntimeLaunchPreflightResult(
                 status: .credentialProjectionFailed,
@@ -970,7 +972,7 @@ enum AgentRuntimeLaunchPreflight {
             let message = dockerImagePreflightFailureMessage(
                 image: environment.image ?? environment.displayName,
                 detail: "The selected Docker execution environment does not have an image configured.",
-                remediation: "Choose where the task runs in the Environment box, then retry it."
+                remediation: "In Details, choose where the task runs, then retry it."
             )
             AppLogger.audit(.taskFailed, category: "Worker", taskID: task.id, fields: fields, level: .error, fieldMaxLength: 240)
             finishPreLaunchFailure(
@@ -983,7 +985,7 @@ enum AgentRuntimeLaunchPreflight {
                     kind: .dockerImageUnavailable,
                     title: "Docker image is not configured",
                     message: "The selected Docker execution environment does not have an image configured.",
-                    remediation: "Choose where the task runs in the Environment box, then retry it."
+                    remediation: "In Details, choose where the task runs, then retry it."
                 )
             )
             return AgentRuntimeLaunchPreflightResult(
@@ -1219,7 +1221,6 @@ enum AgentRuntimeLaunchPreflight {
             }
             if let browserServer = BrowserBridgeMCPProjection.resolvedServer(
                 for: task,
-                contextText: contextText,
                 taskEnvironment: taskEnv
             ) {
                 // Same rule as the host-control branch above, for the same
@@ -1275,7 +1276,8 @@ enum AgentRuntimeLaunchPreflight {
                 run: run,
                 modelContext: modelContext,
                 reason: "mcp_server_executable_missing",
-                payload: detail
+                payload: detail,
+                capabilityStop: .programs(mcpIssues, packages: packages)
             )
             return AgentRuntimeLaunchPreflightResult(
                 status: .capabilityRuntimeResourcesMissing,
@@ -1293,7 +1295,9 @@ enum AgentRuntimeLaunchPreflight {
             run: run,
             modelContext: modelContext,
             reason: "capability_runtime_resources_missing",
-            payload: CapabilityRuntimeIntegrityService.userMessage(for: issues)
+            payload: CapabilityRuntimeIntegrityService.userMessage(for: issues),
+            capabilityStop: .resources(issues, packages: packages, statuses: prerequisiteStatuses,
+                connectors: resolutionSnapshot.fullInventory.connectors)
         )
         return AgentRuntimeLaunchPreflightResult(
             status: .capabilityRuntimeResourcesMissing,
@@ -1490,14 +1494,14 @@ enum AgentRuntimeLaunchPreflight {
                 .dockerImageUnavailable,
                 "image_tag_unresolvable",
                 readiness.detail,
-                "Use Retry in the Environment box, or choose where the task runs there, then retry."
+                "In Details, use Retry, or choose where the task runs and retry it."
             )
         case .missing:
             return (
                 .dockerImageUnavailable,
                 "image_missing",
                 readiness.detail,
-                "Choose where the task runs in the Environment box, then retry."
+                "In Details, choose where the task runs, then retry."
             )
         case .invalidReference:
             return (
@@ -1546,7 +1550,8 @@ enum AgentRuntimeLaunchPreflight {
         modelContext: ModelContext,
         reason: String,
         payload: String,
-        launchBlock: TaskRunLaunchBlockPayload? = nil
+        launchBlock: TaskRunLaunchBlockPayload? = nil,
+        capabilityStop: CapabilityStopPayload? = nil
     ) {
         run.status = .failed
         run.typedStopReason = TaskRunStopReason.custom(reason)
@@ -1559,6 +1564,14 @@ enum AgentRuntimeLaunchPreflight {
                 task: task,
                 eventType: TaskEventTypes.System.runtimeLaunchBlocked,
                 payload: launchBlock,
+                run: run
+            ))
+        }
+        if let capabilityStop {
+            modelContext.insert(TaskEvent.structuredPayloadEvent(
+                task: task,
+                eventType: TaskEventTypes.System.runtimeLaunchBlocked,
+                payload: capabilityStop,
                 run: run
             ))
         }

@@ -1166,8 +1166,7 @@ enum AgentPolicyManifestService {
             requestedAllowedTools: requestedAllowedTools,
             localToolCommands: localToolCommands(
                 for: task,
-                capabilityScope: taskCapabilityScope,
-                contextText: contextText
+                capabilityScope: taskCapabilityScope
             ),
             environmentKeyNames: envKeys,
             credentialLabels: manifestCredentialLabels,
@@ -1187,6 +1186,11 @@ enum AgentPolicyManifestService {
             executionEnvironment: executionEnvironment,
             hostControlTools: hostControlTools,
             requiredHostControlTools: requiredHostControlTools
+        )
+        render = BrowserBridgeMCPProjection.allowingTool(
+            in: render, level: policy.level, profile: runtimeCapabilityProfile,
+            hasPage: taskCapabilityScope.exposesBrowserBridge
+                || TaskCapabilityResolver.shouldExposeBrowserBridge(for: task)
         )
         render = applyingArtifactBootstrapManifestSupport(
             to: render,
@@ -1760,13 +1764,12 @@ enum AgentPolicyManifestService {
             for: task,
             providerLaunchContextText: contextText
         ).providerLaunch
-        return localToolCommands(for: task, capabilityScope: capabilityScope, contextText: contextText)
+        return localToolCommands(for: task, capabilityScope: capabilityScope)
     }
 
     private static func localToolCommands(
         for task: AgentTask,
-        capabilityScope: TaskCapabilityPromptScope,
-        contextText: String
+        capabilityScope: TaskCapabilityPromptScope
     ) -> [String] {
         // The permission allowlist is reachability, not narration. A `Bash(bq *)`
         // grant dropped because the turn said "table" instead of "bigquery" does
@@ -1777,7 +1780,7 @@ enum AgentPolicyManifestService {
             return command.isEmpty ? nil : command
         }
         if capabilityScope.exposesBrowserBridge ||
-            TaskCapabilityResolver.shouldExposeBrowserBridge(for: task, contextText: contextText) {
+            TaskCapabilityResolver.shouldExposeBrowserBridge(for: task) {
             commands.append("astra-browser")
         }
         return Array(Set(commands)).sorted()

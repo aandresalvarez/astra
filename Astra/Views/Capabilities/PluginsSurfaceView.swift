@@ -15,7 +15,7 @@ import ASTRAModels
 struct PluginsSurfaceView: View {
     var workspace: Workspace
     var catalog: PluginCatalog
-    /// A plugin another surface asked to open (the rail, an MCP install):
+    /// A plugin another surface asked to open (a page, an MCP install):
     /// its row is expanded and scrolled to, then the request is cleared.
     @Binding var selectedPackageID: String?
     var onCatalogChanged: () -> Void = {}
@@ -808,5 +808,20 @@ struct PluginsSurfaceView: View {
         } catch {
             errorMessage = "Couldn't remove \(package.name): \(error.localizedDescription)"
         }
+    }
+}
+
+/// A small green dot that marks a part of a capability as set up.
+private struct ConfiguredStatusDot: View {
+    var body: some View {
+        Circle()
+            .fill(Stanford.statusHealthy)
+            .frame(width: 8, height: 8)
+            .overlay(
+                Circle()
+                    .stroke(Stanford.cardBackground, lineWidth: 1.5)
+            )
+            .offset(x: 1, y: 1)
+            .accessibilityHidden(true)
     }
 }

@@ -25,7 +25,8 @@ struct TaskQueueStoreSessionTests {
         try h.context.save()
         let jobs = RemoteWorkspaceJobStore(rootPath: h.rootURL.appendingPathComponent("acknowledged-jobs").path)
         let queue = TaskQueue(poolSize: 0)
-        await queue.processQueue(modelContext: h.context)
+        _ = queue.processQueueIfIdle(modelContext: h.context)
+        while queue.hasProcessingLoop { await Task.yield() }
         let wakes = queue.observedDispatchWakeCount
         var delivered = Set<UUID>()
         var firstJobID: String?
@@ -82,7 +83,8 @@ struct TaskQueueStoreSessionTests {
         #expect(borrowed == nil)
 
         let replacement = ModelContext(container)
-        await queue.processQueue(modelContext: replacement)
+        _ = queue.processQueueIfIdle(modelContext: replacement)
+        while queue.hasProcessingLoop { await Task.yield() }
         NotificationCenter.default.post(name: RemoteWorkspaceJobEventReconciler.admissionDidChange, object: replacement)
         for _ in 0..<100 where queue.remoteAdmissionRefresh.isPending { await Task.yield() }
         #expect(queue.remoteAdmissionRefresh.completedRefreshCount == 1)

@@ -104,7 +104,6 @@ enum Stanford {
     )
 
     // MARK: - Semantic Task Colors
-    static let queued = sandstone
     static let running = lagunita
     static let pendingUser = poppy
     static let completed = paloAltoGreen
@@ -298,7 +297,7 @@ enum Stanford {
     static let borderSubtle = Color.primary.opacity(strokeSubtle)
     static let borderRest = Color.primary.opacity(strokeRest)
     /// The system separator (10% in both appearances): the line `Divider()`
-    /// draws, for hand-drawn region edges and the sidebar's split divider.
+    /// draws, for hand-drawn region edges.
     static let separator = Color(nsColor: .separatorColor)
 
     // MARK: - Fill Scale
@@ -320,91 +319,33 @@ enum Stanford {
     }
 
     static var taskRowHeight: CGFloat { density(46) }
-    // 36 = exact fit for WorkspaceRowActions' always-present 24pt accessory
-    // slot + the row's 12pt vertical padding (6+6). Was 44, which centered
-    // the row's content with ~8pt of dead air above and below — that slack
-    // was what made the workspace list read as looser than the New
-    // task/New app command column above it. The floor is clamped UNSCALED:
-    // those accessory frames and paddings are fixed literals that don't
-    // follow uiScale, so a Decrease Size step below 1.0 would otherwise
-    // shrink the row's fixed frame under its own content and clip the
-    // star/ellipsis/new-task hover glyphs top and bottom.
+    // 36 = exact fit for the row's 24pt options button + 6pt above and below.
+    // The floor is clamped UNSCALED: that frame is a fixed literal that doesn't
+    // follow uiScale, so a Decrease Size step below 1.0 would otherwise shrink
+    // the row under its own content.
     static var sidebarWorkspaceRowHeight: CGFloat { max(density(36), 36) }
-    static var sidebarSectionHeaderHeight: CGFloat { density(30) }
-    // minHeight (not fixed), so this only raises the floor for single-line
-    // rows (chat threads, published apps) — two-line rows (a subtitle, or
-    // a draft/disabled/blocked app) already render taller than 34 from
-    // their own content and are unaffected.
-    static var sidebarThreadRowHeight: CGFloat { density(34) }
-    // Fixed height, and schedule rows are unconditionally two lines (name
-    // + frequency/workspace meta) — 40 is already close to that content's
-    // natural floor, so this one doesn't shrink with the rest; doing so
-    // would clip the second line.
-    static var sidebarScheduleRowHeight: CGFloat { density(40) }
-    static var sidebarBadgeHeight: CGFloat { density(18) }
-    static var sidebarBadgeMinWidth: CGFloat { density(18) }
-    static var sidebarBadgeHorizontalPadding: CGFloat { density(6) }
-    static var sidebarBadgeCornerRadius: CGFloat { density(9) }
-    static var sidebarAccessoryControlSize: CGFloat { density(18) }
-    static var sidebarWorkspaceAccessoryTopInset: CGFloat { density(1) }
-    static var railSectionSpacing: CGFloat { density(14) }
-    static var railPanelSpacing: CGFloat { density(18) }
-    static var railSectionContentSpacing: CGFloat { density(10) }
-    static var railListSpacing: CGFloat { density(6) }
-    static var railContentPadding: CGFloat { density(16) }
-    static var railCardPadding: CGFloat { density(10) }
-    static var railInlineCardPadding: CGFloat { density(8) }
-    static var railBadgeHeight: CGFloat { density(18) }
-    static var railBadgeMinWidth: CGFloat { density(18) }
-    static var railBadgeHorizontalPadding: CGFloat { density(6) }
-    static var railBadgeVerticalPadding: CGFloat { density(2) }
-    static var railBadgeCornerRadius: CGFloat { density(9) }
-    static var railCardCornerRadius: CGFloat { density(radiusLarge) }
-    static var railCompactCardCornerRadius: CGFloat { density(radiusMedium) }
-    static var railIconFrame: CGFloat { density(24) }
-    static var railHeaderIconFrame: CGFloat { density(30) }
-    static var railHeaderTopPadding: CGFloat { density(14) }
-    static var railHeaderBottomPadding: CGFloat { density(10) }
-    static var railTabStripSpacing: CGFloat { density(2) }
-    static var railTabStripPadding: CGFloat { density(4) }
-    static var railTabButtonVerticalPadding: CGFloat { density(7) }
-    static var railTabOuterHorizontalPadding: CGFloat { density(14) }
-    static var railTabBottomPadding: CGFloat { density(10) }
-    static var railActionRowHeight: CGFloat { density(40) }
-    static var railResourceRowHeight: CGFloat { density(42) }
-    static var railCompactRowHeight: CGFloat { density(30) }
-    static var railInfoLabelWidth: CGFloat { density(64) }
-    static var inspectorLabelWidth: CGFloat { density(72) }
 
     // MARK: - Backgrounds
     //
-    // The window canvas and the sidebar are fixed colors, not "whatever macOS
-    // paints". `windowBackgroundColor` takes the wallpaper's tint and the
-    // sidebar's source-list vibrancy samples whatever sits behind the window,
-    // so one build drew the dark canvas as #282828, #3A3A3A and #414141 and the
-    // sidebar warm on one Mac and cool on another. The values below are the
+    // The window canvas is a fixed color, not "whatever macOS paints".
+    // `windowBackgroundColor` takes the wallpaper's tint, so one build drew the
+    // dark canvas as #282828, #3A3A3A and #414141. The values below are the
     // reference render; ThemeTests pins them and the AA contrast of the text
-    // tokens against them. That contrast bounds the sidebar: `textTertiary`
-    // only clears 4.5:1 on a dark surface at or below #282828 and a light one
-    // at or above #EFEFEF, so the sidebar sits one quiet step toward each
-    // pole (darker in dark mode, lighter in light) instead of lifting away
-    // from the canvas. Cards and fields are fixed too: the values macOS 26 resolves
+    // tokens against them. `textTertiary` only clears 4.5:1 on a dark surface at
+    // or below #282828 and a light one at or above #EFEFEF. The workspace bar
+    // has its own fixed color (`workspaceBarBackground`).
+    // Cards and fields are fixed too: the values macOS 26 resolves
     // `textBackgroundColor` / `controlBackgroundColor` to, pinned so an older macOS
     // (whose values differ) draws the same UI. Panels, header bars and the shelf
     // use the canvas; floating menus and overlays use the card surface. Nothing in
     // `Astra/Views` reads a system background or a `Material` (ThemeTests scans).
     static let canvasBackgroundLightHex: UInt = 0xEFEFEF
     static let canvasBackgroundDarkHex: UInt = 0x282828
-    static let sidebarBackgroundLightHex: UInt = 0xF4F4F4
-    static let sidebarBackgroundDarkHex: UInt = 0x242424
     static let cardBackgroundLightHex: UInt = 0xFFFFFF
     static let cardBackgroundDarkHex: UInt = 0x1E1E1E
     /// `NSColor` twin of `canvasBackground`, for AppKit owners such as the window.
     static let canvasNSColor = NSColor.stanford(light: canvasBackgroundLightHex, dark: canvasBackgroundDarkHex)
     static let canvasBackground = Color(nsColor: canvasNSColor)
-    /// `NSColor` twin of `sidebarBackground`, for the AppKit column backing.
-    static let sidebarNSColor = NSColor.stanford(light: sidebarBackgroundLightHex, dark: sidebarBackgroundDarkHex)
-    static let sidebarBackground = Color(nsColor: sidebarNSColor)
     /// Sheets and panels sit on the same canvas as the detail column.
     static let panelBackground = canvasBackground
     static let cardNSColor = NSColor.stanford(light: cardBackgroundLightHex, dark: cardBackgroundDarkHex)

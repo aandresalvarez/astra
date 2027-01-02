@@ -164,7 +164,7 @@ enum BrowserBridgeRecoveryHints {
             kind = "choose-supported-action"
         case "dangerous_confirmation_required":
             command = nil
-            summary = "This browser action needs explicit user confirmation in chat before retrying with dangerous-action permission."
+            summary = "The person has to agree to this one. Find the control with analyze, then send exactly `astra-browser click --analysis ana_... --control ctl_...`: ASTRA asks the person when this task has to ask. If the answer is the same, the person has to press it in the page: look whether they did, and ask them if not."
             kind = "ask-confirmation"
         case "credential_input_blocked", "mfa_input_blocked":
             command = nil
@@ -174,10 +174,6 @@ enum BrowserBridgeRecoveryHints {
             command = "astra-browser trace"
             summary = "Browser control hit a loop or budget guard. Inspect the trace before trying a different strategy."
             kind = "inspect-trace"
-        case "browser_bridge_disabled":
-            command = "astra-browser health"
-            summary = "Agent browser control is disabled or not attached to this task. Enable the Shelf bridge, then check health."
-            kind = "check-health"
         case "controlled_browser_profile_reserved":
             command = nil
             summary = "The shared profile remains reserved by another session or unverified prior execution. Check the explanation in Browser; use the owning task when known, or close the existing browser manually if its owner cannot be verified. Retry after the reservation is released. Embedded Browser can continue independently."
@@ -270,7 +266,6 @@ enum BrowserBridgeRecoveryHints {
 
 enum BrowserBridgeStatusSummary {
     static func build(
-        bridgeEnabled: Bool,
         hasEndpoint: Bool,
         backend: String,
         controlledState: String,
@@ -279,21 +274,10 @@ enum BrowserBridgeStatusSummary {
         activeAdapterCount: Int,
         lastFailure: String?
     ) -> [String: Any] {
-        let bridgeState: String
-        if !bridgeEnabled {
-            bridgeState = "disabled"
-        } else if hasEndpoint {
-            bridgeState = "connected"
-        } else {
-            bridgeState = "starting"
-        }
-
         let readiness: String
-        if bridgeState == "disabled" {
-            readiness = "disabled"
-        } else if let lastFailure, !lastFailure.isEmpty {
+        if let lastFailure, !lastFailure.isEmpty {
             readiness = "needs_attention"
-        } else if bridgeState == "connected" && (!backend.lowercased().contains("controlled") || controlledRunning) {
+        } else if hasEndpoint && (!backend.lowercased().contains("controlled") || controlledRunning) {
             readiness = "ready"
         } else {
             readiness = "degraded"
@@ -301,7 +285,7 @@ enum BrowserBridgeStatusSummary {
 
         var object: [String: Any] = [
             "readiness": readiness,
-            "bridge": bridgeState,
+            "bridge": hasEndpoint ? "connected" : "starting",
             "backend": backend,
             "controlledBrowser": controlledState,
             "controlledBrowserRunning": controlledRunning,

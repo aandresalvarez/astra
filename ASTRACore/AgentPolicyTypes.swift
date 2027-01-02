@@ -1057,6 +1057,21 @@ public enum PermissionDecision: Codable, Equatable, Sendable {
     }
 }
 
+/// What a page calls a control that an agent names only by its number.
+public struct PageControlName: Codable, Hashable, Sendable {
+    public var name: String?
+    /// "1 of 2", when the page has more than one with this name.
+    public var position: String?
+    /// The page lets no agent press it: the person does.
+    public var isForPerson: Bool
+
+    public init(name: String? = nil, position: String? = nil, isForPerson: Bool = false) {
+        self.name = name
+        self.position = position
+        self.isForPerson = isForPerson
+    }
+}
+
 public struct PermissionApprovalEventPayload: Codable, Equatable, Sendable {
     public var brokerVersion: Int
     public var providerID: AgentRuntimeID
@@ -1071,6 +1086,9 @@ public struct PermissionApprovalEventPayload: Codable, Equatable, Sendable {
     public var requestID: String?
     public var behavior: PermissionApprovalBehavior?
     public var continuation: PermissionApprovalContinuation?
+    /// What the request is about in the words of the screen, when the command
+    /// has only a number for it: a button in a page.
+    public var pageControl: PageControlName?
 
     public init(
         brokerVersion: Int,
@@ -1081,7 +1099,8 @@ public struct PermissionApprovalEventPayload: Codable, Equatable, Sendable {
         displayMessage: String,
         requestID: String? = nil,
         behavior: PermissionApprovalBehavior? = nil,
-        continuation: PermissionApprovalContinuation? = nil
+        continuation: PermissionApprovalContinuation? = nil,
+        pageControl: PageControlName? = nil
     ) {
         self.brokerVersion = brokerVersion
         self.providerID = providerID
@@ -1092,6 +1111,7 @@ public struct PermissionApprovalEventPayload: Codable, Equatable, Sendable {
         self.requestID = requestID
         self.behavior = behavior
         self.continuation = continuation
+        self.pageControl = pageControl
     }
 
     public static func decoded(from payload: String) -> PermissionApprovalEventPayload? {

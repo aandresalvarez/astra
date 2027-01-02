@@ -8,7 +8,6 @@ struct WorkspaceDetailView: View {
     @Bindable var workspace: Workspace
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @State private var showDeleteConfirm = false
     @State private var newPath = ""
     @State private var sshConnections: [SSHConnection] = []
     @State private var editingSSH: SSHConnection?
@@ -16,7 +15,6 @@ struct WorkspaceDetailView: View {
     @State private var exportMessage = ""
     @State private var folderRefusal: String?
     @State private var pendingRemoval: PendingRemoval?
-    let onDelete: () -> Void
 
     private let iconOptions = [
         "folder.fill", "doc.text.fill", "terminal.fill", "wrench.and.screwdriver.fill",
@@ -25,8 +23,7 @@ struct WorkspaceDetailView: View {
     ]
 
     var body: some View {
-        // Its own Delete button deletes the workspace before dismissing, so
-        // this sheet re-runs once against the dead model.
+        // A workspace can go while its sheet is open, and the sheet runs once more.
         if workspace.isLive { liveBody } else { Color.clear }
     }
 
@@ -257,31 +254,12 @@ struct WorkspaceDetailView: View {
                         }
                         .padding(.vertical, 4)
                     }
-
-                    // Action footer
-                    HStack {
-                        Spacer()
-                        Button(role: .destructive) {
-                            showDeleteConfirm = true
-                        } label: {
-                            Label("Delete Workspace", systemImage: "trash")
-                        }
-                    }
                 }
                 .padding()
             }
         }
         .frame(width: 520, height: 700)
         .workspaceFolderRefusalAlert($folderRefusal)
-        .alert("Delete Workspace?", isPresented: $showDeleteConfirm) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) {
-                onDelete()
-                dismiss()
-            }
-        } message: {
-            Text("This will delete the workspace and all \(workspace.tasks.count) associated tasks. This cannot be undone.")
-        }
         .confirmationDialog(
             pendingRemoval?.title ?? "",
             isPresented: Binding(

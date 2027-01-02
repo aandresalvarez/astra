@@ -6,15 +6,15 @@ import SwiftUI
 import Testing
 @testable import ASTRA
 
-/// Drags real cards across the real board. The toolbar trash sits outside the
-/// horizontal scroll view that holds the columns, so nothing short of a hosted
-/// board shows whether its frame reaches the drop code, and in the same
+/// Drags real cards across the real board. The tray with the trash sits outside
+/// the horizontal scroll view that holds the columns, so nothing short of a
+/// hosted board shows whether its frame reaches the drop code, and in the same
 /// coordinates as the pointer.
 @Suite("Kanban board drop targets", .serialized)
 @MainActor
 struct KanbanBoardDropTargetTests {
-    @Test("Dropping a card on the toolbar trash asks before deleting it", arguments: [false, true])
-    func toolbarTrashAsksBeforeDeleting(scrolled: Bool) async throws {
+    @Test("Dropping a card on the trash asks before deleting it", arguments: [false, true])
+    func trashAsksBeforeDeleting(scrolled: Bool) async throws {
         let review = makeTask("Synthetic review card", status: .completed)
         let closed = makeTask("Synthetic closed card", status: .completed, isDone: true)
         let board = try await BoardFixture(tasks: [review, closed])
@@ -52,7 +52,7 @@ struct KanbanBoardDropTargetTests {
         #expect(board.deleted.isEmpty)
     }
 
-    @Test("A running card cannot be dropped on the toolbar trash")
+    @Test("A running card cannot be dropped on the trash")
     func runningCardCannotBeDiscarded() async throws {
         let running = makeTask("Synthetic running card", status: .running)
         let board = try await BoardFixture(tasks: [running])
@@ -66,8 +66,8 @@ struct KanbanBoardDropTargetTests {
         #expect(running.status == .running)
     }
 
-    @Test("Releasing a card on the rest of the toolbar does nothing")
-    func restOfToolbarIsNotADropTarget() async throws {
+    @Test("Releasing a card beside the tray, over its own column, does nothing")
+    func besideTheTrayIsNotADropTarget() async throws {
         let review = makeTask("Synthetic review card", status: .completed)
         let board = try await BoardFixture(tasks: [review])
         defer { board.tearDown() }
@@ -126,7 +126,7 @@ private final class BoardFixture {
             KanbanBoardView(
                 tasks: tasks,
                 onOpenTask: { _ in },
-                onDeleteTask: { [weak self] in self?.deleted.append($0.id) },
+                onDeleteTasks: { [weak self] in self?.deleted += $0.map(\.id) },
                 onSetDoneState: { [weak self] in
                     self?.doneChanges.append(DoneChange(taskID: $0.id, isDone: $1))
                 },
@@ -144,7 +144,7 @@ private final class BoardFixture {
 
     func trashCenter() throws -> CGPoint {
         let trash = geometry.utilityDropFrame
-        try #require(!trash.isNull, "The board never learned where its toolbar trash is")
+        try #require(!trash.isNull, "The board never learned where its trash is")
         return CGPoint(x: trash.midX, y: trash.midY)
     }
 

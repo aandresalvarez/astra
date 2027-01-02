@@ -4,8 +4,8 @@ import ASTRAModels
 
 /// The new-task composer's transient worktree choice. Submission hands it to
 /// `TaskWorktreeService`, which records the durable `executionRootPath` pin.
-/// The repository follows the shared "where the next task runs" setting that
-/// the Repository card shows; only the checkbox and base are local.
+/// The repository follows the shared "where the next task runs" setting; only
+/// the checkbox and base are local.
 struct NewTaskWorktreeSelection {
     var isEnabled = false
     /// True while nobody has decided `isEnabled` for this composer: not the

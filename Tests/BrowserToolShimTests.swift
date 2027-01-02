@@ -70,6 +70,15 @@ struct BrowserToolShimTests {
         #expect(text == "\(endpoint)|ASTRA_TEST_BROWSER_TOKEN|controlled-cdp")
         #expect(!script.contains("ASTRA_TEST_BROWSER_TOKEN"))
         #expect(!script.contains("ASTRA_BROWSER_TOKEN"))
+
+        // The sign of a page goes wherever its address goes.
+        let page = ShelfBrowserBridgeRegistry.pageVariable
+        #expect(!script.contains(page) && AgentRuntimeProcessRunner.isBrowserBridgeEnvKeyAllowed(page))
+        #expect(BrowserBridgeMCPProjection.environmentKeys.contains(page))
+        _ = AgentRuntimeProcessRunner.prepareBrowserToolShimIfNeeded(
+            task: task, taskEnv: ["ASTRA_BROWSER_URL": endpoint, page: "1"], realToolPath: realTool.path
+        )
+        #expect(try String(contentsOfFile: shimPath, encoding: .utf8).contains("\nexport \(page)=1\nexec "))
     }
 
     @Test("Remote workspace ssh shim preserves one known-host path through both parsers", arguments: ["plain", "space path", "single'quote", "double\"quote", "back\\slash"])

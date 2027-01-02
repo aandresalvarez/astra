@@ -1,15 +1,12 @@
 import AppKit
 
-/// Paints the sidebar column's AppKit layer with `Stanford.sidebarBackground`.
+/// Paints the left column's AppKit layer with the color of the workspace bar.
 ///
-/// `NavigationSplitView` hosts the SwiftUI sidebar inside a full-height
-/// `NSVisualEffectView` (the source-list material) that reaches under the
-/// titlebar, but the SwiftUI content is laid out below it. So `SidebarSurface`'s
-/// fill covers the column body and the top titlebar band keeps the raw system
-/// material, which blends with whatever is behind the window: the strip above the
-/// sidebar rendered blue-grey next to a neutral sidebar. This inserts a solid
-/// view between the material and the SwiftUI host so the whole column, titlebar
-/// band included, is the fixed token.
+/// `NavigationSplitView` hosts the bar inside a full-height `NSVisualEffectView`
+/// (the source-list material) that reaches under the titlebar and blends with
+/// whatever is behind the window. Where the bar does not cover it, a strip of
+/// another color shows. This inserts a solid view between the material and the
+/// SwiftUI host so the whole column, titlebar band included, is the fixed token.
 ///
 /// `SidebarSplitViewGuard` reapplies this on every layout pass because AppKit can
 /// rebuild the column during show/hide transitions. If a future macOS changes the
@@ -21,8 +18,7 @@ enum SidebarColumnBacking {
     @discardableResult
     static func install(in sidebarSubview: NSView) -> Bool {
         guard let material = sidebarSubview.subviews.first(where: { $0 is NSVisualEffectView }),
-              !material.subviews.contains(where: { $0.identifier == identifier })
-        else { return false }
+              !material.subviews.contains(where: { $0.identifier == identifier }) else { return false }
 
         let backing = SidebarColumnBackingView(frame: material.bounds)
         backing.identifier = identifier
@@ -46,7 +42,7 @@ final class SidebarColumnBackingView: NSView {
 
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = Stanford.sidebarNSColor.cgColor
+            layer?.backgroundColor = Stanford.workspaceBarBackgroundNSColor.cgColor
         }
     }
 
@@ -55,6 +51,6 @@ final class SidebarColumnBackingView: NSView {
         needsDisplay = true
     }
 
-    /// Never the target of a click: the SwiftUI sidebar above owns every event.
+    /// Never the target of a click: the workspace bar above owns every event.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

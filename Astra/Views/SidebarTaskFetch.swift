@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 import ASTRAModels
 
-/// The one definition of how the sidebar reads `AgentTask` rows.
+/// The one definition of how the workspace bar reads `AgentTask` rows.
 ///
 /// Three properties of this fetch are load-bearing and easy to break by
 /// accident, so they live here with their reasons rather than inline at each
@@ -16,15 +16,13 @@ import ASTRAModels
 /// Measured on a production-shaped store (726 tasks, 12.8 MB of payload):
 /// 91.9 ms sorted against 64.4 ms unsorted, before counting the disk writes.
 ///
-/// **It is never filtered by the search term.** `SidebarTaskIndex` needs the
-/// whole set even while searching: its per-workspace running and waiting
-/// counts deliberately ignore search so a collapsed drawer's live-work signal
-/// cannot vanish because the query doesn't match. Filtering here would silence
-/// those counts.
+/// **It is never filtered.** The bar counts running, waiting and new results for
+/// each workspace, and a filter here would silence the counts of what it leaves
+/// out.
 ///
 /// **It is never projected.** See `renderedProperties`.
 enum SidebarTaskFetch {
-    /// The columns the sidebar and its index actually read.
+    /// The columns the bar and its counts actually read.
     ///
     /// Deliberately *not* passed as `propertiesToFetch`. Restricting the fetch
     /// to these is the obvious next optimisation and it does not work:
@@ -36,11 +34,11 @@ enum SidebarTaskFetch {
     /// either.
     ///
     /// What the numbers do say: at ~64 ms a fetch, the cost that matters is
-    /// how *often* the sidebar fetches, not how wide the rows are. That is
+    /// how *often* the bar fetches, not how wide the rows are. That is
     /// `SidebarTaskStore`'s job.
     ///
     /// Kept here because `SidebarTaskFetchBenchmarkTests` measures against it,
-    /// and because the list is the honest answer to "what does the sidebar
+    /// and because the list is the honest answer to "what does the bar
     /// need?" for anyone revisiting this.
     static let renderedProperties: [PartialKeyPath<AgentTask>] = [
         \AgentTask.id,

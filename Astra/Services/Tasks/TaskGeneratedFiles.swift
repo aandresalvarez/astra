@@ -217,10 +217,6 @@ enum TaskGeneratedFiles: Sendable {
         }.value
     }
 
-    static func markdownFiles(inInputs inputs: [String], fileManager: FileManager = .default) -> [String] {
-        previewableFiles(inInputs: inputs, fileManager: fileManager, matches: isMarkdownFile)
-    }
-
     static func sqlFiles(inInputs inputs: [String], fileManager: FileManager = .default) -> [String] {
         previewableFiles(inInputs: inputs, fileManager: fileManager, matches: isSQLFile)
     }
@@ -302,48 +298,6 @@ enum TaskGeneratedFiles: Sendable {
 
     static func shelfDestination(for path: String) -> TaskGeneratedFileShelfDestination? {
         ShelfArtifactRouter.shelfID(for: path).flatMap(TaskGeneratedFileShelfDestination.init(shelfID:))
-    }
-
-    static func shouldLoadGeneratedHTMLOnUserOpen(currentBrowserURL: String, targetPath: String) -> Bool {
-        let trimmed = currentBrowserURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              trimmed.lowercased() != "about:blank" else {
-            return true
-        }
-
-        guard let currentURL = URL(string: trimmed),
-              currentURL.isFileURL else {
-            return false
-        }
-
-        return currentURL.standardizedFileURL.path == URL(fileURLWithPath: targetPath).standardizedFileURL.path
-    }
-
-    static func htmlPreviewSignature(
-        for path: String,
-        taskID: UUID,
-        fileManager: FileManager = .default
-    ) -> String {
-        previewSignature(for: path, taskID: taskID, fileManager: fileManager)
-    }
-
-    static func markdownPreviewSignature(
-        for path: String,
-        taskID: UUID,
-        fileManager: FileManager = .default
-    ) -> String {
-        previewSignature(for: path, taskID: taskID, fileManager: fileManager)
-    }
-
-    private static func previewSignature(
-        for path: String,
-        taskID: UUID,
-        fileManager: FileManager
-    ) -> String {
-        let attributes = try? fileManager.attributesOfItem(atPath: path)
-        let modifiedAt = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let size = attributes?[.size] as? Int64 ?? 0
-        return "\(taskID.uuidString)|\(path)|\(modifiedAt)|\(size)"
     }
 
     private static func htmlPreviewScore(for path: String, taskFolder: String) -> HTMLPreviewScore {

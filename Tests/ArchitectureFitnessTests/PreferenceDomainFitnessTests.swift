@@ -29,7 +29,7 @@ struct PreferenceDomainFitnessTests {
     ]
 
     /// Lower this as suites migrate to `InMemoryDefaults`. Never raise it.
-    private static let allowedSuiteConstructionSites = 50
+    private static let allowedSuiteConstructionSites = 38
 
     @Test("Test suites do not mint per-run UserDefaults domains")
     func testSuitesDoNotMintPerRunUserDefaultsDomains() throws {

@@ -18,6 +18,7 @@ enum TaskTurnSubmissionService {
     enum SubmissionError: Error, Equatable {
         case emptyMessage
         case persistenceFailed(String)
+        case workspaceArchived
     }
 
     static func submit(
@@ -44,6 +45,8 @@ enum TaskTurnSubmissionService {
             return .failure(.emptyMessage)
         case .failure(.persistenceFailed(let reason)):
             return .failure(.persistenceFailed(reason))
+        case .failure(.workspaceArchived):
+            return .failure(.workspaceArchived)
         }
     }
 }

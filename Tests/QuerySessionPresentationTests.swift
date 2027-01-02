@@ -993,29 +993,4 @@ extension TaskThreadSnapshotTests {
         #expect(session.selectedConnectionID == "bigquery-cli")
         #expect(session.selectedDialect == .bigQueryStandard)
     }
-
-    @Test("Generated file preview finds attached Markdown inputs")
-    func generatedFilePreviewFindsAttachedMarkdownInputs() throws {
-        let root = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("astra-attached-markdown-\(UUID().uuidString)")
-        let nested = root.appendingPathComponent("nested")
-
-        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
-        try "# Attached".write(to: root.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
-        try "nested".write(to: nested.appendingPathComponent("notes.markdown"), atomically: true, encoding: .utf8)
-        try "quarto".write(to: nested.appendingPathComponent("starr_common.qmd"), atomically: true, encoding: .utf8)
-        try "html".write(to: root.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let paths = TaskGeneratedFiles.markdownFiles(inInputs: [
-            root.appendingPathComponent("README.md").path,
-            root.path,
-            root.appendingPathComponent("index.html").path
-        ])
-
-        #expect(paths.contains(root.appendingPathComponent("README.md").path))
-        #expect(paths.contains(nested.appendingPathComponent("notes.markdown").path))
-        #expect(paths.contains(nested.appendingPathComponent("starr_common.qmd").path))
-        #expect(!paths.contains(root.appendingPathComponent("index.html").path))
-    }
 }

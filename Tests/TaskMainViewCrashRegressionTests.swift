@@ -42,22 +42,20 @@ struct TaskMainViewCrashRegressionTests {
         }
     }
 
-    @Test("Right-rail setup work is deferred out of SwiftUI lifecycle callbacks")
-    func rightRailSetupDefersViewModelMutation() throws {
-        let owner = try fileText("Astra/Views/WorkspaceRailEnvironmentLifecycle.swift")
-        #expect(owner.contains(".task(id: RepositoryContext("))
-        #expect(owner.contains(".task(id: ContainerContext("))
-        #expect(owner.contains("guard await deferViewUpdate()"))
+    @Test("The details of a task set up their models outside SwiftUI lifecycle callbacks")
+    func detailsSetupDefersViewModelMutation() throws {
+        let owner = try fileText("Astra/Views/Navigation/TaskDetailsColumn.swift")
+        for key in ["RepositoryContext(", "ContainerContext("] {
+            #expect(owner.contains(".task(id: Rail.\(key)workspace: workspace, task: task)) {\n                guard await deferViewUpdate() else { return }"), "\(key)")
+        }
         #expect(owner.contains("Task.sleep(for: .milliseconds(1))"))
         #expect(owner.contains("return !Task.isCancelled"))
-        let rail = try fileText("Astra/Views/WorkspaceRightRailView.swift")
-        #expect(rail.contains(".modifier(WorkspaceRailEnvironmentLifecycle("))
-        for path in ["Astra/Views/WorkspaceGitSectionView.swift", "Astra/Views/WorkspaceDockerSectionView.swift"] {
-            let child = try fileText(path)
-            #expect(!child.contains("viewModel.setup("), "Disclosure must not own model setup")
-            #expect(!child.contains("viewModel.pauseRefresh()"), "Folding controls must not pause the visible summary")
+        // The groups come and go with their facts. Only the column loads them.
+        for path in ["TaskDetailsChangesGroup.swift", "TaskDetailsRunsInGroup.swift"] {
+            let group = try fileText("Astra/Views/Navigation/\(path)")
+            #expect(!group.contains(".setup("), "\(path)")
+            #expect(!group.contains(".pauseRefresh()"), "\(path)")
         }
-
     }
 
     @Test("Canvas refresh signatures do not walk live task relationships in SwiftUI body")
@@ -107,20 +105,16 @@ struct TaskMainViewCrashRegressionTests {
         }
     }
 
-    @Test("Container environment row keeps its title from being squeezed by a long value")
-    func containerEnvironmentRowKeepsTitleFromBeingSqueezed() throws {
-        let dockerSource = try fileText("Astra/Views/WorkspaceDockerSectionView.swift")
-        let rowStart = try #require(dockerSource.range(of: "private var row: some View"))
-        let rowEnd = try #require(dockerSource[rowStart.upperBound...].range(of: "RailMenuButton("))
-        let titleSource = String(dockerSource[rowStart.lowerBound..<rowEnd.lowerBound])
+    @Test("A row of the details keeps its title from being squeezed by a long value")
+    func detailsRowKeepsTitleFromBeingSqueezed() throws {
+        let source = try fileText("Astra/Views/Navigation/TaskDetailsRows.swift")
+        let rowStart = try #require(source.range(of: "struct TaskDetailsRow: View"))
+        let titleStart = try #require(source[rowStart.upperBound...].range(of: "Text(title)"))
+        let titleEnd = try #require(source[titleStart.upperBound...].range(of: "Spacer("))
 
-        // The title is sized first and at its own width; only the filler
-        // between it and the value menu may shrink, so a long value gives way.
-        #expect(titleSource.contains("Text(presentation.title)"))
-        #expect(titleSource.contains(".fixedSize()"))
-        #expect(titleSource.contains(".layoutPriority(1)"))
-        #expect(titleSource.contains(".layoutPriority(-1)"))
-        #expect(!titleSource.contains("RailCountBadge"))
+        // The title is sized first, so a long value, such as the name of a
+        // container, gives way.
+        #expect(source[titleStart.lowerBound..<titleEnd.lowerBound].contains(".layoutPriority(1)"))
     }
 
     private func fileText(_ path: String) throws -> String {

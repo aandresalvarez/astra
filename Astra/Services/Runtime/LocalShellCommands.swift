@@ -105,7 +105,9 @@ enum LocalShellCommands {
             words = []
         }
 
-        let characters = Array(command)
+        // One by one, as the shell reads them: Swift takes `\r\n`, and a quote
+        // with an accent on it, for one character that ends nothing.
+        let characters = command.unicodeScalars.map(Character.init)
         var index = 0
         while index < characters.count {
             let character = characters[index]
@@ -292,7 +294,7 @@ enum LocalShellCommands {
                 depth -= 1
                 if depth == 0 {
                     let body = String(characters[(open + 1)..<index])
-                    if body.hasPrefix("(") {
+                    if characters[start] == "$", isArithmetic(body) {
                         guard !body.contains("$(") && !body.contains("`") else { return nil }
                     } else {
                         bodies.append(body)
@@ -303,6 +305,22 @@ enum LocalShellCommands {
             index += 1
         }
         return nil
+    }
+
+    /// The body of `$((1 + 2))`. `$((a) | b)` and `<((a))` run commands in a
+    /// subshell, and so may a body with quotes and more parentheses: those are
+    /// read as commands. With one `[` that stays open, zsh runs it as well.
+    private static func isArithmetic(_ body: String) -> Bool {
+        guard body.hasPrefix("("), !body.contains(where: { "[]".contains($0) }) else { return false }
+        if body.contains(where: { "'\"\\".contains($0) }) {
+            return body.hasSuffix(")") && body.filter { "()".contains($0) }.count == 2
+        }
+        var depth = 0
+        let end = body.firstIndex { sign in
+            depth += sign == "(" ? 1 : sign == ")" ? -1 : 0
+            return depth == 0
+        }
+        return end == body.index(before: body.endIndex)
     }
 
     /// The index after the here documents' bodies, which start at `start`,
@@ -328,7 +346,7 @@ enum LocalShellCommands {
                     break
                 }
                 if heredoc.expands {
-                    let text = Array(line)
+                    let text = line.unicodeScalars.map(Character.init)
                     var position = 0
                     while position < text.count {
                         if text[position] == "\\" {

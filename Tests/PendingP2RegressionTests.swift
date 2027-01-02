@@ -13,14 +13,6 @@ struct PendingP2RegressionTests {
         #expect(report.notices.count == 1)
     }
 
-    @Test("A multi-second Files delay is actionable, not a resolved notice")
-    func slowFilesIsActionable() {
-        let report = LogDiagnosticsService.makeReport(entries: [LogEntry(level: .warning, category: "Performance",
-            message: "event=files_shelf_to_first_results duration_ms=5920 trace_id=files-slow")])
-        #expect(report.issues.contains { $0.signal.contains("files_shelf_to_first_results") })
-        #expect(!report.notices.contains { $0.signal.contains("files_shelf_to_first_results") })
-    }
-
     @Test("Copilot exiting without a single byte has an actionable empty-start diagnostic")
     func completelySilentCopilotFailure() {
         let diagnostic = AgentRuntimeFailureDiagnostic.classify(runtime: .copilotCLI, model: "claude-opus-5.5",

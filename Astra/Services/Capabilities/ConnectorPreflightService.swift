@@ -180,7 +180,7 @@ enum ConnectorPreflightService {
         return true
     }
 
-    private static func isPlaceholderBaseURL(_ value: String) -> Bool {
+    static func isPlaceholderBaseURL(_ value: String) -> Bool {
         let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return normalized.isEmpty
             || normalized.contains("yourcompany.")

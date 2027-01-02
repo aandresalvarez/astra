@@ -389,14 +389,18 @@ enum RuntimeTurnSettlementService {
 
     /// The consumed intent is persisted with the schedule projection, so a
     /// crash cannot publish it twice. Legacy results retain their old route.
+    /// A run that waited for a person has a verdict without the schedule: its
+    /// first request says which run it is.
     static func stageScheduleRouting(task: AgentTask, scheduleID: UUID, modelContext: ModelContext) -> Bool {
         guard let run = task.runs.max(by: { $0.startedAt < $1.startedAt }) else { return true }
         guard !hasUnsettledResult(task: task, run: run) else { return false }
-        guard let verdict = verdict(for: run, task: task) else { return true }
+        if let verdict = verdict(for: run, task: task), verdict.scheduleID != scheduleID {
+            guard verdict.scheduleID == nil, task.originScheduleID == scheduleID,
+                  RoutineThread.isRunThatWentOn(task, in: modelContext) else { return false }
+        }
         // A failed read must not route the same result twice: answer "already
         // routed".
-        guard verdict.scheduleID == scheduleID,
-              let routed = try? TaskHistoryRead.checkedRecords(
+        guard let routed = try? TaskHistoryRead.checkedRecords(
                   for: task, ofTypes: [TaskEventTypes.System.runtimeScheduleResultRouted.rawValue]),
               !routed.contains(where: { $0.runID == run.id }) else { return false }
         modelContext.insert(TaskEvent(task: task, eventType: TaskEventTypes.System.runtimeScheduleResultRouted,

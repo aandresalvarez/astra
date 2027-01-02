@@ -80,26 +80,44 @@ enum TaskPermissionContinuation {
 
     static func isCurrent(_ binding: PermissionApprovalContinuation, task: AgentTask, modelContext: ModelContext,
                           recoveringRestart: Bool = false) throws -> Bool {
-        guard !task.isDone,
-              let run = task.runs.first(where: { $0.id == binding.runID }),
-              !task.runs.contains(where: { $0.id != run.id && $0.startedAt > run.startedAt }) else { return false }
-        if task.status == .cancelled {
-            let interruption = task.events.filter {
-                $0.type == TaskEventTypes.Task.interrupted.rawValue || $0.type == TaskEventTypes.Task.cancelled.rawValue
-            }.max { $0.timestamp < $1.timestamp }
-            guard recoveringRestart, run.typedStopReason == .appRestarted,
-                  interruption?.type == TaskEventTypes.Task.interrupted.rawValue,
-                  interruption?.run?.id == run.id else { return false }
+        guard !task.isDone, let run = task.runs.first(where: { $0.id == binding.runID }) else { return false }
+        let requests = try TaskTurnRequestRepository.requests(for: task, in: modelContext)
+        // The answer of a routine that was added while this one waits is not a
+        // later turn of the task. Everything else that is newer is.
+        let newer = task.runs.filter { $0.id != run.id && $0.startedAt > run.startedAt }
+        let turns = Set(requests.compactMap(\.runID))
+        guard !newer.contains(where: { turns.contains($0.id) }),
+              RoutineThread.addedRuns(among: newer, in: task, requests: requests, modelContext: modelContext).count == newer.count
+        else { return false }
+        // Such an answer also gives the task its own status, so the status alone
+        // does not say that a person stopped this turn. The event does. A lost
+        // connection has one too, but the work can go on after that.
+        let stop = try TaskHistoryRead.checkedRecords(for: task, ofTypes: [
+            TaskEventTypes.Task.interrupted.rawValue, TaskEventTypes.Task.cancelled.rawValue
+        ]).last {
+            $0.timestamp >= run.startedAt
+                && ($0.type == TaskEventTypes.Task.cancelled.rawValue || run.typedStopReason != .runtimeConnectionLost)
+        }
+        if task.status == .cancelled || stop != nil {
+            guard recoveringRestart, task.status == .cancelled, run.typedStopReason == .appRestarted,
+                  stop?.type == TaskEventTypes.Task.interrupted.rawValue, stop?.runID == run.id else { return false }
         }
         // A queued user turn supersedes this request even before it gets a run.
-        let requests = try TaskTurnRequestRepository.requests(for: task, in: modelContext)
         if let origin = requests.last(where: { $0.runID == run.id }),
            requests.contains(where: { $0.sequence > origin.sequence }) { return false }
         let cutoff = binding.sourceEventID.flatMap { id in task.events.first { $0.id == id }?.timestamp }
             ?? run.startedAt
-        return !task.events.contains {
+        let messages = task.events.filter {
             $0.type == "user.message" && $0.id != binding.sourceEventID && $0.timestamp > cutoff
         }
+        guard !messages.isEmpty else { return true }
+        // Such an answer comes with a message, at the moment its run started.
+        let sent = Set(requests.map(\.sourceEventID))
+        let times = Set(messages.map(\.timestamp))
+        let added = Set(RoutineThread.addedRuns(
+            among: task.runs.filter { times.contains($0.startedAt) }, in: task, requests: requests, modelContext: modelContext
+        ).map(\.startedAt))
+        return messages.allSatisfy { !sent.contains($0.id) && added.contains($0.timestamp) }
     }
 
     static func turnIntent(_ binding: PermissionApprovalContinuation, task: AgentTask, sourceEventID: UUID, modelContext: ModelContext) -> TaskTurnIntentSnapshot {

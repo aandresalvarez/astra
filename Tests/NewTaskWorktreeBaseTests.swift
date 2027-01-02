@@ -925,7 +925,7 @@ struct NewTaskWorktreeBaseTests {
         #expect(foreign == .checkout(repository: first.path, path: linked.path, available: false))
     }
 
-    @Test("The Repository card's scan keeps a workspace default on one of the repository's worktrees")
+    @Test("The scan for repositories keeps a workspace default on one of the repository's worktrees")
     func repositoryScanKeepsWorktreeDefault() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
@@ -973,7 +973,7 @@ struct NewTaskWorktreeBaseTests {
         }
         #expect(panel.unavailableWorktreePath == path)
         #expect(panel.workingPath == nil)
-        #expect(!panel.canOpenCommitSheet)
+        #expect(panel.unavailableWorktreeMessage != nil)
         #expect(!panel.canChangeActiveCodePath)
         #expect(panel.activeSelectionScopeLabel == "Worktree unavailable")
         #expect(panel.createPullRequestCommentTask(modelContext: store.mainContext) == nil)
@@ -1002,7 +1002,7 @@ struct NewTaskWorktreeBaseTests {
         panel.selectedRepository = GitRepositoryInfo(name: "App", path: repository.path)
         #expect(panel.unavailableWorktreePath == path)
         #expect(panel.workingPath == nil)
-        #expect(!panel.canOpenCommitSheet)
+        #expect(panel.unavailableWorktreeMessage != nil)
     }
 
     @Test("A binding fails closed for a symlink standing in for its worktree, or a prepared event without a pin")
@@ -1564,7 +1564,7 @@ struct NewTaskWorktreeBaseTests {
         #expect(NewTaskWorktreeComposerFlow.launchRequest(stale, recordedOn: draft) == nil)
     }
 
-    @Test("Creating and checking out a branch from the Repository card waits for branch cleanup")
+    @Test("Creating and checking out a branch in the details of a task waits for branch cleanup")
     func createBranchWaitsForBranchCleanup() throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }

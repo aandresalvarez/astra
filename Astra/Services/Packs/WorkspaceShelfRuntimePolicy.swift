@@ -14,10 +14,8 @@ enum WorkspaceShelfRuntimePolicy {
         return policy.canPresent(
             .browser,
             in: ShelfAvailabilityPolicy.Context(
-                hasOpenTaskThread: true,
-                hasWorkspaceContext: workspace != nil,
+                hasShelf: true,
                 hasPlanContent: false,
-                hasFilesShelfContent: false,
                 hasQueryShelfContent: false,
                 isComposingWorkspaceApp: false,
                 activeShelfID: .browser

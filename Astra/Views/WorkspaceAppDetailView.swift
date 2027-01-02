@@ -21,6 +21,7 @@ struct WorkspaceAppDetailView: View {
     @State private var dataSnapshot = WorkspaceAppDetailDataSnapshot.empty
     @State private var packageStatusMessage = ""
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.isWorkspaceArchived) private var isWorkspaceArchived
     @State private var versionEntries: [WorkspaceAppVersionService.Index.Entry] = []
     @State private var versionStatusMessage = ""
     @State private var showDeleteConfirmation = false
@@ -37,7 +38,8 @@ struct WorkspaceAppDetailView: View {
     /// layout (`htmlAppLayout`) where the WebView fills the pane. A native declarative app keeps the
     /// scrolling, sectioned column.
     private var isHTMLApp: Bool {
-        !(dataSnapshot.manifest?.html?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        guard !WorkspaceArchivedApp.hidesPage(of: dataSnapshot.manifest, isArchived: isWorkspaceArchived) else { return false }
+        return !(dataSnapshot.manifest?.html?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 
     /// One-line context under the app title. Leads with the app's description (folding the old, bulky
@@ -105,7 +107,7 @@ struct WorkspaceAppDetailView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 attentionSection
-                if !presentation.canRunLocalActions {
+                if !presentation.canRunLocalActions, !isWorkspaceArchived {
                     Text(presentation.surfaceSubtitle)
                         .font(Stanford.caption(12))
                         .foregroundStyle(Stanford.statusWarn)
@@ -202,7 +204,8 @@ struct WorkspaceAppDetailView: View {
                 systemImage: presentation.statusSystemImage
             )
 
-            if let dependencyLabel = presentation.dependencyLabel,
+            if !isWorkspaceArchived,
+               let dependencyLabel = presentation.dependencyLabel,
                let dependencySystemImage = presentation.dependencySystemImage {
                 WorkspaceAppStatusPill(
                     label: dependencyLabel,
@@ -217,30 +220,36 @@ struct WorkspaceAppDetailView: View {
             .buttonStyle(.borderless)
             .help("Refresh app data")
 
-            Button(action: { onOpenStudio(dataSnapshot.manifest) }) {
-                Label("Edit", systemImage: "slider.horizontal.3")
+            if !isWorkspaceArchived {
+                Button(action: { onOpenStudio(dataSnapshot.manifest) }) {
+                    Label("Edit", systemImage: "slider.horizontal.3")
+                }
+                .buttonStyle(.borderless)
+                .help("Open in App Studio")
             }
-            .buttonStyle(.borderless)
-            .help("Open in App Studio")
 
             Menu {
-                Button(action: performDuplicate) {
-                    Label("Save as a Copy", systemImage: "plus.square.on.square")
+                if !isWorkspaceArchived {
+                    Button(action: performDuplicate) {
+                        Label("Save as a Copy", systemImage: "plus.square.on.square")
+                    }
                 }
                 Button(action: exportPackage) {
                     Label("Export ASTRA App Package", systemImage: "square.and.arrow.up")
                 }
-                Divider()
-                Button(role: .destructive) {
-                    showDeleteConfirmation = true
-                } label: {
-                    Label("Delete App…", systemImage: "trash")
+                if !isWorkspaceArchived {
+                    Divider()
+                    Button(role: .destructive) {
+                        showDeleteConfirmation = true
+                    } label: {
+                        Label("Delete App…", systemImage: "trash")
+                    }
                 }
             } label: {
                 Label("More", systemImage: "ellipsis.circle")
             }
             .menuStyle(.borderlessButton)
-            .help("Export this app, or delete it from this workspace")
+            .help(isWorkspaceArchived ? "Export this app" : "Export this app, or delete it from this workspace")
             .confirmationDialog(
                 "Delete “\(presentation.name)”?",
                 isPresented: $showDeleteConfirmation,
@@ -276,10 +285,14 @@ struct WorkspaceAppDetailView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text(presentation.surfaceSubtitle)
-                .font(Stanford.ui(13))
-                .foregroundStyle(presentation.canRunLocalActions ? .secondary : Stanford.statusWarn)
-                .fixedSize(horizontal: false, vertical: true)
+            if isWorkspaceArchived {
+                WorkspaceArchivedAppLine(text: WorkspaceArchivedApp.line(hasSavedData: !dataSnapshot.storageTables.isEmpty))
+            } else {
+                Text(presentation.surfaceSubtitle)
+                    .font(Stanford.ui(13))
+                    .foregroundStyle(presentation.canRunLocalActions ? .secondary : Stanford.statusWarn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if !packageStatusMessage.isEmpty {
                 Text(packageStatusMessage)
@@ -361,7 +374,8 @@ struct WorkspaceAppDetailView: View {
                     ForEach(dataSnapshot.automationStates, id: \.automationID) { automation in
                         WorkspaceAppAutomationStateCard(
                             automation: automation,
-                            onSetEnabled: { setAutomationEnabled(automation.automationID, $0) }
+                            onSetEnabled: isWorkspaceArchived
+                                ? nil : { setAutomationEnabled(automation.automationID, $0) }
                         )
                     }
                 }
@@ -374,7 +388,7 @@ struct WorkspaceAppDetailView: View {
         let attention = WorkspaceAppRunHistoryPresentationBuilder
             .presentation(runs: dataSnapshot.runs)
             .attentionRows
-        if !attention.isEmpty {
+        if !attention.isEmpty, !isWorkspaceArchived {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Label("Needs attention", systemImage: "clock.badge.exclamationmark")
@@ -534,7 +548,7 @@ struct WorkspaceAppDetailView: View {
                         .font(Stanford.caption(11).weight(.medium))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if versionEntries.count >= 2, workspace != nil {
+                    if versionEntries.count >= 2, workspace != nil, !isWorkspaceArchived {
                         Button(action: revertToPreviousVersion) {
                             Label("Revert to previous", systemImage: "arrow.uturn.backward")
                         }
@@ -1116,6 +1130,7 @@ struct WorkspaceAppDependencyBindingCard: View {
 struct WorkspaceAppAutomationStateCard: View {
     let automation: WorkspaceAppAutomationStateSnapshot
     var onSetEnabled: ((Bool) -> Void)? = nil
+    @Environment(\.isWorkspaceArchived) private var isWorkspaceArchived
 
     private var statusLabel: String {
         switch automation.status {
@@ -1154,6 +1169,11 @@ struct WorkspaceAppAutomationStateCard: View {
         automation.actionID.map { "Runs \($0)" } ?? "No action bound"
     }
 
+    private var whenItRuns: String {
+        guard automation.isEnabled else { return "Installed disabled by default." }
+        return isWorkspaceArchived ? WorkspaceArchivedApp.automationLine : "Runs only after local approval."
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1182,13 +1202,13 @@ struct WorkspaceAppAutomationStateCard: View {
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text(automation.isEnabled ? "Runs only after local approval." : "Installed disabled by default.")
+            Text(whenItRuns)
                 .font(Stanford.caption(11))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if automation.isEnabled, let nextRunAt = automation.nextRunAt {
+            if automation.isEnabled, !isWorkspaceArchived, let nextRunAt = automation.nextRunAt {
                 Text("Next run \(nextRunAt.formatted(date: .abbreviated, time: .shortened))")
                     .font(Stanford.caption(11))
                     .foregroundStyle(.secondary)

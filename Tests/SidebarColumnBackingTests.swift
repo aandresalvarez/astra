@@ -38,21 +38,18 @@ struct SidebarColumnBackingTests {
         #expect(wrapper.subviews.count == 1)
     }
 
-    @Test("Paints the sidebar token per appearance and never takes a click")
+    @Test("Paints the color of the workspace bar and never takes a click")
     func paintsTheTokenAndIsEventTransparent() throws {
         let backing = SidebarColumnBackingView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        let expected: [(NSAppearance.Name, UInt)] = [
-            (.aqua, Stanford.sidebarBackgroundLightHex),
-            (.darkAqua, Stanford.sidebarBackgroundDarkHex)
-        ]
-        for (name, hex) in expected {
+        // The bar is the same color in both appearances.
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
             backing.appearance = NSAppearance(named: name)
             backing.updateLayer()
             let cgColor = try #require(backing.layer?.backgroundColor)
             let color = try #require(NSColor(cgColor: cgColor)?.usingColorSpace(.sRGB))
             func byte(_ value: CGFloat) -> UInt { UInt((value * 255).rounded()) }
             let painted = (byte(color.redComponent) << 16) | (byte(color.greenComponent) << 8) | byte(color.blueComponent)
-            #expect(painted == hex, "backing in \(name) painted #\(String(painted, radix: 16, uppercase: true))")
+            #expect(painted == 0x1B4650, "backing in \(name) painted #\(String(painted, radix: 16, uppercase: true))")
             #expect(color.alphaComponent == 1)
         }
         #expect(backing.hitTest(NSPoint(x: 50, y: 50)) == nil)

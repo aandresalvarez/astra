@@ -6,8 +6,8 @@ import ASTRAPersistence
 
 /// The only production writer for a task's read/unread state.
 ///
-/// Read state is cleared in memory first because every consumer (sidebar
-/// ordering, row weight, the selected-task unread signature) reads
+/// Read state is cleared in memory first because every consumer (the counts of
+/// the bar, row weight, the selected-task unread signature) reads
 /// `AgentTask.unreadAt` on the same run-loop turn; deferring the mutation would
 /// leave the opened task rendering unread and re-fire the observer that called
 /// us. Only the durable write is coalesced: the workspace JSON mirror is a
@@ -41,14 +41,24 @@ struct TaskReadStateService {
         }
     }
 
+    /// Whether a task has a result, or a question, that nobody has opened.
+    nonisolated static func isUnreadTask(_ task: AgentTask) -> Bool {
+        !task.isDone && task.shouldShowUnread && (
+            task.status == .completed ||
+            task.status == .pendingUser ||
+            task.status == .failed ||
+            task.status == .budgetExceeded
+        )
+    }
+
     func markRead(_ task: AgentTask) {
         task.markRead()
         do {
             try persist(task, modelContext)
         } catch {
-            // Deliberately no rollback, unlike WorkspaceCanvasItemPreferenceService:
-            // restoring `unreadAt` would pop the unread dot back under the user on a
-            // transient save failure, and the next save of this context supersedes it.
+            // Deliberately no rollback: restoring `unreadAt` would pop the unread
+            // dot back under the user on a transient save failure, and the next save
+            // of this context supersedes it.
             AppLogger.audit(.taskFailed, category: "UI", taskID: task.id, fields: [
                 "operation": "mark_task_read",
                 "error_type": String(describing: type(of: error))

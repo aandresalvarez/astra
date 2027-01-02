@@ -32,16 +32,16 @@ struct ShelfMarkdownAsyncLoadingTests {
             documentLoader: DelayedShelfDocumentLoader(slowPath: slowURL.path)
         )
 
-        let slowLoad = Task { await session.loadAsync(slowURL) }
+        let slowLoad = Task { await session.open(slowURL) }
         try await Task.sleep(nanoseconds: 10_000_000)
-        let fastApplied = await session.loadAsync(fastURL)
+        let fastApplied = await session.open(fastURL)
         let slowApplied = await slowLoad.value
 
         #expect(fastApplied)
         #expect(!slowApplied)
-        #expect(session.fileURL == fastURL)
-        #expect(session.content == "# Fast")
-        #expect(!session.isLoadingDocument)
+        #expect(session.selectedDocument?.fileURL == fastURL)
+        #expect(session.selectedDocument?.content == "# Fast")
+        #expect(session.loadingDocumentID == nil)
     }
 
     @MainActor
@@ -53,10 +53,10 @@ struct ShelfMarkdownAsyncLoadingTests {
         defer { try? FileManager.default.removeItem(at: file) }
         let session = ShelfMarkdownSession()
 
-        let applied = await session.loadAsync(file)
+        let applied = await session.open(file)
 
         #expect(applied)
-        #expect(session.selectedDocumentKind == .json)
+        #expect(session.selectedDocument?.kind == .json)
         #expect(session.selectedDocument?.formattedJSONContent?.contains("\"answer\" : 42") == true)
     }
 
@@ -69,13 +69,13 @@ struct ShelfMarkdownAsyncLoadingTests {
         defer { try? FileManager.default.removeItem(at: file) }
         let session = ShelfMarkdownSession(documentLoader: DelayedShelfDocumentLoader(slowPath: file.path))
 
-        let load = Task { await session.loadAsync(file) }
+        let load = Task { await session.open(file) }
         try await Task.sleep(nanoseconds: 10_000_000)
         session.cancelPendingDocumentLoad()
 
         #expect(await !load.value)
-        #expect(!session.isLoadingDocument)
-        #expect(!session.hasFile)
+        #expect(session.loadingDocumentID == nil)
+        #expect(session.selectedDocument == nil)
     }
 
     @MainActor
@@ -90,15 +90,15 @@ struct ShelfMarkdownAsyncLoadingTests {
         try "# Open".write(to: openURL, atomically: true, encoding: .utf8)
         try "# Slow".write(to: slowURL, atomically: true, encoding: .utf8)
         let session = ShelfMarkdownSession(documentLoader: DelayedShelfDocumentLoader(slowPath: slowURL.path))
-        session.load(openURL)
+        await session.open(openURL)
 
-        let pending = Task { await session.loadAsync(slowURL) }
+        let pending = Task { await session.open(slowURL) }
         try await Task.sleep(nanoseconds: 10_000_000)
         session.selectDocument(openURL.path)
 
         #expect(await !pending.value)
-        #expect(session.fileURL == openURL)
-        #expect(!session.isLoadingDocument)
+        #expect(session.selectedDocument?.fileURL == openURL)
+        #expect(session.loadingDocumentID == nil)
     }
 
     @MainActor
@@ -109,17 +109,17 @@ struct ShelfMarkdownAsyncLoadingTests {
         try "# Disk v1".write(to: file, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: file) }
         let session = ShelfMarkdownSession(documentLoader: DelayedShelfDocumentLoader(slowPath: file.path))
-        session.load(file)
+        await session.open(file)
         try "# Disk v2".write(to: file, atomically: true, encoding: .utf8)
 
-        let pending = Task { await session.loadAsync(file) }
+        let pending = Task { await session.open(file) }
         try await Task.sleep(nanoseconds: 10_000_000)
-        session.updateSelectedContent("# Local edit")
+        session.updateContent("# Local edit", ofDocument: file.path)
 
         #expect(await !pending.value)
-        #expect(session.content == "# Local edit")
-        #expect(session.isSelectedDocumentDirty)
-        #expect(!session.isLoadingDocument)
+        #expect(session.selectedDocument?.content == "# Local edit")
+        #expect(session.selectedDocument?.isDirty == true)
+        #expect(session.loadingDocumentID == nil)
     }
 
     @MainActor
@@ -130,15 +130,15 @@ struct ShelfMarkdownAsyncLoadingTests {
         try "# Document".write(to: file, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: file) }
         let session = ShelfMarkdownSession(documentLoader: DelayedShelfDocumentLoader(slowPath: file.path))
-        session.load(file)
+        await session.open(file)
 
-        let pending = Task { await session.loadAsync(file) }
+        let pending = Task { await session.open(file) }
         try await Task.sleep(nanoseconds: 10_000_000)
         session.closeDocument(file.path)
 
         #expect(await !pending.value)
-        #expect(!session.hasFile)
+        #expect(session.selectedDocument == nil)
         #expect(!session.documents.contains(where: { $0.id == file.path }))
-        #expect(!session.isLoadingDocument)
+        #expect(session.loadingDocumentID == nil)
     }
 }

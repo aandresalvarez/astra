@@ -9,6 +9,7 @@ struct NewWorkspaceDraft: Equatable {
     var instructions = ""
     var selectedCapabilityIDs: Set<String> = []
     var capabilityConfiguration = OnboardingCapabilityConfiguration()
+    var tile = WorkspaceTileChoice()
     var trimmedName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -35,6 +36,7 @@ struct NewWorkspaceDraft: Equatable {
         instructions = ""
         selectedCapabilityIDs = []
         capabilityConfiguration = OnboardingCapabilityConfiguration()
+        tile = WorkspaceTileChoice()
     }
 }
 
@@ -44,9 +46,8 @@ struct ContentView: View {
     @Environment(\.modelContext) var modelContext
     @EnvironmentObject var feedbackRouter: FeedbackReportRouter
     @EnvironmentObject var crashOfferService: FeedbackCrashOfferService
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var workspaceList = WorkspaceListStore()
-    @StateObject private var sceneSelection = SceneSelectionModel()
+    @StateObject var sceneSelection = SceneSelectionModel()
     @State var taskOpenResponsivenessScope = UUID()
     @State var screenTransitionCoordinator = ScreenTransitionCoordinator()
     @State private var showingConfigure = false
@@ -56,28 +57,28 @@ struct ContentView: View {
     @State private var pendingMCPInstallRequest: MCPInstallChatRequest?
     @State private var showingWorkspaceEditor = false
     @State private var showingNewWorkspace = false
-    @State private var showingSSHEditor = false
+    @State var showingSSHEditor = false
     @State private var editingSSHConnection: SSHConnection?
-    @State private var sshReloadTrigger = 0
+    @State var sshReloadTrigger = 0
     @State private var newWorkspaceDraft = NewWorkspaceDraft()
     @State private var workspaceCapabilityNotice: WorkspaceCapabilityNotice?
-    @StateObject private var browserSessionStore = ShelfBrowserSessionStore()
-    @StateObject private var markdownSessionStore = ShelfMarkdownSessionStore()
-    @StateObject private var querySession = ShelfQuerySession()
+    @StateObject var workspacePages = WorkspacePageStore()
+    @StateObject var markdownSessionStore = ShelfMarkdownSessionStore()
+    @StateObject var querySession = ShelfQuerySession()
     // App Studio is a conversation (center) + a docked live preview (the .appPreview shelf);
     // both observe this one session, so a chat turn updates the preview.
-    @StateObject private var workspaceAppStudioSession = WorkspaceAppStudioSession()
+    @StateObject var workspaceAppStudioSession = WorkspaceAppStudioSession()
     @StateObject private var externalRouteStore = AstraExternalRouteStore.shared
     @State private var browserSessionPolicyTaskProjection = BrowserSessionPolicyTaskProjection()
-    @State private var showingNewSchedule = false
     @State private var packageImportPresentation = WorkspacePackageImportSheetPresentation()
-    @State private var editingSchedule: TaskSchedule?
     @State private var isSearchActive = false
     @State private var renamingWorkspace: Workspace?
     @State private var renameText = ""
-    @State private var linkedScheduleWarning: LinkedScheduleWarning?
+    @State private var taskDeletionQuestion: TaskDeletionQuestion?
     @State private var taskDeletionFailure: String?
-    @State private var workspaceDeletionFailure: String?
+    @State var workspaceArchive = WorkspaceArchiveModel()
+    /// The workspace whose letters and color are being chosen.
+    @State var tileWorkspace: Workspace?
     @State private var externalRouteNotice = ""
     @State private var runningTaskCount = 0
     @AppStorage(AppStorageKeys.claudePath) private var claudePath = ""
@@ -99,33 +100,33 @@ struct ContentView: View {
     @AppStorage(AppStorageKeys.skipPermissions) private var skipPermissions = false
     @AppStorage(AppStorageKeys.defaultAgentPolicyLevel) private var defaultAgentPolicyLevelRaw = AgentPolicyLevel.review.rawValue
     @AppStorage(AppStorageKeys.securityGateDefaultedToReview) private var securityGateDefaultedToReview = false
-    @AppStorage(AppStorageKeys.browserPinnedToTask) private var isBrowserPinnedToTask = true
-    @AppStorage(AppStorageKeys.markdownPinnedToTask) private var isMarkdownPinnedToTask = true
     @AppStorage("lastSelectedWorkspaceID") private var lastSelectedWorkspaceID = ""
     @AppStorage("lastSelectedWorkspacePath") private var lastSelectedWorkspacePath = ""
     @AppStorage(WorkspaceRecoveryService.recoveryNoticeKey) private var recoveryNotice = ""
     @State private var pendingAppPreviewPolicyRestore = false
-    @State private var browserToolbarEngine = ShelfBrowserEngine.embedded
     // MARK: Sidebar Presentation
-    /// The single owner of sidebar visibility — docked column, floating overlay
-    /// drawer, or collapsed. Replaces the former `splitVisibility` @State plus the
-    /// responsive/reveal-settling flags; every width probe and the AppKit split
-    /// guard now *propose* changes through this model instead of racing on
-    /// `splitVisibility` directly.
+    /// The single owner of the width of the workspace bar: wide with names, or
+    /// only its tiles. Every width probe and the AppKit split guard *propose*
+    /// changes through this model.
     @StateObject private var presentation = SidebarPresentationModel()
     // MARK: Right Panel Presentation
-    /// The single owner of right-panel presentation — the workspace context
-    /// rail's durable visibility intent plus the transient active shelf item.
-    /// Replaces the former `isWorkspaceRightRailVisible` persisted flag
-    /// (written directly from four independent call sites) and the
-    /// `activeWorkspaceCanvasItem` `@State`; every writer now routes through
-    /// this model instead of touching either property directly.
-    @StateObject private var rightPanel = RightPanelPresentationModel(opensClosed: true)
-    @StateObject private var sidebarTitlebarCommands = SidebarTitlebarCommandBridge()
-    /// Hover state of the show-sidebar toggle, which drives the transient
-    /// hover-preview of the overlay drawer (`SidebarPeekContainer`).
-    @State private var isSidebarToggleHovered = false
-    @State private var newTaskWorktreeIntents = NewTaskWorktreeIntentStore()
+    /// The single owner of the panels on the right: whether the details of the
+    /// open task show, and the tabs of each workspace's shelf. Every writer goes
+    /// through its methods.
+    @StateObject var rightPanel = RightPanelPresentationModel()
+    /// Text that a workspace page holds and no task has yet.
+    @State private var composerDrafts = WorkspaceComposerDraftStore()
+    @State private var workspaceCapabilityRows = WorkspaceShellCapabilityRows()
+    @State var workspaceActivity = WorkspaceBarActivityModel()
+    @State private var allTasksState = AllTasksPageState()
+    @State var capabilityPages = CapabilityPagesState()
+    @State var routinePages = RoutinePagesState()
+    /// The open folders of each tree, and the document of each Files page.
+    @State var workspaceFiles = WorkspaceFilesStore()
+    @State var taskDetailsModel = TaskDetailsModel()
+    @StateObject var shelfWidth = WorkspaceShelfWidthStore()
+    @State var shelfQuery = WorkspaceShelfQuery()
+    @State var shelfFocus = WorkspaceShelfFocusRequest()
     @State private var cachedHasCanvasContent = false
     /// Run-once guard for the deferred Sparkle update probe. handleAppear can
     /// fire on more than one .onAppear for the same view instance; this keeps
@@ -137,18 +138,11 @@ struct ContentView: View {
     @State var pendingCrashFeedbackOffer: FeedbackCrashOffer?
     @State var feedbackErrorMessage: String?
     @State var feedbackHostID = UUID()
-    @State private var generatedHTMLDiscoveryTask: Task<Void, Never>?
-    @State private var markdownAvailabilityTask: Task<Void, Never>?
     @State private var queryAvailabilityTask: Task<Void, Never>?
     @State private var runtimeModelRefreshTasks: [AgentRuntimeID: Task<Void, Never>] = [:]
     @State private var lastRuntimeModelRefreshSignatures: [AgentRuntimeID: String] = [:]
-    @State private var lastGeneratedHTMLDiscoverySignature = ""
-    @State private var selectedTaskPreferredHTMLPath = ""
-    @State private var selectedTaskHasMarkdownShelfContent = false
-    @State private var selectedTaskPreferredMarkdownPath = ""
-    @State private var selectedTaskHasQueryShelfContent = false
-    @State private var selectedTaskPreferredQueryPath = ""
-    @State private var markdownContentOwner = ShelfContentOwner()
+    @State var selectedTaskHasQueryShelfContent = false
+    @State var selectedTaskPreferredQueryPath = ""
     @State private var queryContentOwner = ShelfContentOwner()
     @State private var cachedShelfAvailabilityPolicy = ShelfAvailabilityPolicy()
     @State private var cachedShelfAvailabilityPolicySignature = ""
@@ -182,7 +176,7 @@ struct ContentView: View {
     }
 
     /// From a store, not a `@Query`: a query of workspaces runs this body on every write of a task.
-    private var workspaces: [Workspace] { workspaceList.workspaces(in: modelContext) }
+    var workspaces: [Workspace] { workspaceList.workspaces(in: modelContext) }
     var selectedTask: AgentTask? {
         sceneSelection.selectedTask
     }
@@ -199,18 +193,16 @@ struct ContentView: View {
         sceneSelection.isComposingTask
     }
 
-    /// Read-only forward to `RightPanelPresentationModel`. Every write goes
-    /// through the model's methods (`presentCanvas`, `setActiveCanvasItem`,
-    /// etc.) — never assign this directly.
+    var openGlobalPage: WorkspaceGlobalPage? { sceneSelection.globalPage }
+
+    /// What the selected tab of the shelf shows, while the shelf is open.
     var activeWorkspaceCanvasItem: WorkspaceCanvasItem? {
-        rightPanel.activeCanvasItem
+        rightPanel.shelf(of: shelfOwner).canvasItem
     }
 
-    /// Read-only forward to `RightPanelPresentationModel`. Every write goes
-    /// through the model's methods (`presentRail`, `dismissRail`,
-    /// `setRailPresented`) — never assign this directly.
-    var isWorkspaceRightRailVisible: Bool {
-        rightPanel.isRailShown
+    /// Whether the window shows the details of the open task.
+    var showsTaskDetails: Bool {
+        rightPanel.showsDetails(hasOpenTask: selectedTask != nil)
     }
 
     private var isComposingWorkspaceApp: Bool {
@@ -221,8 +213,14 @@ struct ContentView: View {
         sceneCoordinator.effectiveWorkspace
     }
 
-    private var effectiveWorkspaceID: UUID? {
+    var effectiveWorkspaceID: UUID? {
         sceneCoordinator.effectiveWorkspaceID
+    }
+
+    /// The workspace of what is on screen: an app can belong to another one
+    /// than the selected.
+    var shownWorkspace: Workspace? {
+        sceneCoordinator.workspace(for: selectedWorkspaceApp) ?? effectiveWorkspace
     }
 
     private var workspaceAppStudioWorkspace: Workspace? {
@@ -232,7 +230,7 @@ struct ContentView: View {
         return sceneCoordinator.workspace(id: workspaceID)
     }
 
-    private var queryUtilityRuntime: AgentUtilityRuntimeConfiguration {
+    var queryUtilityRuntime: AgentUtilityRuntimeConfiguration {
         let fallbackRuntime = AgentRuntimeAdapterRegistry.registeredRuntime(rawValue: defaultRuntimeID)
         let runtime = AgentRuntimeAdapterRegistry.registeredRuntime(
             rawValue: selectedTask?.runtimeID,
@@ -311,26 +309,7 @@ struct ContentView: View {
         )
     }
 
-    private var currentBrowserSession: ShelfBrowserSession {
-        let policy = currentBrowserSessionPolicy
-        return browserSessionStore.session(
-            for: selectedTask?.id,
-            pinnedToTask: isBrowserPinnedToTask,
-            enabledBrowserAdapters: policy.enabledBrowserAdapters,
-            githubReadOnlyMode: policy.githubReadOnlyMode,
-            taskOwnerID: selectedTask?.persistentModelID
-        )
-    }
-    private var currentMarkdownSession: ShelfMarkdownSession {
-        markdownSessionStore.session(
-            for: selectedTask?.id,
-            workspaceID: effectiveWorkspaceID,
-            pinnedToTask: isMarkdownPinnedToTask,
-            taskOwnerID: selectedTask?.persistentModelID,
-            workspaceOwnerID: effectiveWorkspace?.persistentModelID
-        )
-    }
-    private var currentBrowserSessionPolicy: BrowserSessionPolicy {
+    var currentBrowserSessionPolicy: BrowserSessionPolicy {
         browserSessionPolicyRefreshGate.policy
     }
     private var browserSessionPolicyRefreshTriggerSignature: String {
@@ -356,32 +335,16 @@ struct ContentView: View {
             .filter { !$0.isEmpty }
             .sorted()
     }
-    private var browserPinnedToTaskBinding: Binding<Bool> {
-        Binding(
-            get: { isBrowserPinnedToTask },
-            set: setBrowserPinnedToTask
-        )
-    }
 
-    private var markdownPinnedToTaskBinding: Binding<Bool> {
-        Binding(
-            get: { isMarkdownPinnedToTask },
-            set: setMarkdownPinnedToTask
-        )
-    }
     private var selectedTaskUnreadSignature: String {
         guard let selectedTask else { return "" }
         let unread = selectedTask.unreadAt?.timeIntervalSince1970 ?? 0
         return "\(selectedTask.id.uuidString):\(unread)"
     }
 
-    private var hasWorkspaceCanvasContent: Bool { cachedHasCanvasContent }
+    var hasWorkspaceCanvasContent: Bool { cachedHasCanvasContent }
 
-    private var hasOpenTaskThread: Bool {
-        selectedTask != nil || isComposingTask
-    }
-
-    private var shelfAvailabilityPolicy: ShelfAvailabilityPolicy {
+    var shelfAvailabilityPolicy: ShelfAvailabilityPolicy {
         guard cachedShelfAvailabilityPolicySignature == shelfAvailabilityPolicyRefreshSignature else {
             return loadingShelfAvailabilityPolicy
         }
@@ -420,61 +383,20 @@ struct ContentView: View {
 
     private var shelfAvailabilityContext: ShelfAvailabilityPolicy.Context {
         ShelfAvailabilityPolicy.Context(
-            hasOpenTaskThread: hasOpenTaskThread,
-            hasWorkspaceContext: effectiveWorkspace != nil,
+            hasShelf: shelfOwner != nil,
             hasPlanContent: hasWorkspaceCanvasContent,
-            hasFilesShelfContent: selectedTaskHasMarkdownShelfContent,
             hasQueryShelfContent: selectedTaskHasQueryShelfContent,
             isComposingWorkspaceApp: isComposingWorkspaceApp,
             activeShelfID: activeWorkspaceCanvasItem?.shelfID
         )
     }
 
-    private var topRightActions: WorkspaceTopRightActions {
-        let policy = shelfAvailabilityPolicy
-        let context = shelfAvailabilityContext
-        return WorkspaceTopRightActions(
-            hasWorkspace: effectiveWorkspace != nil,
-            canShowPlanShelf: policy.isToolbarAvailable(.plan, in: context),
-            canShowTextShelf: policy.isToolbarAvailable(.files, in: context),
-            canShowBrowserShelf: policy.isToolbarAvailable(.browser, in: context),
-            canShowQueryShelf: policy.isToolbarAvailable(.query, in: context),
-            canShowAppPreviewShelf: policy.isToolbarAvailable(.appPreview, in: context),
-            activeCanvasItem: activeWorkspaceCanvasItem,
-            browserEngine: browserToolbarEngine,
-            isRightRailVisible: isWorkspaceRightRailVisible
-        )
-    }
-
-    private var isWorkspaceCanvasPresented: Bool {
-        activeWorkspaceCanvasItem != nil
-    }
-
-    /// Whether a right-side panel (the workspace inspector rail or a canvas shelf)
-    /// is currently presented. Fed into `SidebarPresentationModel` so it can decide
-    /// whether the sidebar docks alongside it or presents as an overlay drawer.
+    /// Whether the details of a task or the shelf take room from the page. Fed
+    /// into `SidebarPresentationModel`, which then decides whether the workspace
+    /// bar still has room for its names.
     private var hasRightSidePanelPresented: Bool {
-        rightPanel.hasAnyPanelPresented(hasWorkspace: effectiveWorkspace != nil)
-    }
-
-    private var panelTransitionAnimation: Animation? {
-        AstraMotion.rightPanel(reduceMotion: reduceMotion)
-    }
-
-    private var sidebarCollapseAnimation: Animation? {
-        SidebarColumnLayout.collapseAnimation(reduceMotion: reduceMotion)
-    }
-
-    private var sidebarCollapseTransition: AnyTransition {
-        SidebarColumnLayout.collapseTransition(reduceMotion: reduceMotion)
-    }
-
-    private var rightRailInspectorBinding: Binding<Bool> {
-        Binding(
-            get: {
-                effectiveWorkspace != nil && isWorkspaceRightRailVisible
-            },
-            set: setRightRailPresented
+        rightPanel.hasAnyPanelPresented(
+            hasWorkspace: effectiveWorkspace != nil, hasOpenTask: selectedTask != nil, shelfOwner: shelfOwner
         )
     }
 
@@ -494,7 +416,7 @@ struct ContentView: View {
     }
 
     /// Feeds window width and right-panel presence into the presentation model.
-    /// The model is the only thing that turns those inputs into sidebar visibility.
+    /// The model is the only thing that turns those inputs into a width of the bar.
     private var sidebarLayoutObserver: SidebarLayoutObserver {
         SidebarLayoutObserver(
             hasRightSidePanel: hasRightSidePanelPresented,
@@ -503,57 +425,46 @@ struct ContentView: View {
         )
     }
 
-    /// The split view is ALWAYS mounted — the sidebar is hidden by collapsing the
-    /// column (`columnVisibility`), never by swapping the whole layout out. That
-    /// keeps the `NavigationSplitView` (the sole renderer of the column-visibility
-    /// binding) live at all times, so a "show sidebar" can never be a dead write.
+    /// The workspace bar never hides. The binding still takes writes: the menu
+    /// command "Toggle Sidebar" arrives there.
     private var rootLayout: some View {
-        splitLayout
-    }
-
-    private var splitLayout: some View {
         NavigationSplitView(columnVisibility: presentation.columnVisibilityBinding()) {
             sidebarArea
         } detail: {
-            detailArea
+            detailColumn
         }
         .navigationSplitViewStyle(.balanced)
     }
 
-    /// The sidebar's content, free of any `NavigationSplitView` sizing modifiers,
-    /// so it can be reused verbatim by both the docked column (`sidebarArea`) and
-    /// the floating overlay drawer (`SidebarPeekContainer`) — both wrapping it in
-    /// the same `SidebarSurface` so the two never diverge in style.
-    private var sidebarContent: some View {
-        TaskSidebarContainerView(
+    private var workspaceBar: some View {
+        WorkspaceBarContainerView(
             appUpdateController: appUpdateController,
-            selectedTask: selectedTaskBinding,
-            taskQueue: runtime.taskQueue,
-            workspaces: workspaces,
-            selectedWorkspace: selectedWorkspaceBinding,
+            activityModel: workspaceActivity,
+            workspaces: workspaces.filter(\.isLive),
+            selectedWorkspace: selectedWorkspace,
+            globalPage: openGlobalPage,
+            isNarrow: presentation.isBarNarrow,
+            onShowNames: { presentation.toggle() },
+            onOpenWorkspace: { selectWorkspaceFromSidebar($0) },
+            onSearch: { isSearchActive.toggle() },
+            onOpenAllTasks: openAllTasks,
+            onOpenAllCapabilities: openAllCapabilities,
+            onNewWorkspace: { createWorkspace() },
+            onImportWorkspace: importWorkspace,
             onNewTask: { startComposingTask(in: $0) },
-            onOpenWorkspaceConfiguration: openWorkspaceConfiguration,
-            onRunQueue: runQueue,
-            onRunTask: runSingleTask,
-            onToggleDone: toggleDone,
-            onCancelTask: cancelTask,
-            onRetryTask: retryTask,
-            onDeleteTask: requestDeleteTask,
+            onOpenApps: { openWorkspaceSection(.apps, in: $0) },
             onEditWorkspace: beginEditingWorkspace,
             onShowConfigure: openCapabilitiesManager,
-            onDeleteWorkspace: deleteWorkspace,
             onRenameWorkspace: beginRenamingWorkspace,
-            onNewSchedule: showNewSchedule,
-            onEditSchedule: beginEditingSchedule,
-            onNewApp: { startWorkspaceAppStudio() },
-            onOpenWorkspaceApp: setSelectedWorkspaceApp,
-            selectedWorkspaceApp: selectedWorkspaceApp
+            onChangeTile: { tileWorkspace = $0 },
+            archive: workspaceArchive
         )
+        .equatable()
     }
 
     private var sidebarArea: some View {
-        SidebarSurface(style: .docked) {
-            sidebarContent
+        WorkspaceShellSidebar(isNarrow: presentation.isBarNarrow, onHideNames: { presentation.toggle() }) {
+            workspaceBar
         }
         .background {
             GeometryReader { proxy in
@@ -566,27 +477,173 @@ struct ContentView: View {
                     }
             }
             SidebarSplitViewGuard(
-                minimumExpandedWidth: SidebarColumnLayout.expandedMinimumWidth,
+                minimumExpandedWidth: presentation.columnWidths.minimum,
                 isRevealInProgress: presentation.isSettling,
+                widthRequest: presentation.columnWidthRequest,
                 onReadableWidth: { presentation.noteReadableSplitSubviewWidth($0) },
+                onWidthRequestHandled: { presentation.noteColumnWidthRequestHandled($0) },
                 onCollapse: { presentation.proposeCompressedCollapse() }
             )
             .frame(width: 0, height: 0)
         }
         .clipped()
-        // The leading titlebar accessory (AstraLeadingCommandBar) owns the only
-        // sidebar toggle; drop NavigationSplitView's built-in one.
+        // The workspace bar draws in the title bar too, so the clip has to
+        // reach the top of the window.
+        .ignoresSafeArea(.container, edges: .top)
+        // The bar has its own button for its names; drop NavigationSplitView's
+        // built-in toggle.
         .toolbar(removing: .sidebarToggle)
-        .transition(sidebarCollapseTransition)
-        .animation(sidebarCollapseAnimation, value: presentation.columnVisibility)
         // MUST stay the outermost modifier on the column root: with `.clipped()`
         // interposed between this and `.toolbar(removing:)`, NavigationSplitView
         // drops the whole min/ideal/max spec — the divider then drags to any
         // width and the sub-minimum guard collapse fires mid-drag.
         .navigationSplitViewColumnWidth(
-            min: SidebarColumnLayout.expandedMinimumWidth,
-            ideal: SidebarColumnLayout.expandedIdealWidth,
-            max: SidebarColumnLayout.expandedMaximumWidth
+            min: presentation.columnWidths.minimum,
+            ideal: presentation.columnWidths.ideal,
+            max: presentation.columnWidths.maximum
+        )
+    }
+
+    @ViewBuilder
+    private var detailColumn: some View {
+        if let page = openGlobalPage {
+            switch page {
+            case .allTasks: allTasksColumn
+            case .allCapabilities: allCapabilitiesColumn
+            }
+        } else if let workspace = shownWorkspace {
+            workspaceShellDetail { panels in
+                WorkspaceShellHeader(
+                    workspace: workspace,
+                    section: sceneSelection.workspaceSection,
+                    openTask: selectedTask,
+                    isDetailsShown: panels.showsDetails,
+                    activityModel: workspaceActivity,
+                    capabilityRows: workspaceCapabilityRows,
+                    contextDrafts: .shared,
+                    routines: routinePages,
+                    actions: workspaceShellHeaderActions(isDetailsShown: panels.showsDetails)
+                )
+            }
+        } else {
+            workspaceShellDetail { _ in WorkspaceShellEmptyHeader(openTask: selectedTask) }
+        }
+    }
+
+    /// No task and no workspace is open here, so the row has none of the
+    /// buttons that need one.
+    private var allTasksColumn: some View {
+        WorkspaceShellDetail(
+            header: AllTasksHeader(
+                state: allTasksState,
+                workspaces: workspaces.filter(\.isLive),
+                onNewTask: { startComposingTask(in: $0) }
+            ),
+            trailing: EmptyView()
+        ) {
+            VStack(spacing: 0) {
+                topNoticeBanners
+                AllTasksPageWithReasons(
+                    model: workspaceActivity,
+                    state: allTasksState,
+                    actions: AllTasksActions(
+                        openTask: openExistingTask,
+                        openWorkspace: { openWorkspaceSection(.tasks, in: $0) },
+                        deleteTask: { requestDeleteTasks([$0]) }
+                    )
+                )
+                .equatable()
+            }
+        }
+        .environment(\.workspaceListTaskMenu, workspaceListTaskMenu)
+        // For the Window menu, where the bar gives the name of the workspace.
+        .navigationTitle(WorkspaceBarAllTasksRow.title)
+    }
+
+    private func workspaceShellDetail<Header: View & Equatable>(
+        header: @escaping (WorkspaceSidePanelWidths) -> Header
+    ) -> some View {
+        WorkspaceShellPanels(
+            request: sidePanelRequest,
+            isShelfWide: rightPanel.isShelfWide,
+            shelfWidth: shelfWidth,
+            onShowShelf: shelfOwner == nil ? nil : showShelf,
+            header: header
+        ) {
+            VStack(spacing: 0) {
+                topNoticeBanners.keepsRoomForSidePanels()
+                WorkspaceArchiveBandSlot(
+                    workspace: shownWorkspace,
+                    restore: { workspaceArchive.restore($0, keeping: selectedTask) },
+                    askToDelete: workspaceArchive.requestDeleteForever
+                )
+                detailArea
+            }
+        } details: {
+            taskDetails
+        } shelf: {
+            workspaceShelf(isBesideContextPage: sceneSelection.workspaceSection == .context && selectedTask == nil)
+        }
+        .modifier(WorkspaceArchiveScope(workspace: shownWorkspace))
+        .environment(\.restoreWorkspaceKeepingTask, restoreWorkspaceKeepingTask)
+        .environment(\.workspaceListTaskMenu, workspaceListTaskMenu)
+        .environment(\.unsentTaskText, composerDrafts)
+        .modifier(workspacePagesScope)
+        // Not `onChange`: a document that comes and goes in one frame counts too.
+        .onReceive(workspaceDocuments.$documents) { [owner = shelfOwner] documents in
+            reconcileShelf(of: owner, with: documents)
+        }
+    }
+
+    /// The button acts on what is on screen: in a narrow window the shelf can
+    /// have the place of the details that the person asked for.
+    private func workspaceShellHeaderActions(isDetailsShown: Bool) -> WorkspaceShellHeaderActions {
+        WorkspaceShellHeaderActions(
+            openSection: { openWorkspaceSection($0) },
+            newTask: { startComposingTask() },
+            renameWorkspace: beginRenamingWorkspace,
+            editWorkspace: { _ in showWorkspaceEditor() },
+            archiveWorkspace: workspaceArchive.requestArchive,
+            restoreWorkspace: { workspaceArchive.restore($0) },
+            deleteWorkspaceForever: workspaceArchive.requestDeleteForever,
+            openTask: openExistingTask,
+            toggleTaskDone: toggleDone,
+            toggleDetails: { setTaskDetailsPresented(!isDetailsShown) },
+            runTask: runSingleTask,
+            cancelTask: cancelTask,
+            cancelQueuedMessage: { task, requestID in
+                runtime.taskQueue.cancelTurnRequest(id: requestID, workspace: task.workspace, modelContext: modelContext)
+            },
+            retryTask: retryTask,
+            deleteTask: askToDeleteTask,
+            runRoutine: runRoutine
+        )
+    }
+
+    private var workspaceListTaskMenu: WorkspaceListTaskMenu {
+        WorkspaceListTaskMenu(
+            actions: workspaceShellHeaderActions(isDetailsShown: false), activityModel: workspaceActivity
+        )
+    }
+
+    private var workspaceShellPages: WorkspaceShellPages {
+        WorkspaceShellPages(
+            section: sceneSelection.workspaceSection,
+            startsWithCursor: sceneSelection.sectionStartsWithCursor,
+            sectionRequest: sceneSelection.sectionRequest,
+            composerFocusRequest: sceneSelection.composerFocusRequest,
+            composerDrafts: composerDrafts,
+            contextDrafts: .shared,
+            capabilityRows: workspaceCapabilityRows,
+            capabilities: workspaceCapabilityRoutes,
+            openedCapability: openedCapability,
+            routines: routinePages,
+            routineActions: routinePageActions,
+            files: workspaceFiles,
+            documents: workspaceDocuments,
+            onOpenGeneratedFile: openGeneratedFile,
+            // Overview opens Context with a button that says Edit or Write.
+            onOpenSectionFromOverview: { openWorkspaceSection($0, startsWithCursor: $0 == .context) }
         )
     }
 
@@ -595,7 +652,7 @@ struct ContentView: View {
         switch detailPresentation {
         case .workspaceApp:
             if let app = selectedWorkspaceApp {
-                workspaceAppDetailArea(app: app)
+                workspaceAppDetailArea(app: app).keepsRoomForSidePanels()
             } else {
                 taskAndHomeDetailArea
             }
@@ -607,11 +664,10 @@ struct ContentView: View {
     private var detailPresentation: ContentDetailPresentation {
         ContentDetailPresentation.resolve(
             selectedTask: selectedTask,
-            effectiveWorkspace: sceneCoordinator.workspace(for: selectedWorkspaceApp) ?? effectiveWorkspace,
-            isComposingTask: isComposingTask,
+            effectiveWorkspace: shownWorkspace,
             selectedWorkspaceApp: selectedWorkspaceApp,
             isComposingWorkspaceApp: isComposingWorkspaceApp,
-            isShowingWorkspaceConfiguration: sceneSelection.isShowingWorkspaceConfiguration
+            isArchived: startsNothing(in: shownWorkspace)
         )
     }
 
@@ -619,21 +675,12 @@ struct ContentView: View {
         ContentDetailAreaView(
             selectedTask: selectedTask,
             taskOpenResponsivenessScope: taskOpenResponsivenessScope,
-            filesShelfResponsivenessScope: taskOpenResponsivenessScope,
             effectiveWorkspace: effectiveWorkspace,
             detailPresentation: detailPresentation,
+            shellPages: workspaceShellPages,
             screenTransitionCoordinator: screenTransitionCoordinator,
             taskQueue: runtime.taskQueue,
-            browserSession: currentBrowserSession,
-            isBrowserPinnedToTask: browserPinnedToTaskBinding,
-            markdownSession: currentMarkdownSession,
-            isMarkdownPinnedToTask: markdownPinnedToTaskBinding,
-            querySession: querySession,
-            queryUtilityRuntime: queryUtilityRuntime,
             sshReloadTrigger: sshReloadTrigger,
-            isConfigurationPresented: showingConfigure,
-            isRightRailPresented: rightRailInspectorBinding,
-            activeCanvasItem: workspaceCanvasItemBinding,
             isPlanCanvasVisible: activeWorkspaceCanvasItem == .plan,
             onQuickRun: handleQuickRunTask,
             onTaskCreated: handleTaskCreated,
@@ -648,26 +695,15 @@ struct ContentView: View {
             onToggleDone: toggleDone,
             onMoveToDraft: moveTaskToDraft,
             onForkTask: { setSelectedTask($0) },
-            onCreateTask: { startComposingTask() },
             onOpenWorkspaceApp: setSelectedWorkspaceApp,
             onOpenTask: openExistingTask,
-            onDeleteTask: requestDeleteTask,
+            onDeleteTasks: requestDeleteTasks,
             onSetDoneState: setDoneState,
-            onRunQueue: runQueue,
-            onConfigure: openCapabilitiesManager,
-            onNewSchedule: showNewSchedule,
-            onEditSchedule: beginEditingSchedule,
-            onManageCapabilities: openCapabilitiesManager,
-            onEditWorkspace: showWorkspaceEditor,
-            onOpenConfigureTab: openConfigureTab,
-            onOpenCapabilityPackage: openCapabilityPackage,
-            onNewSSHConnection: showSSHConnectionEditor,
-            onEditSSHConnection: beginEditingSSHConnection,
+            onSetManyDone: setManyDone,
             onCreateWorkspace: createWorkspace,
             onImportWorkspace: importWorkspace,
             onOpenGeneratedFile: openGeneratedFile,
             canOpenGeneratedFileInShelf: canOpenGeneratedFileInShelf,
-            onOpenWorkspaceFile: openWorkspaceFileInShelf,
             studioSession: workspaceAppStudioSession,
             onStartWorkspaceAppStudio: { prompt in startWorkspaceAppStudio(initialPrompt: prompt) },
             onStartMCPInstallReview: { request in pendingMCPInstallRequest = request },
@@ -705,18 +741,16 @@ struct ContentView: View {
         workspace targetWorkspace: Workspace? = nil
     ) {
         let studioWorkspace = targetWorkspace ?? effectiveWorkspace
+        guard !startsNothing(in: studioWorkspace) else { return }
         applySceneSelectionIntent {
             sceneSelection.composeApp(workspace: studioWorkspace)
         }
         if let workspace = studioWorkspace {
             workspaceAppStudioSession.reset(for: workspace, existingManifest: existingManifest, initialPrompt: initialPrompt)
         }
-        let appPreviewItem = WorkspaceCanvasPolicyTransition.itemAfterAppStudioStart(
-            policy: shelfAvailabilityPolicy,
-            context: shelfAvailabilityContext
-        )
-        pendingAppPreviewPolicyRestore = appPreviewItem == nil
-        setActiveWorkspaceCanvasItem(appPreviewItem, intent: .transient, hidesRail: true)
+        // The tabs of the workspace stay as they are until there is a preview.
+        pendingAppPreviewPolicyRestore = !canPresentWorkspaceCanvasItem(.appPreview)
+        if !pendingAppPreviewPolicyRestore { openShelfItem(.appPreview) }
     }
 
     /// Leave the Studio without publishing: drop the composer, collapse the preview, cancel gen.
@@ -724,24 +758,12 @@ struct ContentView: View {
         workspaceAppStudioSession.cancelGeneration()
         sceneSelection.clearWorkspaceAppSurface()
         pendingAppPreviewPolicyRestore = false
-        if activeWorkspaceCanvasItem == .appPreview {
-            setActiveWorkspaceCanvasItem(nil, intent: .transient)
-        }
+        closeAppPreview()
     }
 
-    private func toggleAppPreviewCanvas() {
-        if activeWorkspaceCanvasItem == .appPreview {
-            pendingAppPreviewPolicyRestore = false
-            animatePanelChange {
-                setActiveWorkspaceCanvasItem(nil, intent: .transient)
-            }
-        } else {
-            guard canPresentWorkspaceCanvasItem(.appPreview) else { return }
-            pendingAppPreviewPolicyRestore = false
-            animatePanelChange {
-                setActiveWorkspaceCanvasItem(.appPreview, intent: .transient, hidesRail: true)
-            }
-        }
+    private func closeAppPreview() {
+        // Its tab can be there while another one is selected.
+        commitWorkspaceCanvasItemChange { rightPanel.dropAppPreviewTabs() }
     }
 
     /// Publish the session's current draft (called from the chat header's Publish button).
@@ -757,6 +779,8 @@ struct ContentView: View {
     }
 
     private func setSelectedWorkspaceApp(_ app: WorkspaceApp?) {
+        // A draft opens in the Studio, which has nothing to do in an archived workspace.
+        if app?.lifecycleStatus == .draft, startsNothing(in: sceneCoordinator.workspace(for: app)) { return }
         let draftResolution = WorkspaceAppStudioDraftOpenResolver.resolve(app: app, workspaces: workspaces, fallbackWorkspace: effectiveWorkspace)
         if case .routed(let route) = draftResolution {
             startWorkspaceAppStudio(existingManifest: route.manifest, workspace: route.workspace)
@@ -769,14 +793,12 @@ struct ContentView: View {
             if let workspace = failure.workspace ?? effectiveWorkspace {
                 startWorkspaceAppStudio(workspace: workspace)
                 workspaceAppStudioSession.noteDraftOpenFailure(appName: app?.name ?? "this draft app", detail: failure.detail)
-            } else if activeWorkspaceCanvasItem == .appPreview {
-                setActiveWorkspaceCanvasItem(nil, intent: .transient)
+            } else {
+                closeAppPreview()
             }
             return
         }
-        if activeWorkspaceCanvasItem == .appPreview {
-            setActiveWorkspaceCanvasItem(nil, intent: .transient)
-        }
+        closeAppPreview()
         applySceneSelectionIntent {
             sceneSelection.openApp(app, workspace: sceneCoordinator.workspace(for: app))
         }
@@ -849,86 +871,14 @@ struct ContentView: View {
         setSelectedWorkspaceApp(result.app)
     }
 
-    /// Keeps ⌘F toggling search even though the visible search button lives in
-    /// the leading titlebar accessory (`AstraLeadingCommandBar`), which sits
-    /// outside the window's key responder chain where a `.keyboardShortcut`
-    /// can't fire. The button stays in the SwiftUI hierarchy (so the shortcut
-    /// registers) but is made invisible with a zero-size clear label + opacity(0).
-    private var searchHotkey: some View {
-        Button(action: { isSearchActive.toggle() }) { Color.clear.frame(width: 0, height: 0) }
-            .buttonStyle(.plain)
-            .keyboardShortcut("f", modifiers: .command)
-            .opacity(0)
-            .accessibilityHidden(true)
-    }
-
-    // F7: ⌘⇧A opens the Workspace App Studio (New App). Hidden hotkey mirroring
-    // searchHotkey so it registers without threading a button through the detail
-    // view hierarchy; only active when a workspace is selected.
-    private var newWorkspaceAppHotkey: some View {
-        Button(action: { if effectiveWorkspace != nil { startWorkspaceAppStudio() } }) {
-            Color.clear.frame(width: 0, height: 0)
-        }
-        .buttonStyle(.plain)
-        .keyboardShortcut("a", modifiers: [.command, .shift])
-        .opacity(0)
-        .accessibilityHidden(true)
-    }
-
     // Split out of `body` so each modifier chain stays small enough for the
     // SwiftUI type-checker. `body` adds only the .onChange / .sheet tail.
     private var rootLayoutWithChrome: some View {
         rootLayout
         .frame(minHeight: 600)
         .accessibilityIdentifier("MainContentView")
-        // Installs the titlebar accessory: leading navigation commands plus the
-        // workspace action aligned to the live sidebar edge when it is visible.
-        .astraWindowChrome(
-            isSearchActive: $isSearchActive,
-            sidebarCommands: sidebarTitlebarCommands,
-            isSidebarToggleHovered: $isSidebarToggleHovered,
-            isSidebarHidden: presentation.isSidebarHidden,
-            sidebarWidth: presentation.sidebarWidth,
-            showsNewWorkspaceCommand: WorkspaceAvailabilityPresentation(workspaceCount: workspaces.count).showsTitlebarCreationCommand
-        )
-        .background(searchHotkey)
-        .background(newWorkspaceAppHotkey)
+        .astraWindowChrome()
         .astraHiddenToolbarBackground()
-        // Right-rail toggle. Attached to the NavigationSplitView root so
-        // .primaryAction lands at the WINDOW's trailing edge — past the
-        // inspector column — instead of at the inspector boundary
-        // (where attaching to .detail or to the inspector content put it).
-        .toolbar {
-            // Sidebar toggle + search live in the leading titlebar accessory
-            // (AstraLeadingCommandBar, installed by astraWindowChrome) — pinned
-            // beside the traffic lights in every layout. It feeds the hover-to-peek
-            // state (isSidebarToggleHovered); the native split-view toggle is
-            // suppressed on `sidebarArea` via `.toolbar(removing: .sidebarToggle)`.
-            //
-            // `.collapsed` hides the sidebar footer (this control's normal home)
-            // with no trace at all — restore a fallback for just that state.
-            // `.docked`/`.overlay` both already keep the footer on screen.
-            if presentation.mode == .collapsed {
-                CollapsedSidebarUpdateToolbar(
-                    appUpdateController: appUpdateController,
-                    onCheckForUpdates: appUpdateController.checkForUpdatesFromButton
-                )
-            }
-            if topRightActions.showsToolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    WorkspaceTopRightToolbar(
-                        actions: topRightActions,
-                        onToggleBrowser: toggleBrowserCanvas,
-                        onOpenBrowserEngine: openBrowserCanvas,
-                        onTogglePlan: toggleWorkspaceCanvas,
-                        onToggleText: toggleMarkdownCanvas,
-                        onToggleQuery: toggleQueryCanvas,
-                        onToggleAppPreview: toggleAppPreviewCanvas,
-                        onToggleControlPanel: toggleRightRail
-                    )
-                }.astraWithoutSharedBackground()
-            }
-        }
         .modifier(sidebarLayoutObserver)
         .overlay {
             if isSearchActive {
@@ -940,31 +890,64 @@ struct ContentView: View {
                 )
             }
         }
-        .overlay(alignment: .topLeading) {
-            SidebarPeekContainer(
-                mode: presentation.mode,
-                isTriggerHovered: isSidebarToggleHovered,
-                width: presentation.sidebarWidth,
-                reduceMotion: reduceMotion,
-                onDismiss: { presentation.dismissOverlay() }
-            ) {
-                sidebarContent
-            }
+    }
+
+    var topNoticeBanners: some View {
+        TopNoticeBannersView(
+            recoveryNotice: recoveryNotice,
+            updateBlockNotice: updateBlockNotice,
+            externalRouteNotice: externalRouteNotice,
+            onDismissRecoveryNotice: { recoveryNotice = "" },
+            onDismissExternalRouteNotice: { externalRouteNotice = "" },
+            onCheckForUpdates: appUpdateController.checkForUpdatesFromButton
+        )
+    }
+
+    /// The parts that belong to the whole window.
+    private var rootLayoutWithWorkspaceShell: some View {
+        rootLayoutWithChrome
+            .modifier(WorkspaceShellTitleRemoval())
+            .background { hotkeys }
+            .background { TaskPageKeeper(taskQueue: runtime.taskQueue) }
+            .environment(\.capabilityAttention, runtime.capabilityAttention)
+            .environment(\.openCapabilitiesPage, openCapabilitiesPage)
+            .environment(\.repeatOpenTask, repeatOpenTask)
+            .environment(capabilityDirectory)
+            .modifier(CapabilityDirectoryFeed(
+                isShown: showsCapabilities, workspaces: workspaces,
+                directory: capabilityDirectory, attention: runtime.capabilityAttention
+            ))
+    }
+
+    /// The shortcuts of the window. Each is a button without a size, so it
+    /// works from every page, also where the button that people see is not there.
+    @ViewBuilder
+    private var hotkeys: some View {
+        hiddenHotkey("f", modifiers: .command) { isSearchActive.toggle() }
+        hiddenHotkey("s", modifiers: [.command, .option]) { presentation.toggle() }
+        hiddenHotkey("a", modifiers: [.command, .shift]) {
+            if effectiveWorkspace != nil, openGlobalPage == nil { startWorkspaceAppStudio() }
         }
-        .safeAreaInset(edge: .top) {
-            TopNoticeBannersView(
-                recoveryNotice: recoveryNotice,
-                updateBlockNotice: updateBlockNotice,
-                externalRouteNotice: externalRouteNotice,
-                onDismissRecoveryNotice: { recoveryNotice = "" },
-                onDismissExternalRouteNotice: { externalRouteNotice = "" },
-                onCheckForUpdates: appUpdateController.checkForUpdatesFromButton
-            )
+        // All tasks has a New task button of its own, which asks for the workspace.
+        if openGlobalPage != .allTasks, effectiveWorkspace != nil {
+            // It stays taken in an archived workspace, where it does nothing: the
+            // File menu would open a new window with it.
+            hiddenHotkey("n", modifiers: .command) { startComposingTask() }
         }
     }
 
+    private func hiddenHotkey(
+        _ key: KeyEquivalent, modifiers: EventModifiers, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) { Color.clear.frame(width: 0, height: 0) }
+            .buttonStyle(.plain)
+            .keyboardShortcut(key, modifiers: modifiers)
+            .opacity(0)
+            .accessibilityHidden(true)
+    }
+
     private var rootLayoutWithFeedbackChrome: some View {
-        rootLayoutWithChrome
+        rootLayoutWithWorkspaceShell
             .focusedSceneValue(\.reportProblemAction, { presentGeneralFeedback(from: .help) })
             .feedbackReportSheetHost(feedbackHostID)
             .modifier(ContentFeedbackAlertsModifier(
@@ -982,8 +965,6 @@ struct ContentView: View {
     /// compiler can type-check.
     private var rootLayoutWithNewTaskSwitcher: some View {
         rootLayoutWithFeedbackChrome
-            .environment(\.newTaskComposerWorkspaceID, sceneSelection.newTaskComposerWorkspaceID)
-            .environment(\.newTaskWorktreeIntents, newTaskWorktreeIntents)
             .environment(\.newTaskWorkspaceSwitcher, NewTaskWorkspaceSwitcher(
                 workspaces: workspaces,
                 select: { sceneSelection.retargetComposer(to: $0) },
@@ -997,25 +978,12 @@ struct ContentView: View {
             .background { SelectedTaskCanvasObserver(task: selectedTask, onChange: handleSelectedTaskCanvasSignatureChanged) }
     }
 
-    var body: some View {
+    /// What follows the open task and the shelf, in its own layer for the compiler.
+    private var rootLayoutWithTaskObservers: some View {
         rootLayoutWithNewTaskSwitcher
         .modifier(ScreenTransitionReadinessObserver(coordinator: screenTransitionCoordinator))
-        .onChange(of: hasOpenTaskThread) {
-            if let activeWorkspaceCanvasItem,
-               !canPresentWorkspaceCanvasItem(activeWorkspaceCanvasItem) {
-                animatePanelChange {
-                    setActiveWorkspaceCanvasItem(nil, intent: .transient)
-                }
-            }
-            // Opening a task while the sidebar is a too-narrow overlay drawer
-            // dismisses the drawer so the detail area is visible (no-op when the
-            // sidebar is docked or already collapsed).
-            if hasOpenTaskThread {
-                presentation.handleSelectionCommitted()
-            }
-        }
         .onChange(of: shelfAvailabilityPolicy) {
-            invalidateActiveWorkspaceCanvasItemIfUnavailable(remember: false)
+            dropDisabledShelfTabs()
             restorePendingAppPreviewAfterShelfPolicyLoadIfAvailable()
         }
         .task(id: shelfAvailabilityPolicyRefreshSignature) {
@@ -1027,12 +995,16 @@ struct ContentView: View {
             onTaskEventInserted: handleBrowserPolicyTaskEventInsertion
         ))
         .onChange(of: activeWorkspaceCanvasItem) {
-            syncBrowserPresentation()
+            applyBrowserPolicyToPages()
         }
-        .onReceive(currentBrowserSession.$engine) { engine in
-            browserToolbarEngine = engine
-        }
-        .sheet(isPresented: $showingConfigure) {
+        // Two workspaces can both show their browser, each with its own page.
+        .onChange(of: shelfOwner) { applyBrowserPolicyToPages() }
+    }
+
+    /// The sheets and alerts of the window, in their own layer for the compiler.
+    private var rootLayoutWithSheets: some View {
+        rootLayoutWithTaskObservers
+        .sheet(isPresented: $showingConfigure, onDismiss: capabilityEditorClosed) {
             if let ws = effectiveWorkspace {
                 ConfigureView(
                     workspace: ws,
@@ -1049,16 +1021,14 @@ struct ContentView: View {
         )
         .sheet(isPresented: $showingWorkspaceEditor) {
             if let ws = effectiveWorkspace {
-                WorkspaceDetailView(workspace: ws, onDelete: {
-                    deleteWorkspace(ws)
-                })
+                WorkspaceDetailView(workspace: ws)
             }
         }
         .alert("Rename Workspace", isPresented: renameWorkspaceAlertBinding) {
             TextField("Name", text: $renameText)
             Button("Cancel", role: .cancel) { renamingWorkspace = nil }
             Button("Rename") {
-                if let ws = renamingWorkspace, !renameText.isEmpty {
+                if let ws = renamingWorkspace, ws.isLive, !renameText.isEmpty {
                     ws.name = renameText
                     do {
                         try WorkspacePersistenceCoordinator.saveAndAutoExportOrThrow(
@@ -1107,11 +1077,6 @@ struct ContentView: View {
                 )
             }
         }
-        .sheet(isPresented: $showingNewSchedule) {
-            if let ws = effectiveWorkspace {
-                ScheduleEditorView(workspace: ws)
-            }
-        }
         .sheet(item: $packageImportPresentation.presented, onDismiss: { packageImportPresentation.sheetDismissed() }) { request in
             WorkspacePackageImportReviewView(packageURL: request.url) { imported in
                 let inComposerFlow = sceneSelection.isInComposerWorkspaceFlow
@@ -1124,15 +1089,11 @@ struct ContentView: View {
             }
             .id(request.id)
         }
-        .sheet(item: $editingSchedule) { schedule in
-            if let ws = schedule.workspace ?? effectiveWorkspace {
-                ScheduleEditorView(workspace: ws, schedule: schedule)
-            }
-        }
         .sheet(isPresented: $showingNewWorkspace, onDismiss: resetNewWorkspaceDraft) {
             NewWorkspaceSheet(
                 draft: $newWorkspaceDraft,
                 rootPath: resolvedRoot,
+                tileNeighbors: workspaces,
                 onCancel: {
                     resetNewWorkspaceDraft()
                     showingNewWorkspace = false
@@ -1143,26 +1104,31 @@ struct ContentView: View {
         }
         .workspaceCapabilityEnableFailureAlert($workspaceCapabilityNotice)
         .taskDeletionFailureAlert($taskDeletionFailure)
-        .workspaceDeletionFailureAlert($workspaceDeletionFailure)
-        .alert(item: $linkedScheduleWarning) { warning in
+        .modifier(WorkspaceArchivePresentation(model: workspaceArchive))
+        .modifier(WorkspaceTilePresentation(workspace: $tileWorkspace, others: workspaces))
+        .alert(item: $taskDeletionQuestion) { question in
             Alert(
-                title: Text(warning.action.alertTitle),
-                message: Text(warning.message),
-                primaryButton: .destructive(Text(warning.action.confirmLabel)) {
-                    pauseSchedulesAndContinue(warning)
+                title: Text(question.title),
+                message: question.message.map(Text.init),
+                primaryButton: .destructive(Text(question.confirmLabel)) {
+                    pauseSchedulesAndContinue(question)
                 },
                 secondaryButton: .cancel()
             )
         }
+    }
+
+    /// What starts, stops and follows the window, in its own layer for the compiler.
+    private var rootLayoutWithLifecycle: some View {
+        rootLayoutWithSheets
         .id(uiScale)
         .onAppear {
-            sidebarTitlebarCommands.installSidebarToggleHandler(handleSidebarToggle)
-            sidebarTitlebarCommands.installNewWorkspaceHandler(createWorkspace)
+            workspacePages.tabs = rightPanel
+            workspaceArchive.connect(workspaceArchiveActions)
             handleAppear()
         }
         .onDisappear {
-            sidebarTitlebarCommands.clearSidebarToggleHandler()
-            sidebarTitlebarCommands.clearNewWorkspaceHandler()
+            workspaceArchive.disconnect()
             TaskOpenResponsivenessTelemetry.cancel(scope: taskOpenResponsivenessScope, reason: "content_view_disappeared")
             screenTransitionCoordinator.cancelForViewDisappearance()
             browserSessionPolicyRefreshTask?.cancel()
@@ -1187,6 +1153,15 @@ struct ContentView: View {
         .onChange(of: selectedTaskUnreadSignature) {
             markSelectedTaskReadIfNeeded()
         }
+        .background {
+            WorkspaceWindowCloseQuestion(
+                documents: markdownSessionStore, pages: workspacePages, routines: routinePages, capabilities: capabilityPages
+            )
+        }
+    }
+
+    var body: some View {
+        rootLayoutWithLifecycle
         .environment(\.preflightCache, runtime.preflightCache)
         // Publish window-scoped actions so File menu commands (New /
         // Import Workspace) can invoke them. See ASTRAApp.swift
@@ -1221,7 +1196,7 @@ struct ContentView: View {
         refreshUpdateSafetyHooks()
     }
 
-    private func openCapabilitiesManager() {
+    func openCapabilitiesManager() {
         openConfigureTab(.capabilities, itemID: nil)
     }
 
@@ -1232,7 +1207,7 @@ struct ContentView: View {
         showingConfigure = true
     }
 
-    private func openConfigureTab(_ tab: ConfigureTab, itemID: UUID?) {
+    func openConfigureTab(_ tab: ConfigureTab, itemID: UUID?) {
         configureInitialTab = tab
         configureFocusItemID = itemID
         configureFocusCapabilityPackageID = nil
@@ -1262,106 +1237,23 @@ struct ContentView: View {
         renamingWorkspace = workspace
     }
 
-    private func showNewSchedule() {
-        showingNewSchedule = ScheduleCreationGate.canPresent(effectiveWorkspace: effectiveWorkspace)
-    }
-
-    private func beginEditingSchedule(_ schedule: TaskSchedule) {
-        editingSchedule = schedule
-    }
-
-    private func showSSHConnectionEditor() {
-        showingSSHEditor = true
-    }
-
-    private func beginEditingSSHConnection(_ connection: SSHConnection) {
+    func beginEditingSSHConnection(_ connection: SSHConnection) {
         editingSSHConnection = connection
-    }
-
-    private func animatePanelChange(_ changes: () -> Void) {
-        withAnimation(panelTransitionAnimation) {
-            changes()
-        }
-    }
-
-    private func handleSidebarToggle() {
-        guard presentation.shouldClearRightSidePanelBeforeReveal else {
-            presentation.toggle()
-            return
-        }
-
-        beginRightRailTransition(isPresenting: false, source: "sidebar_reveal")
-        animatePanelChange {
-            setActiveWorkspaceCanvasItem(nil, intent: .explicitUserChoice)
-            rightPanel.dismissRail()
-            presentation.revealAfterClearingRightSidePanel()
-        }
-        screenTransitionCoordinator.stateCommitted()
     }
 
     private func handleSelectedTaskCanvasSignatureChanged() {
         cachedHasCanvasContent = selectedTask.flatMap { TaskPlanService.reconstruct(for: $0).plan } != nil
-        if let activeWorkspaceCanvasItem,
-           !canPresentWorkspaceCanvasItem(activeWorkspaceCanvasItem) {
-            setActiveWorkspaceCanvasItem(nil, intent: .transient)
-        }
-        refreshMarkdownShelfAvailabilityForSelectedTask()
         refreshQueryShelfAvailabilityForSelectedTask()
-        refreshGeneratedHTMLAvailabilityForSelectedTask()
-        restoreRememberedWorkspaceCanvasItemIfAvailable()
     }
-
-    private var workspaceCanvasPreferenceService: WorkspaceCanvasItemPreferenceService { WorkspaceCanvasItemPreferenceService(modelContext: modelContext) }
 
     private var taskReadStateService: TaskReadStateService { TaskReadStateService(modelContext: modelContext) }
 
-    private func setRightRailPresented(_ isPresented: Bool) {
-        beginRightRailTransition(isPresenting: isPresented, source: "rail_toggle")
-        animatePanelChange { rightPanel.setRailPresented(isPresented) }
-        if isPresented {
-            workspaceCanvasPreferenceService.apply(.explicitUserChoice, item: nil, for: selectedTask)
-        }
-        screenTransitionCoordinator.stateCommitted()
-    }
-
-    private func presentRightRail(rememberShelfState: Bool = true) {
-        beginRightRailTransition(isPresenting: true, source: "rail_toggle")
-        animatePanelChange {
-            rightPanel.presentRail()
-        }
-        if rememberShelfState {
-            workspaceCanvasPreferenceService.apply(.explicitUserChoice, item: nil, for: selectedTask)
-        }
-        screenTransitionCoordinator.stateCommitted()
-    }
-
-    private func presentCanvas(_ item: WorkspaceCanvasItem) {
+    func presentCanvas(_ item: WorkspaceCanvasItem) {
         guard canPresentWorkspaceCanvasItem(item) else { return }
         beginScreenTransitionIfNeeded(to: item, source: "shelf_action")
         commitWorkspaceCanvasItemChange {
-            rightPanel.presentCanvas(item)
+            if let shelfOwner { rightPanel.openShelfItem(item, in: shelfOwner, newPage: emptyShelfPage) }
         }
-        workspaceCanvasPreferenceService.apply(.explicitUserChoice, item: item, for: selectedTask)
-        screenTransitionCoordinator.stateCommitted()
-    }
-
-    private var workspaceCanvasItemBinding: Binding<WorkspaceCanvasItem?> {
-        Binding(
-            get: { activeWorkspaceCanvasItem },
-            set: { item in
-                guard item.map(canPresentWorkspaceCanvasItem) ?? true else { return }
-                setActiveWorkspaceCanvasItem(item, intent: .explicitUserChoice)
-            }
-        )
-    }
-
-    private func setActiveWorkspaceCanvasItem(_ item: WorkspaceCanvasItem?, intent: WorkspaceCanvasPreferenceIntent, hidesRail: Bool = false) {
-        beginScreenTransitionIfNeeded(to: item, source: "shelf_state", hidesRail: hidesRail)
-        commitWorkspaceCanvasItemChange {
-            if hidesRail { rightPanel.hideRailWithoutClearingCanvasItem() }
-            rightPanel.setActiveCanvasItem(item)
-        }
-        workspaceCanvasPreferenceService.apply(intent, item: item, for: selectedTask)
         screenTransitionCoordinator.stateCommitted()
     }
 
@@ -1369,237 +1261,23 @@ struct ContentView: View {
     /// geometry in one transaction prevents an enclosing `withAnimation` from
     /// interpolating transcript width and re-laying out long Markdown chats on
     /// every frame.
-    private func commitWorkspaceCanvasItemChange(_ changes: () -> Void) {
+    func commitWorkspaceCanvasItemChange(_ changes: () -> Void) {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction, changes)
     }
 
-    private func restoreRememberedWorkspaceCanvasItemIfAvailable() {
-        guard let item = rightPanel.restoreRememberedItemIfAvailable(
-            rememberedItem: workspaceCanvasPreferenceService.rememberedItem(for: selectedTask),
-            canPresent: canPresentWorkspaceCanvasItem,
-            willRestore: { item in
-                beginScreenTransition(destination: screenTransitionDestination(item), source: "remembered_shelf_restore",
-                    panels: .init(previous: currentRightPanelName, next: "shelf_\(item.rawValue)"))
-            }
-        ) else {
-            return
-        }
-
-        screenTransitionCoordinator.stateCommitted()
-        prepareWorkspaceCanvasItemForPresentation(item, source: "remembered_shelf_restore")
-    }
-
-    private func invalidateActiveWorkspaceCanvasItemIfUnavailable(remember: Bool) {
-        let nextItem = WorkspaceCanvasPolicyTransition.itemAfterPolicyChange(
-            currentItem: activeWorkspaceCanvasItem,
-            policy: shelfAvailabilityPolicy,
-            context: shelfAvailabilityContext
-        )
-        guard nextItem != activeWorkspaceCanvasItem else { return }
-        setActiveWorkspaceCanvasItem(nextItem, intent: remember ? .explicitUserChoice : .transient)
-    }
-
     private func restorePendingAppPreviewAfterShelfPolicyLoadIfAvailable() {
         guard pendingAppPreviewPolicyRestore else { return }
-        let nextItem = WorkspaceCanvasPolicyTransition.itemAfterPendingAppPreviewPolicyRestore(
-            currentItem: activeWorkspaceCanvasItem,
-            pendingRestore: true,
-            policy: shelfAvailabilityPolicy,
-            context: shelfAvailabilityContext
-        )
-        if nextItem != activeWorkspaceCanvasItem {
-            pendingAppPreviewPolicyRestore = false
-            setActiveWorkspaceCanvasItem(nextItem, intent: .transient)
-            return
-        }
-        if !isComposingWorkspaceApp { pendingAppPreviewPolicyRestore = false }
+        guard isComposingWorkspaceApp else { return pendingAppPreviewPolicyRestore = false }
+        guard canPresentWorkspaceCanvasItem(.appPreview) else { return }
+        pendingAppPreviewPolicyRestore = false
+        openShelfItem(.appPreview)
     }
 
-    private func canPresentWorkspaceCanvasItem(_ item: WorkspaceCanvasItem) -> Bool {
-        shelfAvailabilityPolicy.canPresent(item.shelfID, in: shelfAvailabilityContext)
-    }
-
-    private func prepareWorkspaceCanvasItemForPresentation(_ item: WorkspaceCanvasItem, source: String) {
-        switch item {
-        case .plan:
-            return
-        case .markdown:
-            let session = currentMarkdownSession
-            session.bindToTask(selectedTask?.id, ownerID: selectedTask?.persistentModelID)
-            guard !selectedTaskPreferredMarkdownPath.isEmpty else { return }
-            let url = URL(fileURLWithPath: selectedTaskPreferredMarkdownPath)
-            let request = session.prepareLoad(url, automatically: true)
-            Task { await session.load(request) }
-        case .browser:
-            currentBrowserSession.bindToTask(selectedTask?.id, ownerID: selectedTask?.persistentModelID)
-            loadPreferredGeneratedHTMLForBrowserShelfIfNeeded(source: source)
-        case .query:
-            querySession.bindToTask(selectedTask?.id)
-            guard !selectedTaskPreferredQueryPath.isEmpty else { return }
-            let url = URL(fileURLWithPath: selectedTaskPreferredQueryPath)
-            if querySession.selectedDocument?.sourcePath != url.path {
-                querySession.loadFile(url)
-            }
-        case .appPreview:
-            // The studio session is already bound when the Studio opens — nothing to prepare.
-            return
-        }
-    }
-
-    private func toggleRightRail() {
-        if activeWorkspaceCanvasItem != nil || !isWorkspaceRightRailVisible {
-            presentRightRail()
-        } else {
-            setRightRailPresented(false)
-        }
-    }
-
-    private func toggleWorkspaceCanvas() {
-        guard canPresentWorkspaceCanvasItem(.plan) else {
-            animatePanelChange {
-                if activeWorkspaceCanvasItem == .plan {
-                    setActiveWorkspaceCanvasItem(nil, intent: .explicitUserChoice)
-                }
-            }
-            return
-        }
-        if activeWorkspaceCanvasItem == .plan {
-            animatePanelChange {
-                setActiveWorkspaceCanvasItem(nil, intent: .explicitUserChoice)
-            }
-        } else {
-            presentCanvas(.plan)
-        }
-    }
-
-    private func toggleBrowserCanvas() {
-        if activeWorkspaceCanvasItem == .browser {
-            animatePanelChange {
-                setActiveWorkspaceCanvasItem(nil, intent: .explicitUserChoice)
-            }
-        } else {
-            guard canPresentWorkspaceCanvasItem(.browser) else { return }
-            currentBrowserSession.bindToTask(selectedTask?.id, ownerID: selectedTask?.persistentModelID)
-            loadPreferredGeneratedHTMLForBrowserShelfIfNeeded(source: "browser_shelf_open")
-            presentCanvas(.browser)
-        }
-    }
-
-    private func openBrowserCanvas(engine: ShelfBrowserEngine) {
-        guard canPresentWorkspaceCanvasItem(.browser) else { return }
-        let session = currentBrowserSession
-        session.bindToTask(selectedTask?.id, ownerID: selectedTask?.persistentModelID)
-        if session.engine != engine {
-            session.engine = engine
-        }
-        browserToolbarEngine = engine
-        loadPreferredGeneratedHTMLForBrowserShelfIfNeeded(source: "browser_shelf_open")
-        if activeWorkspaceCanvasItem != .browser {
-            presentCanvas(.browser)
-        }
-    }
-
-    private func toggleMarkdownCanvas() {
-        guard canPresentWorkspaceCanvasItem(.markdown) else {
-            if activeWorkspaceCanvasItem == .markdown {
-                animatePanelChange {
-                    setActiveWorkspaceCanvasItem(nil, intent: .explicitUserChoice)
-                }
-            }
-            return
-        }
-        let session = currentMarkdownSession
-        session.bindToTask(selectedTask?.id, ownerID: selectedTask?.persistentModelID)
-        if !selectedTaskPreferredMarkdownPath.isEmpty {
-            let url = URL(fileURLWithPath: selectedTaskPreferredMarkdownPath)
-            let request = session.prepareLoad(url, automatically: true)
-            Task { await session.load(request) }
-        }
-        if activeWorkspaceCanvasItem == .markdown {
-            animatePanelChange {
-                setActiveWorkspaceCanvasItem(nil, intent: .explicitUserChoice)
-            }
-        } else {
-            presentCanvas(.markdown)
-        }
-    }
-
-    private func toggleQueryCanvas() {
-        guard canPresentWorkspaceCanvasItem(.query) else {
-            if activeWorkspaceCanvasItem == .query {
-                animatePanelChange {
-                    setActiveWorkspaceCanvasItem(nil, intent: .explicitUserChoice)
-                }
-            }
-            return
-        }
-        querySession.bindToTask(selectedTask?.id)
-        if !selectedTaskPreferredQueryPath.isEmpty {
-            let url = URL(fileURLWithPath: selectedTaskPreferredQueryPath)
-            if querySession.selectedDocument?.sourcePath != url.path {
-                querySession.loadFile(url)
-            }
-        }
-        if activeWorkspaceCanvasItem == .query {
-            animatePanelChange {
-                setActiveWorkspaceCanvasItem(nil, intent: .explicitUserChoice)
-            }
-        } else {
-            presentCanvas(.query)
-        }
-    }
-
-    private func refreshMarkdownShelfAvailabilityForSelectedTask() {
-        markdownAvailabilityTask?.cancel()
-        guard let selectedTask else {
-            _ = markdownContentOwner.startsOver(for: nil, hasFolder: false)
-            selectedTaskHasMarkdownShelfContent = false
-            selectedTaskPreferredMarkdownPath = ""
-            return
-        }
-
-        let ownerID = selectedTask.persistentModelID
-        let attachedMarkdownPath = preferredAttachedMarkdownPath(for: selectedTask)
-        let taskFolder = TaskWorkspaceAccess(task: selectedTask).taskFolder
-        if markdownContentOwner.startsOver(for: ownerID, hasFolder: !taskFolder.isEmpty) || !selectedTaskHasMarkdownShelfContent {
-            selectedTaskPreferredMarkdownPath = attachedMarkdownPath ?? ""
-            selectedTaskHasMarkdownShelfContent = attachedMarkdownPath != nil
-        }
-        guard !taskFolder.isEmpty else {
-            closeMarkdownShelfIfUnavailable()
-            return
-        }
-
-        markdownAvailabilityTask = Task {
-            let generatedMarkdownPath = await TaskGeneratedFiles.preferredFileAsync(.markdown, in: taskFolder)
-
-            await MainActor.run {
-                guard !Task.isCancelled,
-                      self.selectedTask?.persistentModelID == ownerID else {
-                    return
-                }
-
-                if let generatedMarkdownPath {
-                    selectedTaskPreferredMarkdownPath = generatedMarkdownPath
-                    selectedTaskHasMarkdownShelfContent = true
-                } else if let attachedMarkdownPath {
-                    selectedTaskPreferredMarkdownPath = attachedMarkdownPath
-                    selectedTaskHasMarkdownShelfContent = true
-                } else {
-                    selectedTaskPreferredMarkdownPath = ""
-                    selectedTaskHasMarkdownShelfContent = false
-                    closeMarkdownShelfIfUnavailable()
-                }
-                restoreRememberedWorkspaceCanvasItemIfAvailable()
-            }
-        }
-    }
-
-    private func preferredAttachedMarkdownPath(for task: AgentTask) -> String? {
-        let paths = TaskGeneratedFiles.markdownFiles(inInputs: task.inputs)
-        return TaskGeneratedFiles.preferredMarkdownFile(in: paths)
+    func canPresentWorkspaceCanvasItem(_ item: WorkspaceCanvasItem) -> Bool {
+        guard openGlobalPage == nil else { return false }
+        return shelfAvailabilityPolicy.canPresent(item.shelfID, in: shelfAvailabilityContext)
     }
 
     private func refreshQueryShelfAvailabilityForSelectedTask() {
@@ -1608,7 +1286,6 @@ struct ContentView: View {
             _ = queryContentOwner.startsOver(for: nil, hasFolder: false)
             selectedTaskHasQueryShelfContent = false
             selectedTaskPreferredQueryPath = ""
-            closeQueryShelfIfUnavailable()
             return
         }
 
@@ -1621,7 +1298,7 @@ struct ContentView: View {
             selectedTaskHasQueryShelfContent = attachedSQLPath != nil || hasQueryIntent
         }
         guard !taskFolder.isEmpty else {
-            closeQueryShelfIfUnavailable()
+            showQueryOfSelectedTask()
             return
         }
 
@@ -1646,9 +1323,8 @@ struct ContentView: View {
                 } else {
                     selectedTaskPreferredQueryPath = ""
                     selectedTaskHasQueryShelfContent = false
-                    closeQueryShelfIfUnavailable()
                 }
-                restoreRememberedWorkspaceCanvasItemIfAvailable()
+                showQueryOfSelectedTask()
             }
         }
     }
@@ -1701,9 +1377,10 @@ struct ContentView: View {
 
     private func workspaceHasQueryCapability(_ workspace: Workspace?) -> Bool {
         guard let workspace else { return false }
-        return workspace.enabledCapabilityIDs.contains("gcloud-workflow")
-            || workspace.installedPluginIDSet.contains("gcloud-workflow")
-            || workspace.connectors.contains { connector in
+        let hasCloudCommands: Bool = workspace.enabledCapabilityIDs.contains("gcloud-workflow")
+            && workspace.installedPluginIDSet.contains("gcloud-workflow")
+        return hasCloudCommands
+            || ConnectionSwitch.onAccounts(in: workspace).contains { connector in
                 let serviceType = connector.serviceType.lowercased()
                 return serviceType == "gcloud" || serviceType == "bigquery" || serviceType == "database"
             }
@@ -1712,123 +1389,6 @@ struct ContentView: View {
             }
     }
 
-    private func closeMarkdownShelfIfUnavailable() {
-        guard activeWorkspaceCanvasItem == .markdown, effectiveWorkspace == nil else { return }
-        animatePanelChange {
-            setActiveWorkspaceCanvasItem(nil, intent: .transient)
-        }
-    }
-
-    private func closeQueryShelfIfUnavailable() {
-        guard activeWorkspaceCanvasItem == .query, !selectedTaskHasQueryShelfContent else { return }
-        animatePanelChange {
-            setActiveWorkspaceCanvasItem(nil, intent: .transient)
-        }
-    }
-
-    private func clearGeneratedHTMLDiscoveryState() {
-        selectedTaskPreferredHTMLPath = GeneratedHTMLDiscoveryState.empty.preferredPath
-        lastGeneratedHTMLDiscoverySignature = GeneratedHTMLDiscoveryState.empty.signature
-    }
-
-    private func refreshGeneratedHTMLAvailabilityForSelectedTask() {
-        guard isBrowserPinnedToTask else { return }
-        guard let selectedTask else {
-            generatedHTMLDiscoveryTask?.cancel()
-            clearGeneratedHTMLDiscoveryState()
-            return
-        }
-
-        let taskID = selectedTask.id
-        let ownerID = selectedTask.persistentModelID
-        let taskFolder = TaskWorkspaceAccess(task: selectedTask).taskFolder
-        guard !taskFolder.isEmpty else {
-            generatedHTMLDiscoveryTask?.cancel()
-            clearGeneratedHTMLDiscoveryState()
-            return
-        }
-
-        generatedHTMLDiscoveryTask?.cancel()
-        generatedHTMLDiscoveryTask = Task {
-            let preferredPath = await TaskGeneratedFiles.preferredFileAsync(.html, in: taskFolder)
-            guard !Task.isCancelled, let path = preferredPath else {
-                await MainActor.run {
-                    guard !Task.isCancelled,
-                          self.selectedTask?.persistentModelID == ownerID else {
-                        return
-                    }
-                    clearGeneratedHTMLDiscoveryState()
-                }
-                return
-            }
-
-            let discoveryState = GeneratedHTMLDiscoveryState.discovered(preferredPath: path, taskID: taskID)
-            await MainActor.run {
-                // Compare against the signature already computed off-main above
-                // rather than calling shouldApplyDiscovery(), which would re-run
-                // an attributesOfItem stat on the main actor for the same path.
-                // See the UI responsiveness audit (Cluster 2).
-                guard !Task.isCancelled,
-                      self.selectedTask?.persistentModelID == ownerID,
-                      lastGeneratedHTMLDiscoverySignature != discoveryState.signature else {
-                    return
-                }
-
-                selectedTaskPreferredHTMLPath = discoveryState.preferredPath
-                lastGeneratedHTMLDiscoverySignature = discoveryState.signature
-                logGeneratedHTMLDiscovery(
-                    taskID: taskID,
-                    event: "artifact_discovered",
-                    reason: "explicit_open_required",
-                    targetPath: discoveryState.preferredPath
-                )
-                restoreRememberedWorkspaceCanvasItemIfAvailable()
-            }
-        }
-    }
-
-    private func loadPreferredGeneratedHTMLForBrowserShelfIfNeeded(source: String) {
-        guard !selectedTaskPreferredHTMLPath.isEmpty else { return }
-
-        let taskID = selectedTask?.id
-        let policy = currentBrowserSessionPolicy
-        let session = browserSessionStore.session(
-            for: taskID,
-            pinnedToTask: isBrowserPinnedToTask,
-            enabledBrowserAdapters: policy.enabledBrowserAdapters,
-            githubReadOnlyMode: policy.githubReadOnlyMode,
-            taskOwnerID: selectedTask?.persistentModelID
-        )
-        guard TaskGeneratedFiles.shouldLoadGeneratedHTMLOnUserOpen(
-            currentBrowserURL: session.currentURL,
-            targetPath: selectedTaskPreferredHTMLPath
-        ) else {
-            return
-        }
-
-        session.load(URL(fileURLWithPath: selectedTaskPreferredHTMLPath), source: source)
-        if let taskID {
-            let discoveryState = GeneratedHTMLDiscoveryState.discovered(
-                preferredPath: selectedTaskPreferredHTMLPath,
-                taskID: taskID
-            )
-            selectedTaskPreferredHTMLPath = discoveryState.preferredPath
-            lastGeneratedHTMLDiscoverySignature = discoveryState.signature
-        }
-        syncBrowserPresentation()
-    }
-    private func logGeneratedHTMLDiscovery(
-        taskID: UUID,
-        event: String,
-        reason: String,
-        targetPath: String
-    ) {
-        var fields = ShelfBrowserURLLogFields.fields(for: URL(fileURLWithPath: targetPath), prefix: "target")
-        fields["event"] = event
-        fields["reason"] = reason
-        fields["pinned_to_task"] = String(isBrowserPinnedToTask)
-        AppLogger.audit(.shelfBrowserPreview, category: "Browser", taskID: taskID, fields: fields)
-    }
     @MainActor
     private func refreshShelfAvailabilityPolicy() async {
         let signature = shelfAvailabilityPolicyRefreshSignature
@@ -1847,10 +1407,11 @@ struct ContentView: View {
     private func refreshBrowserSessionPolicy(source: String) {
         browserSessionPolicyRefreshTask?.cancel()
         let startedAt = DispatchTime.now().uptimeNanoseconds
-        let token = browserSessionPolicyRefreshGate.begin(), task = selectedTask; syncBrowserPresentation()
+        let token = browserSessionPolicyRefreshGate.begin(), task = selectedTask; applyBrowserPolicyToPages()
         let taskID = task?.id, workspace = task?.workspace ?? effectiveWorkspace
         let taskOwnerID = task?.persistentModelID, workspaceOwnerID = workspace?.persistentModelID
-        let workspaceID = workspace?.id, enabledCapabilityIDs = normalizedEnabledCapabilityIDs(for: task)
+        let workspaceID = workspace?.id
+        let enabledCapabilityIDs = normalizedEnabledCapabilityIDs(for: task)
         let taskEventRevision = browserSessionPolicyTaskProjection.revision(for: task)
         let latestUserMessage = browserSessionPolicyTaskProjection.latestUserMessage(for: task, modelContext: modelContext)
         let contextSnapshot = task.map { BrowserSessionPolicyContext.Snapshot(
@@ -1906,7 +1467,7 @@ struct ContentView: View {
                 )
             )
             guard browserSessionPolicyRefreshGate.accept(policy, for: token) else { return }
-            syncBrowserPresentation()
+            applyBrowserPolicyToPages()
             // Most of these fires are no-ops; `BrowserSessionPolicyRefreshAudit`
             // owns why that is and what it costs to say so.
             // Read against this refresh's own identity, so a policy left over
@@ -1936,7 +1497,7 @@ struct ContentView: View {
         guard browserSessionPolicyTaskProjection.record(insertion, selectedTaskID: selectedTask?.id) else { return }
         refreshBrowserSessionPolicy(source: "task_event_inserted")
     }
-    private func openGeneratedFile(_ path: String) {
+    func openGeneratedFile(_ path: String) {
         let url = URL(fileURLWithPath: path)
         switch TaskGeneratedFiles.shelfDestination(for: path) {
         case .browser?:
@@ -1944,48 +1505,27 @@ struct ContentView: View {
                 NSWorkspace.shared.open(url)
                 return
             }
-            let taskID = selectedTask?.id
-            let policy = currentBrowserSessionPolicy
-            let session = browserSessionStore.session(
-                for: taskID,
-                pinnedToTask: isBrowserPinnedToTask,
-                enabledBrowserAdapters: policy.enabledBrowserAdapters,
-                githubReadOnlyMode: policy.githubReadOnlyMode,
-            taskOwnerID: selectedTask?.persistentModelID
-            )
-            session.load(url, source: "generated_file")
-            if let taskID {
-                let discoveryState = GeneratedHTMLDiscoveryState.discovered(preferredPath: path, taskID: taskID)
-                selectedTaskPreferredHTMLPath = discoveryState.preferredPath
-                lastGeneratedHTMLDiscoverySignature = discoveryState.signature
-            }
-            presentCanvas(.browser)
-            syncBrowserPresentation()
-            return
+            openShelfPage(showing: url, source: "generated_file")
         case .files?:
             guard canOpenGeneratedFileInShelf(.files) else {
                 NSWorkspace.shared.open(url)
                 return
             }
-            selectedTaskPreferredMarkdownPath = path
-            selectedTaskHasMarkdownShelfContent = true
-            let session = currentMarkdownSession
-            presentCanvas(.markdown)
-            let request = session.prepareLoad(url)
-            Task { await session.load(request) }
-            return
+            openDocumentTab(url)
 
         case .query?:
             guard canOpenGeneratedFileInShelf(.query) else {
                 NSWorkspace.shared.open(url)
                 return
             }
-            querySession.bindToTask(selectedTask?.id)
+            // The Query tab follows a task. Without one the file is only a text.
+            guard let selectedTask else { return openDocumentTab(url) }
+            querySession.bindToTask(selectedTask.id)
             selectedTaskPreferredQueryPath = path
             selectedTaskHasQueryShelfContent = true
             querySession.loadFile(url)
+            shelfQuery.show(selectedTask.persistentModelID)
             presentCanvas(.query)
-            return
 
         case nil:
             NSWorkspace.shared.open(url)
@@ -2000,7 +1540,7 @@ struct ContentView: View {
         )
     }
 
-    private func openWorkspaceFileInShelf(_ path: String) {
+    func openWorkspaceFileInShelf(_ path: String) {
         let url = URL(fileURLWithPath: path).standardizedFileURL
         let taskID = selectedTask?.id
         guard canOpenGeneratedFileInShelf(.files) else {
@@ -2011,71 +1551,33 @@ struct ContentView: View {
             ], level: FileManager.default.fileExists(atPath: url.path) ? .info : .warning)
             return
         }
-        selectedTaskPreferredMarkdownPath = url.path
-        selectedTaskHasMarkdownShelfContent = true
-        let session = currentMarkdownSession
         AppLogger.audit(.gitChangedFileOpenedInShelf, category: "Git", taskID: taskID, fields: [
             "path": url.path,
             "result": FileManager.default.fileExists(atPath: url.path) ? "opened" : "missing"
         ], level: FileManager.default.fileExists(atPath: url.path) ? .info : .warning)
-        presentCanvas(.markdown)
-        let request = session.prepareLoad(url)
-        Task { await session.load(request) }
+        openDocumentTab(url)
     }
 
-    private func syncBrowserPresentation() {
-        let policy = currentBrowserSessionPolicy
-        browserSessionStore.setPresented(
-            activeWorkspaceCanvasItem == .browser,
-            taskID: selectedTask?.id,
-            pinnedToTask: isBrowserPinnedToTask,
-            enabledBrowserAdapters: policy.enabledBrowserAdapters,
-            githubReadOnlyMode: policy.githubReadOnlyMode,
-            taskOwnerID: selectedTask?.persistentModelID
-        )
-    }
-
-    private func setBrowserPinnedToTask(_ pinnedToTask: Bool) {
-        guard isBrowserPinnedToTask != pinnedToTask else { return }
-
-        let previousSession = currentBrowserSession
-        let previousAddress = previousSession.currentURL
-        isBrowserPinnedToTask = pinnedToTask
-        clearGeneratedHTMLDiscoveryState()
-
-        let nextSession = currentBrowserSession
-        if !previousAddress.isEmpty && nextSession.currentURL.isEmpty {
-            nextSession.load(previousAddress)
-        }
-
-        syncBrowserPresentation()
-        if pinnedToTask { refreshGeneratedHTMLAvailabilityForSelectedTask() }
-    }
-
-    private func setMarkdownPinnedToTask(_ pinnedToTask: Bool) {
-        guard isMarkdownPinnedToTask != pinnedToTask else { return }
-
-        let previousSession = currentMarkdownSession
-        let previousURL = previousSession.fileURL
-        isMarkdownPinnedToTask = pinnedToTask
-
-        let nextSession = currentMarkdownSession
-        if let previousURL, !nextSession.hasFile {
-            nextSession.load(previousURL)
-        }
-
-        if pinnedToTask { refreshMarkdownShelfAvailabilityForSelectedTask() }
-    }
-
-    private func openWorkspaceConfiguration(_ workspace: Workspace) {
-        navigateWorkspace { sceneSelection.openWorkspaceConfiguration(workspace) }
-    }
-
-    private func selectWorkspaceFromSidebar(_ workspace: Workspace?) {
+    func selectWorkspaceFromSidebar(_ workspace: Workspace?) {
         navigateWorkspace { sceneSelection.openWorkspace(workspace) }
     }
 
-    private func navigateWorkspace(_ intent: () -> Void) {
+    func openWorkspaceSection(
+        _ section: WorkspaceSection, in workspace: Workspace? = nil, startsWithCursor: Bool = false
+    ) {
+        navigateWorkspace {
+            sceneSelection.openSection(section, in: workspace, startsWithCursor: startsWithCursor)
+        }
+        // A click on the section shows the list, also from the page of a routine.
+        if section == .routines, let id = sceneSelection.selectedWorkspace?.id { routinePages.showList(in: id) }
+    }
+
+    private func openAllTasks() {
+        allTasksState.open()
+        navigateWorkspace { sceneSelection.openAllTasks() }
+    }
+
+    func navigateWorkspace(_ intent: () -> Void) {
         let wasComposingWorkspaceApp = isComposingWorkspaceApp
         applySceneSelectionIntent(intent)
         clearWorkspaceAppSurfaceSideEffects(wasComposing: wasComposingWorkspaceApp)
@@ -2092,54 +1594,33 @@ struct ContentView: View {
             workspaceAppStudioSession.cancelGeneration()
             pendingAppPreviewPolicyRestore = false
         }
-        if activeWorkspaceCanvasItem == .appPreview {
-            setActiveWorkspaceCanvasItem(nil, intent: .transient)
-        }
+        closeAppPreview()
     }
 
     /// Opens the new-task composer, in `workspace` or, with none, in the one
     /// already selected. Selecting and composing are one transition, so a new
     /// task started from another workspace's row lands on its composer.
     private func startComposingTask(in workspace: Workspace? = nil) {
+        guard !startsNothing(in: workspace ?? effectiveWorkspace) else { return }
         let wasComposingWorkspaceApp = isComposingWorkspaceApp
         setSelectedTask(nil, recordsFinalHomeTransition: false)
         sceneSelection.composeTask(workspace: workspace)
         clearWorkspaceAppSurfaceSideEffects(wasComposing: wasComposingWorkspaceApp)
-        presentRightRail(rememberShelfState: false)
     }
 
     private func handleQuickRunTask(_ task: AgentTask) {
-        promoteDraftBrowserSessionIfNeeded(to: task)
+        giveDraftPage(to: task)
         setSelectedTask(task)
         runSingleTask(task)
     }
 
-    private func handleTaskCreated(_ task: AgentTask) {
-        promoteDraftBrowserSessionIfNeeded(to: task)
-        setSelectedTask(task)
-        presentRightRail(rememberShelfState: false)
+    func handleTaskCreated(_ task: AgentTask) {
+        giveDraftPage(to: task)
+        showCreatedTask(task)
     }
 
-    private func promoteDraftBrowserSessionIfNeeded(to task: AgentTask) {
-        guard sceneSelection.usesSharedComposerBrowser else { return }
-        let wasPresented = activeWorkspaceCanvasItem == .browser
-        let policy = currentBrowserSessionPolicy
-        let promoted = browserSessionStore.promoteSharedSession(
-            to: task.id,
-            pinnedToTask: isBrowserPinnedToTask,
-            isPresented: wasPresented,
-            enabledBrowserAdapters: policy.enabledBrowserAdapters,
-            githubReadOnlyMode: policy.githubReadOnlyMode,
-            taskOwnerID: task.persistentModelID
-        )
-        guard promoted else { return }
-
-        AppLogger.audit(.shelfBrowserPreview, category: "Browser", taskID: task.id, fields: [
-            "event": "draft_browser_promoted",
-            "source": "new_task_handoff",
-            "pinned_to_task": String(isBrowserPinnedToTask),
-            "was_presented": String(wasPresented)
-        ])
+    func showCreatedTask(_ task: AgentTask) {
+        setSelectedTask(task)
     }
 
     private func openPlanCanvas(_ task: AgentTask) {
@@ -2154,12 +1635,6 @@ struct ContentView: View {
         }
         guard targetHasPlanContent else { return }
 
-        if sameOwner, activeWorkspaceCanvasItem == .plan {
-            animatePanelChange {
-                setActiveWorkspaceCanvasItem(nil, intent: .explicitUserChoice)
-            }
-            return
-        }
         if !sameOwner {
             setSelectedTask(task)
             cachedHasCanvasContent = WorkspacePlanCanvasPresentationTransition.cachedHasPlanContentAfterTargetValidation(
@@ -2173,7 +1648,7 @@ struct ContentView: View {
         presentCanvas(.plan)
     }
 
-    private func openExistingTask(_ task: AgentTask) {
+    func openExistingTask(_ task: AgentTask) {
         setSelectedTask(task)
     }
 
@@ -2222,7 +1697,7 @@ struct ContentView: View {
 
     // MARK: - Coordinator
 
-    private var coordinator: TaskLifecycleCoordinator {
+    var coordinator: TaskLifecycleCoordinator {
         TaskLifecycleCoordinator(modelContext: modelContext, taskQueue: runtime.taskQueue)
     }
 
@@ -2288,7 +1763,7 @@ struct ContentView: View {
         }
     }
 
-    private func refreshRunningTaskCount() {
+    func refreshRunningTaskCount() {
         runningTaskCount = AppUpdateSafety.heldRunningTaskCount(in: modelContext)
     }
 
@@ -2398,12 +1873,19 @@ struct ContentView: View {
         return attempt.outcome
     }
 
-    private func deleteWorkspace(_ ws: Workspace) {
-        let filesOwnerID = ws.persistentModelID
-        let result = coordinator.deleteWorkspace(ws, existingWorkspaces: workspaces)
-        guard result.persisted else { workspaceDeletionFailure = "ASTRA couldn't save the deletion, so the workspace was kept."; return }
-        markdownSessionStore.releaseSession(forWorkspaceID: ws.id, ownerID: filesOwnerID)
-        applyWorkspaceSelectionUpdate(workspaceSelectionCoordinator.delete(workspace: ws, nextWorkspace: result.nextWorkspace))
+    /// Returns false when the deletion could not be saved: the workspace is
+    /// still there.
+    func deleteWorkspaceIfSaved(_ ws: Workspace) -> Bool {
+        // Read before: nothing of a deleted workspace or task can be read.
+        let filesOwnerID = ws.persistentModelID, filesID = ws.id
+        let selectionAfter = workspaceSelectionCoordinator.deleting(ws)
+        let result = coordinator.deleteWorkspace(ws, existingWorkspaces: workspacesInBarOrder)
+        guard result.persisted else { return false }
+        markdownSessionStore.releaseSession(forWorkspaceID: filesID, ownerID: filesOwnerID)
+        rightPanel.forgetShelf(of: ShelfFilesOwner(id: filesID, ownerID: filesOwnerID))
+        WorkspacePageStore.closeAll(of: ShelfFilesOwner(id: filesID, ownerID: filesOwnerID))
+        applyWorkspaceSelectionUpdate(selectionAfter(result.nextWorkspace))
+        return true
     }
 
     private func importWorkspace() {
@@ -2427,6 +1909,7 @@ struct ContentView: View {
     }
 
     private func applyWorkspaceSelectionUpdate(_ update: ContentWorkspaceSelectionUpdate) {
+        showPageBesideShelf()
         let previousTaskID = selectedTask?.id
         let previousOwnerID = selectedTask?.persistentModelID
         if previousOwnerID != update.selectedTask?.persistentModelID {
@@ -2434,8 +1917,6 @@ struct ContentView: View {
         }
         let transitionTask = TaskOpenResponsivenessTelemetry.shouldMeasureSelectionTransition(previousTaskID: previousTaskID, nextTaskID: update.selectedTask?.id) ? update.selectedTask : nil
         let sceneUpdate = measurePreShellNavigation(for: transitionTask) {
-            updateCanvasForTaskSelectionChange(previousTaskID: previousTaskID, nextTaskID: update.selectedTask?.id,
-                ownerChanged: previousOwnerID != update.selectedTask?.persistentModelID)
             let sceneUpdate = sceneSelection.apply(update)
             if previousOwnerID != update.selectedTask?.persistentModelID {
                 handleSelectedTaskIdentityChanged(to: update.selectedTask)
@@ -2446,28 +1927,16 @@ struct ContentView: View {
         if sceneUpdate.clearedWorkspaceAppSurface {
             clearWorkspaceAppSurfaceSideEffects(wasComposing: sceneUpdate.cancelledWorkspaceAppComposer)
         }
-        if update.shouldPresentRightRail {
-            presentRightRail(
-                rememberShelfState: update.shouldRememberShelfStateWhenPresentingRightRail
-            )
-        }
     }
 
     private func applySceneSelectionIntent(_ intent: () -> Void) {
+        showPageBesideShelf()
         let selectionStart = TaskOpenResponsivenessTelemetry.captureSelectionStart()
-        let previousTaskID = selectedTask?.id
         let previousOwnerID = selectedTask?.persistentModelID
-        let isComposingTaskForTransition = isComposingTask
         intent()
         guard previousOwnerID != selectedTask?.persistentModelID else { return }
         TaskOpenResponsivenessTelemetry.beginForSelection(task: selectedTask, source: "scene_selection",
                                                           scope: taskOpenResponsivenessScope, selectionStart: selectionStart)
-        updateCanvasForTaskSelectionChange(
-            previousTaskID: previousTaskID,
-            nextTaskID: selectedTask?.id,
-            ownerChanged: previousOwnerID != selectedTask?.persistentModelID,
-            isComposingTaskForTransition: isComposingTaskForTransition
-        )
         handleSelectedTaskIdentityChanged(to: selectedTask)
         markTaskRead(selectedTask)
         if let selectedTask {
@@ -2478,6 +1947,7 @@ struct ContentView: View {
     }
     // MARK: - Task Actions
     private func setSelectedTask(_ task: AgentTask?, recordsFinalHomeTransition: Bool = true) {
+        showPageBesideShelf()
         let previousOwnerID = selectedTask?.persistentModelID
         let previousTaskID = selectedTask?.id
         if previousTaskID != task?.id {
@@ -2491,12 +1961,6 @@ struct ContentView: View {
         let transitionTask = TaskOpenResponsivenessTelemetry.shouldMeasureSelectionTransition(
             previousTaskID: previousTaskID, nextTaskID: task?.id) ? task : nil
         measurePreShellNavigation(for: transitionTask) {
-            updateCanvasForTaskSelectionChange(
-                previousTaskID: previousTaskID,
-                nextTaskID: task?.id,
-                ownerChanged: previousOwnerID != task?.persistentModelID,
-                recordsTransition: recordsFinalHomeTransition
-            )
             let wasComposingWorkspaceApp = isComposingWorkspaceApp
             sceneSelection.openTask(task)
             clearWorkspaceAppSurfaceSideEffects(wasComposing: wasComposingWorkspaceApp)
@@ -2510,51 +1974,11 @@ struct ContentView: View {
         TaskOpenResponsivenessTelemetry.measurePhase("pre_shell_navigation", task: task, scope: taskOpenResponsivenessScope, work)
     }
 
-    private func updateCanvasForTaskSelectionChange(
-        previousTaskID: UUID?,
-        nextTaskID: UUID?,
-        ownerChanged: Bool = false,
-        isComposingTaskForTransition: Bool? = nil,
-        recordsTransition: Bool = true
-    ) {
-        guard ownerChanged || previousTaskID != nextTaskID else { return }
-        let nextCanvasItem = WorkspaceCanvasItemSelectionTransition.itemAfterTaskSelectionChange(
-            currentItem: activeWorkspaceCanvasItem,
-            previousTaskID: previousTaskID,
-            nextTaskID: nextTaskID,
-            isComposingTask: isComposingTaskForTransition ?? isComposingTask,
-            ownerChanged: ownerChanged
-        )
-        if nextCanvasItem != activeWorkspaceCanvasItem {
-            if recordsTransition {
-                beginScreenTransitionIfNeeded(
-                    to: nextCanvasItem,
-                    source: "task_selection_shelf_clear",
-                    baseDestination: nextTaskID == nil ? "workspace_home" : "task_chat",
-                    taskID: nextTaskID,
-                    usesSelectedTask: false
-                )
-            }
-            rightPanel.setActiveCanvasItem(nextCanvasItem)
-            workspaceCanvasPreferenceService.apply(.transient, item: nextCanvasItem, for: selectedTask)
-            if recordsTransition { screenTransitionCoordinator.stateCommitted() }
-        }
-    }
-
     private func handleSelectedTaskIdentityChanged(to task: AgentTask?) {
-        clearGeneratedHTMLDiscoveryState()
         browserSessionPolicyRefreshTask?.cancel(); _ = browserSessionPolicyRefreshGate.begin()
-        bindTaskScopedSessions(to: task?.id)
-        syncBrowserPresentation()
-        refreshMarkdownShelfAvailabilityForSelectedTask()
+        querySession.bindToTask(task?.id)
+        applyBrowserPolicyToPages()
         refreshQueryShelfAvailabilityForSelectedTask()
-        refreshGeneratedHTMLAvailabilityForSelectedTask()
-        restoreRememberedWorkspaceCanvasItemIfAvailable()
-    }
-    private func bindTaskScopedSessions(to taskID: UUID?) {
-        currentBrowserSession.bindToTask(taskID, ownerID: selectedTask?.persistentModelID)
-        currentMarkdownSession.bindToTask(taskID, ownerID: selectedTask?.persistentModelID)
-        querySession.bindToTask(taskID)
     }
 
     private func markSelectedTaskReadIfNeeded() {
@@ -2570,12 +1994,6 @@ struct ContentView: View {
         ) {
             taskReadStateService.markRead(task)
         }
-    }
-
-    private func runQueue() {
-        applySettings()
-        coordinator.runQueue()
-        refreshRunningTaskCount()
     }
 
     private func runSingleTask(_ task: AgentTask) {
@@ -2604,6 +2022,8 @@ struct ContentView: View {
     }
 
     private func deleteTask(_ task: AgentTask) {
+        // Another window can delete it while this one asks.
+        guard task.isLive else { return }
         let filesOwnerID = task.persistentModelID
         let deletedTaskID = task.id, wasSelected = selectedTask?.persistentModelID == filesOwnerID
         // Selection clears only as the deletion happens. A failed save puts the
@@ -2615,19 +2035,31 @@ struct ContentView: View {
             taskDeletionFailure = "ASTRA couldn't save the deletion, so \"\(task.title)\" was kept."
             return
         }
-        // Release the task's browser (WebContent process + bridge listener) and
-        // markdown sessions; otherwise they leak until the window closes.
-        browserSessionStore.releaseSession(for: deletedTaskID, ownerID: filesOwnerID)
-        markdownSessionStore.releaseSession(for: deletedTaskID, ownerID: filesOwnerID)
+        // Its page stays in the shelf, and is private again.
+        TaskPages.shared.forget(ShelfBrowserOwner(taskID: deletedTaskID, modelID: filesOwnerID))
     }
 
-    private func requestDeleteTask(_ task: AgentTask) {
-        let linkedSchedules = coordinator.activeSameThreadSchedules(for: task)
-        guard !linkedSchedules.isEmpty else {
-            deleteTask(task)
-            return
+    /// From the menu of the open task.
+    private func askToDeleteTask(_ task: AgentTask) {
+        taskDeletionQuestion = TaskDeletionQuestion(
+            tasks: [task], schedules: coordinator.activeSameThreadSchedules(for: task)
+        )
+    }
+
+    /// From a list, which has asked already. Linked routines are one more
+    /// question, for all the tasks that have some.
+    private func requestDeleteTasks(_ tasks: [AgentTask]) {
+        var linked: [AgentTask] = [], schedules: [TaskSchedule] = []
+        for task in tasks where task.isLive {
+            let found = coordinator.activeSameThreadSchedules(for: task)
+            guard !found.isEmpty else {
+                deleteTask(task)
+                continue
+            }
+            linked.append(task)
+            schedules += found
         }
-        linkedScheduleWarning = LinkedScheduleWarning(task: task, schedules: linkedSchedules, action: .delete)
+        if !linked.isEmpty { taskDeletionQuestion = TaskDeletionQuestion(tasks: linked, schedules: schedules) }
     }
 
     private func toggleDone(_ task: AgentTask) {
@@ -2636,33 +2068,23 @@ struct ContentView: View {
 
     private func setDoneState(_ task: AgentTask, to isDone: Bool) {
         guard task.isDone != isDone else { return }
-
-        if !isDone {
-            coordinator.setDoneState(task, to: false)
-            refreshRunningTaskCount()
-            return
-        }
-
-        let linkedSchedules = coordinator.activeSameThreadSchedules(for: task)
-        guard !linkedSchedules.isEmpty else {
-            coordinator.setDoneState(task, to: true)
-            refreshRunningTaskCount()
-            return
-        }
-
-        linkedScheduleWarning = LinkedScheduleWarning(task: task, schedules: linkedSchedules, action: .markDone)
+        // Nothing is asked about the routines of the task: its next answer opens
+        // it again.
+        coordinator.setDoneState(task, to: isDone)
+        refreshRunningTaskCount()
     }
 
-    private func pauseSchedulesAndContinue(_ warning: LinkedScheduleWarning) {
-        coordinator.pauseSchedules(warning.schedules)
+    private func setManyDone(_ tasks: [AgentTask], to isDone: Bool) -> [AgentTask] {
+        let changed = coordinator.setDoneState(tasks, to: isDone)
+        if !changed.isEmpty { refreshRunningTaskCount() }
+        return changed
+    }
 
-        switch warning.action {
-        case .markDone:
-            coordinator.setDoneState(warning.task, to: true)
-            refreshRunningTaskCount()
-        case .delete:
-            deleteTask(warning.task)
-        }
+    private func pauseSchedulesAndContinue(_ question: TaskDeletionQuestion) {
+        let tasks = question.tasks.filter(\.isLive)
+        guard !tasks.isEmpty else { return }
+        coordinator.pauseSchedules(question.schedules.filter(\.isLive))
+        tasks.forEach(deleteTask)
     }
 
     private func runStoreMaintenanceIfNeeded() {
@@ -2699,7 +2121,7 @@ struct ContentView: View {
         // Whether a change leaves the composer is decided by the transition that
         // made it (`SceneSelectionModel`), so this reaction only follows up.
         enterUITestComposerIfNeeded()
-        invalidateActiveWorkspaceCanvasItemIfUnavailable(remember: false)
+        dropDisabledShelfTabs()
         persistWorkspaceSelection()
     }
 
@@ -2720,15 +2142,11 @@ struct ContentView: View {
         runStoreMaintenanceIfNeeded()
         logStoreScaleSnapshotIfNeeded()
         restoreWorkspaceSelection()
-        refreshMarkdownShelfAvailabilityForSelectedTask()
         refreshQueryShelfAvailabilityForSelectedTask()
-        refreshGeneratedHTMLAvailabilityForSelectedTask()
-        restoreRememberedWorkspaceCanvasItemIfAvailable()
         backfillThreadTitlesIfNeeded()
         refreshProviderModelsInBackground()
         enterUITestComposerIfNeeded()
         sceneSelection.openLaunchComposerOnce()
-        rightPanel.finishLaunchLanding()
         runtime.loadPluginCatalog()
         refreshRunningTaskCount()
         handlePendingExternalRoute()
@@ -2925,60 +2343,16 @@ struct ContentView: View {
     }
 }
 
-/// Fallback for when the sidebar footer is off screen — see the `.collapsed` gate above.
-private struct CollapsedSidebarUpdateToolbar: ToolbarContent {
-    @ObservedObject var appUpdateController: AppUpdateController
-
-    let onCheckForUpdates: () -> Void
-
-    var body: some ToolbarContent {
-        if appUpdateController.shouldShowUpdateButton {
-            ToolbarItem(placement: .primaryAction) {
-                Button(action: onCheckForUpdates) {
-                    Label(appUpdateController.buttonTitle, systemImage: "arrow.down.circle")
-                }
-                .help(appUpdateController.statusMessage ?? "Install the available ASTRA update")
-                .accessibilityIdentifier("AppUpdateButton")
-            }.astraWithoutSharedBackground()
-        }
-    }
-}
-
 private struct ContentDetailAreaView: View {
     let selectedTask: AgentTask?
     let taskOpenResponsivenessScope: UUID
-    let filesShelfResponsivenessScope: UUID
     let effectiveWorkspace: Workspace?
     let detailPresentation: ContentDetailPresentation
+    let shellPages: WorkspaceShellPages
     let screenTransitionCoordinator: ScreenTransitionCoordinator
     let taskQueue: TaskQueue
-    @ObservedObject var browserSession: ShelfBrowserSession
-    @Binding var isBrowserPinnedToTask: Bool
-    @ObservedObject var markdownSession: ShelfMarkdownSession
-    @Binding var isMarkdownPinnedToTask: Bool
-    @ObservedObject var querySession: ShelfQuerySession
-    let queryUtilityRuntime: AgentUtilityRuntimeConfiguration
     let sshReloadTrigger: Int
-    var isConfigurationPresented: Bool = false
-    @Binding var isRightRailPresented: Bool
-    @Binding var activeCanvasItem: WorkspaceCanvasItem?
     let isPlanCanvasVisible: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(AppStorageKeys.planShelfWidth) private var planShelfStoredWidth = Double(WorkspaceCanvasItem.plan.idealWidth)
-    @AppStorage(AppStorageKeys.browserShelfWidth) private var browserShelfStoredWidth = Double(WorkspaceCanvasItem.browser.idealWidth)
-    @AppStorage(AppStorageKeys.markdownShelfWidth) private var markdownShelfStoredWidth = Double(WorkspaceCanvasItem.markdown.idealWidth)
-    @AppStorage(AppStorageKeys.queryShelfWidth) private var queryShelfStoredWidth = Double(WorkspaceCanvasItem.query.idealWidth)
-    @AppStorage(AppStorageKeys.appPreviewShelfWidth) private var appPreviewShelfStoredWidth = Double(WorkspaceCanvasItem.appPreview.idealWidth)
-    @AppStorage(AppStorageKeys.rightRailWidth) private var rightRailStoredWidth = 0.0
-    @State private var shelfDragStartWidth: CGFloat?
-    @State private var shelfTransientWidth: CGFloat?
-    @State private var shelfDragShouldDismiss = false
-    @State private var resizingShelfItem: WorkspaceCanvasItem?
-    @State private var rightRailDragStartWidth: CGFloat?
-    @State private var rightRailTransientWidth: CGFloat?
-    @State private var isResizingRightRail = false
-    @StateObject private var markdownFileIndex = ShelfFileIndexController()
-
     let onQuickRun: (AgentTask) -> Void
     let onTaskCreated: (AgentTask) -> Void
     let onAddSSHConnection: () -> Void
@@ -2992,26 +2366,15 @@ private struct ContentDetailAreaView: View {
     let onToggleDone: (AgentTask) -> Void
     let onMoveToDraft: (AgentTask) -> Void
     let onForkTask: (AgentTask) -> Void
-    let onCreateTask: () -> Void
-    var onOpenWorkspaceApp: ((WorkspaceApp) -> Void)?
+    let onOpenWorkspaceApp: (WorkspaceApp) -> Void
     let onOpenTask: (AgentTask) -> Void
-    let onDeleteTask: (AgentTask) -> Void
+    let onDeleteTasks: ([AgentTask]) -> Void
     let onSetDoneState: (AgentTask, Bool) -> Void
-    let onRunQueue: () -> Void
-    let onConfigure: () -> Void
-    let onNewSchedule: () -> Void
-    let onEditSchedule: (TaskSchedule) -> Void
-    let onManageCapabilities: () -> Void
-    let onEditWorkspace: () -> Void
-    let onOpenConfigureTab: (ConfigureTab, UUID?) -> Void
-    let onOpenCapabilityPackage: (String) -> Void
-    let onNewSSHConnection: () -> Void
-    let onEditSSHConnection: (SSHConnection) -> Void
+    let onSetManyDone: ([AgentTask], Bool) -> [AgentTask]
     let onCreateWorkspace: () -> Void
     let onImportWorkspace: () -> Void
     let onOpenGeneratedFile: (String) -> Void
     let canOpenGeneratedFileInShelf: (TaskGeneratedFileShelfDestination?) -> Bool
-    let onOpenWorkspaceFile: (String) -> Void
     @ObservedObject var studioSession: WorkspaceAppStudioSession
     let onStartWorkspaceAppStudio: (String?) -> Void
     let onStartMCPInstallReview: (MCPInstallChatRequest) -> Void
@@ -3021,516 +2384,62 @@ private struct ContentDetailAreaView: View {
     let onPublishApp: (_ seedSampleData: Bool) -> Void
     let onDraftChanged: () -> Void
     let onCancelStudio: () -> Void
-
-    private static let contentMinWidth: CGFloat = 480
+    @Environment(\.isWorkspaceArchived) private var isWorkspaceArchived
+    /// `WorkspaceShellPanels` lays out and draws the panels on the right. This
+    /// view only leaves room for them.
+    @Environment(\.workspaceSidePanelWidths) private var sidePanels
 
     var body: some View {
         GeometryReader { proxy in
             let availableWidth = proxy.size.width
-            let activePanel = activeRightPanel
-            let usesInspectorOverlay = activePanel?.isContext == true
-                && PanelLayoutGeometry.shouldOverlayInspector(
-                    detailAreaWidth: availableWidth,
-                    minimumDetailWidth: Self.contentMinWidth
-                )
-            let dockedPanelWidth = activePanel.flatMap { panel in
-                usesInspectorOverlay ? nil : rightPanelWidth(for: panel, availableWidth: availableWidth, isOverlay: false)
-            } ?? 0
-            let layoutMode = WorkspaceRightPanelLayoutMode.resolve(
-                panel: activePanel,
-                usesInspectorOverlay: usesInspectorOverlay,
-                detailPresentation: detailPresentation
+            let layoutMode = WorkspaceSidePanelLayoutMode.resolve(
+                sidePanels: sidePanels, detailPresentation: detailPresentation
             )
-            let detailProposalWidth = layoutMode.detailProposalWidth(
-                availableWidth: availableWidth, panelWidth: dockedPanelWidth
+            let proposalWidth = layoutMode.detailProposalWidth(
+                availableWidth: availableWidth, panelWidth: sidePanels.total
             )
-            let detailUnobscuredWidth = layoutMode.detailUnobscuredWidth(availableWidth: availableWidth, panelWidth: dockedPanelWidth)
-            let transitionMode = WorkspaceRightPanelTransitionMode.resolve(usesInspectorOverlay: usesInspectorOverlay)
-            ZStack(alignment: .trailing) {
-                detailContent
-                    .environment(\.taskChatUnobscuredWidth, detailUnobscuredWidth)
-                    .frame(width: detailProposalWidth, height: proxy.size.height)
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
-                    .clipped()
-                if let activePanel, !usesInspectorOverlay {
-                    rightPanel(
-                        activePanel,
-                        width: dockedPanelWidth,
-                        availableWidth: availableWidth,
-                        isOverlay: false
-                    )
-                    .zIndex(1)
-                }
-
-                if let activePanel, usesInspectorOverlay {
-                    let overlayWidth = rightPanelWidth(for: activePanel, availableWidth: availableWidth, isOverlay: true)
-                    inspectorOverlayScrim
-                    rightPanel(
-                        activePanel,
-                        width: overlayWidth,
-                        availableWidth: availableWidth,
-                        isOverlay: true
-                    )
-                    .padding(.trailing, PanelLayoutGeometry.inspectorOverlayHorizontalMargin)
-                    .transition(panelSlideTransition)
-                    .zIndex(1)
-                }
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .animation(
-                transitionMode.animatesPanel ? panelAnimation : nil,
-                value: activeRightPanel
+            let unobscuredWidth = layoutMode.detailUnobscuredWidth(
+                availableWidth: availableWidth, panelWidth: sidePanels.total
             )
-            .onChange(of: ScreenTransitionLayout(mode: String(describing: layoutMode), detailWidth: Double(detailProposalWidth), panelWidth: Double(dockedPanelWidth)), initial: true) { screenTransitionCoordinator.recordLayout($1) }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\.taskChatUnobscuredWidth, unobscuredWidth)
+                .frame(width: proposalWidth, height: proxy.size.height)
+                .frame(width: availableWidth, height: proxy.size.height, alignment: .leading)
+                .clipped()
+                .onChange(
+                    of: ScreenTransitionLayout(
+                        mode: String(describing: layoutMode), detailWidth: Double(proposalWidth),
+                        panelWidth: Double(sidePanels.total)
+                    ),
+                    initial: true
+                ) { screenTransitionCoordinator.recordLayout($1) }
         }
         .background(Stanford.panelBackground)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: activeCanvasItem) { oldValue, newValue in
-            guard oldValue == .markdown, newValue != .markdown else { return }
-            markdownFileIndex.cancel(
-                responsivenessScope: filesShelfResponsivenessScope,
-                reason: "shelf_closed"
-            )
-            markdownSession.cancelPendingDocumentLoad()
-        }
-    }
-
-    private var activeRightPanel: WorkspaceRightPanel? {
-        if let activeCanvasItem {
-            return .canvas(activeCanvasItem)
-        }
-        if isRightRailPresented, let workspace = effectiveWorkspace {
-            return .context(workspace.id)
-        }
-        return nil
-    }
-
-    private func rightPanelWidth(
-        for panel: WorkspaceRightPanel,
-        availableWidth: CGFloat,
-        isOverlay: Bool
-    ) -> CGFloat {
-        switch panel {
-        case .canvas(let item):
-            return shelfWidth(for: item, availableWidth: availableWidth)
-        case .context:
-            if isOverlay {
-                return PanelLayoutGeometry.inspectorOverlayWidth(for: availableWidth)
-            }
-            return rightRailWidth(availableWidth: availableWidth)
-        }
     }
 
     @ViewBuilder
-    private func rightPanel(
-        _ panel: WorkspaceRightPanel,
-        width: CGFloat,
-        availableWidth: CGFloat,
-        isOverlay: Bool
-    ) -> some View {
-        switch panel {
-        case .canvas(let item):
-            shelfPanel(for: item, width: width, availableWidth: availableWidth)
-        case .context:
-            if let workspace = effectiveWorkspace {
-                rightRail(
-                    workspace: workspace,
-                    width: width,
-                    availableWidth: availableWidth,
-                    isOverlay: isOverlay
-                )
-            }
-        }
-    }
-
-    private func rightRail(
-        workspace: Workspace,
-        width: CGFloat,
-        availableWidth: CGFloat,
-        isOverlay: Bool
-    ) -> some View {
-        WorkspaceRightRailView(
-            workspace: workspace,
-            heldTask: selectedTask,
-            onConfigure: onConfigure,
-            onEditWorkspace: onEditWorkspace,
-            onNewSchedule: onNewSchedule,
-            onEditSchedule: onEditSchedule,
-            onManageCapabilities: onManageCapabilities,
-            onOpenConfigureTab: onOpenConfigureTab,
-            onOpenCapabilityPackage: onOpenCapabilityPackage,
-            onTaskCreated: onTaskCreated,
-            onOpenWorkspaceFile: onOpenWorkspaceFile,
-            onOpenGeneratedFile: onOpenGeneratedFile,
-            onNewSSHConnection: onNewSSHConnection,
-            onEditSSHConnection: onEditSSHConnection,
-            sshReloadTrigger: sshReloadTrigger,
-            isConfigurationPresented: isConfigurationPresented,
-            isCompact: isOverlay || width <= PanelLayoutGeometry.inspectorMinColumnWidth + 8,
-            onDismiss: isOverlay ? { isRightRailPresented = false } : nil
-        )
-        .id(workspace.id)
-        .frame(width: width)
-        .overlay(alignment: .leading) {
-            if !isOverlay {
-                rightRailResizeHandle(availableWidth: availableWidth)
-            }
-        }
-    }
-
-    private func rightRailWidth(availableWidth: CGFloat) -> CGFloat {
-        let storedWidth = CGFloat(rightRailStoredWidth)
-        let committedWidth = storedWidth > 0
-            ? storedWidth
-            : PanelLayoutGeometry.inspectorDockedColumnWidth(for: availableWidth)
-        let candidate = isResizingRightRail ? (rightRailTransientWidth ?? committedWidth) : committedWidth
-        return clampedRightRailWidth(candidate, availableWidth: availableWidth)
-    }
-
-    private func clampedRightRailWidth(_ width: CGFloat, availableWidth: CGFloat) -> CGFloat {
-        PanelLayoutGeometry.inspectorResizableColumnWidth(
-            width,
-            detailAreaWidth: availableWidth,
-            minimumDetailWidth: Self.contentMinWidth
-        )
-    }
-
-    private func storeRightRailWidth(_ width: CGFloat, availableWidth: CGFloat) {
-        rightRailStoredWidth = Double(clampedRightRailWidth(width, availableWidth: availableWidth))
-    }
-
-    private func rightRailResizeHandle(availableWidth: CGFloat) -> some View {
-        ShelfResizeHandle(
-            helpText: "Drag to resize the Workspace Context panel",
-            onChanged: { translation in
-                if rightRailDragStartWidth == nil || !isResizingRightRail {
-                    isResizingRightRail = true
-                    rightRailDragStartWidth = rightRailWidth(availableWidth: availableWidth)
-                }
-                guard let rightRailDragStartWidth else { return }
-                let proposedWidth = rightRailDragStartWidth - translation.width
-                let next = clampedRightRailWidth(proposedWidth, availableWidth: availableWidth)
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    rightRailTransientWidth = next
-                }
-            },
-            onEnded: {
-                if let rightRailTransientWidth {
-                    storeRightRailWidth(rightRailTransientWidth, availableWidth: availableWidth)
-                }
-                rightRailDragStartWidth = nil
-                rightRailTransientWidth = nil
-                isResizingRightRail = false
-            }
-        )
-    }
-
-    private var inspectorOverlayScrim: some View {
-        Color.black.opacity(0.08)
-            .ignoresSafeArea(.all, edges: .top)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                isRightRailPresented = false
-            }
-            .accessibilityHidden(true)
-    }
-
-    private var panelAnimation: Animation? {
-        AstraMotion.rightPanel(reduceMotion: reduceMotion)
-    }
-
-    private var panelSlideTransition: AnyTransition {
-        reduceMotion ? .identity : .move(edge: .trailing)
-    }
-
-    private func shelfPanel(
-        for item: WorkspaceCanvasItem,
-        width: CGFloat,
-        availableWidth: CGFloat
-    ) -> some View {
-        let isResizing = resizingShelfItem == item
-        return ZStack {
-            canvasContent(for: item)
-                .id(item)
-        }
-        .frame(width: width)
-        .frame(maxHeight: .infinity)
-        // Keep the shelf fill below the titlebar so toolbar commands sit on window chrome.
-        .background(Stanford.canvasBackground)
-        .overlay(alignment: .leading) {
-            ZStack(alignment: .leading) {
-                // The panel is the single owner of its leading edge: one line, one color,
-                // running up through the titlebar so it never changes where the toolbar starts.
-                Rectangle()
-                    .fill(isResizing ? Stanford.lagunita.opacity(0.95) : Stanford.separator)
-                    .frame(width: isResizing ? 3 : 1)
-                    .ignoresSafeArea(.container, edges: .top)
-                    .allowsHitTesting(false)
-
-                shelfResizeHandle(for: item, availableWidth: availableWidth)
-            }
-        }
-    }
-
-    private func committedShelfWidth(for item: WorkspaceCanvasItem, availableWidth: CGFloat) -> CGFloat {
-        let storedWidth: CGFloat
-        switch item {
-        case .plan:
-            storedWidth = CGFloat(planShelfStoredWidth)
-        case .markdown:
-            storedWidth = CGFloat(markdownShelfStoredWidth)
-        case .browser:
-            storedWidth = CGFloat(browserShelfStoredWidth)
-        case .query:
-            storedWidth = CGFloat(queryShelfStoredWidth)
-        case .appPreview:
-            storedWidth = CGFloat(appPreviewShelfStoredWidth)
-        }
-        return clampedShelfWidth(storedWidth, for: item, availableWidth: availableWidth)
-    }
-
-    private func shelfWidth(for item: WorkspaceCanvasItem, availableWidth: CGFloat) -> CGFloat {
-        let storedWidth = committedShelfWidth(for: item, availableWidth: availableWidth)
-        let candidate = resizingShelfItem == item ? (shelfTransientWidth ?? storedWidth) : storedWidth
-        return clampedShelfWidth(candidate, for: item, availableWidth: availableWidth)
-    }
-
-    private func clampedShelfWidth(_ width: CGFloat, for item: WorkspaceCanvasItem, availableWidth: CGFloat) -> CGFloat {
-        PanelLayoutGeometry.clampedShelfWidth(
-            width,
-            shelfMinWidth: item.minWidth,
-            shelfMaxWidth: item.maxWidth,
-            minimumDetailWidth: minimumDetailWidth(for: item),
-            availableWidth: availableWidth
-        )
-    }
-
-    private func minimumDetailWidth(for item: WorkspaceCanvasItem) -> CGFloat {
-        item == .browser ? 520 : 420
-    }
-
-    private func storeShelfWidth(_ width: CGFloat, for item: WorkspaceCanvasItem, availableWidth: CGFloat) {
-        let clampedWidth = clampedShelfWidth(width, for: item, availableWidth: availableWidth)
-        switch item {
-        case .plan:
-            planShelfStoredWidth = Double(clampedWidth)
-        case .markdown:
-            markdownShelfStoredWidth = Double(clampedWidth)
-        case .browser:
-            browserShelfStoredWidth = Double(clampedWidth)
-        case .query:
-            queryShelfStoredWidth = Double(clampedWidth)
-        case .appPreview:
-            appPreviewShelfStoredWidth = Double(clampedWidth)
-        }
-    }
-
-    private func shelfResizeHandle(for item: WorkspaceCanvasItem, availableWidth: CGFloat) -> some View {
-        ShelfResizeHandle(
-            helpText: "Drag to resize the \(item.title) Shelf",
-            onChanged: { translation in
-                if shelfDragStartWidth == nil || resizingShelfItem != item {
-                    resizingShelfItem = item
-                    shelfDragStartWidth = shelfWidth(for: item, availableWidth: availableWidth)
-                    shelfDragShouldDismiss = false
-                }
-                guard let shelfDragStartWidth else { return }
-                let proposedWidth = shelfDragStartWidth - translation.width
-                let next = clampedShelfWidth(proposedWidth, for: item, availableWidth: availableWidth)
-                let shouldDismiss = item.closesWhenDraggedBelowMinimum
-                    && PanelLayoutGeometry.shouldDismissShelfResize(
-                        proposedWidth: proposedWidth,
-                        shelfMinWidth: item.minWidth
-                    )
-                // Bypass any ambient .animation modifier so the panel tracks the cursor 1:1.
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    shelfTransientWidth = next
-                    shelfDragShouldDismiss = shouldDismiss
-                }
-            },
-            onEnded: {
-                let shouldDismiss = resizingShelfItem == item && shelfDragShouldDismiss
-                if let shelfTransientWidth, !shouldDismiss {
-                    storeShelfWidth(shelfTransientWidth, for: item, availableWidth: availableWidth)
-                }
-                shelfDragStartWidth = nil
-                shelfTransientWidth = nil
-                shelfDragShouldDismiss = false
-                resizingShelfItem = nil
-                if shouldDismiss {
-                    activeCanvasItem = nil
-                }
-            }
-        )
-    }
-
-    private var detailContent: some View {
-        ContentDetailContentView(
-            selectedTask: selectedTask,
-            taskOpenResponsivenessScope: taskOpenResponsivenessScope,
-            effectiveWorkspace: effectiveWorkspace,
-            detailPresentation: detailPresentation,
-            taskQueue: taskQueue,
-            sshReloadTrigger: sshReloadTrigger,
-            isPlanCanvasVisible: isPlanCanvasVisible,
-            onQuickRun: onQuickRun,
-            onTaskCreated: onTaskCreated,
-            onAddSSHConnection: onAddSSHConnection,
-            onManageSkills: onManageSkills,
-            onRunTask: onRunTask,
-            onCancelTask: onCancelTask,
-            onRetryTask: onRetryTask,
-            onResumeTask: onResumeTask,
-            onApproveTask: onApproveTask,
-            onOpenPlan: onOpenPlan,
-            onToggleDone: onToggleDone,
-            onMoveToDraft: onMoveToDraft,
-            onForkTask: onForkTask,
-            onCreateTask: onCreateTask,
-            onOpenWorkspaceApp: onOpenWorkspaceApp,
-            onOpenTask: onOpenTask,
-            onDeleteTask: onDeleteTask,
-            onSetDoneState: onSetDoneState,
-            onRunQueue: onRunQueue,
-            onConfigure: onConfigure,
-            onNewSchedule: onNewSchedule,
-            onEditSchedule: onEditSchedule,
-            onManageCapabilities: onManageCapabilities,
-            onCreateWorkspace: onCreateWorkspace,
-            onImportWorkspace: onImportWorkspace,
-            onOpenGeneratedFile: onOpenGeneratedFile,
-            canOpenGeneratedFileInShelf: canOpenGeneratedFileInShelf,
-            studioSession: studioSession,
-            onStartWorkspaceAppStudio: onStartWorkspaceAppStudio,
-            onStartMCPInstallReview: onStartMCPInstallReview,
-            onReportProblem: onReportProblem,
-            onPublishApp: onPublishApp,
-            onDraftChanged: onDraftChanged,
-            onCancelStudio: onCancelStudio
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    @ViewBuilder
-    private func canvasContent(for item: WorkspaceCanvasItem) -> some View {
-        switch item {
-        case .plan:
-            WorkspaceCanvasPanelView(
-                selectedTask: selectedTask,
-                isPresented: canvasPresentedBinding(for: .plan)
-            )
-        case .markdown:
-            ShelfMarkdownPanelView(
-                session: markdownSession,
-                fileIndex: markdownFileIndex,
-                isPinnedToTask: $isMarkdownPinnedToTask,
-                workspace: effectiveWorkspace,
-                task: selectedTask,
-                onOpenGeneratedFile: onOpenGeneratedFile,
-                responsivenessScope: filesShelfResponsivenessScope
-            )
-        case .browser:
-            ShelfBrowserPanelView(
-                session: browserSession,
-                isPresented: canvasPresentedBinding(for: .browser),
-                isPinnedToTask: $isBrowserPinnedToTask
-            )
-        case .query:
-            ShelfQueryPanelView(
-                session: querySession,
-                workspace: effectiveWorkspace,
-                task: selectedTask,
-                utilityRuntime: queryUtilityRuntime,
-                isPresented: canvasPresentedBinding(for: .query)
-            )
-        case .appPreview:
-            ShelfWorkspaceAppPreviewView(
-                session: studioSession,
-                workspace: effectiveWorkspace
-            )
-        }
-    }
-
-    private func canvasPresentedBinding(for item: WorkspaceCanvasItem) -> Binding<Bool> {
-        Binding(
-            get: { activeCanvasItem == item },
-            set: { isPresented in
-                if !isPresented {
-                    activeCanvasItem = nil
-                } else if activeCanvasItem == nil {
-                    activeCanvasItem = item
-                }
-            }
-        )
-    }
-}
-
-private struct ContentDetailContentView: View {
-    let selectedTask: AgentTask?
-    let taskOpenResponsivenessScope: UUID
-    let effectiveWorkspace: Workspace?
-    let detailPresentation: ContentDetailPresentation
-    let taskQueue: TaskQueue
-    let sshReloadTrigger: Int
-    let isPlanCanvasVisible: Bool
-    let onQuickRun: (AgentTask) -> Void
-    let onTaskCreated: (AgentTask) -> Void
-    let onAddSSHConnection: () -> Void
-    let onManageSkills: () -> Void
-    let onRunTask: (AgentTask) -> Void
-    let onCancelTask: (AgentTask) -> Void
-    let onRetryTask: (AgentTask) -> Void
-    let onResumeTask: (AgentTask) -> Void
-    let onApproveTask: (AgentTask) -> Void
-    let onOpenPlan: (AgentTask) -> Void
-    let onToggleDone: (AgentTask) -> Void
-    let onMoveToDraft: (AgentTask) -> Void
-    let onForkTask: (AgentTask) -> Void
-    let onCreateTask: () -> Void
-    var onOpenWorkspaceApp: ((WorkspaceApp) -> Void)?
-    let onOpenTask: (AgentTask) -> Void
-    let onDeleteTask: (AgentTask) -> Void
-    let onSetDoneState: (AgentTask, Bool) -> Void
-    let onRunQueue: () -> Void
-    let onConfigure: () -> Void
-    let onNewSchedule: () -> Void
-    let onEditSchedule: (TaskSchedule) -> Void
-    let onManageCapabilities: () -> Void
-    let onCreateWorkspace: () -> Void
-    let onImportWorkspace: () -> Void
-    let onOpenGeneratedFile: (String) -> Void
-    let canOpenGeneratedFileInShelf: (TaskGeneratedFileShelfDestination?) -> Bool
-    @ObservedObject var studioSession: WorkspaceAppStudioSession
-    let onStartWorkspaceAppStudio: (String?) -> Void
-    let onStartMCPInstallReview: (MCPInstallChatRequest) -> Void
-    let onReportProblem: (
-        AgentTask, FeedbackReportPrefill, UUID?, RuntimeFeedbackPersistedEvidence?, Date?
-    ) -> Void
-    let onPublishApp: (_ seedSampleData: Bool) -> Void
-    let onDraftChanged: () -> Void
-    let onCancelStudio: () -> Void
-
-    var body: some View {
+    private var content: some View {
         switch detailPresentation {
+        case .draftTask where isWorkspaceArchived:
+            if let task = selectedTask { WorkspaceArchivedDraft(task: task).id(task.persistentModelID) }
         case .draftTask:
             if let task = selectedTask, task.isLive {
+                let drafts = shellPages.composerDrafts, draftID = task.id
                 ChatPanelView(
                     taskQueue: taskQueue,
                     workspace: task.workspace ?? effectiveWorkspace,
                     sshReloadTrigger: sshReloadTrigger,
                     draftToLoad: task,
-                    onQuickRun: onQuickRun,
-                    onTaskCreated: onTaskCreated,
-                    onAddSSHConnection: onAddSSHConnection,
+                    onQuickRun: { drafts.textWasSent(from: draftID); onQuickRun($0) },
+                    onTaskCreated: { drafts.textWasSent(from: draftID); onTaskCreated($0) },
                     onManageSkills: onManageSkills,
                     isPlanCanvasVisible: isPlanCanvasVisible,
                     onOpenPlan: onOpenPlan,
                     onStartWorkspaceAppStudio: onStartWorkspaceAppStudio,
-                    onStartMCPInstallReview: onStartMCPInstallReview
+                    onStartMCPInstallReview: onStartMCPInstallReview,
+                    unsentDraft: WorkspaceComposerDraftSlot(store: drafts, ownerID: draftID)
                 )
                 .id(task.persistentModelID)
             }
@@ -3561,37 +2470,26 @@ private struct ContentDetailContentView: View {
                 )
                 .id(task.persistentModelID)
             }
-        case .newTaskComposer:
-            ChatPanelView(
-                taskQueue: taskQueue,
-                workspace: effectiveWorkspace,
-                sshReloadTrigger: sshReloadTrigger,
-                onQuickRun: onQuickRun,
-                onTaskCreated: onTaskCreated,
-                onAddSSHConnection: onAddSSHConnection,
-                onManageSkills: onManageSkills,
-                isPlanCanvasVisible: isPlanCanvasVisible,
-                onOpenPlan: onOpenPlan,
-                onStartWorkspaceAppStudio: onStartWorkspaceAppStudio,
-                onStartMCPInstallReview: onStartMCPInstallReview
-            )
         case .workspaceHome:
             if let workspace = effectiveWorkspace {
-                WorkspaceHomeContainerView(
+                WorkspaceShellPage(
+                    pages: shellPages,
                     workspace: workspace,
                     taskQueue: taskQueue,
-                    onCreateTask: onCreateTask,
+                    sshReloadTrigger: sshReloadTrigger,
+                    isPlanCanvasVisible: isPlanCanvasVisible,
                     onOpenTask: onOpenTask,
-                    onDeleteTask: onDeleteTask,
+                    onDeleteTasks: onDeleteTasks,
                     onSetDoneState: onSetDoneState,
-                    onRunQueue: onRunQueue,
-                    onConfigure: onConfigure,
-                    onNewSchedule: onNewSchedule,
-                    onEditSchedule: onEditSchedule,
-                    onManageCapabilities: onManageCapabilities,
-                    onOpenWorkspaceApp: onOpenWorkspaceApp,
+                    onSetManyDone: onSetManyDone,
+                    onQuickRun: onQuickRun,
+                    onTaskCreated: onTaskCreated,
                     onAddSSHConnection: onAddSSHConnection,
-                    sshReloadTrigger: sshReloadTrigger
+                    onManageSkills: onManageSkills,
+                    onOpenPlan: onOpenPlan,
+                    onStartWorkspaceAppStudio: onStartWorkspaceAppStudio,
+                    onStartMCPInstallReview: onStartMCPInstallReview,
+                    onOpenWorkspaceApp: onOpenWorkspaceApp
                 )
             }
         case .workspaceApp:
@@ -3616,120 +2514,8 @@ private struct ContentDetailContentView: View {
     }
 }
 
-private struct NewWorkspaceSheet: View {
-    @Binding var draft: NewWorkspaceDraft
-    let rootPath: String
-    let onCancel: () -> Void
-    let onCreate: () -> Void
-
-    @State private var validationIssues: [String] = []
-    @State private var validationWarnings: [String] = []
-    @State private var isShowingValidationWarning = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            header
-            ScrollView {
-                WorkspaceSetupForm(
-                    draft: $draft,
-                    rootPath: rootPath,
-                    mode: .standard,
-                    validationIssues: $validationIssues,
-                    validationWarnings: $validationWarnings,
-                    onSubmit: {
-                        if canCreate {
-                            attemptCreate()
-                        }
-                    }
-                )
-            }
-            .scrollIndicators(.visible)
-            footer
-        }
-        .padding(24)
-        .frame(width: 620)
-        .frame(maxHeight: 760)
-        .background(Stanford.panelBackground)
-        .alert("Create with unvalidated capabilities?", isPresented: $isShowingValidationWarning) {
-            Button("Continue Anyway") {
-                onCreate()
-            }
-            Button("Back", role: .cancel) {}
-        } message: {
-            Text(validationWarnings.prefix(3).joined(separator: "\n"))
-        }
-    }
-
-    private var header: some View {
-        HStack(alignment: .top, spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Stanford.lagunita.opacity(0.12))
-                Image(systemName: "folder.badge.plus")
-                    .font(Stanford.ui(20, weight: .semibold))
-                    .foregroundStyle(Stanford.lagunita)
-            }
-            .frame(width: 42, height: 42)
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text("New Workspace")
-                    .font(Stanford.heading(22))
-                    .foregroundStyle(Stanford.black)
-
-                Text(WorkspaceSetupFormMode.standard.presentation.headerSubtitle)
-                    .font(Stanford.body(14))
-                    .foregroundStyle(Stanford.coolGrey)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var canCreate: Bool {
-        !draft.trimmedName.isEmpty && validationIssues.isEmpty
-    }
-
-    private var footer: some View {
-        HStack {
-            if let firstIssue = validationIssues.first {
-                Label(firstIssue, systemImage: "exclamationmark.triangle.fill")
-                    .font(Stanford.caption(11))
-                    .foregroundStyle(Stanford.poppy)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            } else if let firstWarning = validationWarnings.first {
-                Label(firstWarning, systemImage: "exclamationmark.triangle.fill")
-                    .font(Stanford.caption(11))
-                    .foregroundStyle(Stanford.poppy)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-
-            Spacer()
-
-            Button("Cancel", action: onCancel)
-                .buttonStyle(StanfordButtonStyle(isPrimary: false))
-                .keyboardShortcut(.cancelAction)
-
-            Button("Create", action: attemptCreate)
-                .buttonStyle(StanfordButtonStyle())
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canCreate)
-                .opacity(canCreate ? 1 : 0.45)
-        }
-    }
-
-    private func attemptCreate() {
-        guard canCreate else { return }
-        if validationWarnings.isEmpty {
-            onCreate()
-        } else {
-            isShowingValidationWarning = true
-        }
-    }
-}
-
 struct WorkspaceSetupForm: View {
-    @Environment(\.preflightCache) private var preflightCache
+    @Environment(\.preflightCache) var preflightCache
     @Environment(\.scenePhase) private var scenePhase
     @Binding var draft: NewWorkspaceDraft
     @Query(sort: \Workspace.name) private var capabilitySetupSourceWorkspaces: [Workspace]
@@ -3737,19 +2523,21 @@ struct WorkspaceSetupForm: View {
     @Query private var allConnectors: [Connector]
     let rootPath: String
     let mode: WorkspaceSetupFormMode
+    /// The other workspaces, for the field "Letters and color". Nil hides it.
+    let tileNeighbors: [Workspace]?
     @Binding var validationIssues: [String]
     @Binding var validationWarnings: [String]
     var onSubmit: (() -> Void)?
 
     @FocusState private var focusedField: Field?
-    @AppStorage(AppStorageKeys.claudeVertexProjectID) private var claudeVertexProjectID = ""
-    @AppStorage(AppStorageKeys.claudeVertexRegion) private var claudeVertexRegion = ""
+    @AppStorage(AppStorageKeys.claudeVertexProjectID) var claudeVertexProjectID = ""
+    @AppStorage(AppStorageKeys.claudeVertexRegion) var claudeVertexRegion = ""
     @State private var isCapabilitiesExpanded: Bool
-    @State private var capabilityPreflightStatuses: [String: [String: HealthStatus]] = [:]
-    @State private var probingCapabilityPackageIDs: Set<String> = []
-    @State private var capabilityValidationStates: [String: WorkspaceCapabilityValidationState] = [:]
-    @State private var capabilityValidationSignatures: [String: String] = [:]
-    @State private var copiedCapabilitySetup: CapabilitySetupCopySummary?
+    @State var capabilityPreflightStatuses: [String: [String: HealthStatus]] = [:]
+    @State var probingCapabilityPackageIDs: Set<String> = []
+    @State var capabilityValidationStates: [String: WorkspaceCapabilityValidationState] = [:]
+    @State var capabilityValidationSignatures: [String: String] = [:]
+    @State var copiedCapabilitySetup: CapabilitySetupCopySummary?
     @State private var copyableCapabilitySetups: [CopyableCapabilitySetup] = []
 
     private enum Field {
@@ -3761,6 +2549,7 @@ struct WorkspaceSetupForm: View {
         draft: Binding<NewWorkspaceDraft>,
         rootPath: String,
         mode: WorkspaceSetupFormMode,
+        tileNeighbors: [Workspace]? = nil,
         validationIssues: Binding<[String]>,
         validationWarnings: Binding<[String]> = .constant([]),
         onSubmit: (() -> Void)? = nil
@@ -3768,6 +2557,7 @@ struct WorkspaceSetupForm: View {
         self._draft = draft
         self.rootPath = rootPath
         self.mode = mode
+        self.tileNeighbors = tileNeighbors
         self._validationIssues = validationIssues
         self._validationWarnings = validationWarnings
         self.onSubmit = onSubmit
@@ -3778,7 +2568,7 @@ struct WorkspaceSetupForm: View {
         (rootPath as NSString).abbreviatingWithTildeInPath
     }
 
-    private var presentation: WorkspaceCreationPresentation {
+    var presentation: WorkspaceCreationPresentation {
         mode.presentation
     }
 
@@ -3809,6 +2599,10 @@ struct WorkspaceSetupForm: View {
                     .onSubmit {
                         onSubmit?()
                     }
+            }
+
+            if let tileNeighbors {
+                NewWorkspaceTileField(draft: $draft, others: tileNeighbors) { onSubmit?() }
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -3962,32 +2756,6 @@ struct WorkspaceSetupForm: View {
         )
     }
 
-    private var availableCapabilityShortcut: some View {
-        // `.top` (not `.firstTextBaseline`): a baseline-aligned HStack that can hold selectable
-        // `Text` live-locks SwiftUI's layout engine. Keep `.top`. See MarkdownTextView in TaskMainView.
-        HStack(alignment: .top, spacing: 7) {
-            Image(systemName: "wand.and.stars")
-                .font(Stanford.ui(10, weight: .medium))
-                .foregroundStyle(Stanford.lagunita)
-                .frame(width: 14)
-            Text(availableCapabilityShortcutText)
-                .font(Stanford.caption(11))
-                .foregroundStyle(Stanford.coolGrey)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer()
-            Button("Select available") {
-                selectAvailableCapabilities()
-            }
-            .font(Stanford.caption(11))
-            .buttonStyle(.borderless)
-            .tint(Stanford.lagunita)
-            .disabled(!hasAvailableCapabilityDefaults)
-        }
-        .padding(.horizontal, 2)
-        .padding(.top, 1)
-    }
-
     private var copyCapabilitySetupShortcut: some View {
         // `.top` (not `.firstTextBaseline`): a baseline-aligned HStack that can hold selectable
         // `Text` live-locks SwiftUI's layout engine. Keep `.top`. See MarkdownTextView in TaskMainView.
@@ -4017,316 +2785,6 @@ struct WorkspaceSetupForm: View {
         }
         .padding(.horizontal, 2)
         .padding(.top, 1)
-    }
-
-    private func workspaceCapabilityRow(_ option: OnboardingCapabilityOption) -> some View {
-        let packageID = option.packageID
-        let isSelected = packageID.map { draft.selectedCapabilityIDs.contains($0) } ?? false
-
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 10) {
-                Image(systemName: option.icon)
-                    .font(Stanford.ui(14, weight: .semibold))
-                    .foregroundStyle(isSelected ? Stanford.lagunita : Stanford.coolGrey)
-                    .frame(width: 24)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(option.title)
-                        .font(Stanford.body(13).weight(.medium))
-                        .foregroundStyle(Stanford.black)
-                    Text(capabilityOutcomeSubtitle(for: option))
-                        .font(Stanford.caption(11))
-                        .foregroundStyle(Stanford.coolGrey)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                if let packageID {
-                    Text(capabilityStatusText(for: packageID))
-                        .font(Stanford.caption(10).weight(.semibold))
-                        .foregroundStyle(capabilityStatusColor(for: packageID))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(capabilityStatusColor(for: packageID).opacity(0.1))
-                        .clipShape(Capsule())
-
-                    Toggle("", isOn: capabilityBinding(for: packageID))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .tint(Stanford.lagunita)
-                        .accessibilityLabel(option.title)
-                }
-            }
-
-            if let packageID, isSelected {
-                capabilitySetupFields(for: packageID)
-                if let issue = capabilityIssue(for: packageID) {
-                    capabilityInlineMessage(
-                        icon: "exclamationmark.triangle.fill",
-                        message: issue,
-                        tint: Stanford.poppy
-                    )
-                }
-                capabilityValidationControls(for: packageID)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 10)
-        .background(isSelected ? Stanford.lagunita.opacity(0.08) : Stanford.fog.opacity(0.45))
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(isSelected ? Stanford.lagunita.opacity(Stanford.strokeActive) : Stanford.borderSubtle, lineWidth: 1)
-        )
-    }
-
-    @ViewBuilder
-    private func capabilitySetupFields(for packageID: String) -> some View {
-        switch packageID {
-        case OnboardingCapabilitySetup.jiraPackageID:
-            VStack(alignment: .leading, spacing: 8) {
-                capabilityTextField("Base URL", prompt: "https://company.atlassian.net", text: $draft.capabilityConfiguration.jiraBaseURL)
-                capabilityTextField("Email", prompt: "you@example.com", text: $draft.capabilityConfiguration.jiraEmail)
-                capabilitySecretField("API token", prompt: "Stored in Keychain", text: $draft.capabilityConfiguration.jiraAPIToken)
-                capabilityTextField("Project keys", prompt: "ENG, OPS", text: $draft.capabilityConfiguration.jiraProjects)
-            }
-        case OnboardingCapabilitySetup.githubPackageID:
-            capabilityPrerequisitesView(
-                for: packageID,
-                readyMessage: "Uses the authenticated gh CLI from the environment check."
-            )
-        case OnboardingCapabilitySetup.gcloudPackageID:
-            VStack(alignment: .leading, spacing: 8) {
-                capabilityPrerequisitesView(
-                    for: packageID,
-                    readyMessage: "gcloud is installed and authenticated."
-                )
-
-                HStack {
-                    Text("Project defaults")
-                        .font(Stanford.caption(10).weight(.semibold))
-                        .foregroundStyle(Stanford.coolGrey)
-                        .textCase(.uppercase)
-                    Spacer()
-                    if hasVertexDefaults {
-                        Button("Use Vertex Settings") {
-                            applyCapabilityDefaults()
-                        }
-                        .font(Stanford.caption(11))
-                    }
-                }
-                capabilityTextField("GCP project", prompt: "my-gcp-project", text: $draft.capabilityConfiguration.gcpProject)
-                capabilityTextField("Region", prompt: OnboardingCapabilityConfiguration.defaultGCPRegion, text: $draft.capabilityConfiguration.gcpRegion)
-            }
-        case OnboardingCapabilitySetup.redcapPackageID:
-            VStack(alignment: .leading, spacing: 8) {
-                capabilityTextField("API URL", prompt: OnboardingCapabilityConfiguration.defaultRedcapAPIURL, text: $draft.capabilityConfiguration.redcapAPIURL)
-                capabilitySecretField("API token", prompt: "Stored in Keychain", text: $draft.capabilityConfiguration.redcapAPIToken)
-            }
-        default:
-            EmptyView()
-        }
-    }
-
-    private func capabilityInlineMessage(icon: String, message: String, tint: Color) -> some View {
-        HStack(alignment: .top, spacing: 7) {
-            Image(systemName: icon)
-                .font(Stanford.ui(11, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 14)
-                .padding(.top, 1)
-            Text(message)
-                .font(Stanford.caption(11))
-                .foregroundStyle(Stanford.coolGrey)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 4)
-    }
-
-    private func capabilityValidationControls(for packageID: String) -> some View {
-        let state = capabilityValidationState(for: packageID)
-        let blocked = capabilityIssue(for: packageID) != nil
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Button {
-                    Task { await validateCapability(packageID) }
-                } label: {
-                    HStack(spacing: 6) {
-                        if case .checking = state {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "checkmark.shield")
-                        }
-                        Text(state == .checking ? "Testing" : "Test Connection")
-                    }
-                }
-                .font(Stanford.caption(11).weight(.semibold))
-                .disabled(blocked || state == .checking)
-                .help(blocked ? "Complete setup fields before testing this capability." : "Run the checks ASTRA uses before task execution.")
-
-                Text(capabilityValidationSummary(for: packageID))
-                    .font(Stanford.caption(11))
-                    .foregroundStyle(capabilityValidationColor(for: packageID))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 0)
-            }
-
-            if let message = capabilityValidationDetail(for: packageID), !blocked {
-                capabilityInlineMessage(
-                    icon: capabilityValidationIcon(for: packageID),
-                    message: message,
-                    tint: capabilityValidationColor(for: packageID)
-                )
-            }
-        }
-    }
-
-    private func capabilityOutcomeSubtitle(for option: OnboardingCapabilityOption) -> String {
-        OnboardingCapabilitySetup.outcomeSubtitle(for: option)
-    }
-
-    private func capabilityReadyMessage(for packageID: String) -> String {
-        switch packageID {
-        case OnboardingCapabilitySetup.jiraPackageID:
-            return "Ready: tasks in this workspace can use Jira."
-        case OnboardingCapabilitySetup.githubPackageID:
-            return "Ready: tasks in this workspace can use GitHub."
-        case OnboardingCapabilitySetup.gcloudPackageID:
-            return "Ready: tasks in this workspace can use Google Cloud and BigQuery."
-        case OnboardingCapabilitySetup.redcapPackageID:
-            return "Ready: tasks in this workspace can use REDCap."
-        default:
-            return "Ready: tasks in this workspace can use this capability."
-        }
-    }
-
-    private func capabilityTextField(_ label: String, prompt: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(Stanford.caption(10).weight(.semibold))
-                .foregroundStyle(Stanford.coolGrey)
-                .textCase(.uppercase)
-            TextField(prompt, text: text)
-                .textFieldStyle(.roundedBorder)
-                .font(Stanford.ui(12))
-        }
-    }
-
-    private func capabilitySecretField(_ label: String, prompt: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(Stanford.caption(10).weight(.semibold))
-                .foregroundStyle(Stanford.coolGrey)
-                .textCase(.uppercase)
-            SecretEntryField(prompt, text: text)
-                .font(Stanford.ui(12))
-        }
-    }
-
-    private var selectedCapabilitySummary: String {
-        let names = OnboardingCapabilitySetup.selectedDisplayNames(from: draft.selectedCapabilityIDs)
-        if names.isEmpty {
-            return presentation.capabilitiesSummary
-        }
-        let label = names.count == 1 ? "1 selected" : "\(names.count) selected"
-        return "\(label): \(names.joined(separator: ", "))"
-    }
-
-    private var capabilityIssues: [String] {
-        draft.capabilitySetupIssues(githubCLIReady: true)
-    }
-
-    private var capabilityWarnings: [String] {
-        OnboardingCapabilitySetup.configurableOptions.compactMap { option -> String? in
-            guard let packageID = option.packageID,
-                  draft.selectedCapabilityIDs.contains(packageID),
-                  configurationIssue(for: packageID) == nil else {
-                return nil
-            }
-
-            if let issue = capabilityPrerequisiteIssue(for: packageID) {
-                return "\(option.title): \(issue)"
-            }
-
-            switch capabilityValidationState(for: packageID) {
-            case .ready:
-                return nil
-            case .checking:
-                return "\(option.title): connection test is still running"
-            case .failed(let message):
-                return "\(option.title): \(message)"
-            case .unchecked:
-                return "\(option.title): connection has not been tested"
-            }
-        }
-    }
-
-    private func refreshValidationIssues() {
-        validationIssues = capabilityIssues
-        validationWarnings = capabilityWarnings
-    }
-
-    private func configurationIssue(for packageID: String) -> String? {
-        guard draft.selectedCapabilityIDs.contains(packageID) else { return nil }
-        // Usable, not verified: an authenticated `gh` in a folder with no GitHub remote
-        // probes as `.unverified`, which is the normal state during workspace setup and
-        // must not be reported back as "Authenticated gh CLI" still missing.
-        let githubReady = capabilityPrerequisitesUsable(for: OnboardingCapabilitySetup.githubPackageID)
-        return draft.capabilityConfiguration
-            .missingRequirements(for: packageID, githubCLIReady: githubReady)
-            .first
-    }
-
-    private func capabilityIssue(for packageID: String) -> String? {
-        if let configurationIssue = configurationIssue(for: packageID) {
-            return configurationIssue
-        }
-        return nil
-    }
-
-    private func capabilityIsReady(for packageID: String) -> Bool {
-        guard draft.selectedCapabilityIDs.contains(packageID),
-              capabilityIssue(for: packageID) == nil,
-              capabilityPrerequisiteIssue(for: packageID) == nil,
-              case .ready = capabilityValidationState(for: packageID) else {
-            return false
-        }
-        return true
-    }
-
-    private var isGitHubHealthy: Bool {
-        capabilityPrerequisitesUsable(for: OnboardingCapabilitySetup.githubPackageID)
-    }
-
-    private var hasVertexDefaults: Bool {
-        !claudeVertexProjectID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !claudeVertexRegion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var availableCapabilityNames: [String] {
-        var names: [String] = []
-        if isGitHubHealthy {
-            names.append("GitHub")
-        }
-        if hasVertexDefaults && capabilityPrerequisitesReady(for: OnboardingCapabilitySetup.gcloudPackageID) {
-            names.append("Google Cloud")
-        }
-        return names
-    }
-
-    private var hasAvailableCapabilityDefaults: Bool {
-        !availableCapabilityNames.isEmpty
-    }
-
-    private var availableCapabilityShortcutText: String {
-        let names = availableCapabilityNames
-        let prefix = names.count == 1 ? "1 available now" : "\(names.count) available now"
-        return "\(prefix): \(names.joined(separator: ", "))"
     }
 
     /// Cheap key describing when the copy-from list could have changed. Unlike
@@ -4376,219 +2834,8 @@ struct WorkspaceSetupForm: View {
         }
     }
 
-    private func capabilityStatusText(for packageID: String) -> String {
-        if draft.selectedCapabilityIDs.contains(packageID) {
-            if capabilityIssue(for: packageID) != nil { return "Setup needed" }
-            if let (prerequisite, status) = firstUnreadyPrerequisite(for: packageID) {
-                return CapabilityPrerequisitePresentation.label(prerequisite, status: status)
-            }
-            switch capabilityValidationState(for: packageID) {
-            case .unchecked:
-                return "Unchecked"
-            case .checking:
-                return "Checking"
-            case .ready:
-                return "Ready"
-            case .failed:
-                return "Error"
-            }
-        }
-
-        switch packageID {
-        case OnboardingCapabilitySetup.githubPackageID:
-            if isProbingCapability(packageID) { return "Checking" }
-            return isGitHubHealthy ? "Available" : "Setup needed"
-        case OnboardingCapabilitySetup.gcloudPackageID:
-            if isProbingCapability(packageID) { return "Checking" }
-            let project = draft.capabilityConfiguration.gcpProject.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !project.isEmpty, capabilityPrerequisitesReady(for: packageID) { return "Available" }
-            if hasVertexDefaults, capabilityPrerequisitesReady(for: packageID) { return "Available" }
-            return "Setup needed"
-        case OnboardingCapabilitySetup.jiraPackageID, OnboardingCapabilitySetup.redcapPackageID:
-            return "Setup needed"
-        default:
-            return "Optional"
-        }
-    }
-
-    private func capabilityStatusColor(for packageID: String) -> Color {
-        if draft.selectedCapabilityIDs.contains(packageID) {
-            if capabilityIssue(for: packageID) != nil { return Stanford.coolGrey }
-            if firstUnreadyPrerequisite(for: packageID) != nil { return Stanford.poppy }
-            switch capabilityValidationState(for: packageID) {
-            case .ready:
-                return Stanford.paloAltoGreen
-            case .failed:
-                return Stanford.poppy
-            case .checking, .unchecked:
-                return Stanford.coolGrey
-            }
-        }
-
-        switch packageID {
-        case OnboardingCapabilitySetup.githubPackageID:
-            return Stanford.coolGrey
-        case OnboardingCapabilitySetup.gcloudPackageID:
-            return Stanford.coolGrey
-        default:
-            return Stanford.coolGrey
-        }
-    }
-
-    private func capabilityBinding(for packageID: String) -> Binding<Bool> {
-        Binding(
-            get: { draft.selectedCapabilityIDs.contains(packageID) },
-            set: { enabled in
-                copiedCapabilitySetup = nil
-                if enabled {
-                    draft.selectedCapabilityIDs.insert(packageID)
-                    capabilityValidationSignatures[packageID] = capabilityValidationSignature(for: packageID)
-                    capabilityValidationStates[packageID] = .unchecked
-                    if packageID == OnboardingCapabilitySetup.gcloudPackageID {
-                        applyCapabilityDefaults()
-                        capabilityValidationSignatures[packageID] = capabilityValidationSignature(for: packageID)
-                    }
-                    Task { await probeCapabilityPrerequisites(for: packageID, forceRefresh: false) }
-                } else {
-                    draft.selectedCapabilityIDs.remove(packageID)
-                    capabilityValidationStates.removeValue(forKey: packageID)
-                    capabilityValidationSignatures.removeValue(forKey: packageID)
-                }
-                refreshValidationIssues()
-            }
-        )
-    }
-
-    private func applyCapabilityDefaults() {
-        _ = draft.capabilityConfiguration.applyEnvironmentDefaults(
-            gcpProject: claudeVertexProjectID,
-            gcpRegion: claudeVertexRegion
-        )
-    }
-
-    private func selectAvailableCapabilities() {
-        copiedCapabilitySetup = nil
-        applyCapabilityDefaults()
-        if isGitHubHealthy {
-            draft.selectedCapabilityIDs.insert(OnboardingCapabilitySetup.githubPackageID)
-        }
-        if !draft.capabilityConfiguration.gcpProject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           capabilityPrerequisitesReady(for: OnboardingCapabilitySetup.gcloudPackageID) {
-            draft.selectedCapabilityIDs.insert(OnboardingCapabilitySetup.gcloudPackageID)
-        }
-        syncCapabilityValidationSignatures()
-        refreshValidationIssues()
-    }
-
-    private func syncCapabilityValidationSignatures() {
-        let selected = draft.selectedCapabilityIDs
-        for packageID in selected {
-            capabilityValidationSignatures[packageID] = capabilityValidationSignature(for: packageID)
-            capabilityValidationStates[packageID] = capabilityValidationStates[packageID] ?? .unchecked
-        }
-        for packageID in Array(capabilityValidationStates.keys) where !selected.contains(packageID) {
-            capabilityValidationStates.removeValue(forKey: packageID)
-            capabilityValidationSignatures.removeValue(forKey: packageID)
-        }
-    }
-
-    private func invalidateChangedCapabilityValidations() {
-        let selected = draft.selectedCapabilityIDs
-        for packageID in selected {
-            let signature = capabilityValidationSignature(for: packageID)
-            guard capabilityValidationSignatures[packageID] != signature else { continue }
-            capabilityValidationSignatures[packageID] = signature
-            capabilityValidationStates[packageID] = .unchecked
-        }
-        for packageID in Array(capabilityValidationStates.keys) where !selected.contains(packageID) {
-            capabilityValidationStates.removeValue(forKey: packageID)
-            capabilityValidationSignatures.removeValue(forKey: packageID)
-        }
-    }
-
-    private func capabilityValidationSignature(for packageID: String) -> String {
-        let config = draft.capabilityConfiguration
-        switch packageID {
-        case OnboardingCapabilitySetup.jiraPackageID:
-            return [
-                config.jiraBaseURL,
-                config.jiraEmail,
-                config.jiraAPIToken,
-                config.jiraProjects
-            ].map(trimmed).joined(separator: "|")
-        case OnboardingCapabilitySetup.githubPackageID:
-            return packageID
-        case OnboardingCapabilitySetup.gcloudPackageID:
-            return [
-                config.gcpProject,
-                config.gcpRegion
-            ].map(trimmed).joined(separator: "|")
-        case OnboardingCapabilitySetup.redcapPackageID:
-            return [
-                config.redcapAPIURL,
-                config.redcapAPIToken
-            ].map(trimmed).joined(separator: "|")
-        default:
-            return packageID
-        }
-    }
-
-    private func capabilityValidationState(for packageID: String) -> WorkspaceCapabilityValidationState {
-        capabilityValidationStates[packageID] ?? .unchecked
-    }
-
-    private func capabilityValidationSummary(for packageID: String) -> String {
-        switch capabilityValidationState(for: packageID) {
-        case .unchecked:
-            return "Not tested yet"
-        case .checking:
-            return "Checking now..."
-        case .ready:
-            return "Connection verified"
-        case .failed:
-            return "Needs attention"
-        }
-    }
-
-    private func capabilityValidationDetail(for packageID: String) -> String? {
-        switch capabilityValidationState(for: packageID) {
-        case .unchecked:
-            return "Run Test Connection to verify this setup before the first task uses it."
-        case .checking:
-            return "ASTRA is checking this capability with a bounded timeout."
-        case .ready(let message):
-            return message.isEmpty ? capabilityReadyMessage(for: packageID) : message
-        case .failed(let message):
-            return message.isEmpty ? "Connection test failed." : message
-        }
-    }
-
-    private func capabilityValidationIcon(for packageID: String) -> String {
-        switch capabilityValidationState(for: packageID) {
-        case .ready:
-            return "checkmark.circle.fill"
-        case .failed:
-            return "exclamationmark.triangle.fill"
-        case .checking:
-            return "clock"
-        case .unchecked:
-            return "info.circle"
-        }
-    }
-
-    private func capabilityValidationColor(for packageID: String) -> Color {
-        switch capabilityValidationState(for: packageID) {
-        case .ready:
-            return Stanford.paloAltoGreen
-        case .failed:
-            return Stanford.poppy
-        case .checking, .unchecked:
-            return Stanford.coolGrey
-        }
-    }
-
     @MainActor
-    private func validateCapability(_ packageID: String) async {
+    func validateCapability(_ packageID: String) async {
         guard draft.selectedCapabilityIDs.contains(packageID),
               capabilityIssue(for: packageID) == nil else {
             refreshValidationIssues()
@@ -4666,254 +2913,5 @@ struct WorkspaceSetupForm: View {
         default:
             return .ready("No connection test is required for this capability.")
         }
-    }
-
-    private func validateGCloudProject() async -> WorkspaceCapabilityValidationState {
-        let project = trimmed(draft.capabilityConfiguration.gcpProject)
-        guard !project.isEmpty else {
-            return .failed("Add a GCP project before testing.")
-        }
-        // Refuse a value that cannot be a project before spending a subprocess
-        // on it. Without this the field's contents go straight to `gcloud` as
-        // one argument, and the user is shown Google's INVALID_ARGUMENT — a
-        // message about their cloud account for what is a malformed text field.
-        if let reason = GCPProjectIdentifier.rejectionReason(for: project) {
-            return .failed(reason)
-        }
-        guard let gcloudPath = healthyPrerequisitePath(for: OnboardingCapabilitySetup.gcloudPackageID, binary: "gcloud") else {
-            return .failed("Google Cloud CLI path was not resolved.")
-        }
-
-        let result = await ProcessBinaryRunner().run(
-            path: gcloudPath,
-            args: ["projects", "describe", project, "--format=value(projectId)"],
-            timeout: 10,
-            environment: nil
-        )
-        if result.isSuccess {
-            let verifiedProject = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-            return .ready(verifiedProject.isEmpty
-                ? "gcloud can access the configured project."
-                : "gcloud can access project \(GCPProjectIdentifier.displayValue(verifiedProject)).")
-        }
-        // The project is interpolated through the same kind of cleanup the
-        // process output already got from `runResultMessage`. It is the more
-        // dangerous of the two — it is whatever is in the text field.
-        return .failed(
-            "gcloud could not access \(GCPProjectIdentifier.displayValue(project)): \(runResultMessage(result))"
-        )
-    }
-
-    private func healthyPrerequisitePath(for packageID: String, binary: String) -> String? {
-        let statuses = capabilityPreflightStatuses[packageID] ?? [:]
-        for prerequisite in prerequisites(for: packageID) where prerequisite.binary == binary {
-            if case .healthy(let path, _) = statuses[prerequisite.id] {
-                return path
-            }
-        }
-        return nil
-    }
-
-    private func runResultMessage(_ result: RunResult) -> String {
-        let output = result.stderr.isEmpty ? result.stdout : result.stderr
-        let cleaned = output
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleaned.isEmpty {
-            return cleaned.count > 140 ? String(cleaned.prefix(140)) : cleaned
-        }
-        switch result.outcome {
-        case .exited(let code):
-            return "exit \(code)"
-        case .timedOut:
-            return "timed out after 10s"
-        case .cancelled:
-            return "cancelled"
-        case .launchFailed(let reason):
-            return reason
-        }
-    }
-
-    private func trimmed(_ value: String) -> String {
-        value.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    @ViewBuilder
-    private func capabilityPrerequisitesView(for packageID: String, readyMessage: String) -> some View {
-        let prerequisites = prerequisites(for: packageID)
-        if !prerequisites.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Image(systemName: capabilityPrerequisiteSymbol(for: packageID))
-                        .font(Stanford.ui(12))
-                        .foregroundStyle(capabilityPrerequisiteColor(for: packageID))
-                    Text(capabilityPrerequisiteMessage(for: packageID, readyMessage: readyMessage))
-                        .font(Stanford.caption(11))
-                        .foregroundStyle(Stanford.coolGrey)
-                    Spacer(minLength: 8)
-                    if let (prerequisite, status) = firstBlockingPrerequisite(for: packageID), GitHubRepositoryAccessRepairButton.supports(prerequisite, status: status) {
-                        GitHubRepositoryAccessRepairButton(workingDirectory: rootPath) {
-                            await probeCapabilityPrerequisites(for: packageID, forceRefresh: true)
-                        }
-                    } else if let authorizationURL = capabilityAuthorizationURL(for: packageID) {
-                        Link("Authorize", destination: authorizationURL)
-                            .font(Stanford.caption(11).weight(.semibold))
-                    }
-                    Button {
-                        Task { await probeCapabilityPrerequisites(for: packageID, forceRefresh: true) }
-                    } label: {
-                        if isProbingCapability(packageID) {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Label("Re-check", systemImage: "arrow.clockwise")
-                                .labelStyle(.titleAndIcon)
-                        }
-                    }
-                    .font(Stanford.caption(11))
-                    .disabled(isProbingCapability(packageID))
-                }
-
-                ForEach(prerequisites, id: \.id) { prerequisite in
-                    if let status = prerequisiteStatus(for: prerequisite, packageID: packageID),
-                       let path = status.executablePath {
-                        Text("\(prerequisite.displayName): \(path)")
-                            .font(Stanford.mono(10))
-                            .foregroundStyle(Stanford.coolGrey)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .textSelection(.enabled)
-                    }
-                }
-            }
-        }
-    }
-    private func probeCapabilityPrerequisites(forceRefresh: Bool) async {
-        for option in OnboardingCapabilitySetup.configurableOptions {
-            guard let packageID = option.packageID else { continue }
-            await probeCapabilityPrerequisites(for: packageID, forceRefresh: forceRefresh)
-        }
-    }
-
-    private func probeCapabilityPrerequisites(for packageID: String, forceRefresh: Bool) async {
-        let prerequisites = prerequisites(for: packageID)
-        guard !prerequisites.isEmpty else { return }
-        probingCapabilityPackageIDs.insert(packageID)
-        defer { probingCapabilityPackageIDs.remove(packageID) }
-
-        if forceRefresh {
-            for binary in Set(prerequisites.map(\.binary)) {
-                await preflightCache.invalidate(binary: binary)
-            }
-        }
-
-        var statuses = capabilityPreflightStatuses[packageID] ?? [:]
-        for prerequisite in prerequisites {
-            statuses[prerequisite.id] = await preflightCache.status(for: prerequisite, workingDirectory: rootPath)
-        }
-        capabilityPreflightStatuses[packageID] = statuses
-        refreshValidationIssues()
-    }
-
-    private func prerequisites(for packageID: String) -> [CLIPrerequisite] {
-        PluginCatalog.builtInPackages.first { $0.id == packageID }?.prerequisites ?? []
-    }
-
-    private func isProbingCapability(_ packageID: String) -> Bool {
-        probingCapabilityPackageIDs.contains(packageID)
-    }
-    private func capabilityAuthorizationURL(for packageID: String) -> URL? {
-        guard let (prerequisite, status) = firstBlockingPrerequisite(for: packageID) else { return nil }
-        guard !GitHubRepositoryAccessRepairButton.supports(prerequisite, status: status) else { return nil }
-        if case .authorizationRequired(_, let authorizationURL) = status { return authorizationURL }
-        return nil
-    }
-
-    private func capabilityPrerequisitesReady(for packageID: String) -> Bool {
-        CapabilityPrerequisiteStatusSelection.allVerified(
-            prerequisites(for: packageID),
-            statuses: capabilityPreflightStatuses[packageID] ?? [:]
-        )
-    }
-
-    private func capabilityPrerequisitesUsable(for packageID: String) -> Bool {
-        CapabilityPrerequisiteStatusSelection.allUsable(
-            prerequisites(for: packageID),
-            statuses: capabilityPreflightStatuses[packageID] ?? [:]
-        )
-    }
-
-    private func firstUnreadyPrerequisite(for packageID: String) -> (CLIPrerequisite, HealthStatus?)? {
-        CapabilityPrerequisiteStatusSelection.firstUnready(prerequisites(for: packageID), statuses: capabilityPreflightStatuses[packageID] ?? [:])
-    }
-
-    private func firstBlockingPrerequisite(for packageID: String) -> (CLIPrerequisite, HealthStatus?)? {
-        CapabilityPrerequisiteStatusSelection.firstBlocking(prerequisites(for: packageID), statuses: capabilityPreflightStatuses[packageID] ?? [:])
-    }
-
-    private func prerequisiteStatus(
-        for prerequisite: CLIPrerequisite,
-        packageID: String
-    ) -> HealthStatus? {
-        capabilityPreflightStatuses[packageID]?[prerequisite.id]
-    }
-
-    private func capabilityPrerequisiteIssue(for packageID: String) -> String? {
-        guard let (prerequisite, status) = firstBlockingPrerequisite(for: packageID) else {
-            return nil
-        }
-        switch status {
-        case .healthy, .unverified:
-            return nil
-        case .missingBinary:
-            return "\(prerequisite.displayName) is not installed"
-        case .unauthenticated(let detail):
-            return "\(prerequisite.displayName) needs login (\(detail))"
-        case .authorizationRequired(let detail, _):
-            return "\(prerequisite.displayName) needs authorization (\(detail))"
-        case .unresponsive(let detail):
-            return "\(prerequisite.displayName) failed (\(detail))"
-        case .notChecked, .none:
-            return isProbingCapability(packageID)
-                ? "Checking \(prerequisite.displayName)"
-                : "\(prerequisite.displayName) not checked"
-        }
-    }
-
-    private func capabilityPrerequisiteMessage(for packageID: String, readyMessage: String) -> String {
-        if isProbingCapability(packageID) {
-            return "Checking local prerequisites..."
-        }
-        guard let (prerequisite, status) = firstUnreadyPrerequisite(for: packageID) else {
-            return readyMessage
-        }
-        switch status {
-        case .healthy:
-            return readyMessage
-        case .unverified(_, let detail):
-            return detail
-        case .missingBinary:
-            return "\(prerequisite.displayName) is not installed. \(prerequisite.installHint)"
-        case .unauthenticated(let detail):
-            return "\(prerequisite.displayName) needs authentication: \(detail). \(prerequisite.authHint ?? "")"
-        case .authorizationRequired(let detail, _):
-            return "\(prerequisite.displayName) needs authorization: \(detail). Open Manage Capabilities to approve access."
-        case .unresponsive(let detail):
-            return "\(prerequisite.displayName) did not respond: \(detail)"
-        case .notChecked(let detail): return "\(prerequisite.displayName): \(detail)."
-        case .none:
-            return "Re-check \(prerequisite.displayName)."
-        }
-    }
-
-    private func capabilityPrerequisiteSymbol(for packageID: String) -> String {
-        if capabilityPrerequisitesReady(for: packageID) {
-            return "checkmark.circle.fill"
-        }
-        return "exclamationmark.triangle.fill"
-    }
-
-    private func capabilityPrerequisiteColor(for packageID: String) -> Color {
-        capabilityPrerequisitesReady(for: packageID) ? Stanford.paloAltoGreen : Stanford.poppy
     }
 }

@@ -330,6 +330,138 @@ enum BrowserAutomationScripts {
         """
     }
 
+    /// The SHA-256 of a text, as UTF-16. The one of the browser
+    /// (`crypto.subtle`) answers later, and only in a page that came over https.
+    static let digestScript = """
+    const primes = [];
+    for (let n = 2; primes.length < 64; n++) if (primes.every((prime) => n % prime)) primes.push(n);
+    const rootBits = (n, power) => (Math.pow(n, power) * 4294967296) | 0;
+    const turned = (bits, by) => (bits >>> by) | (bits << (32 - by));
+    const roundKeys = primes.map((n) => rootBits(n, 1 / 3));
+    const digestOf = (text) => {
+      const bits = text.length * 16, words = new Int32Array(Math.ceil((bits + 65) / 512) * 16);
+      for (let i = 0; i < text.length; i++) words[i >> 1] |= text.charCodeAt(i) << (i % 2 ? 0 : 16);
+      words[text.length >> 1] |= 0x8000 << (text.length % 2 ? 0 : 16);
+      words[words.length - 2] = Math.floor(bits / 4294967296);
+      words[words.length - 1] = bits;
+      let sum = primes.slice(0, 8).map((n) => rootBits(n, 1 / 2));
+      const w = new Int32Array(64);
+      for (let start = 0; start < words.length; start += 16) {
+        let [a, b, c, d, e, f, g, h] = sum;
+        for (let i = 0; i < 64; i++) {
+          if (i < 16) {
+            w[i] = words[start + i];
+          } else {
+            const x = w[i - 15], y = w[i - 2];
+            w[i] = w[i - 16] + w[i - 7] + (turned(x, 7) ^ turned(x, 18) ^ (x >>> 3)) + (turned(y, 17) ^ turned(y, 19) ^ (y >>> 10));
+          }
+          const one = (h + (turned(e, 6) ^ turned(e, 11) ^ turned(e, 25)) + ((e & f) ^ (~e & g)) + roundKeys[i] + w[i]) | 0;
+          const two = ((turned(a, 2) ^ turned(a, 13) ^ turned(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+          h = g; g = f; f = e; e = (d + one) | 0;
+          d = c; c = b; b = a; a = (one + two) | 0;
+        }
+        sum = [a, b, c, d, e, f, g, h].map((value, i) => (value + sum[i]) | 0);
+      }
+      return sum.map((value) => (value >>> 0).toString(16).padStart(8, "0")).join("");
+    };
+    """
+
+    /// Stands for the record that a control acts on: a row, a card of a list, or
+    /// the window or form that it is in. One that shows nothing but its buttons,
+    /// like a menu, does not say whose they are, so the next one around counts too.
+    ///
+    /// Two records can show the same text, so it also counts what the page says
+    /// about them without showing it: their numbers, links and hidden fields. It
+    /// leaves out how the record looks now, and what is typed in it. The agent
+    /// gets this with each control, so nobody may find out from it what a hidden
+    /// field says: ASTRA mixes in a text that only this start of the app knows.
+    static let recordScript = digestScript + "\n" + """
+    const recordsAround = (controls) => {
+      const salt = "\(UUID().uuidString)";
+      const saysWhich = /^(id|name|href|src|action|formaction|onclick|value|title|alt|aria-label|data-.+)$|[-_:](id|key)$/;
+      const saysHow = /^data-(.*-)?(state|hover(ed)?|focus(ed)?|focus-visible|active|highlight(ed)?|selected|open|expanded|load(ing|ed)|pressed|checked|dragging)$/;
+      const fixedValue = /^(hidden|submit|button|reset|image|radio|checkbox)$/;
+      const plain = (text) => String(text || "").replace(/\\s+/g, " ").trim();
+      const parentOf = (el) => el.parentElement || el.getRootNode().host || null;
+
+      const partsOf = (node) => {
+        const parts = [plain(node.textContent)];
+        for (const el of [node, ...node.querySelectorAll("*")]) {
+          // A field of a form can have the name of any property of the form.
+          const names = el.nodeType === 1 ? Element.prototype.getAttributeNames.call(el) : [];
+          for (const name of names) {
+            if (!saysWhich.test(name) || saysHow.test(name)) continue;
+            const value = Element.prototype.getAttribute.call(el, name);
+            // The page can write there what is typed, or the picture itself.
+            if (name === "value" && !fixedValue.test(el.type)) continue;
+            if (name === "src" && /^(data|blob):/.test(value)) continue;
+            parts.push(name + "=" + value);
+          }
+          if (el.shadowRoot) for (const part of partsOf(el.shadowRoot)) parts.push(part);
+        }
+        return parts;
+      };
+      const keys = new Map();
+      const keyOf = (record) => {
+        if (!keys.has(record)) keys.set(record, digestOf(JSON.stringify([salt, ...partsOf(record)])).slice(0, 32));
+        return keys.get(record);
+      };
+
+      const showsMoreThanButtons = (node) => [...node.childNodes].some((child) => {
+        if (child.nodeType === 3) return plain(child.nodeValue) !== "";
+        if (child.nodeType !== 1 || child.matches("button, [role=button], [role=menuitem], script, style")) return false;
+        return showsMoreThanButtons(child) || Boolean(child.shadowRoot && showsMoreThanButtons(child.shadowRoot));
+      });
+
+      // Cards say nothing about themselves. But each has a control that looks
+      // the same, in the same place.
+      const looks = new Map(), alike = new Map();
+      for (const el of controls) {
+        const names = ["role", "type", "aria-label", "title", "placeholder"].map((name) => el.getAttribute(name));
+        const look = JSON.stringify([el.tagName, ...names, plain(el.textContent)]);
+        looks.set(el, look);
+        if (!alike.has(look)) alike.set(look, { all: [], inside: null });
+        alike.get(look).all.push(el);
+      }
+      const pathTo = (ancestor, el) => {
+        const path = [];
+        for (let at = el; at; at = parentOf(at)) {
+          if (at === ancestor) return path.join(">");
+          path.push(at.tagName);
+        }
+        return null;
+      };
+      const cardOf = (el) => {
+        const group = alike.get(looks.get(el));
+        if (!group || group.all.length < 2) return null;
+        if (!group.inside) {
+          group.inside = new Map();
+          for (const one of group.all) {
+            for (let at = one; at; at = parentOf(at)) group.inside.set(at, (group.inside.get(at) || 0) + 1);
+          }
+        }
+        let card = el, list = parentOf(el);
+        while (list && group.inside.get(list) === 1) {
+          card = list;
+          list = parentOf(list);
+        }
+        const path = list && pathTo(list, el);
+        return path && group.all.some((other) => other !== el && pathTo(list, other) === path) ? card : null;
+      };
+
+      const around = "tr, li, dialog, form, article, [role=row], [role=listitem], [role=dialog], [role=alertdialog], [role=article]";
+      return (el) => {
+        const card = cardOf(el), found = [];
+        for (let at = el; at; at = parentOf(at)) {
+          if (at !== card && !at.matches(around)) continue;
+          found.push(keyOf(at));
+          if (showsMoreThanButtons(at) || (at.shadowRoot && showsMoreThanButtons(at.shadowRoot))) break;
+        }
+        return found.length > 1 ? digestOf(found.join()).slice(0, 32) : found[0] || "";
+      };
+    };
+    """
+
     static let snapshotScript = """
     (() => {
       const esc = (value) => {
@@ -636,6 +768,7 @@ enum BrowserAutomationScripts {
         collect(document, 0, []);
         return out;
       };
+      \(recordScript)
       const viewportInfoFor = (el) => {
         const rect = el.getBoundingClientRect();
         const inViewport = rect.bottom >= 0
@@ -667,6 +800,7 @@ enum BrowserAutomationScripts {
         const rawValue = editableValueFor(entry.el);
         if (rawValue && isSensitiveValueControl(entry.el)) rawSensitiveValues.push(rawValue);
       }
+      const recordAround = recordsAround(visibleControls.map((entry) => entry.el));
       const controls = visibleControls
         .sort(compareViewportOrder)
         .slice(0, 300)
@@ -687,6 +821,7 @@ enum BrowserAutomationScripts {
           actionable: !disabled(el) && visible(el),
           value: rawValue ? (isSensitiveValueControl(el) ? redactedInputValue : rawValue.slice(0, 160)) : "",
           href: metadataValueForSnapshot(el, rawValue, el.href || ""),
+          record: recordAround(el),
           framePath: entry.framePath,
           shadowDepth: entry.shadowDepth,
           inViewport: entry.viewportInfo.inViewport,

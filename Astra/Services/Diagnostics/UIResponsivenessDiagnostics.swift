@@ -36,13 +36,7 @@ struct UIResponsivenessReport: Equatable {
 /// the parser separate from `LogDiagnosticsService` makes percentile behavior
 /// deterministic and directly regression-testable.
 enum UIResponsivenessDiagnostics {
-    private static let filesShelfReadinessEvents: Set<String> = [
-        "files_shelf_to_chrome_ready",
-        "files_shelf_to_first_results",
-        "files_shelf_to_index_ready"
-    ]
     private static let filesShelfInternalTimingEvents: Set<String> = [
-        "files_shelf_cancelled",
         "files_shelf_index_scan",
         "files_shelf_preview_load"
     ]
@@ -65,7 +59,7 @@ enum UIResponsivenessDiagnostics {
             guard entry.category == "Performance",
                   let rawEvent = fields["event"],
                   isResponsivenessEvent(rawEvent),
-                  let rawDuration = fields[rawEvent == "sidebar_folder_handler" ? "input_queue_ms" : "duration_ms"],
+                  let rawDuration = fields["duration_ms"],
                   let duration = Double(rawDuration), duration >= 0
             else { return nil }
 
@@ -170,14 +164,10 @@ enum UIResponsivenessDiagnostics {
 
     private static func isResponsivenessEvent(_ event: String) -> Bool {
         event == "task_selection_timeout"
-            || event == "sidebar_folder_handler"
-            || event == "sidebar_folder_view_ready"
             || event.hasPrefix("task_selection_to_")
             || event.hasPrefix("screen_transition_to_")
             || event.hasPrefix("task_open_")
             || event.hasPrefix("run_finalize_")
-            || event == "files_shelf_phase"
-            || filesShelfReadinessEvents.contains(event)
             || event.hasPrefix("chat_stream_")
             || event.hasPrefix("chat_scroll_")
             || event.hasPrefix("model_selector_")
@@ -230,11 +220,7 @@ enum UIResponsivenessDiagnostics {
     }
 
     private static func displayEvent(_ event: String, fields: [String: String]) -> String {
-        if event == "sidebar_folder_handler" { return "sidebar_folder_input_queue" }
-        if event == "sidebar_folder_view_ready" {
-            return "sidebar_folder_handler_to_view_ready:\(fields["action"] ?? "unknown")"
-        }
-        if ["task_open_phase", "run_finalize_phase", "files_shelf_phase"].contains(event), let phase = fields["phase"] {
+        if ["task_open_phase", "run_finalize_phase"].contains(event), let phase = fields["phase"] {
             return "\(event):\(phase)"
         }
         if event.hasPrefix("screen_transition_to_"), let destination = fields["destination"] {

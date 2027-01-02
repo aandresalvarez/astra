@@ -81,6 +81,21 @@ struct ContentSelectionResolverTests {
         #expect(restoredFirst?.id == first.id)
     }
 
+    @Test("Workspace restoration opens an archived workspace only when there is no other")
+    func workspaceRestorationLeavesArchivedOnes() {
+        let archived = makeWorkspace(name: "Archived"), used = makeWorkspace(name: "Used")
+        archived.archivedAt = Date()
+        func restored(_ workspaces: [Workspace], current: Workspace? = nil) -> UUID? {
+            ContentWorkspaceSelectionResolver.restoredWorkspace(
+                workspaces: workspaces, currentSelection: current,
+                lastSelectedWorkspaceID: archived.id.uuidString, lastSelectedWorkspacePath: archived.primaryPath
+            )?.id
+        }
+        #expect(restored([archived, used]) == used.id)
+        #expect(restored([archived]) == archived.id)
+        #expect(restored([archived, used], current: archived) == archived.id)
+    }
+
     @Test("Content scene coordinator centralizes workspace routing values")
     @MainActor
     func contentSceneCoordinatorCentralizesWorkspaceRoutingValues() {
@@ -108,7 +123,6 @@ struct ContentSelectionResolverTests {
         #expect(coordinator.effectiveWorkspaceID == taskWorkspace.id)
         #expect(coordinator.workspace(for: app)?.id == appWorkspace.id)
         #expect(coordinator.workspaceSelectionSignature.contains(taskWorkspace.primaryPath))
-        #expect(coordinator.presentation(isComposingTask: false) == .existingTask)
         #expect(coordinator.restoredWorkspace()?.id == selectedWorkspace.id)
     }
 
@@ -149,8 +163,6 @@ struct ContentSelectionResolverTests {
         #expect(update.selectedWorkspace?.id == routedWorkspace.id)
         #expect(update.selectedTask == nil)
         #expect(!update.isComposingTask)
-        #expect(update.shouldPresentRightRail)
-        #expect(!update.shouldRememberShelfStateWhenPresentingRightRail)
     }
 
     @Test("Workspace selection coordinator opens task routes through the task workspace")
@@ -170,8 +182,6 @@ struct ContentSelectionResolverTests {
         #expect(update.selectedTask?.id == task.id)
         #expect(update.selectedWorkspace?.id == taskWorkspace.id)
         #expect(!update.isComposingTask)
-        #expect(update.shouldPresentRightRail)
-        #expect(!update.shouldRememberShelfStateWhenPresentingRightRail)
     }
 
     @Test("Workspace selection coordinator clears selection when no workspace can be restored")
@@ -190,7 +200,6 @@ struct ContentSelectionResolverTests {
         #expect(update.selectedWorkspace == nil)
         #expect(update.selectedTask == nil)
         #expect(!update.isComposingTask)
-        #expect(!update.shouldPresentRightRail)
     }
 
     @Test("Workspace selection coordinator clears stale selected task after deleting its workspace")
@@ -210,7 +219,6 @@ struct ContentSelectionResolverTests {
         #expect(update.selectedWorkspace?.id == nextWorkspace.id)
         #expect(update.selectedTask == nil)
         #expect(!update.isComposingTask)
-        #expect(!update.shouldPresentRightRail)
     }
 }
 // MARK: - Content Detail Presentation
@@ -218,43 +226,27 @@ struct ContentSelectionResolverTests {
 @Suite("ContentDetailPresentation")
 struct ContentDetailPresentationTests {
 
-    @Test("Zero-task workspaces open directly into the new-task composer")
-    func zeroTaskWorkspaceShowsComposer() {
+    @Test("A workspace shows its pages, with tasks or without", arguments: [true, false])
+    func workspaceShowsItsPages(hasTask: Bool) {
         let workspace = makeWorkspace(name: "GitHub PRs")
+        if hasTask { workspace.tasks.append(makeTask(workspace: workspace)) }
 
         let presentation = ContentDetailPresentation.resolve(
             selectedTask: nil,
-            effectiveWorkspace: workspace,
-            isComposingTask: false
-        )
-
-        #expect(presentation == .newTaskComposer)
-    }
-
-    @Test("Workspaces with tasks show the workspace home")
-    func workspaceWithTasksShowsHome() {
-        let workspace = makeWorkspace(name: "GitHub PRs")
-        let task = makeTask(workspace: workspace)
-        workspace.tasks.append(task)
-
-        let presentation = ContentDetailPresentation.resolve(
-            selectedTask: nil,
-            effectiveWorkspace: workspace,
-            isComposingTask: false
+            effectiveWorkspace: workspace
         )
 
         #expect(presentation == .workspaceHome)
     }
 
-    @Test("Selected tasks take precedence over empty workspace composer")
+    @Test("A selected task takes precedence over the pages of its workspace")
     func selectedTaskTakesPrecedence() {
         let workspace = makeWorkspace(name: "GitHub PRs")
         let task = makeTask(status: .queued, workspace: workspace)
 
         let presentation = ContentDetailPresentation.resolve(
             selectedTask: task,
-            effectiveWorkspace: workspace,
-            isComposingTask: false
+            effectiveWorkspace: workspace
         )
 
         #expect(presentation == .existingTask)
@@ -297,6 +289,16 @@ struct NewWorkspaceDraftTests {
         #expect(draft.canCreate)
         #expect(draft.trimmedName == "GitHub PRs")
         #expect(draft.trimmedInstructions == "Use alvaro as my GitHub username.")
+    }
+
+    @Test("The next workspace starts without the letters and the color of the last one")
+    func clearForgetsTheTile() {
+        var draft = NewWorkspaceDraft(name: "Example reports")
+        draft.tile.type("zz", name: draft.name)
+        draft.tile.color = .gray
+        #expect(draft.tile != WorkspaceTileChoice())
+        draft.clear()
+        #expect(draft.tile == WorkspaceTileChoice())
     }
 
     @Test("Selected workspace capabilities contribute setup requirements")

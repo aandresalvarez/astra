@@ -116,11 +116,11 @@ struct CapabilityUninstallerTests {
         let capabilities = WorkspaceCapabilities(workspace: workspace, packageDefinitions: library.installedPackages())
         #expect(WorkspaceCapabilityActivation.activation(for: package.id, in: workspace) == nil)
         #expect(!CapabilityPackageState(package: package, workspace: workspace, capabilities: capabilities).isEnabled)
-        let rail = CapabilityRailPackageSnapshotState(
+        let listed = CapabilityRailPackageSnapshotState(
             package: package,
             index: CapabilityRailWorkspaceResourceIndex(workspace: workspace, capabilities: capabilities)
         )
-        #expect(!rail.isEnabled)
+        #expect(!listed.isEnabled)
     }
 
     @Test("Remove keeps a workspace's own override rows out of its scope, and Add makes them overrides again")

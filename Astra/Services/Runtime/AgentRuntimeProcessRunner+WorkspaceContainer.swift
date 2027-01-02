@@ -52,7 +52,7 @@ struct WorkspaceContainerPreparationEvent: Codable, Equatable, Sendable {
             return "ASTRA did not run the setup and start commands saved with this task beside your Google credential, "
                 + "because the project's own files do not give the same commands now. They can still be run as part of the work; "
                 + "until then some tools may be missing. To have ASTRA run them, move the task to the project's current container "
-                + "in the Environment box.\(detail.map { "\n\($0)" } ?? "")"
+                + "in Details.\(detail.map { "\n\($0)" } ?? "")"
         case .composeStartSkipped:
             return "ASTRA does not run a Compose project's setup and start commands beside your Google credential. "
                 + "They can still be run as part of the work; until then some tools may be missing.\(detail.map { "\n\($0)" } ?? "")"

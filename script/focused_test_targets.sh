@@ -73,8 +73,8 @@ target_for_path() {
   esac
 
   case "$path" in
-    ASTRACore/LaunchDiagnosticClock.swift|Astra/Services/Diagnostics/SidebarFolderResponsivenessTelemetry.swift|Astra/Services/Persistence/StartupCleanupTelemetry.swift|Astra/Services/Capabilities/CredentialCleanupStartupMirrors.swift|Tests/SidebarFolderResponsivenessTelemetryTests.swift|Tests/StartupCleanupTelemetryTests.swift|Tests/CredentialCleanupStartupTests.swift)
-      add_target "SidebarFolderResponsivenessTelemetryTests|StartupCleanupTelemetryTests|CredentialCleanupStartupTests|MainThreadPhaseTests"
+    ASTRACore/LaunchDiagnosticClock.swift|Astra/Services/Persistence/StartupCleanupTelemetry.swift|Astra/Services/Capabilities/CredentialCleanupStartupMirrors.swift|Tests/StartupCleanupTelemetryTests.swift|Tests/CredentialCleanupStartupTests.swift)
+      add_target "StartupCleanupTelemetryTests|CredentialCleanupStartupTests|MainThreadPhaseTests"
       ;;
     Astra/Services/Persistence/WorkspaceCleanupMirrorBatch.swift|Astra/Services/Persistence/WorkspaceCleanupStoreGeneration.swift|Astra/Services/Persistence/WorkspaceCleanupMirrorDestination.swift|Tests/WorkspaceCleanupMirrorBatchTests.swift|Tests/WorkspaceCleanupEvidenceAdmissionTests.swift)
       add_target "WorkspaceCleanupMirrorBatchTests"
@@ -106,8 +106,8 @@ target_for_path() {
     Astra/Views/TaskDecisionOutcomeRefresh.swift|Astra/Views/TaskMainViewDecisionOutcomes.swift|Astra/Views/TaskMainViewObservers.swift|Astra/Services/Validation/TaskDeliverableHistoryReader.swift|Tests/TaskDecisionOutcomeRefreshTests.swift|Tests/TaskDecisionOutcomeColdRefreshTests.swift)
       add_target "TaskDecisionOutcomeRefreshTests|TaskDecisionOutcomeColdRefreshTests|TaskDeliverableFollowUpTests|TaskDecisionDock|TaskMainActorScalingGateTests"
       ;;
-    Astra/Views/WorkspaceRailOutputPresentation.swift|Astra/Views/WorkspaceRailSectionPresentation.swift|Astra/Views/WorkspaceRightRailView.swift|Tests/WorkspaceRailOutput*Tests.swift)
-      add_target "WorkspaceRailOutputPresentationTests|WorkspaceRailOutputPerformanceTests|WorkspaceRailSectionPresentationTests|WorkspaceRightRailPerformanceTests"
+    Astra/Views/WorkspaceRailOutputPresentation.swift|Astra/Views/WorkspaceRailSectionPresentation.swift|Astra/Views/Navigation/TaskDetails*.swift|Tests/WorkspaceRailOutput*Tests.swift)
+      add_target "WorkspaceRailOutputPresentationTests|WorkspaceRailOutputPerformanceTests|WorkspaceRailSectionPresentationTests|WorkspaceRightRailPerformanceTests|TaskDetails.*Tests"
       ;;
     Astra/Services/Runtime/ProviderSharedState*.swift|Astra/Services/Runtime/AgentRuntimeProcessRunner+SharedConfiguration.swift|Astra/Services/Runtime/AgentRuntimeSharedStateGate.swift|Astra/Services/Runtime/RuntimeProviderOwnershipReference.swift|Astra/Services/Runtime/RuntimeProviderResourceRegistry.swift|Tests/ProviderSharedState*Tests.swift|Tests/ProviderFixtureRecovery*.swift|Tests/ProviderCoordinationFixture.swift)
       add_target "ProviderSharedStateIdentityTests|ProviderSharedStateMigrationTests|ProviderSharedStateLaunchTests|ProviderSharedStateIsolationTests|ProviderFixtureRecoveryTests|antigravityEmptyRetryIgnoresEarlierArtifacts"
@@ -136,8 +136,8 @@ target_for_path() {
   esac
 
   case "$path" in
-    Astra/Services/Browser/ShelfBrowserOwner.swift|Astra/Services/Browser/ShelfBrowserBridgeRegistry.swift|Astra/Services/Browser/ShelfBrowserSession.swift|Astra/Services/Browser/ShelfSessionStores.swift|Astra/Services/Browser/ControlledBrowser*.swift|Astra/Views/ContentViewBrowserSessionPolicyCache.swift|Astra/Views/ShelfBrowserPanelView.swift|Tests/ShelfBrowserOwnershipTests.swift|Tests/ShelfBrowserLifetimeTests.swift|Tests/ControlledBrowserProfileLeaseTests.swift)
-      add_target "ShelfBrowserOwnershipTests|ShelfBrowserLifetimeTests|ControlledBrowserProfileLeaseTests|BrowserBridgeSecurityTests|BrowserSessionPolicy|ShelfBrowserPanelLayoutTests|WorkspaceRightRailPerformanceTests"
+    Astra/Services/Browser/ShelfBrowserOwner.swift|Astra/Services/Browser/ShelfBrowserBridgeRegistry.swift|Astra/Services/Browser/ShelfBrowserSession.swift|Astra/Services/Browser/ShelfSessionStores.swift|Astra/Services/Browser/ControlledBrowser*.swift|Astra/Views/ContentViewBrowserSessionPolicyCache.swift|Astra/Views/Navigation/WorkspacePage*.swift|Astra/Views/Navigation/TaskPage*.swift|Tests/ShelfBrowserOwnershipTests.swift|Tests/ShelfBrowserLifetimeTests.swift|Tests/ControlledBrowserProfileLeaseTests.swift)
+      add_target "ShelfBrowserOwnershipTests|ShelfBrowserLifetimeTests|ControlledBrowserProfileLeaseTests|BrowserBridgeSecurityTests|BrowserSessionPolicy|WorkspacePage.*Tests|TaskPage.*Tests|WorkspaceRightRailPerformanceTests"
       ;;
   esac
 
@@ -386,19 +386,18 @@ target_for_path() {
       add_target "CodexMCPConfigRendererTests"
       add_target "MCPRuntimeProjectionTests"
       ;;
-    Astra/Views/ShelfFileIndexController.swift|Astra/Views/ShelfAttachmentRootResolver.swift|Tests/ShelfFileIndexControllerTests.swift|Astra/Services/Diagnostics/UIResponsivenessDiagnostics.swift|Astra/Services/Diagnostics/FilesShelfResponsivenessTelemetry.swift)
-      add_target "ShelfFileIndexControllerTests"
+    Astra/Views/ShelfAttachmentRootResolver.swift|Astra/Services/Diagnostics/UIResponsivenessDiagnostics.swift|Astra/Services/Diagnostics/FilesShelfResponsivenessTelemetry.swift)
       add_target "FilesShelfResponsivenessTelemetryTests"
       add_target "UIResponsivenessDiagnosticsTests"
       add_target "ShelfAttachmentHistoryTests"
       ;;
-    Astra/Views/ShelfFileNavigatorPresentation.swift|Astra/Views/ShelfMarkdownPanelView.swift|Tests/ShelfMarkdownPanelLayoutTests.swift)
-      add_target "ShelfMarkdownPanelLayoutTests"
+    Astra/Views/ShelfDocumentViewer.swift|Astra/Views/ShelfDocumentControls.swift|Astra/Views/Navigation/WorkspaceFile*.swift|Tests/WorkspaceFile*.swift)
+      add_target "WorkspaceFile.*Tests"
       add_target "ShelfChromeTests"
       add_target "TaskAttachmentFilesReaderTests"
       add_target "ShelfAttachmentHistoryTests"
       ;;
-    Astra/Views/SidebarTask*.swift|Astra/Views/TaskSidebarView.swift|Tests/SidebarTaskStore*.swift|Tests/SidebarTaskSourceObservationTests.swift)
+    Astra/Views/SidebarTask*.swift|Tests/SidebarTaskStore*.swift|Tests/SidebarTaskSourceObservationTests.swift)
       add_target "SidebarTaskStoreTests"
       add_target "SidebarTaskStoreSignalIntegrationTests"
       add_target "SidebarTaskSourceObservationTests"

@@ -79,7 +79,6 @@ struct CopilotMCPLaunchProjection {
             }
             if let browserServer = BrowserBridgeMCPProjection.resolvedServer(
                 for: task,
-                contextText: contextText,
                 taskEnvironment: taskEnvironment
             ) {
                 servers.append(browserServer)

@@ -1547,7 +1547,7 @@ struct PluginSourcesTests {
         #expect(byID["hint-field"]?.package?.connectors.first?.credentialHints.first?.hint == "Token Trusted")
         #expect(byID["hint-config"]?.package?.connectors.first?.configHints.first?.hint == "Region")
         #expect(byID["hint-notes"]?.package?.connectors.first?.notes == "Notes")
-        // What the rail and a rejected repair show is built from the cleaned
+        // What a repair and a rejected one show is built from the cleaned
         // prerequisite, after its check is replaced (T9).
         let installPackage = try #require(byID["hint-install"]?.package)
         let setup = try #require(PluginManifestConverter.setupComponents(of: installPackage).first?.component.setup)

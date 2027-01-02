@@ -213,10 +213,10 @@ struct TaskTurnRequestOwnerLookupTests {
         #expect(dock.components(separatedBy: "taskActivityPresentation").count - 1 == 1)
     }
 
-    // MARK: - Sidebar
+    // MARK: - Workspace bar
 
-    @Test("The sidebar asks only for the rows its live requests name")
-    func sidebarAsksForRequestedRowsOnly() throws {
+    @Test("The bar asks only for the rows its live requests name")
+    func barAsksForRequestedRowsOnly() throws {
         let (container, original, copy) = try store(unrelated: 200)
         let context = container.mainContext
         let other = try #require(context.fetch(FetchDescriptor<AgentTask>()).first { $0.id != original.id })
@@ -247,16 +247,14 @@ struct TaskTurnRequestOwnerLookupTests {
         }
         #expect(none.isEmpty)
 
-        // The sidebar's body asks its store's index, not every held row.
-        let sidebar = try sourceText("Astra/Views/TaskSidebarView.swift")
-        let body = try #require(sidebar.range(of: "var body: some View {"))
-        let bodyText = sidebar[body.upperBound...].prefix(600)
-        #expect(bodyText.contains("candidates: taskStore.rows(withTaskIDs:)"))
-        #expect(!bodyText.contains("requestsByOwner(tasks:"))
+        // The bar asks the index of its store, not every held row.
+        let bar = try sourceText("Astra/Views/Navigation/WorkspaceBarActivity.swift")
+        #expect(bar.contains("candidates: taskStore.rows(withTaskIDs:)"))
+        #expect(!bar.contains("requestsByOwner(tasks:"))
     }
 
-    @Test("The sidebar's task-ID index is built once per snapshot, not per pass")
-    func sidebarIndexFollowsSnapshot() throws {
+    @Test("The task-ID index of the store is built once per snapshot, not per pass")
+    func storeIndexFollowsSnapshot() throws {
         let (container, original, copy) = try store(unrelated: 50)
         let context = container.mainContext
         let store = SidebarTaskStore()
@@ -283,7 +281,7 @@ struct TaskTurnRequestOwnerLookupTests {
     }
 
     @Test("A row not live when indexed is answered once it is live again")
-    func sidebarIndexRereadsRowsThatWereNotLive() throws {
+    func storeIndexRereadsRowsThatWereNotLive() throws {
         let (container, original, copy) = try store(unrelated: 5)
         let context = container.mainContext
         context.autosaveEnabled = false

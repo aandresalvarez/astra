@@ -6,7 +6,7 @@ import ASTRAModels
 import ASTRAPersistence
 @testable import ASTRA
 
-/// The Environment box over a Docker that remembers: nothing
+/// The container rows over a Docker that remembers: nothing
 /// between the row and Docker's command line is replaced.
 @MainActor
 final class ContainerBoxHarness {

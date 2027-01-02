@@ -9,8 +9,8 @@ struct WorkspaceCapabilities {
     let globalTools: [LocalTool]
     /// Preloaded catalog package definitions. When non-nil, package-derived
     /// resource resolution reads this in-memory list instead of scanning the
-    /// Capabilities directory — this is what keeps SwiftUI `body` callers (the
-    /// right rail) off the synchronous filesystem path on every re-evaluation.
+    /// Capabilities directory — this is what keeps SwiftUI `body` callers off
+    /// the synchronous filesystem path on every re-evaluation.
     /// `nil` falls back to the filesystem-backed matcher cache for callers
     /// (runtime launch, tests) that have no preloaded list.
     let packageDefinitions: [PluginPackage]?
@@ -169,7 +169,9 @@ struct WorkspaceCapabilities {
         let bindingOnly = WorkspaceCapabilityActivation.bindingOnlyAccountIDs(of: workspace)
         let authored = (workspaceConnectors + attached).filter { !Self.isPluginAccount($0) }
             + enabledGlobalConnectors
-        return uniqueConnectors(authored.filter { !bindingOnly.contains($0.id) } + projection.connectors)
+        let switchedOff = ConnectionSwitch.offAccountIDs(in: workspace)
+        return uniqueConnectors((authored.filter { !bindingOnly.contains($0.id) } + projection.connectors)
+            .filter { !switchedOff.contains($0.id) })
     }
 
     /// A workspace row a plugin created for one of its connector components,

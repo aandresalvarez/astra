@@ -54,19 +54,26 @@ struct AgentInteractiveAskRequest: Sendable {
     /// than the post-hoc guard, so a file tool can be allowed at the ask and
     /// then flagged out-of-boundary from the stream a moment later.
     let pathText: String?
+    /// For the browser tool, the whole command that it runs, so that the card
+    /// shows what is clicked or written.
+    let browserCommand: String?
+    /// What the lines in the history call it.
+    var subject: String { browserCommand == nil ? toolName : "a change of the page" }
 
     init(
         requestID: String,
         toolName: String,
         inputSummary: String?,
         commandText: String? = nil,
-        pathText: String? = nil
+        pathText: String? = nil,
+        browserCommand: String? = nil
     ) {
         self.requestID = requestID
         self.toolName = toolName
         self.inputSummary = inputSummary
         self.commandText = commandText
         self.pathText = pathText
+        self.browserCommand = browserCommand
     }
 }
 
@@ -89,6 +96,11 @@ enum ClaudeControlProtocol {
                 return ProviderReadFileInput.path(from: inputJSON)
             }
             return firstStringValue(forKeys: ["file_path", "path", "filePath", "notebook_path"])
+        }
+
+        var browserCommand: String? {
+            guard let toolName, AgentRuntimePolicyGuard.isBrowserBridgeTool(toolName) else { return nil }
+            return AgentRuntimePolicyGuard.browserCommand(fromInput: inputJSON)
         }
 
         private func firstStringValue(forKeys keys: [String]) -> String? {
@@ -371,12 +383,17 @@ extension AgentRuntimeWorker {
                     toolName: ask.toolName,
                     command: ask.commandText,
                     path: ask.pathText,
+                    browserCommand: ask.browserCommand,
                     permissionPolicy: permissionPolicy,
                     manifest: $0
                 )
             } ?? .forwardToUser
 
             switch decision {
+            // Every look at a page asks here. The use of the tool is in the
+            // history by itself, so there is nothing more to record.
+            case .autoApprove where ask.browserCommand != nil:
+                return .allow
             case .autoApprove:
                 pendingEvents.add {
                     guard isCurrent() else { return }
@@ -433,7 +450,8 @@ extension AgentRuntimeWorker {
                 break
             }
 
-            let request = PermissionBroker.providerNativePromptRequest(toolName: ask.toolName, context: ask.inputSummary)
+            let request = ask.browserCommand.map { PermissionRequest.shell(command: $0, toolName: ask.toolName) }
+                ?? PermissionBroker.providerNativePromptRequest(toolName: ask.toolName, context: ask.inputSummary)
             let grants = PermissionBroker.approvalGrants(for: request)
             let payload = TaskPermissionContinuation.attach(PermissionBroker.approvalPayloadString(
                 providerID: runtime,
@@ -493,8 +511,8 @@ extension AgentRuntimeWorker {
                     task: task,
                     eventType: TaskEventTypes.System.info,
                     payload: approved
-                        ? "Live permission approved for \(ask.toolName); the provider continues in the same session."
-                        : "Live permission for \(ask.toolName) was declined or the run ended; the provider continues without it.",
+                        ? "Live permission approved for \(ask.subject); the provider continues in the same session."
+                        : "Live permission for \(ask.subject) was declined or the run ended; the provider continues without it.",
                     run: run
                 ))
                 WorkspacePersistenceCoordinator.saveAndAutoExport(workspace: task.workspace, modelContext: modelContext)

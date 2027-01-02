@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Formatting toolbar for `WorkspaceInstructionEditorView` — one button per
+/// Formatting toolbar for `WorkspaceContextEditor` — one button per
 /// common Markdown construct, for someone who doesn't know (or doesn't want
 /// to hand-type) the syntax. Every button drives the same
 /// `WorkspaceInstructionEditorController` the keyboard does, so a click and

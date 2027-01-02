@@ -6,7 +6,7 @@ import ASTRAPersistence
 @testable import ASTRA
 import ASTRACore
 
-/// The workspace home's Capabilities tab lists what the right rail lists.
+/// The capabilities that the header of a workspace counts and its Overview names.
 @Suite("Workspace home capability rows")
 @MainActor
 struct WorkspaceHomeCapabilityRowsTests {
@@ -24,6 +24,13 @@ struct WorkspaceHomeCapabilityRowsTests {
         container.mainContext.insert(workspace)
         workspace.testEnabledCapabilityIDs = enabled
         return workspace
+    }
+
+    private static func rows(of workspace: Workspace, catalog packages: [PluginPackage]) -> [WorkspaceHomeCapabilityRow] {
+        WorkspaceCapabilityFacts(
+            workspace: workspace, globalSkills: [], globalConnectors: [], globalTools: [],
+            catalog: ApprovedCapabilitiesSnapshot(packages: packages, records: [], packPolicy: .empty)
+        ).homeRows
     }
 
     private static func skillOnlyPackage(id: String, name: String) -> PluginPackage {
@@ -53,36 +60,18 @@ struct WorkspaceHomeCapabilityRowsTests {
         )
     }
 
-    @Test("An enabled plugin with no Skill, Connector or Tool row of its own is listed, as the rail lists it")
+    @Test("An enabled plugin with no Skill, Connector or Tool row of its own is listed")
     func skillOnlyPluginIsListed() throws {
         let github = Self.skillOnlyPackage(id: "github-workflow", name: "GitHub")
         let other = Self.skillOnlyPackage(id: "other-workflow", name: "Other")
         let workspace = try Self.makeWorkspace(enabled: [github.id])
-        // The bug: the tab read only these rows, and this plugin saves none.
+        // This plugin saves none of these rows.
         #expect(workspace.skills.isEmpty && workspace.connectors.isEmpty && workspace.localTools.isEmpty)
 
-        let catalog = ApprovedCapabilitiesSnapshot(packages: [github, other], records: [], packPolicy: .empty)
-        let rows = WorkspaceHomeCapabilityRow.rows(
-            workspace: workspace, globalSkills: [], globalConnectors: [], globalTools: [], catalog: catalog
-        )
-
+        let rows = Self.rows(of: workspace, catalog: [github, other])
         #expect(rows.map(\.id) == [github.id])
         #expect(rows.first?.name == "GitHub")
         #expect(rows.first?.summary == "1 skill")
-
-        // The rail's input, from the same rule.
-        let capabilities = WorkspaceCapabilities(
-            workspace: workspace, packageDefinitions: catalog.packages, packPolicy: catalog.packPolicy
-        )
-        let railEntries = WorkspaceActiveCapabilities.entries(
-            workspace: workspace,
-            capabilities: capabilities,
-            catalogPackages: catalog.packages,
-            policyContext: CapabilityCatalogPolicyContext.currentUser(
-                workspace: workspace, approvalRecords: [], packPolicy: .empty
-            )
-        )
-        #expect(Set(railEntries.map(\.package.id)) == Set(rows.map(\.id)))
     }
 
     @Test("A workspace's own skill is listed, its universal skills and their restored copies are not")
@@ -92,10 +81,7 @@ struct WorkspaceHomeCapabilityRowsTests {
             Skill(name: name, allowedTools: ["Read"]).workspace = workspace
         }
 
-        let rows = WorkspaceHomeCapabilityRow.rows(
-            workspace: workspace, globalSkills: [], globalConnectors: [], globalTools: [],
-            catalog: ApprovedCapabilitiesSnapshot(packages: [], records: [], packPolicy: .empty)
-        )
+        let rows = Self.rows(of: workspace, catalog: [])
 
         #expect(rows.map(\.name) == ["Local Analyst"])
     }
@@ -105,10 +91,7 @@ struct WorkspaceHomeCapabilityRowsTests {
         let github = Self.skillOnlyPackage(id: "github-workflow", name: "GitHub")
         let workspace = try Self.makeWorkspace(enabled: [github.id, "removed-workflow"])
 
-        let rows = WorkspaceHomeCapabilityRow.rows(
-            workspace: workspace, globalSkills: [], globalConnectors: [], globalTools: [],
-            catalog: ApprovedCapabilitiesSnapshot(packages: [github], records: [], packPolicy: .empty)
-        )
+        let rows = Self.rows(of: workspace, catalog: [github])
 
         #expect(rows.map(\.id) == [github.id])
         #expect(WorkspaceHomeCapabilityRow.unlistedEnabledCount(enabledIDs: workspace.enabledCapabilityIDs, rows: rows) == 1)
@@ -121,10 +104,7 @@ struct WorkspaceHomeCapabilityRowsTests {
         let alpha = Self.skillOnlyPackage(id: "alpha-workflow", name: "Alpha (Restored)")
         let workspace = try Self.makeWorkspace(enabled: [zeta.id, alpha.id])
 
-        let rows = WorkspaceHomeCapabilityRow.rows(
-            workspace: workspace, globalSkills: [], globalConnectors: [], globalTools: [],
-            catalog: ApprovedCapabilitiesSnapshot(packages: [zeta, alpha], records: [], packPolicy: .empty)
-        )
+        let rows = Self.rows(of: workspace, catalog: [zeta, alpha])
 
         #expect(rows.map(\.name) == ["Alpha", "Zeta"])
     }

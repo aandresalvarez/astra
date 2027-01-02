@@ -1,8 +1,8 @@
 # ASTRA Lean UI Design System
 
-This document captures the design language that emerged from the Workspace
-Context right-rail redesign. It is a reusable system for ASTRA product surfaces,
-not a rule that every screen must look exactly like the right rail.
+This document captures the design language that emerged from a redesign of the
+panel beside a task. It is a reusable system for ASTRA product surfaces, not a
+rule that every screen must look exactly like the details of a task.
 
 Use this guide when designing or refactoring SwiftUI views, especially dense
 operator surfaces where users need to scan state, open details, and act without
@@ -41,7 +41,7 @@ state.** Four consequences:
    shows and reads `Write` when empty, with no warning tint.
 2. **No box without content.** Boxes stay, but a box renders only when it has
    at least one row. An absent box is never an empty bar with a title and a
-   `+`; its first add lives in the rail-level `Add…` at the foot.
+   `+`.
 3. **Only two things get colour.** A blocked item's repair verb as a tinted
    button, and a working tree whose sync blocks a push (info tint). No dots,
    pills, counts in colour, or the words configured, missing, needs setup,
@@ -50,8 +50,11 @@ state.** Four consequences:
    inventory and explanations move to the tooltip and the details behind
    expansion.
 
-The pure model that encodes these rules is
-`Astra/Views/WorkspaceRailSectionPresentation.swift`; its tests pin each one.
+The details of a task (`Astra/Views/Navigation/TaskDetailsColumn.swift`) follow
+these rules with groups of rows instead of boxes: a group without facts is not
+there. Their facts are in `Astra/Views/Navigation/TaskDetailsFacts.swift` and
+`Astra/Views/WorkspaceRailSectionPresentation.swift`, and the tests of both pin
+the rules.
 
 ## When To Use This System
 
@@ -167,9 +170,6 @@ collapse a single item behind a summary.
   `Show all (1)`, which hides nothing worth hiding.
 - Remember the choice (see State Model): the panel should not forget what the
   user expanded every session.
-- In the rail, the disclosure is the box itself: a collapsed box is one line
-  whose summary names what is inside (`clew · main · clean`), so `Show all
-  (n)` and `Hide` verbs are retired there.
 
 ### 5. Actions Should Be Close To Meaning
 
@@ -189,14 +189,13 @@ with the same chrome. When a card mixes read-only facts with the operations the
 user performs on them, the facts stay as quiet key-value rows and the verbs move
 to a button footer at the foot of the card.
 
-Preferred (the Repository card):
+Preferred (Changes in the details of a task):
 
-- `Branch`, `Checkout`, `Changes` as quiet key-value rows.
-- A footer with a prominent primary button and a secondary button:
-  `Commit & push` and `Create PR`.
-- A blocking-state line above the buttons when an action is gated
-  (`3 ahead, 2 behind — pull first`), and a readiness caption when a verb is
-  unavailable.
+- `Branch`, `Worktree`, `Files` as quiet key-value rows.
+- One button under them for the next step: `Commit & push`, `Push`, or
+  `Create pull request`.
+- A line above the button when something has to happen first (pull the commits
+  the branch is behind).
 
 Avoid:
 
@@ -241,21 +240,16 @@ Use lower visual weight for supporting metadata:
 
 ### Card
 
-Cards should use the shared rail section shape:
+Cards should share one shape:
 
 - Rounded rectangle at the outer section.
 - Subtle fill.
 - Subtle 1px stroke.
 - No nested group stroke unless the nested group is a distinct object.
 
-In code, prefer existing rail tokens in `StanfordTheme.swift`:
+In code, prefer existing tokens in `StanfordTheme.swift`, and
+`TaskDetailsLayout` for rows beside a task:
 
-- `Stanford.railSectionSpacing`
-- `Stanford.railPanelSpacing`
-- `Stanford.railSectionContentSpacing`
-- `Stanford.railContentPadding`
-- `Stanford.railCardCornerRadius`
-- `Stanford.railCompactCardCornerRadius`
 - `Stanford.radiusSmall`
 - `Stanford.radiusMedium`
 - `Stanford.radiusLarge`
@@ -264,8 +258,7 @@ In code, prefer existing rail tokens in `StanfordTheme.swift`:
 
 Header shape:
 
-- Left: section title, `Stanford.ui(15, weight: .semibold)` in a
-  docked desktop rail.
+- Left: section title, `Stanford.ui(13, weight: .semibold)` in a docked panel.
 - Right: optional compact action.
 - Keep secondary header copy out of the default docked state. Use help text or
   a tooltip before stacking a second action line.
@@ -358,30 +351,17 @@ Expanded state:
 - Exposes edit, remove, copy, and add controls.
 - Preserves the row's card context.
 
-The Environment box holds source control and containers as row groups: its
-state (folders, runs-in, repository, branch, checkout, changes) reads as quiet
-key-value rows; its verbs live in a button footer (see 5a) driven by available
-actions. A clean, published checkout without an existing PR shows `Create PR`
-when the Git model reports it ready; it does not show a disabled commit button.
-A clean checkout with an existing PR or no available action shows only rows.
-Collapsed, the box is one line that still names
-the repository, branch and working-tree state, so it is truthful about
-uncommitted or unpushed work.
-
 Persisted state:
 
-- Remember each section's expand/collapse choice per workspace, so the panel
-  reopens the way the user left it. Back this with a small `UserDefaults` store,
-  not new `@AppStorage` reads.
-- Persist the layout-level choices (which groups are open, repository summary vs
-  details). Keep momentary state ephemeral (the changes drawer, an in-progress
+- Remember whether the panel is open, so it comes back the way the user left it.
+  Back this with a small `UserDefaults` store, not new `@AppStorage` reads.
+- Keep momentary state ephemeral (the list of changed files, an in-progress
   composer).
 
 Fixed order:
 
-- The rail's boxes keep one order (Environment, Context, Capabilities). The
-  earlier adaptive order existed to surface pending setup, a concept the rail
-  no longer has; a fixed order is what the eye learns.
+- The groups keep one order (Changes, Outputs, Remote jobs, Runs in, Routine). A
+  fixed order is what the eye learns.
 
 Empty state:
 
@@ -496,31 +476,25 @@ When building a lean panel in SwiftUI:
 2. Build the collapsed state first.
 3. Add expansion after the collapsed scan path is clear.
 4. Put status in group headings before adding row badges.
-5. Reuse existing theme tokens from `StanfordTheme.swift` and the shared row
-   vocabulary in `Astra/Views/Components/ContextRailRows.swift` rather than
-   building a fourth bespoke row.
+5. Reuse existing theme tokens from `StanfordTheme.swift` and the rows in
+   `Astra/Views/Navigation/TaskDetailsRows.swift` rather than building another
+   bespoke row.
 6. Keep presentation copy and ordering in a presentation type (e.g.
-   `WorkspaceRightRailPresentation`), out of the view, so a test can pin it.
+   `TaskDetailsChanges`), out of the view, so a test can pin it.
 7. Add a focused presentation test for the design rule being protected.
 8. Verify in `ASTRA Dev.app` with realistic data.
 
-For right-rail work, the canonical example lives in:
+The canonical example is the details of a task:
 
-- `Astra/Views/WorkspaceRailSectionPresentation.swift` — the pure model:
-  facts in, boxes and rows out, the presence rules, the density tokens.
-- `Astra/Views/WorkspaceRightRailView.swift` — the panel: boxes, the inline
-  editors behind row expansion, the rail-level `Add…`.
-- `Astra/Views/WorkspaceGitSectionView.swift` and
-  `Astra/Views/WorkspaceDockerSectionView.swift` — the source-control and
-  container row groups inside the Environment box.
-- `Astra/Views/Components/ContextRailRows.swift` — the shared row vocabulary:
-  `RailBoxHeader`, `RailKeyValueRow`, `RailAddMenuButton`, the one-line
-  `CapabilityRailRow`.
+- `Astra/Views/Navigation/TaskDetailsFacts.swift` — the pure model: facts in,
+  rows out, and the one next step.
+- `Astra/Views/Navigation/TaskDetailsColumn.swift` — the panel: its groups, and
+  when it looks again.
+- `Astra/Views/Navigation/TaskDetailsRows.swift` — the shared rows:
+  `TaskDetailsGroup`, `TaskDetailsRow`, `TaskDetailsRowButtonStyle`.
 - `Astra/Views/Components/BrandMark.swift` + `SVGPathParser.swift` — brand marks.
-- `Astra/Services/Settings/RailDisclosureStore.swift` — persisted disclosure.
-- `Tests/WorkspaceRailSectionPresentationTests.swift`,
-  `Tests/CapabilityRailPresentationTests.swift`,
-  `Tests/BrandMarkTests.swift`, `Tests/RailDisclosureStoreTests.swift`.
+- `Tests/TaskDetailsFactsTests.swift`, `Tests/TaskDetailsModelTests.swift`,
+  `Tests/WorkspaceRailSectionPresentationTests.swift`, `Tests/BrandMarkTests.swift`.
 
 ## Anti-Patterns
 
